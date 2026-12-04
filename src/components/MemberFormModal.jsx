@@ -1,0 +1,515 @@
+import React, { useMemo, useState } from 'react';
+import { Check, Copy, ExternalLink, KeyRound, RefreshCw, UserPlus, X } from 'lucide-react';
+import { MEMBERSHIP_RATES, PAYMENT_METHODS } from '../data/mockData';
+import {
+  buildPortalAccessWhatsApp,
+  formatMXN,
+  generateRandomPortalPin,
+  normalizarTelefono,
+  resolveMemberPortalPin,
+} from '../utils/storage';
+import ImagePickerField from './ImagePickerField';
+import FingerprintCaptureBox from './FingerprintCaptureBox';
+
+export default function MemberFormModal({
+  member,
+  planPrices,
+  gymConfig,
+  usbReader,
+  existingMembers = [],
+  theme,
+  isAdmin = true,
+  onClose,
+  onSaveMember,
+  onProbeUsb,
+}) {
+  const isEditing = Boolean(member);
+  const prices = planPrices || MEMBERSHIP_RATES;
+
+  const [nombre, setNombre] = useState(member?.nombre || '');
+  const [telefono, setTelefono] = useState(member?.telefono || '');
+  const [pinPortal, setPinPortal] = useState(() =>
+    member ? resolveMemberPortalPin(member) : generateRandomPortalPin()
+  );
+  const [fotoUrl, setFotoUrl] = useState(member?.fotoUrl || '');
+  const [huellaId, setHuellaId] = useState(member?.huellaId || '');
+  const [huellaTemplate, setHuellaTemplate] = useState(member?.huellaTemplate || '');
+  const [huellaFpHash, setHuellaFpHash] = useState(member?.huellaFpHash || '');
+  const [huellaFormat, setHuellaFormat] = useState(member?.huellaFormat || '');
+  const [huellaPuertoUsb, setHuellaPuertoUsb] = useState(
+    member?.huellaPuertoUsb || usbReader?.puerto || 'DigitalPersona U.are.U 4500'
+  );
+  const [sexo, setSexo] = useState(member?.sexo === 'mujer' ? 'mujer' : 'hombre');
+  const [objetivo, setObjetivo] = useState(member?.objetivo || 'Ganar masa muscular');
+  const [nivel, setNivel] = useState(member?.nivel || 'Intermedio');
+  const [estaturaCm, setEstaturaCm] = useState(
+    member?.estaturaCm ? String(member.estaturaCm) : ''
+  );
+  const [fechaVencimiento, setFechaVencimiento] = useState(member?.fechaVencimiento || '');
+
+  const [cobrarAhora, setCobrarAhora] = useState(true);
+  const [feeType, setFeeType] = useState('Mensualidad');
+  const [amount, setAmount] = useState(prices.Mensualidad || 750);
+  const [method, setMethod] = useState('Efectivo');
+
+  const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [savedMemberAccess, setSavedMemberAccess] = useState(null);
+  const [copiedAccess, setCopiedAccess] = useState(false);
+
+  const phoneDigits = normalizarTelefono(telefono);
+  const canUseLast4FromPhone = phoneDigits.length >= 4;
+
+  const savedWhatsApp = useMemo(() => {
+    if (!savedMemberAccess) return null;
+    return buildPortalAccessWhatsApp({
+      member: savedMemberAccess,
+      pin: savedMemberAccess.pinPortal,
+      gymConfig,
+    });
+  }, [savedMemberAccess, gymConfig]);
+
+  const handleCopyAccessText = async () => {
+    if (!savedWhatsApp?.plainText) return;
+    try {
+      await navigator.clipboard.writeText(savedWhatsApp.plainText);
+      setCopiedAccess(true);
+      setTimeout(() => setCopiedAccess(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+
+    const cleanName = nombre.trim();
+    if (!cleanName) {
+      setError('Ingresa el nombre del socio.');
+      return;
+    }
+
+    const rawPhone = telefono.trim();
+    const cleanPhone = normalizarTelefono(rawPhone);
+    if (rawPhone && cleanPhone.length < 10) {
+      setError('El número de teléfono debe tener al menos 10 dígitos válidos (ej. 971 123 4567).');
+      return;
+    }
+
+    if (cleanPhone) {
+      const gymId = gymConfig?.gym_id || member?.gym_id || 'gym-centro-01';
+      const dupPhone = (existingMembers || []).find(
+        (m) =>
+          m.id !== member?.id &&
+          (m.gym_id || gymId) === gymId &&
+          normalizarTelefono(m.telefono) === cleanPhone
+      );
+      if (dupPhone) {
+        setError(`El teléfono ${cleanPhone} ya pertenece a ${dupPhone.nombre} en este gimnasio.`);
+        return;
+      }
+    }
+
+    const cleanPin = pinPortal.replace(/\D/g, '').trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      setError('El PIN del portal debe tener exactamente 4 dígitos numéricos.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setError('');
+
+    try {
+      const result = onSaveMember({
+        ...(isEditing ? { id: member.id } : {}),
+        nombre: cleanName,
+        telefono: cleanPhone || '',
+        pinPortal: cleanPin,
+        pin: cleanPin,
+        fotoUrl,
+        huellaId: huellaId.trim(),
+        huellaTemplate,
+        huellaFpHash,
+        huellaFormat,
+        huellaPuertoUsb,
+        sexo,
+        objetivo,
+        nivel,
+        estaturaCm:
+          estaturaCm.trim() !== ''
+            ? Math.min(250, Math.max(100, Math.round(Number(estaturaCm))))
+            : null,
+        ...(isEditing ? { fechaVencimiento } : { cobrarAhora, feeType, amount, method }),
+      });
+      if (result === false) {
+        setError('No se pudo guardar: verifica que el teléfono o huella no estén duplicados.');
+        return;
+      }
+      setSavedMemberAccess({
+        nombre: cleanName,
+        telefono: cleanPhone || '',
+        pinPortal: cleanPin,
+      });
+    } catch (err) {
+      setError(err?.message || 'Error al guardar el socio.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white shadow-xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-4">
+          <div className="flex items-center gap-2">
+            <UserPlus className="h-4 w-4 text-neutral-900" />
+            <h3 className="text-sm font-bold text-neutral-950">
+              {isEditing ? `Editar socio — ${member.nombre}` : 'Nuevo Socio'}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {savedMemberAccess && savedWhatsApp ? (
+          <div className="p-5 space-y-4">
+            <div className="rounded-xl border border-neutral-950 bg-neutral-50 p-4 space-y-2.5">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-neutral-950 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                <Check className="h-3 w-3" /> Socio guardado en el sistema
+              </div>
+              <div className="text-base font-extrabold text-neutral-950">
+                {savedMemberAccess.nombre}
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
+                <div className="rounded-lg border border-neutral-200 bg-white px-3 py-2">
+                  <span className="text-neutral-500 block">Teléfono / WhatsApp</span>
+                  <span className="font-mono font-bold text-neutral-950">
+                    {savedMemberAccess.telefono || 'Sin número'}
+                  </span>
+                </div>
+                <div className="rounded-lg border border-neutral-200 bg-white px-3 py-2">
+                  <span className="text-neutral-500 block">PIN Portal (4 dígitos)</span>
+                  <span className="font-mono text-base font-extrabold tracking-widest text-neutral-950">
+                    {savedWhatsApp.pin}
+                  </span>
+                </div>
+              </div>
+              <div className="text-[11px] text-neutral-600 break-all">
+                Enlace del portal: <span className="font-mono font-semibold">{savedWhatsApp.portalUrl}</span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <a
+                href={savedWhatsApp.waLink}
+                target="_blank"
+                rel="noreferrer"
+                style={theme?.buttonStyle}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl py-3 px-4 text-sm font-bold hover:opacity-90"
+              >
+                <ExternalLink className="h-4 w-4" /> Enviar acceso por WhatsApp
+              </a>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyAccessText}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-white py-2.5 px-3 text-xs font-semibold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                >
+                  {copiedAccess ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedAccess ? 'Copiado ✓' : 'Copiar mensaje'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-xl border border-neutral-950 bg-white py-2.5 px-3 text-xs font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white transition cursor-pointer"
+                >
+                  Listo / Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+          {error && (
+            <div className="rounded-lg border border-red-500 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {error}
+            </div>
+          )}
+
+          <ImagePickerField
+            label="Foto del socio (opcional)"
+            value={fotoUrl}
+            onChange={setFotoUrl}
+            fallbackLabel={nombre || 'SC'}
+            enableCamera
+          />
+
+          <div>
+            <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+              Nombre completo
+            </label>
+            <input
+              type="text"
+              value={nombre}
+              onChange={(e) => setNombre(e.target.value)}
+              placeholder="Ej. Andrea López"
+              className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                Estatura (cm · opcional)
+              </label>
+              <input
+                type="number"
+                min={100}
+                max={250}
+                value={estaturaCm}
+                onChange={(e) => setEstaturaCm(e.target.value)}
+                placeholder="Ej. 172"
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                Nivel
+              </label>
+              <select
+                value={nivel}
+                onChange={(e) => setNivel(e.target.value)}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              >
+                <option value="Principiante">Principiante</option>
+                <option value="Intermedio">Intermedio</option>
+                <option value="Avanzado">Avanzado</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                Objetivo
+              </label>
+              <select
+                value={objetivo}
+                onChange={(e) => setObjetivo(e.target.value)}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              >
+                <option value="Ganar masa muscular">Ganar masa muscular</option>
+                <option value="Hipertrofia">Hipertrofia</option>
+                <option value="Pérdida de grasa">Pérdida de grasa</option>
+                <option value="Fuerza">Fuerza</option>
+                <option value="Resistencia / Acondicionamiento">Resistencia / Acondicionamiento</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                WhatsApp / Teléfono
+              </label>
+              <input
+                type="text"
+                value={telefono}
+                onChange={(e) => setTelefono(e.target.value)}
+                placeholder="971 123 4567"
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                Sexo
+              </label>
+              <select
+                value={sexo}
+                onChange={(e) => setSexo(e.target.value)}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              >
+                <option value="hombre">Hombre</option>
+                <option value="mujer">Mujer</option>
+              </select>
+            </div>
+          </div>
+
+          {/* PIN de 4 dígitos para el Portal /mi-gym */}
+          <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-neutral-900">
+                <KeyRound className="h-3.5 w-3.5" /> PIN del Portal (/mi-gym · 4 dígitos)
+              </label>
+              <span className="text-[11px] text-neutral-500">Editable antes de guardar</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                value={pinPortal}
+                onChange={(e) => setPinPortal(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="0000"
+                className="w-28 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-base font-mono font-extrabold tracking-widest text-center text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setPinPortal(generateRandomPortalPin(pinPortal))}
+                className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 bg-white px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" /> Aleatorio
+              </button>
+              <button
+                type="button"
+                disabled={!canUseLast4FromPhone}
+                onClick={() => {
+                  if (canUseLast4FromPhone) setPinPortal(phoneDigits.slice(-4));
+                }}
+                className="rounded-xl border border-neutral-300 bg-white px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:border-neutral-950 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              >
+                Últimos 4 del tel.
+              </button>
+            </div>
+          </div>
+
+          {/* Huella Digital (Opcional) con barra de progreso real 0% -> 33% -> 66% -> 100% */}
+          <FingerprintCaptureBox
+            compact
+            memberId={member?.id || ''}
+            value={huellaId}
+            usbReader={usbReader}
+            existingMembers={(existingMembers || []).filter((m) => m.id !== member?.id)}
+            theme={theme}
+            onProbeUsb={onProbeUsb}
+            onChange={(nextId, port, meta) => {
+              setHuellaId(nextId || '');
+              setHuellaTemplate(meta?.huellaTemplate || '');
+              setHuellaFpHash(meta?.huellaFpHash || '');
+              setHuellaFormat(meta?.huellaFormat || '');
+              if (port) setHuellaPuertoUsb(port);
+            }}
+          />
+
+          {isEditing ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                  ID Huella (DigitalPersona)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={huellaId}
+                  placeholder="Sin huella capturada"
+                  className="w-full rounded-xl border border-neutral-300 bg-neutral-100 px-3 py-2 text-sm font-mono text-neutral-700 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                  Fecha vencimiento
+                </label>
+                <input
+                  type="date"
+                  value={fechaVencimiento}
+                  onChange={(e) => setFechaVencimiento(e.target.value)}
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 space-y-3">
+              <label className="flex items-center justify-between text-xs font-semibold text-neutral-900 cursor-pointer">
+                <span>Cobrar membresía inicial ahora</span>
+                <input
+                  type="checkbox"
+                  checked={cobrarAhora}
+                  onChange={(e) => setCobrarAhora(e.target.checked)}
+                  className="h-4 w-4 accent-neutral-950 cursor-pointer"
+                />
+              </label>
+
+              {cobrarAhora && (
+                <>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {['Mensualidad', 'Semana', 'Visita'].map((type) => (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => {
+                          setFeeType(type);
+                          setAmount(prices[type]);
+                        }}
+                        style={feeType === type ? theme?.buttonStyle : undefined}
+                        className={`rounded-lg border px-2 py-1.5 text-xs font-semibold cursor-pointer ${
+                          feeType === type
+                            ? 'border-transparent'
+                            : 'border-neutral-200 bg-white text-neutral-700'
+                        }`}
+                      >
+                        {type}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <select
+                      value={method}
+                      onChange={(e) => setMethod(e.target.value)}
+                      className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-950 focus:outline-none"
+                    >
+                      {PAYMENT_METHODS.map((pm) => (
+                        <option key={pm} value={pm}>
+                          {pm}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={10}
+                      disabled={!isAdmin}
+                      value={isAdmin ? amount : prices[feeType] || amount}
+                      onChange={(e) => isAdmin && setAmount(e.target.value)}
+                      className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold text-neutral-950 disabled:bg-neutral-100 disabled:text-neutral-600 focus:outline-none"
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-200">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              style={theme?.buttonStyle}
+              className="rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50 hover:opacity-90 cursor-pointer"
+            >
+              {isSubmitting
+                ? 'Guardando...'
+                : isEditing
+                ? 'Guardar cambios'
+                : cobrarAhora
+                ? `Enviar a Cobro en Caja (${formatMXN(amount)})`
+                : 'Registrar sin cobro'}
+            </button>
+          </div>
+        </form>
+        )}
+      </div>
+    </div>
+  );
+}

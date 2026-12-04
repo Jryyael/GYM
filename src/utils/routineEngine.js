@@ -1,0 +1,742 @@
+import { DEFAULT_WEEKLY_SPLITS } from '../data/mockData.js';
+import { deriveMachineStatus } from './storage.js';
+
+export const TIME_SLOTS = {
+  valle: {
+    id: 'valle',
+    label: 'Hora Valle (10:30 AM)',
+    shortLabel: 'Valle 10:30',
+    description: 'Flujo ligero en piso (~32% aforo). Casi todas las estaciones libres.',
+    multiplier: 0.42,
+    peakOffset: 0,
+  },
+  media: {
+    id: 'media',
+    label: 'Demanda Media (14:00 PM)',
+    shortLabel: 'Media 14:00',
+    description: 'Tráfico moderado (~58% aforo). Algunas poleas y racks ocupados.',
+    multiplier: 0.78,
+    peakOffset: 4,
+  },
+  pico: {
+    id: 'pico',
+    label: 'Hora Pico (18:30 PM)',
+    shortLabel: 'Pico 18:30',
+    description: 'Máxima demanda (~86% aforo). Press banca, Hack Squat y Poleas saturados.',
+    multiplier: 1.0,
+    peakOffset: 10,
+  },
+};
+
+export const WEEKDAY_ORDER = [
+  'lunes',
+  'martes',
+  'miercoles',
+  'jueves',
+  'viernes',
+  'sabado',
+  'domingo',
+];
+
+export const WEEKDAY_LABELS = {
+  lunes: 'Lunes',
+  martes: 'Martes',
+  miercoles: 'Miércoles',
+  jueves: 'Jueves',
+  viernes: 'Viernes',
+  sabado: 'Sábado',
+  domingo: 'Domingo',
+};
+
+export const DAY_MUSCLE_OPTIONS = [
+  'Pecho',
+  'Espalda',
+  'Hombro',
+  'Brazos',
+  'Tríceps',
+  'Bíceps',
+  'Cuádriceps',
+  'Femoral',
+  'Glúteos',
+  'Cardio',
+];
+
+export const DAY_COMBO_PRESETS = [
+  { label: 'Pecho y Espalda', grupos: ['Pecho', 'Espalda'] },
+  { label: 'Hombro y Brazos', grupos: ['Hombro', 'Brazos'] },
+  { label: 'Hombro y Espalda', grupos: ['Hombro', 'Espalda'] },
+  { label: 'Pecho y Brazos', grupos: ['Pecho', 'Brazos'] },
+  { label: 'Espalda y Hombro', grupos: ['Espalda', 'Hombro'] },
+  { label: 'Espalda y Brazos', grupos: ['Espalda', 'Brazos'] },
+  { label: 'Pecho, Hombro y Tríceps', grupos: ['Pecho', 'Hombro', 'Tríceps'] },
+  { label: 'Espalda y Bíceps', grupos: ['Espalda', 'Bíceps'] },
+  { label: 'Pierna completa', grupos: ['Cuádriceps', 'Femoral', 'Glúteos'] },
+  { label: 'Cuádriceps y Femoral', grupos: ['Cuádriceps', 'Femoral'] },
+  { label: 'Femoral y Glúteos', grupos: ['Femoral', 'Glúteos'] },
+  { label: 'Glúteos y Cuádriceps', grupos: ['Glúteos', 'Cuádriceps'] },
+  { label: 'Femoral y Cuádriceps', grupos: ['Femoral', 'Cuádriceps'] },
+  { label: 'Glúteos y Cardio', grupos: ['Glúteos', 'Cardio'] },
+];
+
+export const WEEKLY_ROTATION_VARIANTS = {
+  hombre: [
+    DEFAULT_WEEKLY_SPLITS.hombre,
+    {
+      lunes: { label: 'Pecho y Brazos', grupos: ['Pecho', 'Brazos'] },
+      martes: { label: 'Espalda y Hombro', grupos: ['Espalda', 'Hombro'] },
+      miercoles: { label: 'Cuádriceps y Femoral', grupos: ['Cuádriceps', 'Femoral'] },
+      jueves: { label: 'Pecho y Brazos', grupos: ['Pecho', 'Brazos'] },
+      viernes: { label: 'Espalda y Hombro', grupos: ['Espalda', 'Hombro'] },
+      sabado: { label: 'Femoral y Glúteos', grupos: ['Femoral', 'Glúteos'] },
+      domingo: { label: 'Cardio y Movilidad', grupos: ['Cardio'] },
+    },
+    {
+      lunes: { label: 'Pecho, Hombro y Tríceps', grupos: ['Pecho', 'Hombro', 'Tríceps'] },
+      martes: { label: 'Espalda y Bíceps', grupos: ['Espalda', 'Bíceps'] },
+      miercoles: { label: 'Pierna completa', grupos: ['Cuádriceps', 'Femoral', 'Glúteos'] },
+      jueves: { label: 'Pecho, Hombro y Tríceps', grupos: ['Pecho', 'Hombro', 'Tríceps'] },
+      viernes: { label: 'Espalda y Bíceps', grupos: ['Espalda', 'Bíceps'] },
+      sabado: { label: 'Cuádriceps y Femoral', grupos: ['Cuádriceps', 'Femoral'] },
+      domingo: { label: 'Cardio y Movilidad', grupos: ['Cardio'] },
+    },
+  ],
+  mujer: [
+    DEFAULT_WEEKLY_SPLITS.mujer,
+    {
+      lunes: { label: 'Cuádriceps y Femoral', grupos: ['Cuádriceps', 'Femoral'] },
+      martes: { label: 'Superior (Pecho y Brazos)', grupos: ['Pecho', 'Brazos'] },
+      miercoles: { label: 'Glúteos y Cuádriceps', grupos: ['Glúteos', 'Cuádriceps'] },
+      jueves: { label: 'Superior (Espalda y Hombro)', grupos: ['Espalda', 'Hombro'] },
+      viernes: { label: 'Femoral y Glúteos', grupos: ['Femoral', 'Glúteos'] },
+      sabado: { label: 'Glúteos y Cardio', grupos: ['Glúteos', 'Cardio'] },
+      domingo: { label: 'Cardio y Movilidad', grupos: ['Cardio'] },
+    },
+    {
+      lunes: { label: 'Glúteos y Cuádriceps', grupos: ['Glúteos', 'Cuádriceps'] },
+      martes: { label: 'Superior (Espalda y Hombro)', grupos: ['Espalda', 'Hombro'] },
+      miercoles: { label: 'Femoral y Glúteos', grupos: ['Femoral', 'Glúteos'] },
+      jueves: { label: 'Superior (Pecho y Brazos)', grupos: ['Pecho', 'Brazos'] },
+      viernes: { label: 'Cuádriceps y Femoral', grupos: ['Cuádriceps', 'Femoral'] },
+      sabado: { label: 'Femoral y Glúteos', grupos: ['Femoral', 'Glúteos'] },
+      domingo: { label: 'Cardio y Movilidad', grupos: ['Cardio'] },
+    },
+  ],
+};
+
+const JS_DAY_TO_KEY = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+
+export function getWeekdayKey(date = new Date()) {
+  const idx = new Date(date).getDay();
+  return JS_DAY_TO_KEY[idx] || 'lunes';
+}
+
+export function formatGroupsLabel(grupos = []) {
+  const clean = (grupos || []).filter(Boolean);
+  if (clean.length === 0) return 'Sin enfoque asignado';
+  if (clean.includes('Cuádriceps') && clean.includes('Femoral') && clean.includes('Glúteos')) {
+    return 'Pierna completa';
+  }
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} y ${clean[1]}`;
+  return `${clean.slice(0, -1).join(', ')} y ${clean[clean.length - 1]}`;
+}
+
+export function resolveDayPlan({
+  sexo = 'hombre',
+  dayKey,
+  plantillasRutina,
+  memberSchedule,
+  customGroups,
+  rotationIndex = 0,
+}) {
+  const cleanSexo = sexo === 'mujer' ? 'mujer' : 'hombre';
+  const activeDayKey = WEEKDAY_LABELS[dayKey] ? dayKey : getWeekdayKey();
+  const dayLabel = WEEKDAY_LABELS[activeDayKey];
+  const variants = WEEKLY_ROTATION_VARIANTS[cleanSexo] || WEEKLY_ROTATION_VARIANTS.hombre;
+  const cleanRotation = Math.max(0, Number(rotationIndex) || 0) % variants.length;
+
+  const baseSplit = DEFAULT_WEEKLY_SPLITS[cleanSexo]?.[activeDayKey] || {
+    label: 'Pecho y Espalda',
+    grupos: ['Pecho', 'Espalda'],
+  };
+  const gymSplit = plantillasRutina?.[cleanSexo]?.[activeDayKey];
+  const memberSplit = memberSchedule?.[activeDayKey];
+
+  if (Array.isArray(customGroups) && customGroups.length > 0) {
+    return {
+      dayKey: activeDayKey,
+      dayLabel,
+      sexo: cleanSexo,
+      grupos: customGroups,
+      label: formatGroupsLabel(customGroups),
+      source: 'personalizado',
+      rotationIndex: cleanRotation,
+    };
+  }
+
+  if (cleanRotation > 0) {
+    const rotSplit = variants[cleanRotation]?.[activeDayKey] || baseSplit;
+    return {
+      dayKey: activeDayKey,
+      dayLabel,
+      sexo: cleanSexo,
+      grupos: rotSplit.grupos,
+      label: rotSplit.label || formatGroupsLabel(rotSplit.grupos),
+      source: 'rotacion',
+      rotationIndex: cleanRotation,
+    };
+  }
+
+  if (memberSplit && Array.isArray(memberSplit.grupos) && memberSplit.grupos.length > 0) {
+    return {
+      dayKey: activeDayKey,
+      dayLabel,
+      sexo: cleanSexo,
+      grupos: memberSplit.grupos,
+      label: memberSplit.label || formatGroupsLabel(memberSplit.grupos),
+      source: 'socio',
+      rotationIndex: 0,
+    };
+  }
+
+  if (gymSplit && Array.isArray(gymSplit.grupos) && gymSplit.grupos.length > 0) {
+    return {
+      dayKey: activeDayKey,
+      dayLabel,
+      sexo: cleanSexo,
+      grupos: gymSplit.grupos,
+      label: gymSplit.label || formatGroupsLabel(gymSplit.grupos),
+      source: 'plantilla_gym',
+      rotationIndex: 0,
+    };
+  }
+
+  return {
+    dayKey: activeDayKey,
+    dayLabel,
+    sexo: cleanSexo,
+    grupos: baseSplit.grupos,
+    label: baseSplit.label,
+    source: 'default',
+    rotationIndex: 0,
+  };
+}
+
+export function machineMatchesSingleGroup(machine, targetGroup) {
+  if (!machine || !targetGroup) return false;
+  const g = String(machine.grupoMuscular || '').trim();
+  const pat = String(machine.patronMovimiento || '').trim();
+  const name = String(machine.nombre || '');
+
+  switch (targetGroup) {
+    case 'Pecho':
+      return g === 'Pecho';
+    case 'Espalda':
+      return g === 'Espalda';
+    case 'Hombro':
+      return g === 'Hombro' || machine.id === 'MAC-10';
+    case 'Brazos':
+      return g === 'Brazos' || machine.id === 'MAC-09' || machine.id === 'MAC-10';
+    case 'Tríceps':
+      return (
+        g === 'Tríceps' ||
+        machine.id === 'MAC-20' ||
+        /tr[ií]cep|fondo/i.test(name) ||
+        machine.id === 'MAC-09'
+      );
+    case 'Bíceps':
+      return (
+        g === 'Bíceps' ||
+        machine.id === 'MAC-19' ||
+        (/b[ií]cep|scott/i.test(name) && g !== 'Pierna' && g !== 'Femoral') ||
+        machine.id === 'MAC-10'
+      );
+    case 'Cuádriceps':
+      return g === 'Cuádriceps' || (g === 'Pierna' && pat === 'Dominante Rodilla');
+    case 'Femoral':
+      return (
+        g === 'Femoral' ||
+        (g === 'Pierna' && pat === 'Dominante Cadera' && !/abductor|patada/i.test(name))
+      );
+    case 'Glúteos':
+      return (
+        g === 'Glúteos' ||
+        machine.id === 'MAC-08' ||
+        machine.id === 'MAC-23' ||
+        /gl[uú]teo|hip thrust|abductor/i.test(name)
+      );
+    case 'Pierna':
+    case 'Pierna completa':
+      return (
+        g === 'Pierna' ||
+        g === 'Cuádriceps' ||
+        g === 'Femoral' ||
+        g === 'Glúteos'
+      );
+    case 'Cardio':
+      return g === 'Cardio';
+    default:
+      return g === targetGroup;
+  }
+}
+
+export function machineMatchesGroups(machine, targetGroups = []) {
+  if (!Array.isArray(targetGroups) || targetGroups.length === 0) return false;
+  return targetGroups.some((grp) => machineMatchesSingleGroup(machine, grp));
+}
+
+const PEAK_SURGE_IDS = new Set(['MAC-01', 'MAC-04', 'MAC-08', 'MAC-09', 'MAC-14']);
+
+export function isMachineOperational(machine) {
+  if (!machine) return false;
+  const estado = machine.estado || 'activa';
+  return estado === 'activa' && Number(machine.unidadesDisponibles) > 0;
+}
+
+export function applyTimeSlotSimulation(machines, timeSlotId = 'pico') {
+  const slot = TIME_SLOTS[timeSlotId] || TIME_SLOTS.pico;
+
+  return machines.map((machine) => {
+    const base = Number(machine.ocupacionActual ?? machine.ocupacionEstimada) || 0;
+    let simulated = base;
+
+    if (timeSlotId === 'valle') {
+      simulated = Math.max(8, Math.round(base * slot.multiplier));
+    } else if (timeSlotId === 'media') {
+      simulated = Math.min(82, Math.max(15, Math.round(base * slot.multiplier + slot.peakOffset)));
+    } else {
+      const surge = PEAK_SURGE_IDS.has(machine.id) ? 8 : 2;
+      simulated = Math.min(98, Math.max(18, Math.round(base + surge)));
+    }
+
+    const validStates = new Set(['activa', 'mantenimiento', 'baja']);
+    const estado = validStates.has(machine.estado) ? machine.estado : 'activa';
+
+    return {
+      ...machine,
+      estado,
+      unidadesTotales: Math.max(1, Number(machine.unidadesTotales ?? machine.unidadesDisponibles ?? 1)),
+      alternativaId: machine.alternativaId || '',
+      ocupacionBase: base,
+      ocupacionActual: simulated,
+      estadoOcupacion: deriveMachineStatus(simulated),
+    };
+  });
+}
+
+function getGoalPrescription(goal = 'Hipertrofia', level = 'Intermedio') {
+  const g = String(goal).toLowerCase();
+  let seriesBase = 4;
+  let reps = '8–12 reps';
+  let descansoSeg = 75;
+
+  if (g.includes('fuerza')) {
+    seriesBase = 5;
+    reps = '4–6 reps';
+    descansoSeg = 135;
+  } else if (g.includes('grasa') || g.includes('peso') || g.includes('bajar') || g.includes('resistencia')) {
+    seriesBase = 3;
+    reps = '12–15 reps';
+    descansoSeg = 45;
+  }
+
+  let series = seriesBase;
+  if (level === 'Principiante') series = Math.max(2, seriesBase - 1);
+  if (level === 'Avanzado') series = seriesBase + 1;
+
+  return { series, reps, descansoSeg };
+}
+
+export function getMachineAlternatives(
+  currentMachine,
+  simulatedMachines,
+  limit = 2,
+  allowedGroups = null
+) {
+  if (!currentMachine || !Array.isArray(simulatedMachines)) return [];
+
+  const candidates = simulatedMachines.filter((m) => {
+    if (m.id === currentMachine.id || !isMachineOperational(m)) return false;
+    if (Array.isArray(allowedGroups) && allowedGroups.length > 0) {
+      return machineMatchesGroups(m, allowedGroups);
+    }
+    return true;
+  });
+
+  const scored = candidates
+    .map((m) => {
+      let matchScore = 0;
+      let matchReason = '';
+
+      if (currentMachine.alternativaId && m.id === currentMachine.alternativaId) {
+        matchScore += 180;
+        matchReason = 'Sustituto configurado';
+      } else if (m.patronMovimiento === currentMachine.patronMovimiento) {
+        matchScore += 100;
+        matchReason = `Mismo patrón (${m.patronMovimiento})`;
+      } else if (m.grupoMuscular === currentMachine.grupoMuscular) {
+        matchScore += 75;
+        matchReason = `Mismo grupo (${m.grupoMuscular})`;
+      } else {
+        matchScore += 30;
+        matchReason = `Enfoque del día (${m.grupoMuscular})`;
+      }
+
+      const occupancyBonus = 100 - m.ocupacionActual;
+      return {
+        machine: m,
+        score: matchScore * 2 + occupancyBonus,
+        matchReason,
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  return scored.slice(0, limit).map((item) => ({
+    ...item.machine,
+    matchReason: item.matchReason,
+  }));
+}
+
+export const BLOCK_TYPE_OPTIONS = [
+  { id: 'individual', label: 'Ejercicio individual', exactCount: 1, minCount: 1 },
+  { id: 'biserie', label: 'Biserie (2 ejercicios)', exactCount: 2, minCount: 2 },
+  { id: 'triserie', label: 'Triserie (3 ejercicios)', exactCount: 3, minCount: 3 },
+  { id: 'circuito', label: 'Circuito (4+ ejercicios)', exactCount: null, minCount: 4 },
+];
+
+export const BLOCK_TYPE_LABELS = {
+  individual: 'Ejercicio individual',
+  biserie: 'Biserie',
+  triserie: 'Triserie',
+  circuito: 'Circuito',
+};
+
+/**
+ * Resolves a manual Coach routine (with individual/biserie/triserie/circuito blocks)
+ * against active operational inventory machines, computing current slot saturation.
+ */
+export function resolveManualCoachRoutine({
+  manualRoutine,
+  machines = [],
+  timeSlot = 'pico',
+  memberName = 'Socio',
+  fallbackCoachNombre = 'Coach Principal',
+}) {
+  if (!manualRoutine || !Array.isArray(manualRoutine.bloques) || manualRoutine.bloques.length === 0) {
+    return null;
+  }
+
+  const simulatedMachines = applyTimeSlotSimulation(machines, timeSlot);
+  const simById = new Map(simulatedMachines.map((m) => [m.id, m]));
+  const activeDayKey = WEEKDAY_LABELS[manualRoutine.dayKey]
+    ? manualRoutine.dayKey
+    : getWeekdayKey();
+  const dayLabel = WEEKDAY_LABELS[activeDayKey];
+  const coachNombre =
+    typeof manualRoutine.coachNombre === 'string' && manualRoutine.coachNombre.trim()
+      ? manualRoutine.coachNombre.trim()
+      : fallbackCoachNombre;
+
+  const exercises = [];
+  const resolvedBlocks = [];
+
+  manualRoutine.bloques.forEach((blk, bIdx) => {
+    const tipo = BLOCK_TYPE_LABELS[blk.tipo] ? blk.tipo : 'individual';
+    const tipoLabel = BLOCK_TYPE_LABELS[tipo];
+    const blockLabel = tipo === 'individual' ? tipoLabel : `${tipoLabel} #${bIdx + 1}`;
+    const series = Math.max(1, Number(blk.series) || 3);
+    const reps = typeof blk.reps === 'string' && blk.reps.trim() ? blk.reps.trim() : '10–12 reps';
+    const descansoSeg = Math.max(0, Number(blk.descansoSeg) || 60);
+
+    const blockItems = [];
+    (blk.ejercicios || []).forEach((item) => {
+      const mId = item.machineId || item.id;
+      const machine = simById.get(mId);
+      if (!machine || !isMachineOperational(machine)) return;
+
+      const ordenFinal = exercises.length + 1;
+      const entry = {
+        uid: `MAN-${blk.id || bIdx + 1}-${machine.id}-${ordenFinal}`,
+        ordenOriginal: ordenFinal,
+        ordenFinal,
+        ejercicio: machine.nombre,
+        grupoMuscular: machine.grupoMuscular,
+        patronMovimiento: machine.patronMovimiento,
+        series,
+        reps,
+        descansoSeg,
+        machine,
+        bloqueId: blk.id || `BLK-${bIdx + 1}`,
+        bloqueTipo: tipo,
+        bloqueLabel: blockLabel,
+        wasSubstituted: false,
+        wasSaturatedOriginally: false,
+        movedInOrder: false,
+        orderBadge: blockLabel,
+        aiNote: `${blockLabel} · Asignado manualmente por Coach ${coachNombre}.`,
+        waitSavedMin: 0,
+      };
+      exercises.push(entry);
+      blockItems.push(entry);
+    });
+
+    if (blockItems.length > 0) {
+      resolvedBlocks.push({
+        id: blk.id || `BLK-${bIdx + 1}`,
+        tipo,
+        tipoLabel,
+        blockLabel,
+        series,
+        reps,
+        descansoSeg,
+        ejercicios: blockItems,
+      });
+    }
+  });
+
+  if (exercises.length === 0) return null;
+
+  const totalDurationMin = resolvedBlocks.reduce((acc, blk) => {
+    const blockWork = blk.series * (blk.ejercicios.length * 40 + blk.descansoSeg);
+    return acc + Math.max(4, Math.round(blockWork / 60));
+  }, 0);
+
+  return {
+    esManualCoach: true,
+    titulo: manualRoutine.titulo || 'Rutina personalizada del Coach',
+    coachNombre,
+    bloques: resolvedBlocks,
+    exercises,
+    simulatedMachines,
+    dayContext: {
+      dayKey: activeDayKey,
+      dayLabel,
+      sexo: 'custom',
+      focusLabel: manualRoutine.titulo || 'Rutina personalizada del Coach',
+      grupos: [...new Set(exercises.map((e) => e.grupoMuscular).filter(Boolean))],
+    },
+    summary: {
+      reorderedCount: 0,
+      substitutedCount: 0,
+      estimatedWaitSavedMin: 0,
+      totalDurationMin,
+      explanation: `Rutina manual asignada por Coach ${coachNombre}: ${resolvedBlocks.length} bloque(s) y ${exercises.length} estaciones activas.`,
+      goal: manualRoutine.titulo || 'Plan del Coach',
+      level: 'Personalizado',
+      daysPerWeek: 5,
+      memberName,
+      timeSlot,
+    },
+  };
+}
+
+/**
+ * Generates an intelligent anti-saturation routine strictly filtered to the day's
+ * configured muscle groups (by gender split, weekday, gym template or member override).
+ */
+export function generateSmartRoutine({
+  machines,
+  timeSlot = 'pico',
+  goal = 'Hipertrofia',
+  level = 'Intermedio',
+  daysPerWeek = 5,
+  memberName = 'Socio Invitado',
+  sexo = 'hombre',
+  dayKey,
+  plantillasRutina,
+  memberSchedule,
+  customGroups,
+  rotationIndex = 0,
+  coachNombre = 'Coach Principal',
+}) {
+  const simulatedMachines = applyTimeSlotSimulation(machines, timeSlot);
+  const availableMachines = simulatedMachines.filter((m) => isMachineOperational(m));
+  const dayPlan = resolveDayPlan({
+    sexo,
+    dayKey,
+    plantillasRutina,
+    memberSchedule,
+    customGroups,
+    rotationIndex,
+  });
+
+  const strictMatching = availableMachines.filter((m) =>
+    machineMatchesGroups(m, dayPlan.grupos)
+  );
+
+  if (strictMatching.length === 0) {
+    return {
+      exercises: [],
+      simulatedMachines,
+      dayContext: {
+        dayKey: dayPlan.dayKey,
+        dayLabel: dayPlan.dayLabel,
+        sexo: dayPlan.sexo,
+        focusLabel: dayPlan.label,
+        grupos: dayPlan.grupos,
+      },
+      summary: {
+        reorderedCount: 0,
+        substitutedCount: 0,
+        estimatedWaitSavedMin: 0,
+        totalDurationMin: 0,
+        explanation: `No hay máquinas activas para ${dayPlan.label} (${dayPlan.grupos.join(', ')}) en el inventario.`,
+        goal,
+        level,
+        daysPerWeek,
+        memberName,
+        timeSlot,
+      },
+    };
+  }
+
+  const prescription = getGoalPrescription(goal, level);
+  const targetCount = Math.min(6, strictMatching.length);
+  const usedMachineIds = new Set();
+  const pickedList = [];
+
+  // Round-robin across the day's muscle groups picking lowest occupancy operational machines
+  let roundIdx = 0;
+  let guard = 0;
+  while (pickedList.length < targetCount && guard < 40) {
+    guard += 1;
+    const targetGroup = dayPlan.grupos[roundIdx % dayPlan.grupos.length];
+    roundIdx += 1;
+
+    const candidates = strictMatching
+      .filter((m) => !usedMachineIds.has(m.id) && machineMatchesSingleGroup(m, targetGroup))
+      .sort((a, b) => a.ocupacionActual - b.ocupacionActual);
+
+    const fallbackInDay =
+      candidates.length > 0
+        ? candidates[0]
+        : strictMatching
+            .filter((m) => !usedMachineIds.has(m.id))
+            .sort((a, b) => a.ocupacionActual - b.ocupacionActual)[0];
+
+    if (!fallbackInDay) break;
+
+    // Check if any saturated/broken machine in same group had a configured alternativaId inside strictMatching
+    const saturatedOrBrokenSameGroup = simulatedMachines.find(
+      (m) =>
+        machineMatchesSingleGroup(m, targetGroup) &&
+        (!isMachineOperational(m) || m.ocupacionActual >= 75) &&
+        m.alternativaId
+    );
+
+    let assignedMachine = fallbackInDay;
+    let wasSubstituted = false;
+    let waitSavedMin = 0;
+    let aiNote = `Flujo óptimo (${assignedMachine.ocupacionActual}% uso) en ${assignedMachine.zona}.`;
+
+    if (
+      saturatedOrBrokenSameGroup &&
+      saturatedOrBrokenSameGroup.id !== assignedMachine.id &&
+      !usedMachineIds.has(assignedMachine.id)
+    ) {
+      wasSubstituted = true;
+      waitSavedMin = !isMachineOperational(saturatedOrBrokenSameGroup)
+        ? 5
+        : Math.max(
+            5,
+            Math.round(
+              (saturatedOrBrokenSameGroup.ocupacionActual - assignedMachine.ocupacionActual) / 6
+            )
+          );
+      aiNote = !isMachineOperational(saturatedOrBrokenSameGroup)
+        ? `${saturatedOrBrokenSameGroup.nombre} fuera de servicio. Asignamos ${assignedMachine.nombre} (${assignedMachine.ocupacionActual}%).`
+        : `IA evitó fila en ${saturatedOrBrokenSameGroup.nombre} (${saturatedOrBrokenSameGroup.ocupacionActual}%): asignamos ${assignedMachine.nombre} (${assignedMachine.ocupacionActual}%).`;
+    } else if (assignedMachine.ocupacionActual >= 75) {
+      waitSavedMin = 4;
+      aiNote = `Estación demandada (${assignedMachine.ocupacionActual}%). Ubicada al cierre de la sesión.`;
+    }
+
+    usedMachineIds.add(assignedMachine.id);
+
+    pickedList.push({
+      uid: `EX-${pickedList.length + 1}-${assignedMachine.id}`,
+      ordenOriginal: pickedList.length + 1,
+      ejercicio: assignedMachine.nombre,
+      grupoMuscular: targetGroup,
+      patronMovimiento: assignedMachine.patronMovimiento,
+      series: assignedMachine.grupoMuscular === 'Cardio' ? 1 : prescription.series,
+      reps: assignedMachine.grupoMuscular === 'Cardio' ? '15–20 min' : prescription.reps,
+      descansoSeg: assignedMachine.grupoMuscular === 'Cardio' ? 0 : prescription.descansoSeg,
+      machine: assignedMachine,
+      originalPreferredMachine: saturatedOrBrokenSameGroup || assignedMachine,
+      wasSubstituted,
+      wasSaturatedOriginally: assignedMachine.ocupacionActual >= 75,
+      aiNote,
+      waitSavedMin,
+    });
+  }
+
+  // Final anti-saturation sort: lowest occupancy stations first, >=75% at end
+  const reordered = [...pickedList].sort((a, b) => {
+    const aSat = a.machine.ocupacionActual >= 75 ? 1 : 0;
+    const bSat = b.machine.ocupacionActual >= 75 ? 1 : 0;
+    if (aSat !== bSat) return aSat - bSat;
+    if (a.machine.ocupacionActual !== b.machine.ocupacionActual) {
+      return a.machine.ocupacionActual - b.machine.ocupacionActual;
+    }
+    return a.ordenOriginal - b.ordenOriginal;
+  });
+
+  let reorderedCount = 0;
+  let substitutedCount = 0;
+  let estimatedWaitSavedMin = 0;
+  let totalDurationMin = 0;
+
+  const finalExercises = reordered.map((item, finalIndex) => {
+    const ordenFinal = finalIndex + 1;
+    const movedInOrder = ordenFinal !== item.ordenOriginal;
+    if (movedInOrder) reorderedCount += 1;
+    if (item.wasSubstituted) substitutedCount += 1;
+    estimatedWaitSavedMin += item.waitSavedMin + (movedInOrder ? 3 : 0);
+
+    const execTime =
+      item.machine.grupoMuscular === 'Cardio'
+        ? 18
+        : Math.round((item.series * (item.descansoSeg + 45)) / 60);
+    totalDurationMin += execTime;
+
+    return {
+      ...item,
+      ordenFinal,
+      movedInOrder,
+      orderBadge: item.wasSubstituted
+        ? 'Sustitución IA Anti-Espera'
+        : movedInOrder
+        ? `Reordenado (#${item.ordenOriginal} → #${ordenFinal})`
+        : 'Orden óptimo',
+      estimatedMinutes: execTime,
+    };
+  });
+
+  const slotLabel = (TIME_SLOTS[timeSlot] || TIME_SLOTS.pico).label;
+  return {
+    esManualCoach: false,
+    coachNombre: coachNombre || 'Coach Principal',
+    exercises: finalExercises,
+    simulatedMachines,
+    dayContext: {
+      dayKey: dayPlan.dayKey,
+      dayLabel: dayPlan.dayLabel,
+      sexo: dayPlan.sexo,
+      focusLabel: dayPlan.label,
+      grupos: dayPlan.grupos,
+    },
+    summary: {
+      reorderedCount,
+      substitutedCount,
+      estimatedWaitSavedMin,
+      totalDurationMin,
+      explanation: `Enfoque ${dayPlan.label} (${dayPlan.dayLabel} · ${slotLabel}): ${finalExercises.length} aparatos activos filtrados sin mezclar otros grupos.`,
+      goal,
+      level,
+      daysPerWeek,
+      memberName,
+      timeSlot,
+    },
+  };
+}

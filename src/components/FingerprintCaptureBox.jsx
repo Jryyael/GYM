@@ -1,0 +1,326 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertCircle, Check, Fingerprint, RotateCcw, Usb, X } from 'lucide-react';
+import { backendSync } from '../services/apiClient';
+
+const DEFAULT_MESSAGE = 'Presiona "Capturar huella" para iniciar lectura física (3 toques).';
+
+export default function FingerprintCaptureBox({
+  value = '',
+  memberId = '',
+  usbReader,
+  existingMembers = [],
+  theme,
+  onChange,
+  onProbeUsb,
+  compact = false,
+}) {
+  const activePort = usbReader?.puerto || 'DigitalPersona U.are.U 4500';
+  const usbConnected = Boolean(usbReader?.conectado);
+
+  const [step, setStep] = useState(value ? 3 : 0);
+  const [isReading, setIsReading] = useState(false);
+  const [statusMessage, setStatusMessage] = useState(
+    value ? 'Huella registrada correctamente ✓' : DEFAULT_MESSAGE
+  );
+  const [hardwareNote, setHardwareNote] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const abortRef = useRef(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isReading) {
+      if (value) {
+        setStep(3);
+        setStatusMessage('Huella registrada correctamente ✓');
+      } else if (step === 3) {
+        setStep(0);
+        setStatusMessage(DEFAULT_MESSAGE);
+      }
+    }
+  }, [value]);
+
+  const abortCapture = (silent = false) => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    if (!silent && mountedRef.current) {
+      setIsReading(false);
+      setStep(value ? 3 : 0);
+      setStatusMessage(value ? 'Huella registrada correctamente ✓' : 'Lectura cancelada.');
+    }
+  };
+
+  const handleReset = () => {
+    abortCapture(true);
+    setStep(0);
+    setIsReading(false);
+    setErrorMsg('');
+    setHardwareNote('');
+    setStatusMessage('Huella reiniciada. Presiona "Capturar huella" para leer 3 toques.');
+    onChange?.('', activePort, null);
+  };
+
+  const handleProbeUsb = async () => {
+    if (isReading) return;
+    setErrorMsg('');
+    const res = await onProbeUsb?.(activePort);
+    if (!mountedRef.current) return;
+    if (res?.conectado) {
+      setHardwareNote(res.mensaje || `Lector DigitalPersona conectado (${res.puerto || activePort}).`);
+    } else {
+      setErrorMsg(
+        res?.mensaje ||
+          'No se pudo conectar con el lector DigitalPersona. Verifica conexión USB y runtime en Windows.'
+      );
+    }
+  };
+
+  const startPhysicalCapture = async () => {
+    if (isReading) return;
+    abortCapture(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setStep(0);
+    setIsReading(true);
+    setErrorMsg('');
+    setHardwareNote('');
+    setStatusMessage('Abriendo lector DigitalPersona U.are.U 4500...');
+
+    const finalRes = await backendSync.captureFingerprintStream({
+      memberId,
+      puerto: activePort,
+      timeoutMs: 30000,
+      signal: controller.signal,
+      onEvent: (evt) => {
+        if (!mountedRef.current || controller.signal.aborted || !evt) return;
+
+        if (evt.ok === false || evt.type === 'error') {
+          const msg =
+            evt?.error?.message ||
+            evt?.error ||
+            'No se pudo conectar con el lector DigitalPersona.';
+          setErrorMsg(typeof msg === 'string' ? msg : 'No se pudo conectar con el lector DigitalPersona.');
+          setStatusMessage('Captura interrumpida: error en el lector físico.');
+          setStep(0);
+          return;
+        }
+
+        if (evt.type === 'ready') {
+          setStatusMessage(evt.mensaje || 'Lector encendido. Coloca el dedo (1 de 3)...');
+          setHardwareNote(
+            `${evt.puerto || activePort} (${evt.priority || 'Cooperative'} · ${evt.sdkKind || 'DPFP'})`
+          );
+          return;
+        }
+
+        if (evt.type === 'retry') {
+          setStatusMessage(evt.mensaje || 'Muestra borrosa, vuelve a colocar el dedo...');
+          return;
+        }
+
+        if (evt.type === 'step' && evt.step) {
+          setStep(Number(evt.step));
+          setStatusMessage(
+            evt.mensaje || `Lectura ${evt.step} de 3 capturada ✓ Coloca el dedo nuevamente...`
+          );
+          setHardwareNote(
+            `Lectura física ${evt.step}/3 (${evt.puerto || activePort} · ${evt.quality || 'Good'})`
+          );
+          return;
+        }
+
+        if (evt.type === 'complete' || evt.completado) {
+          setStep(3);
+          setStatusMessage(evt.mensaje || 'Huella registrada correctamente ✓');
+          setHardwareNote(
+            evt.savedToDb
+              ? `Plantilla consolidada y guardada en base de datos (${evt.huellaId}).`
+              : `Lectura 3/3 consolidada (${evt.huellaId}).`
+          );
+        }
+      },
+    });
+
+    if (!mountedRef.current || controller.signal.aborted || finalRes?.aborted) {
+      setIsReading(false);
+      return;
+    }
+
+    abortRef.current = null;
+    setIsReading(false);
+
+    if (!finalRes || finalRes.ok !== true || !finalRes.templateBase64) {
+      const realErr =
+        finalRes?.error?.message ||
+        (typeof finalRes?.error === 'string' ? finalRes.error : '') ||
+        finalRes?.mensaje ||
+        'No se pudo conectar con el lector DigitalPersona (servidor local o sensor sin respuesta).';
+      setStep(0);
+      setErrorMsg(realErr);
+      setStatusMessage('Captura interrumpida: error en el lector físico.');
+      return;
+    }
+
+    const dup = (existingMembers || []).find(
+      (m) =>
+        m.huellaId &&
+        finalRes.huellaId &&
+        String(m.huellaId).toLowerCase() === String(finalRes.huellaId).toLowerCase()
+    );
+    if (dup) {
+      setStep(0);
+      setErrorMsg(`Esta huella ya pertenece a ${dup.nombre}.`);
+      return;
+    }
+
+    setStep(3);
+    onChange?.(finalRes.huellaId, finalRes.puerto || activePort, {
+      huellaTemplate: finalRes.templateBase64,
+      huellaFpHash: finalRes.fpHash || '',
+      huellaFormat: finalRes.format || finalRes.sdkKind || 'DPFP_TEMPLATE',
+      savedToDb: Boolean(finalRes.savedToDb),
+    });
+  };
+
+  const progressPercent = step >= 3 ? 100 : step === 2 ? 66 : step === 1 ? 33 : 0;
+  const isCompleted = step >= 3 && Boolean(value);
+
+  return (
+    <div
+      className={`rounded-xl border border-neutral-200 bg-neutral-50 ${
+        compact ? 'p-3.5' : 'p-4'
+      } space-y-3`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-bold uppercase tracking-wider text-neutral-950">
+          Huella Digital (Opcional)
+        </div>
+        <span
+          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-mono font-bold ${
+            usbConnected
+              ? 'border-neutral-950 bg-neutral-950 text-white'
+              : 'border-neutral-400 bg-white text-neutral-800'
+          }`}
+        >
+          <Usb className="h-3 w-3" />
+          {usbConnected ? `${activePort} ✓` : 'DigitalPersona: Sin conexión'}
+        </span>
+      </div>
+
+      {/* Visual Icon + Real Step Status + 0 -> 33 -> 66 -> 100 Progress Bar */}
+      <div className="flex items-center gap-3">
+        <div
+          className={`h-11 w-11 shrink-0 rounded-xl border flex items-center justify-center transition ${
+            isCompleted
+              ? 'border-neutral-950 bg-neutral-950 text-white'
+              : isReading
+              ? 'border-neutral-950 bg-white text-neutral-950 animate-pulse'
+              : errorMsg
+              ? 'border-neutral-950 border-dashed bg-neutral-200 text-neutral-950'
+              : 'border-neutral-300 bg-white text-neutral-400'
+          }`}
+        >
+          {isCompleted ? (
+            <Check className="h-5 w-5" />
+          ) : errorMsg ? (
+            <AlertCircle className="h-5 w-5" />
+          ) : (
+            <Fingerprint className="h-5 w-5" />
+          )}
+        </div>
+
+        <div className="flex-1 min-w-0 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-neutral-950 truncate">{statusMessage}</span>
+            <span className="font-mono font-bold text-neutral-950 shrink-0">
+              {progressPercent}%
+            </span>
+          </div>
+
+          <div className="h-2.5 w-full rounded-full bg-neutral-200 overflow-hidden">
+            <div
+              className="h-full bg-neutral-950 transition-all duration-300"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between text-[11px] text-neutral-600 font-mono">
+            <span>Lectura {step}/3</span>
+            <span>{value ? `ID: ${value}` : 'Sin huella'}</span>
+          </div>
+        </div>
+      </div>
+
+      {hardwareNote && !errorMsg && (
+        <div className="text-[11px] text-neutral-600 font-medium">{hardwareNote}</div>
+      )}
+
+      {errorMsg && (
+        <div className="rounded-lg border border-neutral-950 border-dashed bg-white px-3 py-2 text-xs font-semibold text-neutral-950">
+          {errorMsg}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={startPhysicalCapture}
+          disabled={isReading}
+          style={!isReading ? theme?.buttonStyle : undefined}
+          className={`flex-1 min-w-[160px] rounded-xl px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            isReading
+              ? 'bg-neutral-300 text-neutral-700 cursor-not-allowed opacity-75'
+              : 'hover:opacity-90'
+          }`}
+        >
+          <Fingerprint className={`h-3.5 w-3.5 ${isReading ? 'animate-pulse' : ''}`} />
+          {isReading ? 'Esperando dedo físico...' : 'Capturar huella'}
+        </button>
+
+        {isReading && (
+          <button
+            type="button"
+            onClick={() => abortCapture(false)}
+            className="rounded-xl border border-neutral-950 bg-white px-3 py-2 text-xs font-semibold text-neutral-950 hover:bg-neutral-100 inline-flex items-center gap-1 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" /> Cancelar lectura
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={handleReset}
+          disabled={isReading}
+          className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-800 hover:border-neutral-950 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+        >
+          <RotateCcw className="h-3.5 w-3.5" /> Reiniciar
+        </button>
+
+        {onProbeUsb && (
+          <button
+            type="button"
+            onClick={handleProbeUsb}
+            disabled={isReading}
+            className="rounded-xl border border-neutral-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-neutral-600 hover:text-neutral-950 disabled:opacity-50 cursor-pointer"
+          >
+            Probar USB
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

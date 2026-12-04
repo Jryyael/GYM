@@ -1,0 +1,1859 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Archive,
+  ArrowUpDown,
+  Banknote,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList,
+  CreditCard,
+  Eye,
+  Landmark,
+  Lock,
+  Printer,
+  Scissors,
+  Unlock,
+  Wallet,
+} from 'lucide-react';
+import { PAYMENT_METHODS } from '../data/mockData';
+import { computeCashSummary } from '../services/gymApi';
+import { printThermalTicket } from '../services/thermalPrinterService';
+import { exportCashRegisterToCSV } from '../utils/exportData';
+import { addDaysISO, toISODate } from '../utils/memberEnrich';
+import { formatMXN } from '../utils/storage';
+import ProductCategoryBadge, {
+  resolveProductCategoryKey,
+} from '../components/ProductCategoryBadge';
+import RoleBadge, { normalizeRoleKey } from '../components/RoleBadge';
+import ShiftAnimatedBadge from '../components/ShiftAnimatedBadge';
+import CounterPOSPage from './CounterPOSPage';
+import { resolveAutoShiftInfo } from '../utils/shiftUtils';
+
+const CAJA_MENU_ITEMS = [
+  { id: 'inventario', label: 'Inventario / Mostrador', icon: ClipboardList },
+  { id: 'corte', label: 'Corte de Caja', icon: Scissors },
+  { id: 'movimientos', label: 'Movimientos', icon: ArrowUpDown },
+  { id: 'mensualidades', label: 'Total de Mensualidades', icon: CalendarDays, adminOnly: true },
+];
+
+export default function CajaPage({
+  products = [],
+  inventoryMovements = [],
+  renewals = [],
+  transactions = [],
+  expenses = [],
+  shiftHistory = [],
+  gymConfig,
+  posCart,
+  onPosCartChange,
+  theme,
+  activeUser = null,
+  currentShift = 'Matutino',
+  cashShiftSession = null,
+  isAdmin = true,
+  canViewCharts = isAdmin,
+  canDeleteHistory = isAdmin,
+  initialCajaTab = 'inventario',
+  onClearInitialCajaTab,
+  initialPosTab = null,
+  onClearInitialPosTab,
+  onOpenCashShift,
+  onCloseShiftCut,
+  onUpdateClosedCut,
+  onCancelPosSale,
+  onSaveProduct,
+  onCompleteSale,
+  onSubmitPhysicalCount,
+  onRegisterPurchaseOrExpense,
+  onGoToMembers,
+}) {
+  const todayISO = toISODate();
+  const yesterdayISO = addDaysISO(todayISO, -1);
+  const weekAgoISO = addDaysISO(todayISO, -6);
+  const monthStartISO = `${todayISO.slice(0, 7)}-01`;
+
+  const autoShiftInfo = resolveAutoShiftInfo({ cashShiftSession, currentShift });
+  const resolvedShift = autoShiftInfo.detectedShift;
+  const previousOpenShift = autoShiftInfo.previousOpenShift;
+  const isCashOpen = cashShiftSession ? cashShiftSession.isOpen !== false : true;
+  const fondoInicialMXN = Math.max(0, Number(cashShiftSession?.fondoInicialMXN) || 0);
+
+  const isOwnerAdmin =
+    Boolean(isAdmin) &&
+    (!activeUser?.rol || normalizeRoleKey(activeUser.rol) === 'Admin');
+  const visibleCajaMenuItems = useMemo(
+    () => CAJA_MENU_ITEMS.filter((item) => !item.adminOnly || isOwnerAdmin),
+    [isOwnerAdmin]
+  );
+
+  const [activeCajaTab, setActiveCajaTab] = useState(
+    visibleCajaMenuItems.some((t) => t.id === initialCajaTab) ? initialCajaTab : 'inventario'
+  );
+  const [actionError, setActionError] = useState('');
+  const [actionFeedback, setActionFeedback] = useState('');
+
+  // Closed register open-shift form
+  const [openingFloatDraft, setOpeningFloatDraft] = useState(String(fondoInicialMXN || 500));
+
+  // Tab 1: Corte de Caja
+  const [initialFloatOverrideInput, setInitialFloatOverrideInput] = useState(null);
+  const [nextShiftFloatInput, setNextShiftFloatInput] = useState(null);
+  const [physicalCashInput, setPhysicalCashInput] = useState('');
+  const [waterCountInput, setWaterCountInput] = useState('');
+  const [isClosingCut, setIsClosingCut] = useState(false);
+  const [adminCloseWithoutCount, setAdminCloseWithoutCount] = useState(false);
+  const [showTotalTurnoDetails, setShowTotalTurnoDetails] = useState(false);
+  const [editingCutId, setEditingCutId] = useState(null);
+  const [cutNetoDraft, setCutNetoDraft] = useState('');
+  const [cutNoteDraft, setCutNoteDraft] = useState('');
+
+  useEffect(() => {
+    if (initialCajaTab) {
+      setActiveCajaTab(
+        visibleCajaMenuItems.some((t) => t.id === initialCajaTab) ? initialCajaTab : 'inventario'
+      );
+      onClearInitialCajaTab?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialCajaTab, isOwnerAdmin]);
+
+  useEffect(() => {
+    if (!visibleCajaMenuItems.some((t) => t.id === activeCajaTab)) {
+      setActiveCajaTab('inventario');
+    }
+  }, [visibleCajaMenuItems, activeCajaTab]);
+
+  // Tab 3: Compras / Egresos
+  const [purchaseMode, setPurchaseMode] = useState('surtido'); // 'surtido' | 'gasto'
+  const [purchaseProductId, setPurchaseProductId] = useState(products[0]?.id || '');
+  const [purchaseQty, setPurchaseQty] = useState(10);
+  const [purchaseUnitCost, setPurchaseUnitCost] = useState(25);
+  const [purchaseConcept, setPurchaseConcept] = useState('');
+  const [purchaseAmount, setPurchaseAmount] = useState('');
+  const [purchaseMethod, setPurchaseMethod] = useState('Efectivo');
+  const [isSavingPurchase, setIsSavingPurchase] = useState(false);
+
+  // Tab 5: Movimientos (by Date)
+  const [movDateFilter, setMovDateFilter] = useState(todayISO); // 'all' | YYYY-MM-DD
+  const [movTypeFilter, setMovTypeFilter] = useState('todos'); // 'todos' | 'entradas' | 'salidas'
+  const [confirmVoidId, setConfirmVoidId] = useState(null);
+
+  // Tab 7: Total Mensualidades (Día / Rango)
+  const [memDateStart, setMemDateStart] = useState(todayISO);
+  const [memDateEnd, setMemDateEnd] = useState(todayISO);
+
+  const isWorkerOnly = !canViewCharts && !isAdmin;
+  const visibleTransactions = useMemo(
+    () =>
+      isWorkerOnly
+        ? (transactions || []).filter((t) => (t.turno || resolvedShift) === resolvedShift)
+        : transactions || [],
+    [transactions, isWorkerOnly, resolvedShift]
+  );
+  const visibleExpenses = useMemo(
+    () =>
+      isWorkerOnly
+        ? (expenses || []).filter((e) => (e.turno || resolvedShift) === resolvedShift)
+        : expenses || [],
+    [expenses, isWorkerOnly, resolvedShift]
+  );
+
+  const cashSummary = useMemo(
+    () => computeCashSummary(visibleTransactions, visibleExpenses),
+    [visibleTransactions, visibleExpenses]
+  );
+
+  const cashExpensesEfectivo = useMemo(
+    () =>
+      visibleExpenses
+        .filter((e) => (e.metodo || 'Efectivo') === 'Efectivo')
+        .reduce((sum, e) => sum + (Number(e.montoMXN) || 0), 0),
+    [visibleExpenses]
+  );
+
+  const effectiveFondoInicialMXN =
+    initialFloatOverrideInput === null
+      ? fondoInicialMXN
+      : Math.max(0, Number(initialFloatOverrideInput) || 0);
+  const efectivoIngresosTotal = cashSummary.byMethod?.Efectivo || 0;
+  const expectedCashInDrawer = Math.max(
+    0,
+    effectiveFondoInicialMXN + efectivoIngresosTotal - cashExpensesEfectivo
+  );
+  const countedCashNum =
+    physicalCashInput === '' ? null : Math.max(0, Number(physicalCashInput) || 0);
+  const cashDifference =
+    countedCashNum === null ? null : countedCashNum - expectedCashInDrawer;
+  const effectiveNextShiftFloatMXN =
+    nextShiftFloatInput === null
+      ? effectiveFondoInicialMXN
+      : Math.max(0, Number(nextShiftFloatInput) || 0);
+  const baseDrawerForWithdrawal =
+    countedCashNum !== null ? countedCashNum : expectedCashInDrawer;
+  const cashToWithdrawMXN = Math.max(0, baseDrawerForWithdrawal - effectiveNextShiftFloatMXN);
+
+  const waterProducts = useMemo(() => {
+    const literalWaters = (products || []).filter(
+      (p) => resolveProductCategoryKey(p.categoria, p.nombre) === 'agua'
+    );
+    if (literalWaters.length > 0) return literalWaters;
+    return (products || []).filter((p) => p.categoria === 'Bebidas');
+  }, [products]);
+  const expectedWaterStock = useMemo(
+    () => waterProducts.reduce((sum, p) => sum + (Number(p.stock) || 0), 0),
+    [waterProducts]
+  );
+  const waterUnitRefPrice = useMemo(
+    () => (waterProducts.length > 0 ? Number(waterProducts[0].precioMXN) || 0 : 0),
+    [waterProducts]
+  );
+  const countedWaterNum =
+    waterCountInput === '' ? null : Math.max(0, Math.round(Number(waterCountInput) || 0));
+  const waterDifference =
+    countedWaterNum === null ? null : countedWaterNum - expectedWaterStock;
+
+  const showTempMessage = (msg, isErr = false) => {
+    if (isErr) {
+      setActionError(msg);
+      setActionFeedback('');
+    } else {
+      setActionFeedback(msg);
+      setActionError('');
+    }
+  };
+
+  const lowStockProducts = useMemo(
+    () =>
+      (products || []).filter(
+        (p) => Number(p.stock || 0) <= Math.max(2, Number(p.stockMinimo ?? 5))
+      ),
+    [products]
+  );
+
+  const handlePurchaseSubmit = async (e) => {
+    e.preventDefault();
+    if (isSavingPurchase) return;
+    if (!isCashOpen) {
+      showTempMessage('La caja está cerrada. Abre turno para registrar compras o gastos.', true);
+      return;
+    }
+    setIsSavingPurchase(true);
+    try {
+      if (purchaseMode === 'surtido') {
+        if (!purchaseProductId) {
+          throw new Error('Selecciona un producto para surtir.');
+        }
+        const qty = Math.max(1, Math.round(Number(purchaseQty) || 0));
+        const unitCost = Math.max(0, Number(purchaseUnitCost) || 0);
+        if (unitCost <= 0) {
+          throw new Error('Ingresa el costo unitario mayor a $0.');
+        }
+        await onRegisterPurchaseOrExpense?.({
+          productId: purchaseProductId,
+          concepto: purchaseConcept.trim(),
+          cantidad: qty,
+          costoUnitarioMXN: unitCost,
+          montoMXN: Math.round(qty * unitCost * 100) / 100,
+          metodo: purchaseMethod,
+        });
+        showTempMessage(`Compra registrada (+${qty} stock · -${formatMXN(qty * unitCost)}).`);
+        setPurchaseConcept('');
+      } else {
+        const cleanConcept = purchaseConcept.trim();
+        const amt = Number(purchaseAmount) || 0;
+        if (!cleanConcept) {
+          throw new Error('Describe el concepto del gasto.');
+        }
+        if (amt <= 0) {
+          throw new Error('Ingresa un monto mayor a $0.');
+        }
+        await onRegisterPurchaseOrExpense?.({
+          concepto: cleanConcept,
+          montoMXN: amt,
+          metodo: purchaseMethod,
+        });
+        showTempMessage(`Egreso registrado: -${formatMXN(amt)}.`);
+        setPurchaseConcept('');
+        setPurchaseAmount('');
+      }
+    } catch (err) {
+      showTempMessage(err?.message || 'No se pudo registrar la compra o egreso.', true);
+    } finally {
+      setIsSavingPurchase(false);
+    }
+  };
+
+  const hasClosingCounts =
+    String(physicalCashInput).trim() !== '' &&
+    Number.isFinite(Number(physicalCashInput)) &&
+    Number(physicalCashInput) >= 0 &&
+    String(waterCountInput).trim() !== '' &&
+    Number.isFinite(Number(waterCountInput)) &&
+    Number(waterCountInput) >= 0;
+  const canCloseWithoutCount = Boolean(isAdmin && adminCloseWithoutCount);
+
+  const handleCloseCutAction = async () => {
+    if (
+      isClosingCut ||
+      !isCashOpen ||
+      (visibleTransactions.length === 0 && visibleExpenses.length === 0)
+    ) {
+      return;
+    }
+    if (!hasClosingCounts && !canCloseWithoutCount) {
+      showTempMessage(
+        'Conteo obligatorio: ingresa el efectivo contado en caja y el inventario físico de aguas antes de cerrar turno.',
+        true
+      );
+      return;
+    }
+    setIsClosingCut(true);
+    try {
+      const closedWithoutCount = Boolean(canCloseWithoutCount && !hasClosingCounts);
+      const ok = await onCloseShiftCut?.({
+        closedWithoutCount: Boolean(canCloseWithoutCount),
+        cashCounted: String(physicalCashInput).trim() === '' ? null : countedCashNum,
+        waterCounted: String(waterCountInput).trim() === '' ? null : countedWaterNum,
+        initialFloatOverride:
+          initialFloatOverrideInput === null ? null : effectiveFondoInicialMXN,
+        nextShiftFloat:
+          nextShiftFloatInput === null ? effectiveFondoInicialMXN : effectiveNextShiftFloatMXN,
+      });
+      if (ok === false) {
+        showTempMessage('No se pudo cerrar el turno. Verifica los conteos finales.', true);
+        return;
+      }
+      setPhysicalCashInput('');
+      setWaterCountInput('');
+      setInitialFloatOverrideInput(null);
+      setNextShiftFloatInput(null);
+      setAdminCloseWithoutCount(false);
+      showTempMessage(
+        closedWithoutCount || canCloseWithoutCount
+          ? 'Cierre realizado por Admin sin conteo final.'
+          : 'Corte de caja cerrado y guardado en historial.'
+      );
+    } catch (err) {
+      showTempMessage(err?.message || 'Error al cerrar corte de caja.', true);
+    } finally {
+      setIsClosingCut(false);
+    }
+  };
+
+  // Live Active Shift Movements (for Total Turno expandable panel)
+  const activeShiftMovements = useMemo(() => {
+    const entries = (visibleTransactions || []).map((t) => ({
+      id: t.id,
+      fecha: t.fecha || todayISO,
+      hora: t.hora || '—',
+      kind: 'entrada',
+      origen: t.origen || 'Membresía',
+      concepto: t.concepto,
+      metodo: t.metodo || 'Efectivo',
+      operador: t.trabajadorNombre || activeUser?.nombre || 'Recepción',
+      operadorRol: t.trabajadorRol || 'Recepcionista',
+      montoMXN: Number(t.montoMXN) || 0,
+      anulada: Boolean(t.anulada),
+    }));
+    const outflows = (visibleExpenses || []).map((e) => ({
+      id: e.id,
+      fecha: e.fecha || todayISO,
+      hora: e.hora || '—',
+      kind: 'salida',
+      origen: e.tipo === 'compra' ? 'Compra / Surtido' : 'Gasto',
+      concepto: e.concepto,
+      metodo: e.metodo || 'Efectivo',
+      operador: e.trabajadorNombre || activeUser?.nombre || 'Recepción',
+      operadorRol: e.trabajadorRol || 'Recepcionista',
+      montoMXN: Number(e.montoMXN) || 0,
+      anulada: false,
+    }));
+    return [...entries, ...outflows];
+  }, [visibleTransactions, visibleExpenses, todayISO, activeUser?.nombre]);
+
+  // Unified Movements (Inflows from visibleTransactions + historical cuts + Outflows from visibleExpenses)
+  const combinedMovements = useMemo(() => {
+    const entries = (visibleTransactions || []).map((t) => ({
+      id: t.id,
+      fecha: t.fecha || todayISO,
+      hora: t.hora || '—',
+      kind: 'entrada',
+      origen: t.origen || 'Membresía',
+      concepto: t.concepto,
+      metodo: t.metodo || 'Efectivo',
+      operador: t.trabajadorNombre || 'Recepción',
+      operadorRol: t.trabajadorRol || 'Recepcionista',
+      montoMXN: Number(t.montoMXN) || 0,
+      anulada: Boolean(t.anulada),
+      raw: t,
+    }));
+
+    const outflows = (visibleExpenses || []).map((e) => ({
+      id: e.id,
+      fecha: e.fecha || todayISO,
+      hora: e.hora || '—',
+      kind: 'salida',
+      origen: e.tipo === 'compra' ? 'Compra / Surtido' : 'Gasto',
+      concepto: e.concepto,
+      metodo: e.metodo || 'Efectivo',
+      operador: e.trabajadorNombre || 'Recepción',
+      operadorRol: e.trabajadorRol || 'Recepcionista',
+      montoMXN: Number(e.montoMXN) || 0,
+      anulada: false,
+      raw: e,
+    }));
+
+    // Also include historical cut detalles when viewing earlier dates
+    const seenIds = new Set([...entries, ...outflows].map((x) => x.id));
+    const historicalRows = [];
+    if (movDateFilter !== todayISO) {
+      (shiftHistory || []).forEach((cut) => {
+        const cutDateMatch = String(cut.fecha || '').match(/\d{4}-\d{2}-\d{2}/);
+        const cutDate = cutDateMatch ? cutDateMatch[0] : todayISO;
+        (cut.detalles || []).forEach((d) => {
+          if (seenIds.has(d.id)) return;
+          seenIds.add(d.id);
+          historicalRows.push({
+            id: d.id,
+            fecha: cutDate,
+            hora: d.hora || '—',
+            kind: d.tipo === 'gasto' ? 'salida' : 'entrada',
+            origen: d.origen || 'Corte anterior',
+            concepto: d.concepto,
+            metodo: d.metodo || 'Efectivo',
+            operador: d.trabajadorNombre || cut.trabajadorNombre || 'Recepción',
+            operadorRol: d.trabajadorRol || cut.trabajadorRol || 'Recepcionista',
+            montoMXN: Number(d.montoMXN) || 0,
+            anulada: false,
+            raw: d,
+          });
+        });
+      });
+    }
+
+    return [...entries, ...outflows, ...historicalRows].filter((m) => {
+      if (movDateFilter !== 'all' && m.fecha !== movDateFilter) return false;
+      if (movTypeFilter === 'entradas' && m.kind !== 'entrada') return false;
+      if (movTypeFilter === 'salidas' && m.kind !== 'salida') return false;
+      return true;
+    });
+  }, [visibleTransactions, visibleExpenses, shiftHistory, movDateFilter, movTypeFilter, todayISO]);
+
+  const movementTotals = useMemo(() => {
+    let inflows = 0;
+    let outflows = 0;
+    combinedMovements.forEach((m) => {
+      if (m.anulada) return;
+      if (m.kind === 'entrada') inflows += m.montoMXN;
+      else outflows += m.montoMXN;
+    });
+    return { inflows, outflows, net: inflows - outflows };
+  }, [combinedMovements]);
+
+  // Membership Payments ("Total Mensualidades" by Day / Date Range)
+  const membershipEntries = useMemo(() => {
+    const byKey = new Map();
+    const addEntry = (item) => {
+      const key = `${item.fecha}|${item.memberNombre}|${item.montoMXN}|${item.id}`;
+      if (!byKey.has(key)) byKey.set(key, item);
+    };
+
+    (visibleTransactions || [])
+      .filter((t) => !t.anulada && t.origen !== 'Mostrador')
+      .forEach((t) => {
+        addEntry({
+          id: t.id,
+          fecha: t.fecha || todayISO,
+          hora: t.hora || '—',
+          memberNombre: String(t.concepto || '').replace(/^[^—]+—\s*/, '') || t.concepto,
+          concepto: t.concepto,
+          metodo: t.metodo || 'Efectivo',
+          operador: t.trabajadorNombre || 'Recepción',
+          montoMXN: Number(t.montoMXN) || 0,
+        });
+      });
+
+    (renewals || []).forEach((r) => {
+      addEntry({
+        id: r.id,
+        fecha: r.fecha || todayISO,
+        hora: '—',
+        memberNombre: r.memberNombre || 'Socio',
+        concepto: `${r.tipo || 'Mensualidad'} — ${r.memberNombre || 'Socio'}`,
+        metodo: r.metodo || 'Efectivo',
+        operador: r.turno || resolvedShift,
+        montoMXN: Number(r.montoMXN) || 0,
+      });
+    });
+
+    (shiftHistory || []).forEach((cut) => {
+      const cutDateMatch = String(cut.fecha || '').match(/\d{4}-\d{2}-\d{2}/);
+      const cutDate = cutDateMatch ? cutDateMatch[0] : todayISO;
+      (cut.detalles || []).forEach((d) => {
+        if (d.tipo !== 'gasto' && d.origen !== 'Mostrador') {
+          addEntry({
+            id: d.id,
+            fecha: cutDate,
+            hora: d.hora || '—',
+            memberNombre: String(d.concepto || '').replace(/^[^—]+—\s*/, '') || d.concepto,
+            concepto: d.concepto,
+            metodo: d.metodo || 'Efectivo',
+            operador: d.trabajadorNombre || cut.trabajadorNombre || 'Recepción',
+            montoMXN: Number(d.montoMXN) || 0,
+          });
+        }
+      });
+    });
+
+    // Deduplicate same date+concept+amount across transactions and renewals
+    const dedup = [];
+    const seenSig = new Set();
+    Array.from(byKey.values()).forEach((row) => {
+      const sig = `${row.fecha}|${row.memberNombre}|${row.montoMXN}`;
+      if (seenSig.has(sig)) return;
+      seenSig.add(sig);
+      dedup.push(row);
+    });
+    return dedup;
+  }, [visibleTransactions, renewals, shiftHistory, resolvedShift, todayISO]);
+
+  const membershipsTodayTotal = useMemo(
+    () =>
+      membershipEntries
+        .filter((e) => e.fecha === todayISO)
+        .reduce((s, e) => s + e.montoMXN, 0),
+    [membershipEntries, todayISO]
+  );
+
+  const filteredMembershipEntries = useMemo(() => {
+    const start = memDateStart || '0000-00-00';
+    const end = memDateEnd || '9999-12-31';
+    return membershipEntries.filter((e) => e.fecha >= start && e.fecha <= end);
+  }, [membershipEntries, memDateStart, memDateEnd]);
+
+  const filteredMembershipTotal = useMemo(
+    () => filteredMembershipEntries.reduce((s, e) => s + e.montoMXN, 0),
+    [filteredMembershipEntries]
+  );
+
+  return (
+    <div className="w-full max-w-full overflow-x-hidden space-y-5">
+      {/* 1. Cuadro Superior: TOTAL RECAUDADO (Movido desde Membresías, con datos en tiempo real de Caja) */}
+      <section className="w-full rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 flex flex-col justify-between gap-3.5 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5 rounded-md bg-neutral-950 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-widest text-white">
+              <Wallet className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+              <span>TOTAL</span>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                isCashOpen
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : 'bg-red-50 text-red-700 border border-red-200'
+              }`}
+            >
+              {isCashOpen ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+              {isCashOpen ? `Caja abierta · Turno ${resolvedShift}` : 'Caja cerrada'}
+            </span>
+            {activeUser?.nombre && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-neutral-600">
+                <span>Operador:</span>
+                <RoleBadge
+                  nombre={activeUser.nombre}
+                  rol={activeUser.rol}
+                  className="text-neutral-950"
+                />
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowTotalTurnoDetails((v) => !v)}
+              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-neutral-50 px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>Detalle de Movimientos ({activeShiftMovements.length})</span>
+              {showTotalTurnoDetails ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {canViewCharts && (
+              <button
+                type="button"
+                onClick={() =>
+                  exportCashRegisterToCSV({
+                    transactions,
+                    expenses,
+                    shiftHistory,
+                    cashSummary,
+                  })
+                }
+                className="whitespace-nowrap rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+              >
+                Exportar CSV
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="text-center py-1 space-y-1">
+          <div className="inline-flex items-center justify-center gap-1.5 text-xs font-bold uppercase tracking-wider text-neutral-500">
+            <Wallet className="h-4 w-4 text-emerald-600" />
+            <span>Total Recaudado · Turno {resolvedShift}</span>
+          </div>
+          <div className="font-mono text-3xl sm:text-5xl font-black text-neutral-950 tracking-tight leading-none">
+            {formatMXN(cashSummary.netTotal)}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-center flex flex-col items-center justify-center gap-0.5">
+            <div className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-600">
+              <Banknote className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+              <span>Efectivo</span>
+            </div>
+            <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
+              {formatMXN(cashSummary.byMethod?.Efectivo || 0)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-center flex flex-col items-center justify-center gap-0.5">
+            <div className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-600">
+              <Landmark className="h-3.5 w-3.5 text-blue-700 shrink-0" />
+              <span>Transferencia</span>
+            </div>
+            <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
+              {formatMXN(cashSummary.byMethod?.Transferencia || 0)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-center flex flex-col items-center justify-center gap-0.5">
+            <div className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-600">
+              <CreditCard className="h-3.5 w-3.5 text-violet-700 shrink-0" />
+              <span>Tarjeta</span>
+            </div>
+            <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
+              {formatMXN(cashSummary.byMethod?.Tarjeta || 0)}
+            </div>
+          </div>
+        </div>
+
+        {showTotalTurnoDetails && (
+          <div className="rounded-xl border border-neutral-200 bg-neutral-50/80 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-neutral-800">
+                Detalle de Movimientos del Turno Activo ({activeShiftMovements.length})
+              </h3>
+              <span className="text-[11px] text-neutral-500">
+                Actualización en tiempo real
+              </span>
+            </div>
+            {activeShiftMovements.length === 0 ? (
+              <p className="text-xs text-neutral-500 py-3 text-center">
+                Sin movimientos registrados en el turno activo todavía.
+              </p>
+            ) : (
+              <>
+                {/* Tarjetas móviles para movimientos del turno */}
+                <div className="sm:hidden space-y-2.5 max-h-64 overflow-y-auto">
+                  {activeShiftMovements.map((mov) => (
+                    <div
+                      key={`live-mob-${mov.id}`}
+                      className={`rounded-xl border border-neutral-200 bg-white p-3.5 space-y-1.5 ${
+                        mov.anulada ? 'opacity-50' : ''
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className={mov.anulada ? 'line-through text-xs' : 'text-xs font-bold text-neutral-950'}>
+                            {mov.concepto}
+                          </div>
+                          <div className="text-[11px] text-neutral-500">
+                            {mov.hora} · {mov.origen} · {mov.metodo}
+                          </div>
+                        </div>
+                        <span
+                          className={`font-mono text-xs font-extrabold whitespace-nowrap ${
+                            mov.anulada
+                              ? 'line-through text-neutral-400'
+                              : mov.kind === 'entrada'
+                              ? 'text-emerald-700'
+                              : 'text-red-700'
+                          }`}
+                        >
+                          {mov.kind === 'entrada' ? '+' : '-'}
+                          {formatMXN(mov.montoMXN)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-neutral-700">
+                        <RoleBadge nombre={mov.operador} rol={mov.operadorRol} showRoleText={false} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Tabla escritorio */}
+                <div className="hidden sm:block w-full overflow-x-auto rounded-lg border border-neutral-200 bg-white max-h-56 overflow-y-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-neutral-200 bg-neutral-50 text-[10px] font-bold uppercase text-neutral-500">
+                        <th className="py-1.5 px-2.5">Hora</th>
+                        <th className="py-1.5 px-2.5">Concepto</th>
+                        <th className="py-1.5 px-2.5">Método</th>
+                        <th className="py-1.5 px-2.5">Operador</th>
+                        <th className="py-1.5 px-2.5 text-right">Monto</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-100">
+                      {activeShiftMovements.map((mov) => (
+                        <tr key={`live-${mov.id}`} className={mov.anulada ? 'opacity-50' : ''}>
+                          <td className="py-1.5 px-2.5 font-mono text-[11px] text-neutral-500 whitespace-nowrap">
+                            {mov.hora}
+                          </td>
+                          <td className="py-1.5 px-2.5">
+                            <span className={mov.anulada ? 'line-through' : 'font-semibold text-neutral-900'}>
+                              {mov.concepto}
+                            </span>
+                            <span className="ml-1.5 text-[10px] text-neutral-500">· {mov.origen}</span>
+                          </td>
+                          <td className="py-1.5 px-2.5 text-neutral-600">{mov.metodo}</td>
+                          <td className="py-1.5 px-2.5 text-neutral-700">
+                            <RoleBadge nombre={mov.operador} rol={mov.operadorRol} showRoleText={false} />
+                          </td>
+                          <td
+                            className={`py-1.5 px-2.5 text-right font-mono font-bold whitespace-nowrap ${
+                              mov.anulada
+                                ? 'line-through text-neutral-400'
+                                : mov.kind === 'entrada'
+                                ? 'text-emerald-700'
+                                : 'text-red-700'
+                            }`}
+                          >
+                            {mov.kind === 'entrada' ? '+' : '-'}
+                            {formatMXN(mov.montoMXN)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Closed Cash Blocker if Caja is Closed */}
+      {!isCashOpen && (
+        <section className="rounded-2xl border border-red-300 bg-red-50 p-4 sm:p-5 space-y-3">
+          <div>
+            <h2 className="text-sm sm:text-base font-extrabold text-red-900 flex items-center gap-2">
+              <Lock className="h-4 w-4" /> Caja Cerrada · Abre un turno para cobrar o registrar compras
+            </h2>
+            <p className="text-xs text-red-800 mt-0.5">
+              Puedes consultar historial, cortes anteriores, inventario y productos en modo solo lectura.
+            </p>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              try {
+                onOpenCashShift?.({
+                  turno: resolvedShift,
+                  fondoInicialMXN: Math.max(0, Number(openingFloatDraft) || 0),
+                });
+                showTempMessage(`Caja abierta en turno ${resolvedShift}.`);
+              } catch (err) {
+                showTempMessage(err?.message || 'Error al abrir caja.', true);
+              }
+            }}
+            className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+          >
+            <div className="sm:col-span-4">
+              <ShiftAnimatedBadge
+                shift={resolvedShift}
+                labelPrefix="Turno automático"
+                compact
+              />
+            </div>
+            <div className="sm:col-span-4">
+              <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                Fondo inicial ($ MXN)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={openingFloatDraft}
+                onChange={(e) => setOpeningFloatDraft(e.target.value)}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono font-bold text-neutral-950"
+              />
+            </div>
+            <div className="sm:col-span-4">
+              <button
+                type="submit"
+                className="w-full whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 text-white px-4 py-2 text-sm font-extrabold hover:bg-emerald-700 cursor-pointer"
+              >
+                <Unlock className="h-4 w-4" /> Abrir Caja (Nuevo Turno)
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700 flex items-center gap-2"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
+
+      {actionFeedback && (
+        <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800 flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{actionFeedback}</span>
+        </div>
+      )}
+
+      {/* 2. Barra Horizontal de Submenús de Caja + Panel Dinámico a Todo lo Ancho */}
+      <div className="space-y-4">
+        <nav
+          aria-label="Submenús de Caja"
+          className="rounded-2xl border border-neutral-200 bg-white p-2.5"
+        >
+          <div
+            className={`grid gap-2 ${
+              visibleCajaMenuItems.length === 4
+                ? 'grid-cols-2 lg:grid-cols-4'
+                : 'grid-cols-1 sm:grid-cols-3'
+            }`}
+          >
+            {visibleCajaMenuItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeCajaTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveCajaTab(item.id);
+                    setActionError('');
+                    setActionFeedback('');
+                  }}
+                  style={isActive ? theme?.buttonStyle : undefined}
+                  className={`w-full flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-center text-xs sm:text-sm font-bold transition cursor-pointer ${
+                    isActive
+                      ? 'border-neutral-950 bg-neutral-950 text-white shadow-xs'
+                      : 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-950 hover:bg-white'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                  {item.id === 'inventario' && lowStockProducts.length > 0 && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono font-extrabold ${
+                        isActive ? 'bg-white text-neutral-950' : 'bg-amber-100 text-amber-900'
+                      }`}
+                    >
+                      {lowStockProducts.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6 space-y-5 min-w-0 w-full transition-all">
+          {/* PANEL 1: CORTE DE CAJA */}
+          {activeCajaTab === 'corte' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 pb-4">
+                <div>
+                  <h1 className="text-lg font-extrabold text-neutral-950">Corte de Caja</h1>
+                  <p className="text-xs text-neutral-500">
+                    Arqueo del turno activo ({resolvedShift}) · Fondo inicial {formatMXN(effectiveFondoInicialMXN)}.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <ShiftAnimatedBadge
+                    shift={resolvedShift}
+                    previousOpenShift={previousOpenShift}
+                    labelPrefix="Turno activo"
+                    compact
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      printThermalTicket(
+                        {
+                          type: 'corte',
+                          gymName: gymConfig?.nombreGym || 'J$O',
+                          turno: resolvedShift,
+                          operador: activeUser?.nombre || 'Recepción',
+                          corteSummary: {
+                            fondoInicialMXN: effectiveFondoInicialMXN,
+                            membresiasMXN: cashSummary.membershipsMXN,
+                            mostradorMXN: cashSummary.counterMXN,
+                            efectivoMXN: efectivoIngresosTotal,
+                            efectivoMembresiasMXN: cashSummary.efectivoMembershipsMXN,
+                            efectivoMostradorMXN: cashSummary.efectivoCounterMXN,
+                            efectivoEgresosMXN: cashExpensesEfectivo,
+                            transferenciaMXN: cashSummary.byMethod?.Transferencia || 0,
+                            tarjetaMXN: cashSummary.byMethod?.Tarjeta || 0,
+                            transferenciaTarjetaMXN:
+                              (cashSummary.byMethod?.Transferencia || 0) +
+                              (cashSummary.byMethod?.Tarjeta || 0),
+                            gastosMXN: cashSummary.totalExpenses,
+                            efectivoEsperadoMXN: expectedCashInDrawer,
+                            efectivoContadoMXN: countedCashNum,
+                            diferenciaMXN: cashDifference,
+                            fondoSiguienteTurnoMXN: effectiveNextShiftFloatMXN,
+                            efectivoRetirarMXN: cashToWithdrawMXN,
+                            aguasSistema: expectedWaterStock,
+                            aguasFisicas: countedWaterNum,
+                          },
+                        },
+                        gymConfig?.hardwareConfig?.printer
+                      ).then((res) => {
+                        if (res?.message) showTempMessage(res.message);
+                      })
+                    }
+                    className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                  >
+                    <Printer className="h-3.5 w-3.5" /> Imprimir Corte
+                  </button>
+
+                  {canViewCharts && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportCashRegisterToCSV({
+                          transactions: visibleTransactions,
+                          expenses: visibleExpenses,
+                          shiftHistory,
+                          cashSummary,
+                        })
+                      }
+                      className="whitespace-nowrap rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                    >
+                      Exportar CSV
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Desglose Contable Exacto de 8 Conceptos */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                <div className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
+                    <span className="font-extrabold uppercase tracking-wider text-neutral-700">
+                      Desglose de Efectivo en Cajón
+                    </span>
+                    <span className="font-mono font-bold text-neutral-500">
+                      Turno {resolvedShift}
+                    </span>
+                  </div>
+
+                  {/* 1. + Fondo Inicial */}
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="corte-fondo-inicial" className="font-semibold text-neutral-700">
+                      1. + Fondo inicial en caja
+                    </label>
+                    <input
+                      id="corte-fondo-inicial"
+                      type="number"
+                      min={0}
+                      value={
+                        initialFloatOverrideInput === null
+                          ? String(fondoInicialMXN)
+                          : initialFloatOverrideInput
+                      }
+                      onChange={(e) => setInitialFloatOverrideInput(e.target.value)}
+                      className="w-32 rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-right font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* 2. + Ingresos en Efectivo (Membresías + Productos) */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-neutral-700">
+                        2. + Ingresos en Efectivo (Membresías + Productos)
+                      </div>
+                      <div className="text-[11px] text-neutral-500">
+                        Membresías {formatMXN(cashSummary.efectivoMembershipsMXN || 0)} · Productos{' '}
+                        {formatMXN(cashSummary.efectivoCounterMXN || 0)}
+                      </div>
+                    </div>
+                    <span className="font-mono text-sm font-extrabold text-emerald-700 shrink-0">
+                      +{formatMXN(efectivoIngresosTotal)}
+                    </span>
+                  </div>
+
+                  {/* 3. - Egresos en Efectivo */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-neutral-700">
+                      3. - Egresos / Salidas en Efectivo
+                    </span>
+                    <span className="font-mono text-sm font-extrabold text-red-700 shrink-0">
+                      -{formatMXN(cashExpensesEfectivo)}
+                    </span>
+                  </div>
+
+                  {/* 4. = Efectivo Total Esperado en Cajón */}
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-neutral-950 text-white px-3.5 py-2.5">
+                    <span className="text-xs font-extrabold uppercase tracking-wider">
+                      4. = Efectivo Total Esperado en Cajón
+                    </span>
+                    <span className="font-mono text-base font-extrabold">
+                      {formatMXN(expectedCashInDrawer)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Bloque derecho: Fondo siguiente turno, Retiro y Pagos Digitales */}
+                <div className="lg:col-span-5 grid grid-cols-1 gap-3">
+                  {/* 7. Fondo siguiente turno vs Efectivo a retirar */}
+                  <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 space-y-2.5 text-xs">
+                    <div className="font-extrabold uppercase tracking-wider text-neutral-700 border-b border-neutral-200 pb-2">
+                      7. Fondo Siguiente Turno vs Retiro
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="corte-fondo-siguiente" className="font-semibold text-neutral-700">
+                        Fondo dejado en caja
+                      </label>
+                      <input
+                        id="corte-fondo-siguiente"
+                        type="number"
+                        min={0}
+                        value={
+                          nextShiftFloatInput === null
+                            ? String(effectiveFondoInicialMXN)
+                            : nextShiftFloatInput
+                        }
+                        onChange={(e) => setNextShiftFloatInput(e.target.value)}
+                        className="w-32 rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-right font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2">
+                      <span className="font-extrabold text-emerald-900">Efectivo a Retirar</span>
+                      <span className="font-mono text-base font-extrabold text-emerald-700">
+                        {formatMXN(cashToWithdrawMXN)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 8. Digitales (Transferencia y Tarjeta) */}
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 space-y-2 text-xs">
+                    <div className="flex items-center justify-between border-b border-indigo-200/70 pb-1.5">
+                      <span className="font-extrabold uppercase tracking-wider text-indigo-950">
+                        8. Pagos Digitales (No suman a caja física)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-xl bg-white border border-indigo-100 px-3 py-2">
+                        <div className="text-[11px] font-semibold text-neutral-500">Transferencia</div>
+                        <div className="font-mono text-sm font-extrabold text-indigo-900">
+                          {formatMXN(cashSummary.byMethod?.Transferencia || 0)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-white border border-indigo-100 px-3 py-2">
+                        <div className="text-[11px] font-semibold text-neutral-500">Tarjeta</div>
+                        <div className="font-mono text-sm font-extrabold text-indigo-900">
+                          {formatMXN(cashSummary.byMethod?.Tarjeta || 0)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Arqueo: 5. Efectivo Físico Contado, 6. Diferencia y Aguas */}
+              <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-neutral-800">
+                      5. Efectivo físico contado en cajón ($ MXN) *
+                    </label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <input
+                        type="number"
+                        min={0}
+                        value={physicalCashInput}
+                        onChange={(e) => setPhysicalCashInput(e.target.value)}
+                        placeholder={String(expectedCashInDrawer)}
+                        className="w-44 rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                      />
+                      {cashDifference !== null && (
+                        <span
+                          className={`rounded-xl px-3 py-1.5 text-xs font-mono font-extrabold ${
+                            cashDifference === 0
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : cashDifference > 0
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-red-100 text-red-900'
+                          }`}
+                        >
+                          6. Diferencia:{' '}
+                          {cashDifference === 0
+                            ? '$0.00 (Cuadra exacto ✓)'
+                            : cashDifference > 0
+                            ? `+${formatMXN(cashDifference)} sobrante`
+                            : `${formatMXN(cashDifference)} faltante`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-neutral-800">
+                      Conteo físico de aguas restantes (Sistema: {expectedWaterStock}) *
+                    </label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <input
+                        type="number"
+                        min={0}
+                        value={waterCountInput}
+                        onChange={(e) => setWaterCountInput(e.target.value)}
+                        placeholder={String(expectedWaterStock)}
+                        className="w-40 rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                      />
+                      {waterDifference !== null && (
+                        <span
+                          className={`rounded-xl px-3 py-1.5 text-xs font-mono font-extrabold ${
+                            waterDifference === 0
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : waterDifference > 0
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-red-100 text-red-900'
+                          }`}
+                        >
+                          {waterDifference === 0
+                            ? 'Inventario de aguas exacto ✓'
+                            : waterDifference > 0
+                            ? `+${waterDifference} sobrante(s)`
+                            : `${waterDifference} faltante(s)`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-neutral-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    {isAdmin ? (
+                      <label className="inline-flex items-center gap-2 text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={adminCloseWithoutCount}
+                          onChange={(e) => setAdminCloseWithoutCount(e.target.checked)}
+                          className="h-4 w-4 accent-amber-700"
+                        />
+                        <span>Cerrar turno sin conteo final (Excepción Admin)</span>
+                      </label>
+                    ) : (
+                      <p className="text-[11px] font-semibold text-neutral-600">
+                        {hasClosingCounts
+                          ? 'Conteos listos para cierre.'
+                          : 'Captura efectivo contado y aguas restantes para habilitar el corte.'}
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCloseCutAction}
+                    disabled={
+                      !isCashOpen ||
+                      isClosingCut ||
+                      (visibleTransactions.length === 0 && visibleExpenses.length === 0) ||
+                      (!hasClosingCounts && !canCloseWithoutCount)
+                    }
+                    className="whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-extrabold text-white disabled:opacity-40 hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <Archive className="h-4 w-4" />
+                    {isClosingCut ? 'Cerrando corte...' : 'Realizar Corte de Caja'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Historial de Cortes Anteriores */}
+              <div className="space-y-2.5">
+                <h2 className="text-sm font-extrabold text-neutral-950">
+                  Historial de Cortes Anteriores ({shiftHistory.length})
+                </h2>
+                {shiftHistory.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-4 text-center border border-neutral-200 rounded-xl">
+                    Aún no hay cortes cerrados en el historial.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                    {shiftHistory.map((cut) => {
+                      const isEditingCut = editingCutId === cut.id;
+                      return (
+                        <div
+                          key={cut.id}
+                          className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 text-xs space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2 font-bold text-neutral-950">
+                                <span>{cut.fecha}</span>
+                                {cut.cierreSinConteoFinal && (
+                                  <span className="rounded-md bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
+                                    Cierre realizado por Admin sin conteo final
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-neutral-500">
+                                {cut.trabajadorNombre ? `${cut.trabajadorNombre} · ` : ''}
+                                Fondo {formatMXN(cut.fondoInicialMXN || 0)} · Memb. {formatMXN(cut.membresiasMXN)} · Prod. {formatMXN(cut.mostradorMXN)} · Egresos {formatMXN(cut.gastosMXN)}
+                                {cut.efectivoRetirarMXN !== undefined
+                                  ? ` · Retiro ${formatMXN(cut.efectivoRetirarMXN)}`
+                                  : ''}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-sm font-extrabold text-neutral-950">
+                                {formatMXN(cut.netoMXN)}
+                              </span>
+                              {canDeleteHistory && onUpdateClosedCut && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isEditingCut) {
+                                      setEditingCutId(null);
+                                    } else {
+                                      setEditingCutId(cut.id);
+                                      setCutNetoDraft(String(cut.netoMXN ?? 0));
+                                      setCutNoteDraft(cut.notaAjuste || '');
+                                    }
+                                  }}
+                                  className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                                >
+                                  {isEditingCut ? 'Cancelar' : 'Ajustar'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {isEditingCut && (
+                            <div className="pt-2 border-t border-neutral-200 flex flex-wrap items-center gap-2">
+                              <input
+                                type="number"
+                                value={cutNetoDraft}
+                                onChange={(e) => setCutNetoDraft(e.target.value)}
+                                className="w-28 rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs font-mono font-bold"
+                              />
+                              <input
+                                type="text"
+                                value={cutNoteDraft}
+                                onChange={(e) => setCutNoteDraft(e.target.value)}
+                                placeholder="Motivo del ajuste..."
+                                className="flex-1 min-w-[140px] rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  try {
+                                    onUpdateClosedCut?.({
+                                      cutId: cut.id,
+                                      netoMXN: Number(cutNetoDraft),
+                                      notaAjuste: cutNoteDraft,
+                                    });
+                                    setEditingCutId(null);
+                                    showTempMessage(`Corte ${cut.id} actualizado.`);
+                                  } catch (err) {
+                                    showTempMessage(err?.message || 'Error al ajustar corte.', true);
+                                  }
+                                }}
+                                style={theme?.buttonStyle}
+                                className="rounded-lg px-3 py-1 text-xs font-bold cursor-pointer"
+                              >
+                                Guardar
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Conteo Final de Aguas al Cierre */}
+              <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <ProductCategoryBadge
+                      category="agua"
+                      customImage={waterProducts[0]?.imagenUrl}
+                      productName="Aguas"
+                      className="h-11 w-11 rounded-xl shrink-0"
+                      iconClassName="h-8 w-8"
+                    />
+                    <div>
+                      <h2 className="text-sm font-extrabold text-neutral-950">
+                        Conteo físico final de aguas
+                      </h2>
+                      <p className="text-xs text-neutral-600">
+                        Stock esperado en sistema:{' '}
+                        <strong className="font-mono text-neutral-950">
+                          {expectedWaterStock} botella(s)
+                        </strong>
+                        {waterProducts.length > 0 && (
+                          <span className="text-neutral-500">
+                            {' '}
+                            ({waterProducts.map((w) => `${w.nombre}: ${w.stock}`).join(' · ')})
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  {waterDifference !== null && (
+                    <span
+                      className={`rounded-xl px-3 py-1.5 text-xs font-mono font-extrabold ${
+                        waterDifference === 0
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : waterDifference < 0
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-blue-100 text-blue-900'
+                      }`}
+                    >
+                      {waterDifference === 0
+                        ? 'Diferencia: 0 (Cuadra exacto ✓)'
+                        : waterDifference < 0
+                        ? `Diferencia: ${Math.abs(waterDifference)} botella(s) consumidas / sin registrar${
+                            waterUnitRefPrice > 0
+                              ? ` (~${formatMXN(Math.abs(waterDifference) * waterUnitRefPrice)} ref.)`
+                              : ''
+                          }`
+                        : `Diferencia: +${waterDifference} botella(s) excedente vs sistema`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div className="flex-1 space-y-1">
+                    <label
+                      htmlFor="caja-water-closing-count"
+                      className="block text-xs font-bold text-neutral-800"
+                    >
+                      Aguas restantes al cierre (conteo físico)
+                    </label>
+                    <input
+                      id="caja-water-closing-count"
+                      type="number"
+                      min={0}
+                      value={waterCountInput}
+                      onChange={(e) => setWaterCountInput(e.target.value)}
+                      placeholder={String(expectedWaterStock)}
+                      className="w-full sm:w-56 rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                    />
+                  </div>
+                  <div className="text-[11px] text-neutral-500 max-w-md">
+                    Anota cuántas aguas quedaron físicamente en refrigerador para detectar botellas
+                    vendidas sin cobro o por cuadrar al final del turno.
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* PANEL 5: MOVIMIENTOS (CON SELECTOR DE FECHA) */}
+          {activeCajaTab === 'movimientos' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-lg font-extrabold text-neutral-950">Movimientos de Caja</h1>
+                  <p className="text-xs text-neutral-500">
+                    Consulta entradas y salidas del día actual o fechas anteriores.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMovDateFilter(todayISO)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                      movDateFilter === todayISO
+                        ? 'border-neutral-950 bg-neutral-950 text-white'
+                        : 'border-neutral-300 bg-white text-neutral-700'
+                    }`}
+                  >
+                    Hoy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMovDateFilter(yesterdayISO)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                      movDateFilter === yesterdayISO
+                        ? 'border-neutral-950 bg-neutral-950 text-white'
+                        : 'border-neutral-300 bg-white text-neutral-700'
+                    }`}
+                  >
+                    Ayer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMovDateFilter('all')}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                      movDateFilter === 'all'
+                        ? 'border-neutral-950 bg-neutral-950 text-white'
+                        : 'border-neutral-300 bg-white text-neutral-700'
+                    }`}
+                  >
+                    Todos
+                  </button>
+                  <input
+                    type="date"
+                    value={movDateFilter === 'all' ? '' : movDateFilter}
+                    onChange={(e) => setMovDateFilter(e.target.value || 'all')}
+                    className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs font-mono text-neutral-950"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-xs">
+                <div className="flex gap-1.5">
+                  {[
+                    { id: 'todos', label: 'Todos' },
+                    { id: 'entradas', label: 'Entradas' },
+                    { id: 'salidas', label: 'Salidas' },
+                  ].map((ft) => (
+                    <button
+                      key={ft.id}
+                      type="button"
+                      onClick={() => setMovTypeFilter(ft.id)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                        movTypeFilter === ft.id
+                          ? 'border-neutral-950 bg-white text-neutral-950'
+                          : 'border-transparent text-neutral-600'
+                      }`}
+                    >
+                      {ft.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-3 font-mono font-bold">
+                  <span className="text-emerald-700">+{formatMXN(movementTotals.inflows)}</span>
+                  <span className="text-red-700">-{formatMXN(movementTotals.outflows)}</span>
+                  <span className="text-neutral-950">Neto: {formatMXN(movementTotals.net)}</span>
+                </div>
+              </div>
+
+              {combinedMovements.length === 0 ? (
+                <p className="text-xs text-neutral-400 py-8 text-center border border-neutral-200 rounded-xl">
+                  No hay movimientos registrados para esta fecha.
+                </p>
+              ) : (
+                <>
+                  {/* Tarjetas Móvil Movimientos */}
+                  <div className="md:hidden space-y-3 max-h-[460px] overflow-y-auto">
+                    {combinedMovements.map((m) => (
+                      <div
+                        key={`mob-${m.id}`}
+                        className={`rounded-xl border border-neutral-200 p-4 space-y-2 ${
+                          m.anulada ? 'opacity-60 bg-neutral-50' : 'bg-white'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              m.kind === 'entrada'
+                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                : 'bg-red-50 text-red-700 border border-red-200'
+                            }`}
+                          >
+                            {m.kind === 'entrada' ? 'Entrada' : 'Salida'} · {m.origen}
+                          </span>
+                          <span
+                            className={`font-mono text-sm font-extrabold ${
+                              m.anulada
+                                ? 'line-through text-neutral-400'
+                                : m.kind === 'entrada'
+                                ? 'text-emerald-700'
+                                : 'text-red-700'
+                            }`}
+                          >
+                            {m.kind === 'entrada' ? '+' : '-'}
+                            {formatMXN(m.montoMXN)}
+                          </span>
+                        </div>
+                        <div className={m.anulada ? 'line-through text-xs' : 'text-xs font-bold text-neutral-950'}>
+                          {m.concepto}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-500 pt-1 border-t border-neutral-100">
+                          <span>{m.fecha} · {m.hora} · {m.metodo}</span>
+                          <RoleBadge nombre={m.operador} rol={m.operadorRol} showRoleText={false} />
+                        </div>
+                        {canDeleteHistory &&
+                          !m.anulada &&
+                          m.kind === 'entrada' &&
+                          m.origen === 'Mostrador' &&
+                          onCancelPosSale && (
+                            <div className="pt-1">
+                              {confirmVoidId === m.id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onCancelPosSale(m.id);
+                                    setConfirmVoidId(null);
+                                  }}
+                                  className="w-full min-h-[44px] rounded-xl bg-neutral-950 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                                >
+                                  Confirmar anular
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmVoidId(m.id)}
+                                  className="w-full min-h-[44px] rounded-xl border border-neutral-300 px-3 py-2 text-xs font-bold text-neutral-700 cursor-pointer"
+                                >
+                                  Anular venta
+                                </button>
+                              )}
+                            </div>
+                          )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Tabla Escritorio Movimientos */}
+                  <div className="hidden md:block w-full overflow-x-auto rounded-xl border border-neutral-200 max-h-[420px] overflow-y-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-neutral-200 bg-neutral-50 text-[11px] font-bold uppercase text-neutral-500">
+                          <th className="py-2 px-3">Fecha / Hora</th>
+                          <th className="py-2 px-3">Tipo</th>
+                          <th className="py-2 px-3">Concepto</th>
+                          <th className="py-2 px-3">Operador</th>
+                          <th className="py-2 px-3 text-right">Monto</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-100">
+                        {combinedMovements.map((m) => (
+                          <tr key={m.id} className={m.anulada ? 'opacity-60 bg-neutral-50' : ''}>
+                            <td className="py-2 px-3 font-mono text-neutral-600 whitespace-nowrap">
+                              {m.fecha} · {m.hora}
+                            </td>
+                            <td className="py-2 px-3">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  m.kind === 'entrada'
+                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                    : 'bg-red-50 text-red-700 border border-red-200'
+                                }`}
+                              >
+                                {m.kind === 'entrada' ? 'Entrada' : 'Salida'} · {m.origen}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className={m.anulada ? 'line-through' : 'font-semibold text-neutral-950'}>
+                                {m.concepto}
+                              </div>
+                              <div className="text-[11px] text-neutral-500">{m.metodo}</div>
+                            </td>
+                            <td className="py-2 px-3 text-neutral-700">
+                              <RoleBadge
+                                nombre={m.operador}
+                                rol={m.operadorRol}
+                                showRoleText={false}
+                              />
+                            </td>
+                            <td className="py-2 px-3 text-right whitespace-nowrap">
+                              <div className="font-mono font-extrabold">
+                                <span
+                                  className={
+                                    m.anulada
+                                      ? 'line-through text-neutral-400'
+                                      : m.kind === 'entrada'
+                                      ? 'text-emerald-700'
+                                      : 'text-red-700'
+                                  }
+                                >
+                                  {m.kind === 'entrada' ? '+' : '-'}
+                                  {formatMXN(m.montoMXN)}
+                                </span>
+                              </div>
+                              {canDeleteHistory &&
+                                !m.anulada &&
+                                m.kind === 'entrada' &&
+                                m.origen === 'Mostrador' &&
+                                onCancelPosSale && (
+                                  <div className="mt-1">
+                                    {confirmVoidId === m.id ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onCancelPosSale(m.id);
+                                          setConfirmVoidId(null);
+                                        }}
+                                        className="rounded bg-neutral-950 px-2 py-0.5 text-[10px] font-bold text-white cursor-pointer"
+                                      >
+                                        Confirmar anular
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmVoidId(m.id)}
+                                        className="text-[10px] font-semibold text-neutral-500 underline cursor-pointer"
+                                      >
+                                        Anular
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* PANEL 1 (TOP): INVENTARIO / MOSTRADOR (POS + CONTEO DE CIERRE + HISTORIAL + RELLENAR INVENTARIO) */}
+          {activeCajaTab === 'inventario' && (
+            <CounterPOSPage
+              embedded
+              gymName={gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'J$O'}
+              products={products}
+              inventoryMovements={inventoryMovements}
+              transactions={transactions}
+              shiftHistory={shiftHistory}
+              externalCart={posCart}
+              onExternalCartChange={onPosCartChange}
+              theme={theme}
+              currentShift={resolvedShift}
+              isCashOpen={isCashOpen}
+              onGoToOpenCash={() => setActiveCajaTab('corte')}
+              isAdmin={isAdmin}
+              initialPosTab={initialPosTab}
+              onClearInitialPosTab={onClearInitialPosTab}
+              onSaveProduct={onSaveProduct}
+              onCompleteSale={onCompleteSale}
+              onSubmitPhysicalCount={onSubmitPhysicalCount}
+              onRegisterPurchaseOrExpense={onRegisterPurchaseOrExpense}
+            />
+          )}
+
+          {/* PANEL 7: TOTAL DE MENSUALIDADES (DÍA / POR FECHA — SOLO ADMIN) */}
+          {activeCajaTab === 'mensualidades' && isOwnerAdmin && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-lg font-extrabold text-neutral-950">
+                    Total de Mensualidades (Día / Por Fecha)
+                  </h1>
+                  <p className="text-xs text-neutral-500">
+                    Desglose de cobros y renovaciones de membresías por fecha exacta o rango.
+                  </p>
+                </div>
+
+                {onGoToMembers && (
+                  <button
+                    type="button"
+                    onClick={onGoToMembers}
+                    className="rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                  >
+                    Ir al padrón de socios →
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-xl border border-neutral-950 bg-neutral-950 text-white p-4">
+                  <div className="text-[11px] font-bold uppercase text-neutral-300">
+                    Cobrado hoy ({todayISO})
+                  </div>
+                  <div className="font-mono text-2xl font-black mt-0.5">
+                    {formatMXN(membershipsTodayTotal)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
+                  <div className="text-[11px] font-bold uppercase text-neutral-500">
+                    Total en fecha / rango
+                  </div>
+                  <div className="font-mono text-2xl font-black text-emerald-700 mt-0.5">
+                    {formatMXN(filteredMembershipTotal)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
+                  <div className="text-[11px] font-bold uppercase text-neutral-500">
+                    Socios que pagaron
+                  </div>
+                  <div className="font-mono text-2xl font-black text-neutral-950 mt-0.5">
+                    {filteredMembershipEntries.length}
+                  </div>
+                </div>
+              </div>
+
+              {/* Date / Range Filter */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMemDateStart(todayISO);
+                      setMemDateEnd(todayISO);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                      memDateStart === todayISO && memDateEnd === todayISO
+                        ? 'border-neutral-950 bg-neutral-950 text-white'
+                        : 'border-neutral-300 bg-white text-neutral-700'
+                    }`}
+                  >
+                    Hoy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMemDateStart(yesterdayISO);
+                      setMemDateEnd(yesterdayISO);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                      memDateStart === yesterdayISO && memDateEnd === yesterdayISO
+                        ? 'border-neutral-950 bg-neutral-950 text-white'
+                        : 'border-neutral-300 bg-white text-neutral-700'
+                    }`}
+                  >
+                    Ayer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMemDateStart(weekAgoISO);
+                      setMemDateEnd(todayISO);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                      memDateStart === weekAgoISO && memDateEnd === todayISO
+                        ? 'border-neutral-950 bg-neutral-950 text-white'
+                        : 'border-neutral-300 bg-white text-neutral-700'
+                    }`}
+                  >
+                    Últimos 7 días
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMemDateStart(monthStartISO);
+                      setMemDateEnd(todayISO);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                      memDateStart === monthStartISO && memDateEnd === todayISO
+                        ? 'border-neutral-950 bg-neutral-950 text-white'
+                        : 'border-neutral-300 bg-white text-neutral-700'
+                    }`}
+                  >
+                    Este mes
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="font-semibold text-neutral-600">De:</span>
+                  <input
+                    type="date"
+                    value={memDateStart}
+                    onChange={(e) => setMemDateStart(e.target.value)}
+                    className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 font-mono text-neutral-950"
+                  />
+                  <span className="font-semibold text-neutral-600">a:</span>
+                  <input
+                    type="date"
+                    value={memDateEnd}
+                    onChange={(e) => setMemDateEnd(e.target.value)}
+                    className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 font-mono text-neutral-950"
+                  />
+                </div>
+              </div>
+
+              {filteredMembershipEntries.length === 0 ? (
+                <p className="text-xs text-neutral-400 py-8 text-center border border-neutral-200 rounded-xl">
+                  No se registraron cobros de mensualidades en ese periodo.
+                </p>
+              ) : (
+                <>
+                  {/* Tarjetas Móvil Total Mensualidades */}
+                  <div className="md:hidden space-y-3 max-h-96 overflow-y-auto">
+                    {filteredMembershipEntries.map((row) => (
+                      <div
+                        key={`mob-mem-${row.id}-${row.fecha}`}
+                        className="rounded-xl border border-neutral-200 bg-white p-4 space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-bold text-xs text-neutral-950 flex items-center gap-1.5 min-w-0">
+                            <CreditCard className="h-3.5 w-3.5 text-neutral-500 shrink-0" />
+                            <span className="truncate">{row.memberNombre}</span>
+                          </div>
+                          <span className="font-mono text-sm font-extrabold text-emerald-700 shrink-0">
+                            {formatMXN(row.montoMXN)}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-neutral-600">{row.concepto}</div>
+                        <div className="flex items-center justify-between text-[11px] text-neutral-500 pt-1 border-t border-neutral-100">
+                          <span>{row.fecha} · {row.hora} · {row.metodo}</span>
+                          <span>{row.operador}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Tabla Escritorio */}
+                  <div className="hidden md:block w-full overflow-x-auto rounded-xl border border-neutral-200 max-h-80 overflow-y-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-neutral-200 bg-neutral-50 text-[11px] font-bold uppercase text-neutral-500">
+                          <th className="py-2 px-3">Fecha / Hora</th>
+                          <th className="py-2 px-3">Socio / Plan</th>
+                          <th className="py-2 px-3">Método</th>
+                          <th className="py-2 px-3">Operador</th>
+                          <th className="py-2 px-3 text-right">Monto</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-100">
+                        {filteredMembershipEntries.map((row) => (
+                          <tr key={`${row.id}-${row.fecha}`}>
+                            <td className="py-2 px-3 font-mono text-neutral-600 whitespace-nowrap">
+                              {row.fecha} · {row.hora}
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className="font-bold text-neutral-950 flex items-center gap-1.5">
+                                <CreditCard className="h-3.5 w-3.5 text-neutral-500 shrink-0" />
+                                {row.memberNombre}
+                              </div>
+                              <div className="text-[11px] text-neutral-500">{row.concepto}</div>
+                            </td>
+                            <td className="py-2 px-3 text-neutral-700">{row.metodo}</td>
+                            <td className="py-2 px-3 text-neutral-600">{row.operador}</td>
+                            <td className="py-2 px-3 text-right font-mono font-extrabold text-emerald-700">
+                              {formatMXN(row.montoMXN)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

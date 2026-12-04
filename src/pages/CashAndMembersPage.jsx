@@ -1,0 +1,1641 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  Banknote,
+  BellRing,
+  Check,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Landmark,
+  Lock,
+  MinusCircle,
+  Package,
+  Search,
+  Unlock,
+  UserCheck,
+  UserPlus,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { MEMBERSHIP_RATES, PAYMENT_METHODS } from '../data/mockData';
+import { computeCashSummary, isWithinGymHours } from '../services/gymApi';
+import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
+import { enrichMember, normalizeText, sortMembersByUrgency, toISODate } from '../utils/memberEnrich';
+import { formatMXN, formatTimeNow } from '../utils/storage';
+import MembershipCalendar from '../components/MembershipCalendar';
+import MemberFormModal from '../components/MemberFormModal';
+import MemberDetailModal from '../components/MemberDetailModal';
+import ExpenseModal from '../components/ExpenseModal';
+import RevenueMembersChart, { computeMonthlyRevenueSeries } from '../components/RevenueMembersChart';
+import SafeImage from '../components/SafeImage';
+import ShiftAnimatedBadge from '../components/ShiftAnimatedBadge';
+import { RoleIcon, getRoleDisplayLabel } from '../components/RoleBadge';
+import { resolveAutoShiftInfo } from '../utils/shiftUtils';
+
+const FEE_OPTIONS = ['Mensualidad', 'Semana', 'Visita'];
+
+const FILTER_TABS = [
+  { id: 'urgencia', label: 'Por vencer / Activos' },
+  { id: 'vencido', label: 'Vencidos' },
+  { id: 'nunca', label: 'Nunca renovaron' },
+  { id: 'rato', label: 'Llevan rato' },
+  { id: 'todos', label: 'Todos' },
+];
+
+function urgencyLabel(member) {
+  if (member.estadoVencimiento === 'vencido') {
+    return `Venció hace ${member.diasVencido}d`;
+  }
+  if (member.diasRestantes === 0) return 'Vence hoy';
+  if (member.diasRestantes === 1) return 'Vence mañana';
+  return `Faltan ${member.diasRestantes}d`;
+}
+
+export default function CashAndMembersPage({
+  sectionView = 'membresias', // 'membresias' | 'cash'
+  members = [],
+  machines = [],
+  products = [],
+  timeSlot = 'pico',
+  renewals = [],
+  transactions = [],
+  expenses = [],
+  shiftHistory = [],
+  auditTrail = [],
+  paymentNotices = [],
+  gymConfig,
+  theme,
+  activeUser = null,
+  liveOccupancy,
+  currentShift = 'Matutino',
+  cashShiftSession = null,
+  onChangeShift,
+  onOpenCashShift,
+  onLockOrSwitchOperator,
+  isAdmin = true,
+  canViewCharts = isAdmin,
+  canDeleteHistory = isAdmin,
+  preselectedMemberId,
+  onClearPreselectedMember,
+  onRegisterPayment,
+  onConfirmPaymentNotice,
+  onConfirmAllPaymentNotices,
+  onCancelPaymentNotice,
+  onSaveMember,
+  onDeleteMember,
+  onRegisterFingerprint,
+  onProbeUsb,
+  onRegisterExpense,
+  onCloseShiftCut,
+  onUpdateClosedCut,
+  onCancelPosSale,
+  onGoToPhysicalCount,
+  onQuickCheckIn,
+  onGoToCash,
+  onGoToPos,
+  initialCashTab = 'movimientos',
+}) {
+  const planPrices = gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
+  const autoShiftInfo = resolveAutoShiftInfo({ cashShiftSession, currentShift });
+  const resolvedShift = autoShiftInfo.detectedShift;
+  const previousOpenShift = autoShiftInfo.previousOpenShift;
+  const isCashOpen = cashShiftSession ? cashShiftSession.isOpen !== false : true;
+  const horario = gymConfig?.horarioOperacion || { apertura: '06:00', cierre: '22:00' };
+
+  const [clockNow24, setClockNow24] = useState(() => formatTimeNow());
+  const [withinHours, setWithinHours] = useState(() => isWithinGymHours(horario));
+
+  useEffect(() => {
+    const tick = setInterval(() => {
+      const now = new Date();
+      setClockNow24(formatTimeNow());
+      setWithinHours(isWithinGymHours(horario, now));
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [horario.apertura, horario.cierre]);
+
+  const [openingFloatDraft, setOpeningFloatDraft] = useState(
+    String(cashShiftSession?.fondoInicialMXN ?? 500)
+  );
+
+  const [search, setSearch] = useState('');
+  const [listFilter, setListFilter] = useState('urgencia');
+  const [mainLeftTab, setMainLeftTab] = useState(
+    initialCashTab === 'avisos' ? 'avisos' : 'socios'
+  ); // 'socios' | 'avisos'
+
+  const [chargingMemberId, setChargingMemberId] = useState(null);
+  const [feeType, setFeeType] = useState('Mensualidad');
+  const [amount, setAmount] = useState(planPrices.Mensualidad || 750);
+  const [payMethod, setPayMethod] = useState('Efectivo');
+  const [isCharging, setIsCharging] = useState(false);
+
+  const [cashTab, setCashTab] = useState(initialCashTab);
+  const pendingPaymentNotices = useMemo(
+    () => (paymentNotices || []).filter((n) => n.estado === 'pendiente'),
+    [paymentNotices]
+  );
+  const [detailMemberId, setDetailMemberId] = useState(null);
+  const [editingMember, setEditingMember] = useState(null);
+  const [showMemberModal, setShowMemberModal] = useState(false);
+  const [showExpenseModal, setShowExpenseModal] = useState(false);
+  const [isClosingCut, setIsClosingCut] = useState(false);
+  const [editingCutId, setEditingCutId] = useState(null);
+  const [cutNoteDraft, setCutNoteDraft] = useState('');
+  const [cutNetoDraft, setCutNetoDraft] = useState('');
+  const [confirmVoidId, setConfirmVoidId] = useState(null);
+  const [confirmBulkNotices, setConfirmBulkNotices] = useState(false);
+
+  const todayISO = toISODate();
+
+  const enrichedMembers = useMemo(
+    () => sortMembersByUrgency(members.map((m) => enrichMember(m))),
+    [members]
+  );
+
+  const detailMember = useMemo(
+    () => enrichedMembers.find((m) => m.id === detailMemberId) || null,
+    [enrichedMembers, detailMemberId]
+  );
+
+  const todayExpiringMembers = useMemo(
+    () =>
+      enrichedMembers.filter(
+        (m) =>
+          m.fechaVencimiento === todayISO ||
+          m.estadoVencimiento === 'vencido' ||
+          m.diasRestantes <= 1
+      ),
+    [enrichedMembers, todayISO]
+  );
+
+  const expiringSoon1Day = useMemo(
+    () =>
+      enrichedMembers.filter(
+        (m) => m.estadoVencimiento !== 'vencido' && m.diasRestantes >= 0 && m.diasRestantes <= 1
+      ),
+    [enrichedMembers]
+  );
+
+  const overdueOrDebtMembers = useMemo(
+    () =>
+      enrichedMembers.filter(
+        (m) => m.estadoVencimiento === 'vencido' || Number(m.adeudoMXN || 0) > 0
+      ),
+    [enrichedMembers]
+  );
+
+  const lowStockProducts = useMemo(
+    () =>
+      (products || []).filter(
+        (p) =>
+          (gymConfig?.apparelEnabled !== false || p.categoria !== 'Ropa / Accesorios') &&
+          Number(p.stock || 0) <= Math.max(2, Number(p.stockMinimo ?? 5))
+      ),
+    [products, gymConfig?.apparelEnabled]
+  );
+
+  useEffect(() => {
+    if (!preselectedMemberId) return;
+    const found = enrichedMembers.find((m) => m.id === preselectedMemberId);
+    if (found) {
+      const nextType = found.tarifaHabitual || 'Mensualidad';
+      setMainLeftTab('socios');
+      setChargingMemberId(found.id);
+      setFeeType(nextType);
+      setAmount(planPrices[nextType] || found.montoHabitualMXN || 750);
+      setListFilter('todos');
+      setSearch(found.nombre);
+    }
+    onClearPreselectedMember?.();
+  }, [preselectedMemberId, enrichedMembers, planPrices, onClearPreselectedMember]);
+
+  const counts = useMemo(
+    () => ({
+      urgencia: enrichedMembers.filter((m) => m.estadoVencimiento !== 'vencido').length,
+      vencido: enrichedMembers.filter((m) => m.estadoVencimiento === 'vencido').length,
+      nunca: enrichedMembers.filter((m) => m.nuncaRenovo).length,
+      rato: enrichedMembers.filter((m) => m.llevaRatoSinRenovar).length,
+      todos: enrichedMembers.length,
+    }),
+    [enrichedMembers]
+  );
+
+  const filteredMembers = useMemo(() => {
+    const tokens = normalizeText(search).split(/\s+/).filter(Boolean);
+    return enrichedMembers.filter((m) => {
+      if (tokens.length > 0) {
+        const haystack = normalizeText(
+          `${m.nombre || ''} ${m.paterno || ''} ${m.materno || ''} ${m.id || ''} ${m.telefono || ''} ${m.huellaId || ''} ${m.email || ''}`
+        );
+        return tokens.every((tok) => haystack.includes(tok));
+      }
+      if (listFilter === 'urgencia' && m.estadoVencimiento === 'vencido') return false;
+      if (listFilter === 'vencido' && m.estadoVencimiento !== 'vencido') return false;
+      if (listFilter === 'nunca' && !m.nuncaRenovo) return false;
+      if (listFilter === 'rato' && !m.llevaRatoSinRenovar) return false;
+      return true;
+    });
+  }, [enrichedMembers, listFilter, search]);
+
+  const isWorkerOnly = !canViewCharts && !isAdmin;
+
+  const visibleTransactions = useMemo(
+    () =>
+      isWorkerOnly
+        ? (transactions || []).filter((t) => (t.turno || resolvedShift) === resolvedShift)
+        : transactions || [],
+    [transactions, isWorkerOnly, resolvedShift]
+  );
+
+  const visibleExpenses = useMemo(
+    () =>
+      isWorkerOnly
+        ? (expenses || []).filter((e) => (e.turno || resolvedShift) === resolvedShift)
+        : expenses || [],
+    [expenses, isWorkerOnly, resolvedShift]
+  );
+
+  const cashSummary = useMemo(
+    () => computeCashSummary(visibleTransactions, visibleExpenses),
+    [visibleTransactions, visibleExpenses]
+  );
+
+  const monthlyKpis = useMemo(
+    () => computeMonthlyRevenueSeries(transactions, shiftHistory),
+    [transactions, shiftHistory]
+  );
+
+  const openInlineCharge = (member) => {
+    if (!isCashOpen) return;
+    if (chargingMemberId === member.id) {
+      setChargingMemberId(null);
+      return;
+    }
+    const nextType = member.tarifaHabitual || 'Mensualidad';
+    setChargingMemberId(member.id);
+    setFeeType(nextType);
+    setAmount(planPrices[nextType] || member.montoHabitualMXN || 750);
+  };
+
+  const handleConfirmInlineCharge = (memberId) => {
+    if (isCharging || !isCashOpen) return;
+    setIsCharging(true);
+    setTimeout(() => {
+      onRegisterPayment({
+        memberId,
+        feeType,
+        amount: Math.max(10, Number(amount) || planPrices[feeType]),
+        method: payMethod,
+      });
+      setChargingMemberId(null);
+      setIsCharging(false);
+    }, 150);
+  };
+
+  const handleCloseCut = () => {
+    if (isClosingCut || !isCashOpen || (visibleTransactions.length === 0 && visibleExpenses.length === 0)) {
+      return;
+    }
+    setIsClosingCut(true);
+    setTimeout(() => {
+      onCloseShiftCut();
+      setCashTab(canViewCharts ? 'cortes' : 'movimientos');
+      setIsClosingCut(false);
+    }, 180);
+  };
+
+  const handleOpenCashSubmit = (e) => {
+    e.preventDefault();
+    onOpenCashShift?.({
+      turno: resolvedShift,
+      fondoInicialMXN: Math.max(0, Number(openingFloatDraft) || 0),
+    });
+  };
+
+  const renderPaymentNoticesList = () => (
+    <div className="space-y-2.5">
+      {pendingPaymentNotices.length > 0 && onConfirmAllPaymentNotices && (
+        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-neutral-700">
+            {pendingPaymentNotices.length} aviso(s) pendiente(s) por liquidar
+          </span>
+          {!confirmBulkNotices ? (
+            <button
+              type="button"
+              disabled={!isCashOpen}
+              onClick={() => setConfirmBulkNotices(true)}
+              style={theme?.buttonStyle}
+              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold hover:opacity-90 disabled:opacity-40 cursor-pointer"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" /> Aprobar todos ({pendingPaymentNotices.length})
+            </button>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={!isCashOpen}
+                onClick={() => {
+                  onConfirmAllPaymentNotices();
+                  setConfirmBulkNotices(false);
+                }}
+                className="whitespace-nowrap rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40 cursor-pointer"
+              >
+                Confirmar aprobar todos ({pendingPaymentNotices.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmBulkNotices(false)}
+                className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-700 cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {pendingPaymentNotices.length === 0 ? (
+        <p className="text-xs text-neutral-400 py-6 text-center">
+          No hay avisos de pago pendientes por confirmar.
+        </p>
+      ) : (
+        pendingPaymentNotices.map((notice) => (
+          <div
+            key={notice.id}
+            className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 space-y-2"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-neutral-950 truncate">
+                  {notice.memberNombre}
+                </div>
+                <div className="text-xs text-neutral-600">
+                  {notice.tarifa} · {notice.metodoPago} · Pasa: <strong>{notice.cuandoPaga}</strong>{' '}
+                  ({notice.horaLlegada})
+                </div>
+              </div>
+              <span className="font-mono text-sm font-extrabold text-neutral-950 shrink-0">
+                {formatMXN(notice.montoMXN)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!isCashOpen}
+                onClick={() => onConfirmPaymentNotice?.(notice)}
+                style={theme?.buttonStyle}
+                className="whitespace-nowrap flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold hover:opacity-90 disabled:opacity-40 cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Confirmar pago recibido
+              </button>
+              <button
+                type="button"
+                onClick={() => onCancelPaymentNotice?.(notice.id)}
+                className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-700 hover:border-neutral-950 cursor-pointer"
+              >
+                Rechazar
+              </button>
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+
+  return (
+    <div className="w-full max-w-full overflow-x-hidden space-y-5">
+      {/* FILA 1 — Barra Superior de Turno (Centrada a ancho completo en Membresías; con Total solo en vista legacy cash) */}
+      <section
+        className={
+          sectionView === 'membresias'
+            ? 'w-full'
+            : 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch'
+        }
+      >
+        {/* Izquierda / Ancho Completo: TURNO (Centrado y Protagonista) */}
+        <div
+          className={`${
+            sectionView === 'membresias' ? 'w-full' : 'lg:col-span-6'
+          } rounded-2xl border border-neutral-950 bg-neutral-950 text-white p-5 sm:p-6 flex flex-col items-center justify-center text-center gap-3.5`}
+        >
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <span className="rounded-md bg-white/10 px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-widest text-amber-300">
+              TURNO
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-bold ${
+                isCashOpen
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'bg-red-500/20 text-red-300 border border-red-500/40'
+              }`}
+            >
+              {isCashOpen ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+              {isCashOpen ? 'Caja abierta' : 'Caja cerrada'}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1 text-xs sm:text-sm font-mono">
+              <Clock className="h-3.5 w-3.5 text-neutral-300 shrink-0" />
+              <span className="font-bold">{clockNow24}</span>
+              <span className="text-neutral-500">|</span>
+              <span className="text-neutral-200">{todayISO}</span>
+            </span>
+          </div>
+
+          <div className="flex flex-col items-center justify-center gap-2.5 w-full">
+            <div className="inline-flex flex-wrap items-center justify-center gap-2 text-xl sm:text-2xl font-black tracking-tight text-white">
+              <RoleIcon rol={activeUser?.rol} className="h-5 w-5 sm:h-6 sm:w-6 shrink-0" />
+              <span>{activeUser?.nombre || 'Dueño / Administrador'}</span>
+              <span className="text-neutral-400">·</span>
+              <span className="text-neutral-300 font-bold">
+                {getRoleDisplayLabel(activeUser?.rol)}
+              </span>
+            </div>
+
+            <div className="flex justify-center">
+              <ShiftAnimatedBadge
+                shift={resolvedShift}
+                previousOpenShift={previousOpenShift}
+                labelPrefix="Turno activo"
+              />
+            </div>
+
+            <div className="text-sm text-neutral-300 flex flex-wrap items-center justify-center gap-2.5">
+              <span>
+                Apertura:{' '}
+                <strong className="font-mono text-white">
+                  {cashShiftSession?.openedHora24 || '06:00'}
+                </strong>
+              </span>
+              <span>·</span>
+              <span>
+                Horario:{' '}
+                <strong className="font-mono text-white">
+                  {horario.apertura}–{horario.cierre}
+                </strong>
+              </span>
+              <span
+                className={
+                  withinHours ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'
+                }
+              >
+                ({withinHours ? 'En horario' : 'Fuera de horario'})
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            {onLockOrSwitchOperator && (
+              <button
+                type="button"
+                onClick={onLockOrSwitchOperator}
+                className="whitespace-nowrap rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-white/20 cursor-pointer"
+              >
+                Cambiar operador
+              </button>
+            )}
+            {isCashOpen && (
+              <button
+                type="button"
+                onClick={handleCloseCut}
+                disabled={
+                  isClosingCut || (visibleTransactions.length === 0 && visibleExpenses.length === 0)
+                }
+                className="whitespace-nowrap rounded-xl bg-white px-4 py-2 text-xs sm:text-sm font-extrabold text-neutral-950 hover:bg-neutral-200 disabled:opacity-40 cursor-pointer"
+              >
+                {isClosingCut ? 'Cerrando...' : 'Cerrar Caja / Corte'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Derecha: TOTAL solo cuando CashAndMembersPage renderiza vista legacy 'cash' (en Membresías no se muestra) */}
+        {sectionView === 'cash' && (
+        <div className="lg:col-span-6 rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1.5 rounded-md bg-neutral-950 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-widest text-white">
+              <Wallet className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+              <span>TOTAL</span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {sectionView === 'membresias' && onGoToCash && (
+                <button
+                  type="button"
+                  onClick={onGoToCash}
+                  className="whitespace-nowrap rounded-xl border border-neutral-950 bg-white px-3 py-1.5 text-xs font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white transition cursor-pointer"
+                >
+                  Ir a Caja y Cortes →
+                </button>
+              )}
+              {canViewCharts && sectionView === 'cash' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportCashRegisterToCSV({
+                      transactions,
+                      expenses,
+                      shiftHistory,
+                      cashSummary,
+                    })
+                  }
+                  className="whitespace-nowrap rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                >
+                  Exportar CSV
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="text-center py-1 space-y-1">
+            <div className="inline-flex items-center justify-center gap-1.5 text-xs font-bold uppercase tracking-wider text-neutral-500">
+              <Wallet className="h-4 w-4 text-emerald-600" />
+              <span>Total Recaudado Neto · Turno {resolvedShift}</span>
+            </div>
+            <div className="font-mono text-3xl sm:text-5xl font-black text-neutral-950 tracking-tight leading-none">
+              {formatMXN(cashSummary.netTotal)}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-center flex flex-col items-center justify-center gap-0.5">
+              <div className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-600">
+                <Banknote className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                <span>Efectivo</span>
+              </div>
+              <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
+                {formatMXN(cashSummary.byMethod?.Efectivo || 0)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-center flex flex-col items-center justify-center gap-0.5">
+              <div className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-600">
+                <Landmark className="h-3.5 w-3.5 text-blue-700 shrink-0" />
+                <span>Transferencia</span>
+              </div>
+              <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
+                {formatMXN(cashSummary.byMethod?.Transferencia || 0)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-center flex flex-col items-center justify-center gap-0.5">
+              <div className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-600">
+                <CreditCard className="h-3.5 w-3.5 text-violet-700 shrink-0" />
+                <span>Tarjeta</span>
+              </div>
+              <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
+                {formatMXN(cashSummary.byMethod?.Tarjeta || 0)}
+              </div>
+            </div>
+          </div>
+        </div>
+        )}
+      </section>
+
+      {/* Closed Cash Register Blocker & Open Shift Workflow */}
+      {!isCashOpen && (
+        <section className="rounded-2xl border border-red-300 bg-red-50 text-neutral-950 p-4 sm:p-5 space-y-3">
+          <div>
+            <h2 className="text-sm sm:text-base font-extrabold flex items-center gap-2 text-red-900">
+              <Lock className="h-4 w-4" /> Caja Cerrada · Cobros y gastos bloqueados
+            </h2>
+            <p className="text-xs text-red-800 mt-0.5">
+              Inicia un nuevo turno con fecha real ({todayISO}), hora exacta ({clockNow24}) y fondo inicial para habilitar cobros.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleOpenCashSubmit}
+            className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+          >
+            <div className="sm:col-span-4">
+              <ShiftAnimatedBadge
+                shift={resolvedShift}
+                labelPrefix="Turno automático"
+                compact
+              />
+            </div>
+
+            <div className="sm:col-span-4">
+              <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                Fondo inicial en caja ($ MXN)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={openingFloatDraft}
+                onChange={(e) => setOpeningFloatDraft(e.target.value)}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-4">
+              <button
+                type="submit"
+                className="w-full whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-950 text-white px-4 py-2 text-sm font-extrabold hover:opacity-90 transition cursor-pointer"
+              >
+                <Unlock className="h-4 w-4" /> Abrir Caja (Nuevo Turno)
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* FILA 2 — Zona Central en 2 Columnas Asimétricas */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Columna Izquierda: SOCIOS Y MENSUALIDADES */}
+        <section
+          className={`${
+            sectionView === 'membresias' ? 'lg:col-span-8' : 'lg:col-span-7'
+          } rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 space-y-4 min-w-0`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="rounded bg-neutral-950 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                  SOCIOS Y MENSUALIDADES
+                </span>
+              </div>
+              <h1 className="text-lg font-extrabold text-neutral-950 mt-1">
+                {sectionView === 'membresias' ? 'Membresías' : 'Cobro Rápido de Membresías'}
+              </h1>
+              <p className="text-xs text-neutral-500">
+                Búsqueda instantánea, cobro/renovación, check-in rápido y avisos del portal.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canViewCharts && (
+                <button
+                  type="button"
+                  onClick={() => exportMembersToCSV(enrichedMembers)}
+                  className="whitespace-nowrap rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                >
+                  Exportar a Excel (CSV)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingMember(null);
+                  setShowMemberModal(true);
+                }}
+                style={theme?.buttonStyle}
+                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold hover:opacity-90 cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                Nuevo socio
+              </button>
+            </div>
+          </div>
+
+          {/* Protagonist Switch: Padrón de Socios vs Avisos de pago por confirmar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 pb-3">
+            <div className="inline-flex rounded-xl border border-neutral-200 bg-neutral-100 p-1">
+              <button
+                type="button"
+                onClick={() => setMainLeftTab('socios')}
+                className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  mainLeftTab === 'socios' ? 'bg-white text-neutral-950 shadow-xs' : 'text-neutral-600'
+                }`}
+              >
+                Socios ({counts.todos})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMainLeftTab('avisos')}
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  mainLeftTab === 'avisos' ? 'bg-white text-neutral-950 shadow-xs' : 'text-neutral-600'
+                }`}
+              >
+                <BellRing className="h-3.5 w-3.5" />
+                Avisos de pago por confirmar ({pendingPaymentNotices.length})
+              </button>
+            </div>
+          </div>
+
+          {mainLeftTab === 'avisos' ? (
+            renderPaymentNoticesList()
+          ) : (
+            <>
+              <div className="relative">
+                <Search className="h-4 w-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    if (e.target.value && mainLeftTab !== 'socios') {
+                      setMainLeftTab('socios');
+                    }
+                  }}
+                  placeholder='Buscar socio por nombre (ej. Joel, Dorian), ID, teléfono o huella...'
+                  className="w-full rounded-xl border border-neutral-300 bg-white pl-10 pr-9 py-2.5 text-sm text-neutral-950 placeholder-neutral-400 focus:border-neutral-950 focus:outline-none"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-900 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              {!search && (
+                <div className="flex flex-wrap gap-1.5">
+                  {FILTER_TABS.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setListFilter(f.id)}
+                      style={listFilter === f.id ? theme?.accentSolidStyle : undefined}
+                      className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                        listFilter === f.id
+                          ? 'border-transparent'
+                          : 'border-neutral-200 bg-white text-neutral-700 hover:text-neutral-950'
+                      }`}
+                    >
+                      {f.label} ({counts[f.id]})
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {filteredMembers.length === 0 ? (
+                <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-6 text-center text-sm text-neutral-500">
+                  No se encontraron socios con ese criterio.
+                </div>
+              ) : (
+                <div className="divide-y divide-neutral-200 border border-neutral-200 rounded-2xl overflow-hidden max-h-[600px] overflow-y-auto">
+                  {filteredMembers.map((m) => {
+                    const isChargingThis = chargingMemberId === m.id;
+                    const planName = m.tipoPlan || m.plan || 'Mensualidad';
+                    const stateTag =
+                      m.estadoVencimiento === 'al_dia'
+                        ? 'Vigente'
+                        : m.estadoVencimiento === 'por_vencer'
+                        ? 'Por vencer'
+                        : 'Vencida';
+                    const stateColors =
+                      m.estadoVencimiento === 'al_dia'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                        : m.estadoVencimiento === 'por_vencer'
+                        ? 'bg-amber-50 text-amber-900 border-amber-300'
+                        : 'bg-red-50 text-red-800 border-red-300';
+
+                    return (
+                      <div key={m.id} className="bg-white">
+                        <div
+                          onClick={() => setDetailMemberId(m.id)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setDetailMemberId(m.id);
+                            }
+                          }}
+                          className="w-full flex flex-col md:flex-row md:items-center justify-between gap-4 px-5 py-4 hover:bg-neutral-50/90 transition cursor-pointer"
+                        >
+                          <div className="flex items-center gap-4 min-w-0 flex-1">
+                            <SafeImage
+                              src={m.fotoUrl}
+                              fallbackLabel={m.nombre}
+                              className="h-12 w-12 rounded-xl shrink-0"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-base sm:text-lg font-extrabold text-neutral-950 truncate">
+                                  {m.nombre}
+                                </span>
+                                <span
+                                  className={`rounded-full border px-3 py-0.5 text-xs sm:text-sm font-extrabold ${stateColors}`}
+                                >
+                                  {stateTag} · {urgencyLabel(m)}
+                                </span>
+                                <span
+                                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                                    m.huellaId
+                                      ? 'border border-neutral-300 bg-neutral-100 text-neutral-800'
+                                      : 'border border-neutral-200 bg-white text-neutral-400'
+                                  }`}
+                                >
+                                  {m.huellaId ? 'Huella ✓' : 'Sin huella'}
+                                </span>
+                              </div>
+                              <div className="text-sm text-neutral-600 flex flex-wrap items-center gap-x-3 gap-y-1 font-semibold">
+                                <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-xs font-bold text-neutral-900">
+                                  {planName}
+                                </span>
+                                <span className="font-mono text-xs text-neutral-600">{m.id}</span>
+                                {m.telefono ? <span>· {m.telefono}</span> : null}
+                                <span>
+                                  · Vence:{' '}
+                                  <strong className="font-mono text-neutral-950">
+                                    {m.fechaVencimiento}
+                                  </strong>
+                                </span>
+                                {m.nuncaRenovo ? (
+                                  <span className="text-red-700 font-bold">· Nunca renovó</span>
+                                ) : null}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full md:w-auto shrink-0">
+                            {onQuickCheckIn && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onQuickCheckIn(m.id);
+                                }}
+                                title="Registrar entrada / Check-in rápido"
+                                className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-4 py-2.5 text-sm font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                              >
+                                <UserCheck className="h-4 w-4" />
+                                <span>Check-in</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={!isCashOpen}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openInlineCharge(m);
+                              }}
+                              style={isChargingThis ? theme?.buttonStyle : undefined}
+                              className={`flex-1 sm:flex-initial min-h-[44px] sm:min-h-0 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl border px-4 py-2.5 text-sm font-extrabold transition cursor-pointer disabled:opacity-40 ${
+                                isChargingThis
+                                  ? 'border-transparent'
+                                  : 'border-neutral-950 bg-white text-neutral-950 hover:bg-neutral-950 hover:text-white'
+                              }`}
+                            >
+                              <CreditCard className="h-4 w-4" />
+                              {!isCashOpen ? 'Caja cerrada' : isChargingThis ? 'Cerrar' : 'Cobrar'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {isChargingThis && isCashOpen && (
+                          <div className="border-t border-neutral-200 bg-neutral-50 px-3.5 py-3 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {FEE_OPTIONS.map((opt) => (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    onClick={() => {
+                                      setFeeType(opt);
+                                      setAmount(planPrices[opt]);
+                                    }}
+                                    style={feeType === opt ? theme?.buttonStyle : undefined}
+                                    className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                                      feeType === opt
+                                        ? 'border-transparent'
+                                        : 'border-neutral-300 bg-white text-neutral-700'
+                                    }`}
+                                  >
+                                    {opt} ({formatMXN(planPrices[opt])})
+                                  </button>
+                                ))}
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-neutral-500">Monto:</span>
+                                <input
+                                  type="number"
+                                  min={10}
+                                  disabled={!isAdmin}
+                                  value={amount}
+                                  onChange={(e) => setAmount(e.target.value)}
+                                  className="w-20 rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs font-mono font-bold text-neutral-950 disabled:bg-neutral-100"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {PAYMENT_METHODS.map((pm) => (
+                                  <button
+                                    key={pm}
+                                    type="button"
+                                    onClick={() => setPayMethod(pm)}
+                                    className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                                      payMethod === pm
+                                        ? 'border-neutral-950 bg-white text-neutral-950 font-semibold'
+                                        : 'border-neutral-200 bg-neutral-100 text-neutral-600'
+                                    }`}
+                                  >
+                                    {pm}
+                                  </button>
+                                ))}
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={isCharging}
+                                onClick={() => handleConfirmInlineCharge(m.id)}
+                                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 text-white px-3.5 py-1.5 text-xs font-bold disabled:opacity-50 hover:bg-emerald-700 cursor-pointer"
+                              >
+                                <Check className="h-3.5 w-3.5 shrink-0" />
+                                {isCharging ? 'Enviando...' : `Enviar a Cobro en Caja (${formatMXN(amount)})`}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+
+        {/* Columna Derecha: ALERTAS RÁPIDAS (en Membresías/Inicio) o Caja & Corte (en Caja) */}
+        {sectionView === 'membresias' ? (
+          <aside className="lg:col-span-4 rounded-2xl border-2 border-red-300 bg-white p-4 sm:p-5 space-y-4 min-w-0 shadow-xs">
+            <div className="flex items-center justify-between gap-2 border-b border-red-100 pb-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white animate-pulse">
+                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                    DANGER · URGENTE
+                  </span>
+                  <span className="rounded bg-red-50 border border-red-200 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-red-800">
+                    ALERTAS RÁPIDAS
+                  </span>
+                </div>
+                <h2 className="text-base font-extrabold text-red-950 mt-1">
+                  Atención Inmediata
+                </h2>
+              </div>
+              <div className="rounded-xl bg-red-100 p-2 text-red-600 shrink-0 animate-pulse">
+                <AlertTriangle className="h-4 w-4" />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+                <div className="text-[11px] font-bold text-amber-900">Por vencer (≤1d)</div>
+                <div className="font-mono text-lg font-extrabold text-amber-950">
+                  {expiringSoon1Day.length}
+                </div>
+              </div>
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2">
+                <div className="text-[11px] font-bold text-red-900">Vencidos / Adeudo</div>
+                <div className="font-mono text-lg font-extrabold text-red-950">
+                  {overdueOrDebtMembers.length}
+                </div>
+              </div>
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2">
+                <div className="text-[11px] font-bold text-neutral-700">Stock bajo</div>
+                <div className="font-mono text-lg font-extrabold text-neutral-950">
+                  {lowStockProducts.length}
+                </div>
+              </div>
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2">
+                <div className="text-[11px] font-bold text-neutral-700">Avisos portal</div>
+                <div className="font-mono text-lg font-extrabold text-neutral-950">
+                  {pendingPaymentNotices.length}
+                </div>
+              </div>
+            </div>
+
+            {/* 1-Click Alert Feeds */}
+            <div className="space-y-3 max-h-[470px] overflow-y-auto pr-1">
+              {/* Expiring Today or Next 1 Day */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  Vencen hoy o en 1 día ({expiringSoon1Day.length})
+                </div>
+                {expiringSoon1Day.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-1.5">Sin vencimientos en el próximo día.</p>
+                ) : (
+                  expiringSoon1Day.slice(0, 5).map((m) => (
+                    <div
+                      key={`soon-${m.id}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/50 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-neutral-950 truncate">{m.nombre}</div>
+                        <div className="text-[11px] text-amber-900">
+                          {urgencyLabel(m)} · {m.fechaVencimiento}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!isCashOpen}
+                        onClick={() => {
+                          setMainLeftTab('socios');
+                          setSearch(m.nombre);
+                          openInlineCharge(m);
+                        }}
+                        className="whitespace-nowrap rounded-lg border border-neutral-950 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        Renovar
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Overdue / Debt */}
+              <div className="space-y-1.5 pt-2 border-t border-neutral-100">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  Vencidos o con adeudo ({overdueOrDebtMembers.length})
+                </div>
+                {overdueOrDebtMembers.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-1.5">Todos los socios están al corriente.</p>
+                ) : (
+                  overdueOrDebtMembers.slice(0, 5).map((m) => (
+                    <div
+                      key={`debt-${m.id}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50/40 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-neutral-950 truncate">{m.nombre}</div>
+                        <div className="text-[11px] text-red-700">
+                          {Number(m.adeudoMXN) > 0
+                            ? `Adeudo ${formatMXN(m.adeudoMXN)}`
+                            : urgencyLabel(m)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!isCashOpen}
+                        onClick={() => {
+                          setMainLeftTab('socios');
+                          setSearch(m.nombre);
+                          openInlineCharge(m);
+                        }}
+                        className="whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        Cobrar
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Low Stock Products / Supplements */}
+              <div className="space-y-1.5 pt-2 border-t border-neutral-100">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  Stock bajo en Inventario ({lowStockProducts.length})
+                </div>
+                {lowStockProducts.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-1.5">Inventario de productos saludable.</p>
+                ) : (
+                  lowStockProducts.slice(0, 4).map((p) => (
+                    <div
+                      key={`low-${p.id}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex items-center gap-2">
+                        <Package className="h-3.5 w-3.5 text-neutral-600 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-bold text-neutral-950 truncate">{p.nombre}</div>
+                          <div className="text-[11px] text-neutral-500">
+                            Quedan <strong className="font-mono text-red-700">{p.stock}</strong> u.
+                          </div>
+                        </div>
+                      </div>
+                      {onGoToPos && (
+                        <button
+                          type="button"
+                          onClick={onGoToPos}
+                          className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer shrink-0"
+                        >
+                          Resurtir
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Portal Payment Notices */}
+              {pendingPaymentNotices.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t border-neutral-100">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                    Avisos de pago por confirmar ({pendingPaymentNotices.length})
+                  </div>
+                  {pendingPaymentNotices.slice(0, 3).map((n) => (
+                    <div
+                      key={`al-not-${n.id}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-neutral-950 truncate">{n.memberNombre}</div>
+                        <div className="text-[11px] text-neutral-500">
+                          {n.tarifa} · {formatMXN(n.montoMXN)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!isCashOpen}
+                        onClick={() => onConfirmPaymentNotice?.(n)}
+                        style={theme?.buttonStyle}
+                        className="whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        Confirmar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
+        ) : (
+        <div className="lg:col-span-5 min-w-0 space-y-4">
+          {/* Card A: Corte de Caja (Top visible operational zone) */}
+          <section className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 space-y-3 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-neutral-950">Corte de Caja</h2>
+                <p className="text-xs text-neutral-500">
+                  Turno {resolvedShift} {activeUser?.nombre ? `· ${activeUser.nombre}` : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {canViewCharts && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportCashRegisterToCSV({
+                        transactions,
+                        expenses,
+                        shiftHistory,
+                        cashSummary,
+                      })
+                    }
+                    className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                  >
+                    Exportar a Excel (CSV)
+                  </button>
+                )}
+                <span className="font-mono text-xl font-extrabold text-neutral-950 whitespace-nowrap">
+                  {formatMXN(cashSummary.netTotal)}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2">
+              <ShiftAnimatedBadge
+                shift={resolvedShift}
+                previousOpenShift={previousOpenShift}
+                labelPrefix="Turno activo"
+                compact
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {Object.entries(cashSummary.byMethod).map(([method, total]) => (
+                <div
+                  key={method}
+                  className="rounded-xl border border-neutral-200 bg-neutral-50 px-2.5 py-2 text-center"
+                >
+                  <div className="text-[11px] text-neutral-500">{method}</div>
+                  <div className="font-mono text-sm font-bold text-neutral-950">
+                    {formatMXN(total)}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={!isCashOpen}
+                onClick={() => setShowExpenseModal(true)}
+                className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 disabled:opacity-40 cursor-pointer"
+              >
+                <MinusCircle className="h-3.5 w-3.5 shrink-0" />
+                Gasto / Retiro
+              </button>
+              <button
+                type="button"
+                onClick={handleCloseCut}
+                disabled={
+                  !isCashOpen ||
+                  isClosingCut ||
+                  (visibleTransactions.length === 0 && visibleExpenses.length === 0)
+                }
+                style={theme?.buttonStyle}
+                className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold disabled:opacity-40 hover:opacity-90 cursor-pointer"
+              >
+                <Archive className="h-3.5 w-3.5 shrink-0" />
+                {isClosingCut ? 'Cerrando...' : 'Cerrar corte'}
+              </button>
+            </div>
+
+            {onGoToPhysicalCount && (
+              <button
+                type="button"
+                onClick={onGoToPhysicalCount}
+                className="whitespace-nowrap w-full rounded-xl border border-neutral-200 bg-neutral-50 py-2 px-3 text-xs font-semibold text-neutral-800 hover:border-neutral-950 hover:bg-white transition cursor-pointer"
+              >
+                Conteo de cierre (¿Cuántas quedaron?)
+              </button>
+            )}
+          </section>
+
+          {/* Card B: Movimientos del día + Vencimientos de hoy + Avisos (Top visible zone) */}
+          <section className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 space-y-3 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold text-neutral-950">
+                Movimientos del día y Vencimientos
+              </h2>
+              <span className="font-mono text-[11px] font-bold text-neutral-500">
+                {visibleTransactions.length} ing. · {visibleExpenses.length} gas.
+              </span>
+            </div>
+
+            <div
+              className={`grid gap-1 rounded-xl border border-neutral-200 bg-neutral-100 p-1 ${
+                canViewCharts ? 'grid-cols-3 sm:grid-cols-5' : 'grid-cols-3'
+              }`}
+            >
+              {(canViewCharts
+                ? [
+                    { id: 'movimientos', label: `Movs. (${visibleTransactions.length + visibleExpenses.length})` },
+                    { id: 'vencimientos', label: `Venc. (${todayExpiringMembers.length})` },
+                    { id: 'avisos', label: `Avisos (${pendingPaymentNotices.length})` },
+                    { id: 'cortes', label: `Cortes (${shiftHistory.length})` },
+                    { id: 'auditoria', label: 'Auditoría' },
+                  ]
+                : [
+                    { id: 'movimientos', label: `Turno (${visibleTransactions.length + visibleExpenses.length})` },
+                    { id: 'vencimientos', label: `Venc. (${todayExpiringMembers.length})` },
+                    { id: 'avisos', label: `Avisos (${pendingPaymentNotices.length})` },
+                  ]
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setCashTab(t.id)}
+                  className={`whitespace-nowrap rounded-lg py-1.5 px-1.5 text-[11px] font-bold transition cursor-pointer ${
+                    cashTab === t.id ? 'bg-white text-neutral-950 shadow-xs' : 'text-neutral-600'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {cashTab === 'movimientos' && (
+              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                {visibleTransactions.length === 0 && visibleExpenses.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-5 text-center">
+                    Turno {resolvedShift} sin movimientos aún.
+                  </p>
+                ) : (
+                  <>
+                    {visibleTransactions.map((t) => {
+                      const canVoid =
+                        canDeleteHistory &&
+                        t.origen === 'Mostrador' &&
+                        !t.anulada &&
+                        Array.isArray(t.items) &&
+                        t.items.length > 0 &&
+                        onCancelPosSale;
+                      const isConfirmingVoid = confirmVoidId === t.id;
+                      return (
+                        <div
+                          key={t.id}
+                          className={`rounded-xl border px-3 py-2 text-xs space-y-1.5 ${
+                            t.anulada
+                              ? 'border-neutral-200 bg-neutral-100/70 opacity-75'
+                              : 'border-neutral-100 bg-neutral-50'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div
+                                className={`font-semibold truncate ${
+                                  t.anulada ? 'line-through text-neutral-500' : 'text-neutral-950'
+                                }`}
+                              >
+                                {t.concepto}
+                              </div>
+                              <div className="text-[11px] text-neutral-500">
+                                {t.hora} · {t.origen} · {t.metodo} · {t.turno || resolvedShift}
+                                {t.trabajadorNombre ? ` · ${t.trabajadorNombre}` : ''}
+                              </div>
+                            </div>
+                            <span
+                              className={`font-mono font-bold shrink-0 ${
+                                t.anulada ? 'line-through text-neutral-500' : 'text-neutral-950'
+                              }`}
+                            >
+                              +{formatMXN(t.montoMXN)}
+                            </span>
+                          </div>
+
+                          {canVoid && (
+                            <div className="flex justify-end">
+                              {!isConfirmingVoid ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmVoidId(t.id)}
+                                  className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                                >
+                                  Cancelar / Anular venta
+                                </button>
+                              ) : (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onCancelPosSale(t.id);
+                                      setConfirmVoidId(null);
+                                    }}
+                                    className="whitespace-nowrap rounded-lg bg-neutral-950 px-2 py-0.5 text-[11px] font-bold text-white cursor-pointer"
+                                  >
+                                    Confirmar anulación
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmVoidId(null)}
+                                    className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-neutral-700 cursor-pointer"
+                                  >
+                                    No
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {visibleExpenses.map((e) => (
+                      <div
+                        key={e.id}
+                        className="flex items-start justify-between gap-2 rounded-xl border border-dashed border-neutral-300 bg-white px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-neutral-900 truncate">{e.concepto}</div>
+                          <div className="text-[11px] text-neutral-500">
+                            {e.hora} · Gasto · {e.metodo} · {e.turno || resolvedShift}
+                          </div>
+                        </div>
+                        <span className="font-mono font-bold text-neutral-700 shrink-0">
+                          -{formatMXN(e.montoMXN)}
+                        </span>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+
+            {cashTab === 'vencimientos' && (
+              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                {todayExpiringMembers.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-5 text-center">
+                    Sin vencimientos urgentes hoy.
+                  </p>
+                ) : (
+                  todayExpiringMembers.slice(0, 12).map((m) => (
+                    <div
+                      key={`exp-${m.id}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span
+                          className={`h-2 w-2 rounded-full shrink-0 ${
+                            m.estadoVencimiento === 'vencido' ? 'bg-red-500' : 'bg-amber-500'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold text-neutral-950 truncate">{m.nombre}</div>
+                          <div className="text-[11px] text-neutral-500">
+                            {urgencyLabel(m)} · Vence {m.fechaVencimiento}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!isCashOpen}
+                        onClick={() => openInlineCharge(m)}
+                        className="whitespace-nowrap rounded-lg border border-neutral-950 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        Renovar
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {cashTab === 'avisos' && (
+              <div className="max-h-72 overflow-y-auto pr-1">{renderPaymentNoticesList()}</div>
+            )}
+
+            {cashTab === 'cortes' && canViewCharts && (
+              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                {!canDeleteHistory && (
+                  <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-[11px] text-neutral-600">
+                    Cortes protegidos: solo Admin puede ajustar historial financiero.
+                  </div>
+                )}
+                {shiftHistory.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-5 text-center">Sin cortes cerrados todavía.</p>
+                ) : (
+                  shiftHistory.map((cut) => {
+                    const isEditingThisCut = editingCutId === cut.id;
+                    return (
+                      <div
+                        key={cut.id}
+                        className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-xs space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-neutral-950 flex items-center gap-1 truncate">
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{cut.fecha}</span>
+                            </div>
+                            <div className="text-[11px] text-neutral-500">
+                              Memb. {formatMXN(cut.membresiasMXN)} · Mostr. {formatMXN(cut.mostradorMXN)} · Gastos {formatMXN(cut.gastosMXN)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono font-bold text-neutral-950">
+                              {formatMXN(cut.netoMXN)}
+                            </span>
+                            {canDeleteHistory && onUpdateClosedCut && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isEditingThisCut) {
+                                    setEditingCutId(null);
+                                  } else {
+                                    setEditingCutId(cut.id);
+                                    setCutNetoDraft(String(cut.netoMXN ?? 0));
+                                    setCutNoteDraft(cut.notaAjuste || '');
+                                  }
+                                }}
+                                className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                              >
+                                {isEditingThisCut ? 'Cerrar' : 'Ajustar'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isEditingThisCut && canDeleteHistory && (
+                          <div className="pt-2 border-t border-neutral-200 flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="number"
+                              value={cutNetoDraft}
+                              onChange={(e) => setCutNetoDraft(e.target.value)}
+                              className="w-24 rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs font-mono font-bold text-neutral-950"
+                            />
+                            <input
+                              type="text"
+                              value={cutNoteDraft}
+                              onChange={(e) => setCutNoteDraft(e.target.value)}
+                              placeholder="Motivo del ajuste..."
+                              className="flex-1 min-w-[120px] rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-950"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateClosedCut({
+                                  cutId: cut.id,
+                                  netoMXN: Number(cutNetoDraft),
+                                  notaAjuste: cutNoteDraft,
+                                });
+                                setEditingCutId(null);
+                              }}
+                              style={theme?.buttonStyle}
+                              className="whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer"
+                            >
+                              Guardar
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {cashTab === 'auditoria' && canViewCharts && (
+              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                {auditTrail.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-5 text-center">Sin registros aún.</p>
+                ) : (
+                  auditTrail.map((a) => (
+                    <div
+                      key={a.id}
+                      className="rounded-xl border border-neutral-100 bg-neutral-50 px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between text-[11px] text-neutral-500">
+                        <span className="font-mono font-semibold text-neutral-900">{a.accion}</span>
+                        <span className="font-mono">
+                          {a.hora} · {a.actor}
+                        </span>
+                      </div>
+                      <div className="text-neutral-700 mt-0.5">{a.detalle}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+        )}
+      </div>
+
+      {/* FILA 3 — Bloque Inferior de Ancho Completo (CALENDARIO) */}
+      <div className="w-full">
+        <MembershipCalendar
+          members={enrichedMembers}
+          renewals={renewals}
+          transactions={transactions}
+          theme={theme}
+          isAdmin={isAdmin}
+          isCashOpen={isCashOpen}
+          onQuickChargeMember={(member) => {
+            setMainLeftTab('socios');
+            setSearch(member.nombre);
+            setListFilter('todos');
+            openInlineCharge(member);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+      </div>
+
+      {sectionView === 'cash' && canViewCharts && (
+        <RevenueMembersChart
+          compact
+          transactions={transactions}
+          shiftHistory={shiftHistory}
+          theme={theme}
+        />
+      )}
+
+      {detailMember && (
+        <MemberDetailModal
+          member={detailMember}
+          renewals={renewals}
+          machines={machines}
+          timeSlot={timeSlot}
+          gymConfig={gymConfig}
+          existingMembers={members}
+          theme={theme}
+          isAdmin={isAdmin}
+          onClose={() => setDetailMemberId(null)}
+          onSavePlanOrGoal={(patch) => onSaveMember(patch)}
+          onRegisterFingerprint={onRegisterFingerprint}
+          onProbeUsb={onProbeUsb}
+          onEditFullProfile={(m) => {
+            setDetailMemberId(null);
+            setEditingMember(m);
+            setShowMemberModal(true);
+          }}
+          onQuickCharge={(m) => {
+            setDetailMemberId(null);
+            openInlineCharge(m);
+          }}
+          onDeleteMember={(id) => {
+            onDeleteMember?.(id);
+            setDetailMemberId(null);
+          }}
+        />
+      )}
+
+      {showMemberModal && (
+        <MemberFormModal
+          member={editingMember}
+          planPrices={planPrices}
+          gymConfig={gymConfig}
+          usbReader={gymConfig?.usbReader}
+          existingMembers={members}
+          theme={theme}
+          isAdmin={isAdmin}
+          onProbeUsb={onProbeUsb}
+          onClose={() => {
+            setShowMemberModal(false);
+            setEditingMember(null);
+          }}
+          onSaveMember={(payload) => onSaveMember(payload)}
+        />
+      )}
+
+      {showExpenseModal && (
+        <ExpenseModal
+          onClose={() => setShowExpenseModal(false)}
+          onConfirmExpense={(payload) => {
+            onRegisterExpense(payload);
+            setShowExpenseModal(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}

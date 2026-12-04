@@ -1,0 +1,2316 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Navbar from './components/Navbar';
+import CheckinSplashModal from './components/CheckinSplashModal';
+import GlobalBarcodePOSListener from './components/GlobalBarcodePOSListener';
+import MemberPortalPage from './components/MemberPortalPage';
+import OperatorSwitchModal from './components/OperatorSwitchModal';
+import ProductFormModal from './components/ProductFormModal';
+import ShiftHandoverConfirmModal from './components/ShiftHandoverConfirmModal';
+import JriCommandPage from './components/JriCommandPage';
+import JsoLogo from './components/JsoLogo';
+import SecondMonitorView from './components/SecondMonitorView';
+import StaffLoginPage from './components/StaffLoginPage';
+import CashAndMembersPage from './pages/CashAndMembersPage';
+import CajaPage from './pages/CajaPage';
+import TurnstilePage from './pages/TurnstilePage';
+import RoutinesPage from './pages/RoutinesPage';
+import MachinesPage from './pages/MachinesPage';
+import ReportsAndCutsPage from './pages/ReportsAndCutsPage';
+import SettingsPage from './pages/SettingsPage';
+import { GYM_CAPACITY } from './data/mockData';
+import { triggerTurnstileOpen } from './services/accessHardwareService';
+import {
+  backendSync,
+  checkBackendHealth,
+  checkLocalBridgeHealth,
+  getApiEndpointsConfig,
+  setApiForceOffline,
+  setApiGymId,
+  setApiUserRole,
+  subscribeAccessStream,
+} from './services/apiClient';
+import {
+  DEFAULT_USB_PORTS,
+  adjustMachineAvailableUnits,
+  applyAuthenticatedStaffSession,
+  canDeleteFinancialHistory,
+  canEditCoachRoutines,
+  canOperateReception,
+  canUseLocalHardwareBridge,
+  canViewGlobalCharts,
+  cancelMemberPaymentNotice,
+  cancelPosSale,
+  closeShiftCut,
+  closeOperatorTurnAudit,
+  completePosSale,
+  computeCashSummary,
+  confirmAllMemberPaymentNotices,
+  confirmMemberPaymentNotice,
+  createMasterGymDatabase,
+  createMemberPaymentNotice,
+  deleteGymMachine,
+  deleteGymMember,
+  deleteStaffUser,
+  filterCollectionByGymId,
+  getActiveUser,
+  importBulkMembers,
+  isAdminUser,
+  isManagerOrAdmin,
+  openCashRegisterShift,
+  recordMemberDailyWeight,
+  recordMemberExerciseLog,
+  recordTurnstileExit,
+  registerMemberFingerprint,
+  registerMemberPayment,
+  registerCajaPurchaseOrExpense,
+  registerShiftExpense,
+  resolveMasterGymRequest,
+  resolveMemberFrequencyRequest,
+  restoreFullBackup,
+  saveCatalogProduct,
+  saveGymMachine,
+  saveManualCoachRoutine,
+  saveMemberProfile,
+  saveStaffUser,
+  saveTurnstileUsbConfig,
+  saveUsbReaderPort,
+  setCashRegisterShift,
+  submitMemberFrequencyRequest,
+  submitPhysicalCount,
+  switchActiveGymWorkspace,
+  switchActiveUser,
+  switchOperatorWithPin,
+  testTurnstileUsbConnection,
+  testUsbReaderConnection,
+  toggleGymAccessStatus,
+  toggleMachineMaintenance,
+  toggleMemberRestDay,
+  updateClosedShiftCut,
+  updateGymConfig,
+  updateGymRoutineTemplate,
+  updateMachineBaseOccupancy,
+  validateTurnstileAccess,
+} from './services/gymApi';
+import {
+  DEFAULT_GYM_ID,
+  clearStaffSession,
+  loadGymState,
+  loadOperatorLock,
+  loadPortalSession,
+  loadPosCart,
+  loadStaffSession,
+  resetGymState,
+  resetSystemToZero,
+  saveGymState,
+  saveOperatorLock,
+  savePosCart,
+  saveScopedGymDatabase,
+  saveStaffSession,
+} from './utils/storage';
+import {
+  isSupabaseConfigured,
+  subscribeRealtimeGym,
+  syncGymStateToCloud,
+} from './services/syncEngine';
+import {
+  enqueueSyncOperation,
+  flushSyncQueue,
+  loadConnectivityMode,
+  loadSyncQueue,
+  saveConnectivityMode,
+} from './utils/syncQueue';
+import { detectShiftFromDate, resolveAutoShiftInfo } from './utils/shiftUtils';
+import { resolveZoneTheme } from './utils/theme';
+
+function broadcastMonitorUpdate() {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('gymflow_monitor');
+      ch.postMessage({ type: 'SYNC', timestamp: Date.now() });
+      ch.close();
+    }
+  } catch {
+    // Ignore if BroadcastChannel is unavailable
+  }
+}
+
+function isPortalPathOrQuery() {
+  if (typeof window === 'undefined') return false;
+  return (
+    /^\/(portal|mi-gym)\/?$/i.test(window.location.pathname) ||
+    new URLSearchParams(window.location.search).get('view') === 'portal'
+  );
+}
+
+function isLoginPath() {
+  if (typeof window === 'undefined') return false;
+  return /^\/login\/?$/i.test(window.location.pathname);
+}
+
+function isAdminMasterPath() {
+  if (typeof window === 'undefined') return false;
+  return /^\/admin-master\/?$/i.test(window.location.pathname);
+}
+
+function isJriCommandPath() {
+  if (typeof window === 'undefined') return false;
+  return /^\/jri-command\/?$/i.test(window.location.pathname);
+}
+
+export default function App() {
+  const isMonitorQuery =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('view') === 'monitor';
+  const isPortalRoute = isPortalPathOrQuery();
+
+  const [staffSession, setStaffSession] = useState(() => loadStaffSession());
+  const [gymState, setGymState] = useState(() => {
+    const loaded = loadGymState();
+    const sess = loadStaffSession();
+    if (sess?.userId) {
+      const needsSync =
+        loaded.activeUserId !== sess.userId ||
+        (sess.gym_id && loaded.gymConfig?.gym_id !== sess.gym_id);
+      if (needsSync) {
+        return applyAuthenticatedStaffSession(loaded, {
+          user: {
+            id: sess.userId,
+            email: sess.email,
+            nombre: sess.nombre,
+            rol: sess.rol,
+            gym_id: sess.gym_id,
+          },
+          gym: {
+            gym_id: sess.gym_id,
+            nombreGym: sess.nombreGym || loaded.gymConfig?.nombreGym,
+          },
+        }).state;
+      }
+    }
+    return loaded;
+  });
+  const gymStateRef = React.useRef(gymState);
+  gymStateRef.current = gymState;
+
+  const commitGymState = useCallback((updaterOrNext) => {
+    const current = gymStateRef.current;
+    const next =
+      typeof updaterOrNext === 'function' ? updaterOrNext(current) : updaterOrNext;
+    if (!next) return current;
+    gymStateRef.current = next;
+    saveGymState(next);
+    broadcastMonitorUpdate();
+    setGymState(next);
+    return next;
+  }, []);
+
+  const [portalSession, setPortalSession] = useState(() => loadPortalSession());
+  const [activeTab, setActiveTab] = useState('membresias');
+  const [monitorMode, setMonitorMode] = useState(isMonitorQuery);
+  const [portalMode, setPortalMode] = useState(isPortalRoute);
+  const [loginRouteMode, setLoginRouteMode] = useState(() => isLoginPath());
+  const [adminMasterRouteMode, setAdminMasterRouteMode] = useState(() => isAdminMasterPath());
+  const [jriCommandMode, setJriCommandMode] = useState(() => isJriCommandPath());
+  const [operatorLocked, setOperatorLocked] = useState(
+    () => loadOperatorLock() || Boolean(gymState?.cashShiftSession?.isOpen === false)
+  );
+  const [splashDisplay, setSplashDisplay] = useState(null);
+  const [preselectedMemberId, setPreselectedMemberId] = useState(null);
+  const [initialPosTab, setInitialPosTab] = useState(null);
+  const [initialCajaTab, setInitialCajaTab] = useState('inventario');
+  const clearInitialCajaTab = useCallback(() => setInitialCajaTab(null), []);
+  const clearInitialPosTab = useCallback(() => setInitialPosTab(null), []);
+  const [posCart, setPosCartState] = useState(() => loadPosCart());
+  const setPosCart = useCallback((updaterOrNext) => {
+    setPosCartState((prev) => {
+      const next =
+        typeof updaterOrNext === 'function' ? updaterOrNext(prev) : updaterOrNext;
+      savePosCart(next);
+      return next;
+    });
+  }, []);
+  const [barcodeDraftForNewProduct, setBarcodeDraftForNewProduct] = useState(null);
+  const [handoverConfirmIntent, setHandoverConfirmIntent] = useState(null); // null | 'switch' | 'logout'
+  const [backendOnline, setBackendOnline] = useState(false);
+  const [localBridgeOnline, setLocalBridgeOnline] = useState(false);
+  const [navigatorOnline, setNavigatorOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [connectivityMode, setConnectivityMode] = useState(() => loadConnectivityMode());
+  const [pendingSyncCount, setPendingSyncCount] = useState(() => loadSyncQueue().length);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const [toast, setToast] = useState(null);
+  const showSplashRef = React.useRef(true);
+  showSplashRef.current = gymState.gymConfig?.mostrarPantallazo !== false;
+
+  const activeGymId = gymState.gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const endpointConfig = getApiEndpointsConfig();
+  const cloudConfigured = Boolean(endpointConfig.cloudApiOrigin || endpointConfig.supabaseConfigured);
+  const isOfflineEffective =
+    connectivityMode === 'offline' ||
+    !navigatorOnline ||
+    (connectivityMode === 'online' && !backendOnline);
+
+  useEffect(() => {
+    setApiGymId(activeGymId);
+  }, [activeGymId]);
+
+  useEffect(() => {
+    setApiForceOffline(connectivityMode === 'offline');
+  }, [connectivityMode]);
+
+  const scopedMembers = useMemo(
+    () => filterCollectionByGymId(gymState.members, activeGymId),
+    [gymState.members, activeGymId]
+  );
+  const scopedMachines = useMemo(
+    () => filterCollectionByGymId(gymState.machines, activeGymId),
+    [gymState.machines, activeGymId]
+  );
+  const scopedRenewals = useMemo(
+    () => filterCollectionByGymId(gymState.renewals, activeGymId),
+    [gymState.renewals, activeGymId]
+  );
+  const scopedTransactions = useMemo(
+    () => filterCollectionByGymId(gymState.transactions, activeGymId),
+    [gymState.transactions, activeGymId]
+  );
+  const scopedExpenses = useMemo(
+    () => filterCollectionByGymId(gymState.expenses, activeGymId),
+    [gymState.expenses, activeGymId]
+  );
+  const scopedShiftHistory = useMemo(
+    () => filterCollectionByGymId(gymState.shiftHistory, activeGymId),
+    [gymState.shiftHistory, activeGymId]
+  );
+  const scopedAccessLogs = useMemo(
+    () => filterCollectionByGymId(gymState.accessLogs, activeGymId),
+    [gymState.accessLogs, activeGymId]
+  );
+  const scopedUsers = useMemo(
+    () => filterCollectionByGymId(gymState.users, activeGymId),
+    [gymState.users, activeGymId]
+  );
+  const scopedPaymentNotices = useMemo(
+    () => filterCollectionByGymId(gymState.paymentNotices || [], activeGymId),
+    [gymState.paymentNotices, activeGymId]
+  );
+  const scopedFrequencyRequests = useMemo(
+    () => filterCollectionByGymId(gymState.frequencyRequests || [], activeGymId),
+    [gymState.frequencyRequests, activeGymId]
+  );
+
+  const theme = useMemo(
+    () => resolveZoneTheme(gymState.gymConfig),
+    [gymState.gymConfig]
+  );
+
+  const activeUser = useMemo(() => getActiveUser(gymState), [gymState]);
+  const isMemberRoleActive = Boolean(
+    portalSession &&
+      (portalSession.role === 'socio' || portalSession.role === 'cliente') &&
+      portalSession.memberId
+  );
+  const isAdmin = !isMemberRoleActive && isAdminUser(gymState);
+  const isManagerAdmin = !isMemberRoleActive && isManagerOrAdmin(gymState);
+  const canEditCoach = !isMemberRoleActive && canEditCoachRoutines(gymState);
+  const canReception = !isMemberRoleActive && canOperateReception(gymState);
+  const canViewCharts = !isMemberRoleActive && isAdmin;
+  const canDeleteHistory = !isMemberRoleActive && canDeleteFinancialHistory(gymState);
+  const isStaffAuthenticated = Boolean(staffSession?.userId && staffSession?.rol);
+  const canUseHardwareBridge =
+    isStaffAuthenticated &&
+    !isMemberRoleActive &&
+    !portalMode &&
+    !loginRouteMode &&
+    canUseLocalHardwareBridge(activeUser?.rol);
+
+  // Sync saved staff session (gym_id + user role) into workspace state on mount/change
+  useEffect(() => {
+    if (!staffSession?.userId) return;
+    const needsSync =
+      gymState.activeUserId !== staffSession.userId ||
+      (staffSession.gym_id && gymState.gymConfig?.gym_id !== staffSession.gym_id);
+    if (!needsSync) return;
+
+    commitGymState((prev) =>
+      applyAuthenticatedStaffSession(prev, {
+        user: {
+          id: staffSession.userId,
+          email: staffSession.email,
+          nombre: staffSession.nombre,
+          rol: staffSession.rol,
+          gym_id: staffSession.gym_id,
+        },
+        gym: {
+          gym_id: staffSession.gym_id,
+          nombreGym: prev.gymConfig?.nombreGym || staffSession.nombreGym,
+        },
+      }).state
+    );
+  }, [commitGymState, staffSession?.userId, staffSession?.gym_id, staffSession?.rol, staffSession?.nombre, staffSession?.email, staffSession?.nombreGym]);
+
+  useEffect(() => {
+    if (isMemberRoleActive) return;
+    if (activeTab === 'settings' && !isAdmin) {
+      setActiveTab(canReception ? 'membresias' : 'routines');
+    } else if (activeTab === 'reports' && !canViewCharts) {
+      setActiveTab(canReception ? 'membresias' : 'routines');
+    } else if (['membresias', 'cash', 'pos', 'access', 'turnstile'].includes(activeTab) && !canReception) {
+      setActiveTab('routines');
+    } else if ((activeTab === 'routines' || activeTab === 'machines') && !canEditCoach && !canReception && !isManagerAdmin) {
+      setActiveTab('membresias');
+    }
+  }, [activeTab, isMemberRoleActive, isAdmin, canViewCharts, canReception, canEditCoach, isManagerAdmin]);
+
+  useEffect(() => {
+    if (isMemberRoleActive) {
+      setApiUserRole('socio', portalSession?.nombre || 'Socio', false);
+      setPortalMode(true);
+      setMonitorMode(false);
+      if (typeof window !== 'undefined' && !/^\/mi-gym\/?$/i.test(window.location.pathname)) {
+        window.history?.replaceState?.({}, '', '/mi-gym');
+      }
+      return;
+    }
+    setApiUserRole(activeUser?.rol || 'Admin', activeUser?.nombre, canEditCoach);
+  }, [isMemberRoleActive, portalSession?.nombre, activeUser?.rol, activeUser?.nombre, canEditCoach]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const enforceRoutes = () => {
+      const latestSession = loadPortalSession(activeGymId);
+      const memberLocked = Boolean(
+        latestSession &&
+          (latestSession.role === 'socio' || latestSession.role === 'cliente') &&
+          latestSession.memberId
+      );
+      if (memberLocked) {
+        setPortalSession(latestSession);
+        setPortalMode(true);
+        setMonitorMode(false);
+        if (!/^\/mi-gym\/?$/i.test(window.location.pathname)) {
+          window.history?.replaceState?.({}, '', '/mi-gym');
+        }
+        return;
+      }
+      if (isJriCommandPath()) {
+        setJriCommandMode(true);
+        setPortalMode(false);
+        setLoginRouteMode(false);
+        setAdminMasterRouteMode(false);
+      } else if (isPortalPathOrQuery()) {
+        setJriCommandMode(false);
+        setPortalMode(true);
+        setLoginRouteMode(false);
+        setAdminMasterRouteMode(false);
+      } else if (isAdminMasterPath()) {
+        setJriCommandMode(false);
+        setPortalMode(false);
+        setLoginRouteMode(true);
+        setAdminMasterRouteMode(true);
+      } else if (isLoginPath()) {
+        setJriCommandMode(false);
+        setPortalMode(false);
+        setLoginRouteMode(true);
+        setAdminMasterRouteMode(false);
+      } else {
+        setJriCommandMode(false);
+        setPortalMode(false);
+        setLoginRouteMode(false);
+        setAdminMasterRouteMode(false);
+      }
+    };
+    enforceRoutes();
+    window.addEventListener('popstate', enforceRoutes);
+    return () => window.removeEventListener('popstate', enforceRoutes);
+  }, [activeGymId]);
+
+  // Real-time connectivity detector + role-gated local hardware bridge + SSE stream
+  useEffect(() => {
+    let mounted = true;
+    const probeHealth = async () => {
+      if (canUseHardwareBridge) {
+        const bridgeOk = await checkLocalBridgeHealth();
+        if (mounted) {
+          setLocalBridgeOnline(bridgeOk);
+          if (!cloudConfigured) {
+            setBackendOnline(bridgeOk);
+          }
+        }
+      } else if (mounted) {
+        setLocalBridgeOnline(false);
+      }
+
+      if (cloudConfigured) {
+        const cloudOk = await checkBackendHealth(true);
+        if (mounted) setBackendOnline(cloudOk);
+      } else if (!canUseHardwareBridge && mounted) {
+        setBackendOnline(false);
+      }
+    };
+    probeHealth();
+
+    const onBrowserOnline = () => {
+      setNavigatorOnline(true);
+      probeHealth();
+    };
+    const onBrowserOffline = () => {
+      setNavigatorOnline(false);
+    };
+
+    window.addEventListener('online', onBrowserOnline);
+    window.addEventListener('offline', onBrowserOffline);
+    const pingTimer = setInterval(probeHealth, 12000);
+
+    const applySseCheckin = (evt) => {
+      if (!mounted || !evt) return;
+      const nextDisplay = evt.checkinDisplay || evt.lastCheckinDisplay;
+      if (!nextDisplay && !evt.monitorStatus && !evt.turnstileUsb && !evt.usbReader) return;
+
+      commitGymState((prev) => ({
+        ...prev,
+        ...(nextDisplay ? { lastCheckinDisplay: nextDisplay } : {}),
+        ...(Array.isArray(evt.accessLogs) ? { accessLogs: evt.accessLogs } : {}),
+        members: nextDisplay?.allowed && nextDisplay?.member?.id
+          ? prev.members.map((m) =>
+              m.id === nextDisplay.member.id ? { ...m, enPiso: true } : m
+            )
+          : prev.members,
+        gymConfig: {
+          ...prev.gymConfig,
+          ...(evt.turnstileUsb ? { turnstileUsb: evt.turnstileUsb } : {}),
+          ...(evt.usbReader ? { usbReader: evt.usbReader } : {}),
+        },
+      }));
+
+      if (
+        evt.origen === 'digitalpersona_monitor' &&
+        nextDisplay?.allowed &&
+        showSplashRef.current
+      ) {
+        setSplashDisplay(nextDisplay);
+      }
+    };
+
+    // Connect SSE stream to local hardware bridge ONLY for Admin, Encargado or Recepcionista/Trabajador
+    const unsubscribe = canUseHardwareBridge
+      ? subscribeAccessStream({
+          onSnapshot: (snap) => {
+            if (mounted) {
+              setLocalBridgeOnline(true);
+              setBackendOnline(true);
+            }
+            applySseCheckin(snap);
+          },
+          onCheckin: (evt) => {
+            if (mounted) {
+              setLocalBridgeOnline(true);
+              setBackendOnline(true);
+            }
+            applySseCheckin(evt);
+          },
+          onPaymentNotice: (evt) => {
+            if (!mounted || !evt?.notice) return;
+            const notice = evt.notice;
+            if ((notice.gym_id || activeGymId) !== activeGymId) return;
+            commitGymState((prev) => {
+              const exists = (prev.paymentNotices || []).some((n) => n.id === notice.id);
+              if (exists) return prev;
+              return {
+                ...prev,
+                paymentNotices: [notice, ...(prev.paymentNotices || [])],
+              };
+            });
+            showToast(`Aviso de pago: ${notice.memberNombre} (${notice.cuandoPaga} ${notice.horaLlegada})`);
+          },
+          onPaymentNoticeConfirmed: (evt) => {
+            if (!mounted || !evt?.notice) return;
+            commitGymState((prev) => ({
+              ...prev,
+              paymentNotices: (prev.paymentNotices || []).map((n) =>
+                n.id === evt.notice.id ? evt.notice : n
+              ),
+              ...(evt.member?.id
+                ? {
+                    members: prev.members.map((m) =>
+                      m.id === evt.member.id ? { ...m, ...evt.member } : m
+                    ),
+                  }
+                : {}),
+            }));
+          },
+          onFrequencyRequestCreated: (evt) => {
+            if (!mounted || !evt?.request) return;
+            const freqReq = evt.request;
+            if ((freqReq.gym_id || activeGymId) !== activeGymId) return;
+            commitGymState((prev) => {
+              const exists = (prev.frequencyRequests || []).some((r) => r.id === freqReq.id);
+              if (exists) return prev;
+              return {
+                ...prev,
+                frequencyRequests: [freqReq, ...(prev.frequencyRequests || [])],
+              };
+            });
+            showToast(
+              `Solicitud Coach: ${freqReq.memberNombre} pidió ${freqReq.muscle} F${freqReq.frequency}`
+            );
+          },
+          onFrequencyRequestResolved: (evt) => {
+            if (!mounted || !evt?.request) return;
+            commitGymState((prev) => ({
+              ...prev,
+              frequencyRequests: (prev.frequencyRequests || []).map((r) =>
+                r.id === evt.request.id ? evt.request : r
+              ),
+              ...(evt.member?.id
+                ? {
+                    members: prev.members.map((m) =>
+                      m.id === evt.member.id ? { ...m, ...evt.member } : m
+                    ),
+                  }
+                : {}),
+            }));
+          },
+          onMonitorStatus: (evt) => {
+            if (!mounted || !evt?.monitorStatus) return;
+            const ms = evt.monitorStatus;
+            commitGymState((prev) => ({
+              ...prev,
+              gymConfig: {
+                ...prev.gymConfig,
+                usbReader: {
+                  ...(prev.gymConfig?.usbReader || {}),
+                  puerto: ms.readerName || prev.gymConfig?.usbReader?.puerto || 'DigitalPersona U.are.U 4500',
+                  conectado: Boolean(ms.listening),
+                  estado: ms.listening ? 'conectado' : ms.error ? 'sin_respuesta' : 'sin_probar',
+                  mensaje: ms.listening
+                    ? `Escucha continua activa (${ms.readerName || 'U.are.U 4500'})`
+                    : ms.error || prev.gymConfig?.usbReader?.mensaje || '',
+                },
+              },
+            }));
+          },
+        })
+      : () => {};
+
+    return () => {
+      mounted = false;
+      window.removeEventListener('online', onBrowserOnline);
+      window.removeEventListener('offline', onBrowserOffline);
+      clearInterval(pingTimer);
+      unsubscribe();
+    };
+  }, [activeGymId, canUseHardwareBridge, cloudConfigured]);
+
+  // Automatic flush of offline syncQueue as soon as internet / online mode returns
+  useEffect(() => {
+    if (isOfflineEffective || isSyncing) return;
+    const pending = loadSyncQueue().filter((op) => (op.gym_id || activeGymId) === activeGymId);
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    setIsSyncing(true);
+    flushSyncQueue({ gymId: activeGymId, syncBatchFn: backendSync.syncBatch })
+      .then((res) => {
+        if (cancelled) return;
+        setPendingSyncCount(loadSyncQueue().length);
+        if (res.ok && res.synced > 0) {
+          showToast(`${res.synced} operación(es) offline sincronizada(s) con la nube.`);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsSyncing(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOfflineEffective, pendingSyncCount, activeGymId]);
+
+  // Real-time cloud sync subscription (Supabase Realtime when credentials are configured)
+  useEffect(() => {
+    if (isOfflineEffective || !isSupabaseConfigured()) return undefined;
+    const unsubRealtime = subscribeRealtimeGym(activeGymId, (remoteSnapshot) => {
+      if (remoteSnapshot && typeof remoteSnapshot === 'object') {
+        commitGymState((prev) => ({
+          ...prev,
+          ...(Array.isArray(remoteSnapshot.members) ? { members: remoteSnapshot.members } : {}),
+          ...(Array.isArray(remoteSnapshot.gyms) ? { gyms: remoteSnapshot.gyms } : {}),
+          ...(remoteSnapshot.gymConfig ? { gymConfig: remoteSnapshot.gymConfig } : {}),
+        }));
+      }
+    });
+    return () => unsubRealtime();
+  }, [activeGymId, isOfflineEffective, commitGymState]);
+
+  // Scroll always to (0, 0) on tab or view change
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    }
+  }, [activeTab, monitorMode]);
+
+  const handleSelectTab = (tab) => {
+    if (tab === 'pos') {
+      setInitialCajaTab('inventario');
+      setActiveTab('cash');
+    } else {
+      const normalized = tab === 'turnstile' ? 'access' : tab;
+      setActiveTab(normalized);
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    }
+  };
+
+  // Safe localStorage persistence + notify 2nd monitor
+  useEffect(() => {
+    saveGymState(gymState);
+    broadcastMonitorUpdate();
+  }, [gymState]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const showToast = (message) => {
+    if (!message) return;
+    setToast({ message, id: Date.now() });
+  };
+
+  const liveOccupancy = useMemo(() => {
+    const maxCap = Number(gymState.gymConfig?.capacidadMaxima) || GYM_CAPACITY;
+    const membersOnFloor = scopedMembers.filter((m) => m.enPiso).length;
+    return Math.min(maxCap, Math.max(0, membersOnFloor));
+  }, [scopedMembers, gymState.gymConfig?.capacidadMaxima]);
+
+  const handleResetDemo = () => {
+    if (isResetting) return;
+    setIsResetting(true);
+    setTimeout(() => {
+      const fresh = resetGymState();
+      commitGymState(fresh);
+      setSplashDisplay(null);
+      setIsResetting(false);
+      showToast('Datos demo restaurados.');
+    }, 180);
+  };
+
+  const handleResetSystemToZero = () => {
+    const fresh = resetSystemToZero(gymStateRef.current);
+    commitGymState(fresh);
+    setSplashDisplay(null);
+    showToast('Sistema reiniciado en ceros (Modo Producción Real).');
+  };
+
+  const syncOrQueueOperation = async (type, payload, remoteCallFn) => {
+    const stampedPayload = {
+      ...(payload || {}),
+      gym_id: activeGymId,
+      updated_at: payload?.updated_at || new Date().toISOString(),
+    };
+    if (!isOfflineEffective && backendOnline && typeof remoteCallFn === 'function') {
+      const res = await remoteCallFn();
+      if (res && res.ok !== false && !res.offlineForced) {
+        return res;
+      }
+    }
+    const nextQueue = enqueueSyncOperation({
+      gym_id: activeGymId,
+      type,
+      payload: stampedPayload,
+      updated_at: stampedPayload.updated_at,
+    });
+    setPendingSyncCount(nextQueue.length);
+    return null;
+  };
+
+  const handleForceSyncNow = async () => {
+    if (isSyncing) return;
+    if (connectivityMode === 'offline') {
+      showToast('Tienes Modo Offline forzado. Cambia a Automático o En Línea para sincronizar.');
+      return;
+    }
+    setIsSyncing(true);
+    try {
+      const reachable = await checkBackendHealth(true);
+      setBackendOnline(reachable);
+      if (!reachable) {
+        showToast('Sin conexión con el servidor. Las operaciones siguen guardadas localmente.');
+        return;
+      }
+      const res = await flushSyncQueue({
+        gymId: activeGymId,
+        syncBatchFn: backendSync.syncBatch,
+      });
+      const left = loadSyncQueue().length;
+      setPendingSyncCount(left);
+      if (res.ok) {
+        showToast(
+          res.synced > 0
+            ? `Sincronización completada: ${res.synced} operación(es) enviadas.`
+            : 'Todo está al día (0 operaciones pendientes).'
+        );
+      } else {
+        showToast(res.error?.message || 'Error al sincronizar cola pendiente.');
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleChangeConnectivityMode = (nextMode) => {
+    const clean = saveConnectivityMode(nextMode);
+    setConnectivityMode(clean);
+    showToast(
+      clean === 'offline'
+        ? 'Modo Offline activado: todo se guardará localmente en syncQueue.'
+        : clean === 'online'
+        ? 'Modo En Línea seleccionado: reconectando y sincronizando...'
+        : 'Modo Automático activado.'
+    );
+  };
+
+  const handleSubmitPortalPaymentNotice = async (payload, portalToken = '') => {
+    try {
+      const res = createMemberPaymentNotice(gymStateRef.current, payload);
+      commitGymState(res.state);
+      if (res.message) showToast(res.message);
+      const notice = res.notice || payload;
+      await syncOrQueueOperation('CREATE_PAYMENT_NOTICE', notice, () =>
+        backendSync.createPaymentNotice({ ...notice, gym_id: activeGymId }, portalToken)
+      );
+      return { ok: true, notice, message: res.message };
+    } catch (err) {
+      const errMsg = err?.message || 'No se pudo enviar el aviso de pago.';
+      showToast(errMsg);
+      return { ok: false, error: errMsg };
+    }
+  };
+
+  const handleSavePortalWeight = async (payload, portalToken = '') => {
+    try {
+      const res = recordMemberDailyWeight(gymStateRef.current, payload);
+      commitGymState(res.state);
+      if (res.message) showToast(res.message);
+      const syncResult = await syncOrQueueOperation(
+        'LOG_MEMBER_WEIGHT',
+        {
+          memberId: payload.memberId,
+          pesoKg: res.entry?.pesoKg ?? payload.pesoKg,
+          estaturaCm: payload.estaturaCm,
+          fecha: res.entry?.fecha ?? payload.fecha,
+        },
+        () =>
+          backendSync.savePortalWeight(
+            {
+              memberId: payload.memberId,
+              pesoKg: res.entry?.pesoKg ?? payload.pesoKg,
+              estaturaCm: payload.estaturaCm,
+              fecha: res.entry?.fecha ?? payload.fecha,
+              gym_id: activeGymId,
+            },
+            portalToken
+          )
+      );
+      return {
+        ok: true,
+        entry: syncResult?.entry || res.entry,
+        member: syncResult?.member || res.member,
+        message: res.message,
+      };
+    } catch (err) {
+      const errMsg = err?.message || 'No se pudo registrar el peso de hoy.';
+      showToast(errMsg);
+      return { ok: false, error: errMsg };
+    }
+  };
+
+  const handleConfirmAllPaymentNotices = () => {
+    const pendingSnapshot = scopedPaymentNotices.filter((n) => n.estado === 'pendiente');
+    const ok = applyServiceTransition(confirmAllMemberPaymentNotices, {});
+    if (ok && pendingSnapshot.length > 0) {
+      if (!isOfflineEffective && backendOnline) {
+        backendSync.confirmAllPaymentNotices();
+      } else {
+        for (const notice of pendingSnapshot) {
+          syncOrQueueOperation('RENEW_MEMBER', {
+            memberId: notice.memberId,
+            tipo: String(notice.tarifa || 'mensualidad').toLowerCase(),
+            metodo: String(notice.metodoPago || 'efectivo').toLowerCase(),
+            montoMXN: notice.montoMXN,
+          });
+        }
+      }
+    }
+  };
+
+  const handleLogPortalExercise = async (payload, portalToken = '') => {
+    try {
+      const res = recordMemberExerciseLog(gymStateRef.current, payload);
+      commitGymState(res.state);
+      const syncRes = await syncOrQueueOperation(
+        'LOG_EXERCISE',
+        payload,
+        () => backendSync.logPortalExercise({ ...payload, gym_id: activeGymId }, portalToken)
+      );
+      return {
+        ok: true,
+        member: syncRes?.member || res.member,
+        message: res.message,
+      };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'No se pudo guardar el ejercicio.' };
+    }
+  };
+
+  const handleSubmitPortalFrequencyRequest = async (payload, portalToken = '') => {
+    try {
+      const res = submitMemberFrequencyRequest(gymStateRef.current, payload);
+      commitGymState(res.state);
+      if (res.message) showToast(res.message);
+      const syncRes = await syncOrQueueOperation(
+        'CREATE_FREQUENCY_REQUEST',
+        payload,
+        () => backendSync.createFrequencyRequest({ ...payload, gym_id: activeGymId }, portalToken)
+      );
+      return {
+        ok: true,
+        autoApplied: res.autoApplied,
+        request: syncRes?.request || res.request,
+        member: syncRes?.member || res.member,
+        message: res.message,
+      };
+    } catch (err) {
+      const errMsg = err?.message || 'No se pudo procesar la solicitud de frecuencia.';
+      showToast(errMsg);
+      return { ok: false, error: errMsg };
+    }
+  };
+
+  const handleResolveFrequencyRequest = async (requestId, accion = 'aprobar') => {
+    const ok = applyServiceTransition(resolveMemberFrequencyRequest, { requestId, accion });
+    if (ok && backendOnline && !isOfflineEffective) {
+      await backendSync.resolveFrequencyRequest(requestId, { accion });
+    }
+  };
+
+  const handleOpenCashShift = (payload = {}) => {
+    const cleanPayload = {
+      ...payload,
+      turno: detectShiftFromDate(),
+    };
+    const ok = applyServiceTransition(openCashRegisterShift, cleanPayload);
+    if (ok && backendOnline && !isOfflineEffective) {
+      backendSync.openCashRegister(cleanPayload);
+    }
+  };
+
+  const handleImportMembersBulk = async (validRows) => {
+    const res = importBulkMembers(gymStateRef.current, validRows);
+    commitGymState(res.state);
+    showToast(res.message);
+    if (res.importedCount > 0) {
+      await syncOrQueueOperation(
+        'IMPORT_MEMBERS',
+        { members: res.importedMembers },
+        () => backendSync.importMembersBulk(res.importedMembers)
+      );
+    }
+    return {
+      importedCount: res.importedCount,
+      skippedCount: res.skippedCount,
+      message: res.message,
+    };
+  };
+
+  const handleOpenPortal = () => {
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      window.history.pushState({}, '', '/mi-gym');
+    }
+    setPortalMode(true);
+  };
+
+  const handleExitPortal = () => {
+    if (isMemberRoleActive) {
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        window.history.replaceState({}, '', '/mi-gym');
+      }
+      setPortalMode(true);
+      return;
+    }
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      window.history.pushState({}, '', '/');
+    }
+    setPortalMode(false);
+  };
+
+  const applyServiceTransition = (fn, payload) => {
+    try {
+      const { state: nextState, message } = fn(gymStateRef.current, payload);
+      commitGymState(nextState);
+      if (message) showToast(message);
+      return nextState;
+    } catch (err) {
+      showToast(err?.message || 'No se pudo completar la operación.');
+      return null;
+    }
+  };
+
+  const handleSaveMachine = (payload) => {
+    const exists = gymState.machines.some((m) => m.id === payload.id);
+    const nextState = applyServiceTransition(saveGymMachine, payload);
+    if (nextState && backendOnline) {
+      if (exists) {
+        backendSync.updateMachine(payload.id, payload);
+      } else {
+        backendSync.createMachine(payload);
+      }
+    }
+  };
+
+  const handleDeleteMachine = (machineId) => {
+    const nextState = applyServiceTransition(deleteGymMachine, machineId);
+    if (nextState && backendOnline) {
+      backendSync.deleteMachine(machineId);
+    }
+  };
+
+  const handleToggleMachineMaintenance = (machineId) => {
+    const nextState = applyServiceTransition(toggleMachineMaintenance, machineId);
+    const updated = nextState?.machines?.find((m) => m.id === machineId);
+    if (updated && backendOnline) {
+      backendSync.updateMachine(machineId, {
+        estado: updated.estado,
+        unidadesDisponibles: updated.unidadesDisponibles,
+      });
+    }
+  };
+
+  const handleAdjustMachineUnits = (machineId, delta) => {
+    const nextState = applyServiceTransition((s) => adjustMachineAvailableUnits(s, machineId, delta));
+    const updated = nextState?.machines?.find((m) => m.id === machineId);
+    if (updated && backendOnline) {
+      backendSync.updateMachine(machineId, {
+        estado: updated.estado,
+        unidadesDisponibles: updated.unidadesDisponibles,
+      });
+    }
+  };
+
+  const handleUpdateMachineOccupancy = (machineId, pct) => {
+    const { state: nextState } = updateMachineBaseOccupancy(gymStateRef.current, machineId, pct);
+    commitGymState(nextState);
+    if (backendOnline) {
+      backendSync.updateMachine(machineId, { ocupacionEstimada: pct });
+    }
+  };
+
+  const handleSimulateCheckIn = ({ memberId, huellaId, method, direction = 'entry' }) => {
+    const { state: nextState, result } = validateTurnstileAccess(gymStateRef.current, {
+      memberId,
+      huellaId,
+      method,
+      direction,
+    });
+    commitGymState(nextState);
+
+    if (result.isExit) {
+      if (result.message) showToast(result.message);
+      if (backendOnline) {
+        backendSync.checkout({ memberId: result.memberId || memberId, huellaId });
+      }
+      return result;
+    }
+
+    if (result.allowed) {
+      syncOrQueueOperation(
+        'CHECKIN_MEMBER',
+        {
+          memberId: result.memberId || memberId,
+          franjaHoraria: gymState.timeSlot,
+          metodo: method || 'Check-in Manual / Huella',
+          motivo: 'Acceso concedido',
+          permitido: true,
+        },
+        () => backendSync.checkinMember(result.memberId || memberId, gymState.timeSlot)
+      );
+      if (nextState.gymConfig?.mostrarPantallazo !== false && result.checkinDisplay) {
+        setSplashDisplay(result.checkinDisplay);
+      }
+    }
+
+    return result;
+  };
+
+  const handlePhysicalFingerprintCheckIn = async ({ signal } = {}) => {
+    if (!backendOnline) {
+      return {
+        ok: false,
+        allowed: false,
+        message:
+          'No se pudo conectar con el lector DigitalPersona (servidor local sin conexión).',
+      };
+    }
+
+    const apiRes = await backendSync.checkinWithPhysicalReader({
+      franjaHoraria: gymState.timeSlot,
+      timeoutMs: 25000,
+      signal,
+    });
+
+    if (!apiRes) {
+      return {
+        ok: false,
+        allowed: false,
+        message: 'No se pudo conectar con el lector DigitalPersona.',
+      };
+    }
+
+    if (apiRes.aborted) {
+      return {
+        ok: false,
+        allowed: false,
+        aborted: true,
+        message: 'Lectura cancelada.',
+      };
+    }
+
+    if (!apiRes.ok) {
+      return {
+        ok: false,
+        allowed: false,
+        message:
+          apiRes?.error?.message ||
+          apiRes?.mensaje ||
+          'No se pudo conectar con el lector DigitalPersona.',
+      };
+    }
+
+    if (apiRes.member?.id) {
+      const scanDir =
+        apiRes.direction === 'exit'
+          ? 'exit'
+          : apiRes.direction === 'entry'
+          ? 'entry'
+          : 'auto';
+      const { state: nextState, result } = validateTurnstileAccess(gymStateRef.current, {
+        memberId: apiRes.member.id,
+        method: 'DigitalPersona U.are.U 4500',
+        direction: scanDir,
+      });
+      commitGymState(nextState);
+      if (
+        result.allowed &&
+        !result.isExit &&
+        nextState.gymConfig?.mostrarPantallazo !== false &&
+        result.checkinDisplay
+      ) {
+        setSplashDisplay(result.checkinDisplay);
+      }
+      return { ok: true, ...result };
+    }
+
+    return {
+      ok: false,
+      allowed: false,
+      message: apiRes.motivo || 'No se pudo validar la huella en el lector DigitalPersona.',
+    };
+  };
+
+  const handleDetectUsbPorts = async () => {
+    if (backendOnline) {
+      const apiRes = await backendSync.detectUsbPorts();
+      if (apiRes?.ok && Array.isArray(apiRes.ports)) {
+        showToast(
+          apiRes.ports.length > 0
+            ? `${apiRes.ports.length} puerto(s) COM real(es) detectado(s).`
+            : '0 puertos COM físicos detectados en el equipo.'
+        );
+        return apiRes.ports;
+      }
+    }
+    showToast('Hardware local no detectado en este equipo.');
+    return [];
+  };
+
+  const handleSaveUsbPort = async (puerto) => {
+    try {
+      const res = saveUsbReaderPort(gymStateRef.current, { puerto });
+      commitGymState(res.state);
+      showToast(res.message);
+      if (backendOnline) {
+        await backendSync.updateGym({ usbReader: res.usbReader });
+      }
+      return res.usbReader;
+    } catch (err) {
+      showToast(err?.message || 'No se pudo guardar el puerto USB.');
+      return null;
+    }
+  };
+
+  const handleTestUsbReader = async (puerto) => {
+    let backendResult = null;
+    if (backendOnline) {
+      backendResult = await backendSync.testUsbReader(puerto);
+    }
+    const res = testUsbReaderConnection(gymStateRef.current, { puerto, backendResult });
+    commitGymState(res.state);
+    showToast(res.message);
+    return res.usbReader;
+  };
+
+  const handleSaveTurnstileUsbConfig = async ({ puerto, baudRate, ventanaSegundos }) => {
+    try {
+      const res = saveTurnstileUsbConfig(gymStateRef.current, { puerto, baudRate, ventanaSegundos });
+      commitGymState(res.state);
+      showToast(res.message);
+      if (backendOnline) {
+        await backendSync.updateGym({ turnstileUsb: res.turnstileUsb });
+      }
+      return res.turnstileUsb;
+    } catch (err) {
+      showToast(err?.message || 'No se pudo guardar configuración del torniquete.');
+      return null;
+    }
+  };
+
+  const handleTestTurnstileUsb = async ({ puerto, baudRate, ventanaSegundos } = {}) => {
+    let backendResult = null;
+    if (backendOnline) {
+      backendResult = await backendSync.testTurnstileUsb({
+        puerto,
+        baudRate,
+        ventanaSegundos,
+      });
+    }
+    const res = testTurnstileUsbConnection(gymStateRef.current, {
+      puerto,
+      baudRate,
+      ventanaSegundos,
+      backendResult,
+    });
+    commitGymState(res.state);
+    showToast(res.message);
+    return res.turnstileUsb;
+  };
+
+  const handleSaveManualCoachRoutine = (payload) => {
+    const res = applyServiceTransition(saveManualCoachRoutine, payload);
+    if (res && backendOnline) {
+      backendSync.saveManualCoachRoutine(payload);
+    }
+    return Boolean(res);
+  };
+
+  const handleOpenSecondMonitor = () => {
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('view', 'monitor');
+      const popup = window.open(url.toString(), 'gymflow_second_monitor');
+      if (!popup) {
+        setMonitorMode(true);
+      }
+    } else {
+      setMonitorMode(true);
+    }
+  };
+
+  const handleGoToStaffLogin = () => {
+    setPortalMode(false);
+    setMonitorMode(false);
+    setLoginRouteMode(!staffSession?.userId);
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      window.history.pushState({}, '', staffSession?.userId ? '/' : '/login');
+    }
+  };
+
+  const handleStaffAuthSuccess = ({ session, user, gym, nextState }) => {
+    if (nextState) {
+      commitGymState(nextState);
+    } else if (user) {
+      commitGymState((prev) => applyAuthenticatedStaffSession(prev, { user, gym }).state);
+    }
+    setStaffSession(session);
+    saveOperatorLock(false);
+    setOperatorLocked(false);
+    setPortalMode(false);
+    setLoginRouteMode(false);
+    setAdminMasterRouteMode(false);
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      if (/^\/(login|admin-master|mi-gym|portal)\/?$/i.test(window.location.pathname)) {
+        window.history.replaceState({}, '', '/');
+      }
+    }
+    showToast(`Bienvenido, ${session.nombre} (${session.rol}).`);
+  };
+
+  const performOperatorSwitchLock = () => {
+    applyServiceTransition(closeOperatorTurnAudit, {});
+    saveOperatorLock(true);
+    setOperatorLocked(true);
+  };
+
+  const handleLockOrSwitchOperator = () => {
+    if (gymStateRef.current.cashShiftSession?.isOpen !== false) {
+      setHandoverConfirmIntent('switch');
+      return;
+    }
+    performOperatorSwitchLock();
+  };
+
+  const handleUnlockOperatorWithPin = ({ identifier, pin }) => {
+    const res = switchOperatorWithPin(gymStateRef.current, { identifier, pin });
+    commitGymState(res.state);
+    saveOperatorLock(false);
+    setOperatorLocked(false);
+    if (res.user) {
+      const nextSess = saveStaffSession({
+        ...(staffSession || {}),
+        userId: res.user.id,
+        email: res.user.email || staffSession?.email || '',
+        nombre: res.user.nombre,
+        rol: res.user.rol,
+        gym_id: res.user.gym_id || activeGymId,
+        nombreGym: res.state.gymConfig?.nombreGym || staffSession?.nombreGym || '',
+      });
+      setStaffSession(nextSess);
+    }
+    showToast(res.message);
+    return true;
+  };
+
+  const handleSwitchStaffUser = (payload) => {
+    const nextState = applyServiceTransition(switchActiveUser, payload);
+    if (!nextState) return false;
+    const switchedUser = getActiveUser(nextState);
+    if (switchedUser) {
+      const nextSess = saveStaffSession({
+        ...(staffSession || {}),
+        userId: switchedUser.id,
+        email: switchedUser.email || staffSession?.email || '',
+        nombre: switchedUser.nombre,
+        rol: switchedUser.rol,
+        gym_id: switchedUser.gym_id || activeGymId,
+        nombreGym: nextState.gymConfig?.nombreGym || staffSession?.nombreGym || '',
+      });
+      setStaffSession(nextSess);
+    }
+    return true;
+  };
+
+  const performStaffLogout = () => {
+    clearStaffSession();
+    saveOperatorLock(false);
+    setOperatorLocked(false);
+    setStaffSession(null);
+    setLocalBridgeOnline(false);
+    setMonitorMode(false);
+    setAdminMasterRouteMode(false);
+    setLoginRouteMode(true);
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState({}, '', '/login');
+    }
+    showToast('Sesión cerrada correctamente.');
+  };
+
+  const handleStaffLogout = () => {
+    if (gymState.cashShiftSession?.isOpen !== false) {
+      setHandoverConfirmIntent('logout');
+      return;
+    }
+    performStaffLogout();
+  };
+
+  /** Guarda o actualiza un producto de catálogo y sincroniza si el backend está en línea. */
+  const handleSaveProduct = (payload) => {
+    const exists = gymState.products.some((p) => p.id === payload.id);
+    const ok = applyServiceTransition(saveCatalogProduct, payload);
+    if (ok && backendOnline) {
+      if (exists && payload._movementType === 'Entrada de producto' && payload._addedUnits) {
+        backendSync.updateProduct(payload.id, {
+          sumarStock: payload._addedUnits,
+          precioMXN: payload.precioMXN,
+          ...(payload.costoMXN !== undefined ? { costoMXN: payload.costoMXN } : {}),
+        });
+      } else if (exists) {
+        backendSync.updateProduct(payload.id, {
+          nombre: payload.nombre,
+          precioMXN: payload.precioMXN,
+          stock: payload.stock,
+          imagenUrl: payload.imagenUrl,
+          ...(payload.costoMXN !== undefined ? { costoMXN: payload.costoMXN } : {}),
+        });
+      } else {
+        backendSync.createProduct(payload);
+      }
+    }
+    return ok;
+  };
+
+  /** Registra venta POS (productos + mensualidades pendientes) con sincronización offline-first. */
+  const handleCompletePosSale = (payload) => {
+    const ok = applyServiceTransition(completePosSale, payload);
+    if (ok) {
+      const allItems = payload.items || [];
+      const catalogItems = allItems.filter(
+        (it) => it?.type !== 'membership' && !it?.isMembership
+      );
+      const membershipItems = allItems.filter(
+        (it) => it?.type === 'membership' || it?.isMembership
+      );
+      if (catalogItems.length > 0) {
+        syncOrQueueOperation(
+          'POS_SALE',
+          {
+            items: catalogItems,
+            metodo: payload.method,
+            totalMXN: catalogItems.reduce(
+              (s, it) => s + Number(it.subtotal || it.price * it.qty || 0),
+              0
+            ),
+          },
+          () => backendSync.posSale(catalogItems, payload.method)
+        );
+      }
+      membershipItems.forEach((mItem) => {
+        if (!mItem.memberId) return;
+        const renewPayload = {
+          memberId: mItem.memberId,
+          feeType: mItem.planName || mItem.planId || 'Mensualidad',
+          amount: Number(mItem.amount ?? mItem.precioMXN) || 0,
+          method: payload.method || mItem.paymentMethod || 'Efectivo',
+        };
+        syncOrQueueOperation('RENEW_MEMBER', renewPayload, () =>
+          backendSync.renewMember(mItem.memberId, renewPayload)
+        );
+      });
+    }
+    return ok;
+  };
+
+  /** Envía un concepto pendiente de mensualidad al ticket activo de Caja (sin registrar pago aún). */
+  const pushMembershipToTicketAndOpenCaja = ({
+    nombre,
+    precioMXN,
+    metodo,
+    memberId,
+    memberData = null,
+    planId = 'Mensualidad',
+    planName = 'Mensualidad',
+  }) => {
+    const amt = Math.max(0, Number(precioMXN) || 0);
+    const pm = metodo || 'Efectivo';
+    setPosCart((prev) => [
+      ...prev,
+      {
+        productId: `MEM-${Date.now()}-${memberId || 'NEW'}`,
+        type: 'membership',
+        isMembership: true,
+        pendingMembership: true,
+        memberId: memberId || memberData?.id || null,
+        memberData,
+        planId,
+        planName,
+        nombre,
+        amount: amt,
+        precioMXN: amt,
+        paymentMethod: pm,
+        metodo: pm,
+        qty: 1,
+        stock: 99,
+      },
+    ]);
+    setInitialCajaTab('inventario');
+    setInitialPosTab('ventas');
+    setActiveTab('cash');
+    showToast(`${nombre} agregado al ticket de Caja. Confirma el cobro para aplicar.`);
+  };
+
+  /** Agrega un producto escaneado al ticket activo y salta directo a Caja -> Inventario / Mostrador. */
+  const handleBarcodeMatchedProduct = (product) => {
+    if (!product?.id) return;
+    const stockAvail = Number(product.stock) || 0;
+    if (stockAvail <= 0) {
+      showToast(`${product.nombre} está agotado (stock 0).`);
+      return;
+    }
+    setPosCart((prev) => {
+      const existing = prev.find((it) => it.productId === product.id);
+      if (existing) {
+        if (existing.qty >= stockAvail) {
+          showToast(`Stock máximo alcanzado para ${product.nombre} (${stockAvail}).`);
+          return prev;
+        }
+        return prev.map((it) =>
+          it.productId === product.id ? { ...it, qty: it.qty + 1 } : it
+        );
+      }
+      return [...prev, { productId: product.id, qty: 1 }];
+    });
+    setInitialCajaTab('inventario');
+    setInitialPosTab('ventas');
+    setActiveTab('cash');
+    showToast(`Escaneado: ${product.nombre} agregado al Ticket de Venta.`);
+  };
+
+  /** Registra compra de surtido o gasto operativo en Caja con bitácora y sincronización. */
+  const handleRegisterPurchaseOrExpense = (payload) => {
+    const ok = applyServiceTransition(registerCajaPurchaseOrExpense, payload);
+    if (ok) {
+      const expenseSyncPayload = {
+        ...payload,
+        concepto:
+          String(payload?.concepto || '').trim() ||
+          `Compra / Surtido (+${Number(payload?.cantidad) || 1})`,
+        montoMXN:
+          payload?.montoMXN !== undefined && payload?.montoMXN !== null && payload?.montoMXN !== ''
+            ? Number(payload.montoMXN)
+            : (Number(payload?.cantidad) || 0) * (Number(payload?.costoUnitarioMXN) || 0),
+      };
+      syncOrQueueOperation('REGISTER_EXPENSE', expenseSyncPayload, () =>
+        backendSync.registerExpense(expenseSyncPayload)
+      );
+    }
+    return ok;
+  };
+
+  /** Cierra el corte de turno activo y sincroniza el cierre si hay conexión. */
+  const handleCloseShiftCut = (options = {}) => {
+    const ok = applyServiceTransition(closeShiftCut, options);
+    if (ok && backendOnline) backendSync.closeShift();
+    return ok;
+  };
+
+  /** Ajusta un corte histórico (solo Admin) y notifica al backend si está activo. */
+  const handleUpdateClosedCut = (payload) => {
+    const ok = applyServiceTransition(updateClosedShiftCut, payload);
+    if (ok && backendOnline) {
+      backendSync.updateClosedCut(payload.cutId, {
+        notaAjuste: payload.notaAjuste,
+        totalNetoMXN: payload.netoMXN,
+      });
+    }
+    return ok;
+  };
+
+  /** Anula una venta POS (solo Admin) y revierte su impacto en el servidor si aplica. */
+  const handleCancelPosSale = (saleId) => {
+    const ok = applyServiceTransition(cancelPosSale, saleId);
+    if (ok && backendOnline) backendSync.cancelPosSale(saleId);
+    return ok;
+  };
+
+  if (jriCommandMode) {
+    return (
+      <JriCommandPage
+        gymState={gymState}
+        onCreateMasterGym={async (payload) => {
+          const res = createMasterGymDatabase(gymStateRef.current, payload);
+          commitGymState(res.state);
+          saveScopedGymDatabase(res.gym.gym_id, {
+            gymSettings: res.scopedConfig,
+            staff: res.starterStaff,
+            inventory: res.starterProducts,
+            machines: res.starterMachines,
+            members: [],
+            movements: { transactions: [], expenses: [], inventoryMovements: [] },
+            shifts: { currentShift: 'Matutino', cashShiftSession: null, shiftHistory: [] },
+            access_logs: [],
+          });
+          await syncGymStateToCloud(res.state).catch(() => {});
+          return res;
+        }}
+        onToggleGymStatus={(targetGymId) => {
+          const res = toggleGymAccessStatus(gymStateRef.current, targetGymId);
+          commitGymState(res.state);
+          syncGymStateToCloud(res.state).catch(() => {});
+          return res;
+        }}
+        onResolveRequest={({ requestId, action }) => {
+          const res = resolveMasterGymRequest(gymStateRef.current, { requestId, action });
+          commitGymState(res.state);
+          if (res.gym?.gym_id) {
+            saveScopedGymDatabase(res.gym.gym_id, {
+              gymSettings: res.scopedConfig,
+              staff: res.starterStaff,
+              inventory: res.starterProducts,
+              machines: res.starterMachines,
+              members: [],
+              movements: { transactions: [], expenses: [], inventoryMovements: [] },
+              shifts: { currentShift: 'Matutino', cashShiftSession: null, shiftHistory: [] },
+              access_logs: [],
+            });
+          }
+          syncGymStateToCloud(res.state).catch(() => {});
+          return res;
+        }}
+        onAddIncomingRequest={(newReq) => {
+          commitGymState((prev) => ({
+            ...prev,
+            gymRequests: [newReq, ...(prev.gymRequests || [])],
+          }));
+        }}
+        onSyncAllCloud={() => syncGymStateToCloud(gymStateRef.current, { force: true })}
+        onExitToPublicLogin={() => {
+          setJriCommandMode(false);
+          if (typeof window !== 'undefined' && window.history?.pushState) {
+            window.history.pushState({}, '', '/');
+          }
+        }}
+      />
+    );
+  }
+
+  if (isMemberRoleActive || portalMode) {
+    return (
+      <MemberPortalPage
+        gymState={gymState}
+        liveOccupancy={liveOccupancy}
+        isOfflineEffective={isOfflineEffective}
+        onSubmitPaymentNotice={handleSubmitPortalPaymentNotice}
+        onSaveWeight={handleSavePortalWeight}
+        onLogExercise={handleLogPortalExercise}
+        onSubmitFrequencyRequest={handleSubmitPortalFrequencyRequest}
+        onToggleRestDay={(payload) => applyServiceTransition(toggleMemberRestDay, payload)}
+        onPortalSelfExit={(payload) => {
+          const ok = applyServiceTransition(recordTurnstileExit, {
+            ...payload,
+            modeOverride: 'huella',
+          });
+          if (ok && backendOnline) backendSync.checkout(payload);
+          return ok;
+        }}
+        onExitPortal={isMemberRoleActive ? undefined : handleExitPortal}
+        onGoToStaffLogin={handleGoToStaffLogin}
+        onPortalSessionChange={(sess) => setPortalSession(sess)}
+      />
+    );
+  }
+
+  const activeGymRecord = (gymState.gyms || []).find((g) => g.gym_id === activeGymId);
+  const isActiveGymSuspended = Boolean(
+    activeGymRecord && (activeGymRecord.activo === false || activeGymRecord.suspended)
+  );
+
+  if (isStaffAuthenticated && isActiveGymSuspended && !loginRouteMode && !adminMasterRouteMode) {
+    return (
+      <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl border border-red-300 bg-white p-6 text-center space-y-4 shadow-lg">
+          <div className="flex justify-center">
+            <JsoLogo size="lg" />
+          </div>
+          <h1 className="text-xl font-extrabold text-red-700">
+            Terminal Suspendida
+          </h1>
+          <p className="text-xs text-neutral-600 leading-relaxed">
+            El acceso para <strong>{activeGymRecord?.nombreGym || activeGymId}</strong> ha sido
+            suspendido temporalmente. Contacta al administrador de <strong>J$O</strong> para reactivarlo.
+          </p>
+          <button
+            type="button"
+            onClick={performStaffLogout}
+            className="w-full rounded-xl bg-zinc-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-zinc-700 cursor-pointer"
+          >
+            Cambiar de gimnasio / Cerrar sesión
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isStaffAuthenticated || loginRouteMode || adminMasterRouteMode) {
+    return (
+      <StaffLoginPage
+        gymState={gymState}
+        allowMasterGymRegister={adminMasterRouteMode}
+        initialMode={adminMasterRouteMode ? 'register' : 'login'}
+        onSelectGymWorkspace={(targetGymId) => {
+          try {
+            const res = switchActiveGymWorkspace(gymStateRef.current, targetGymId);
+            commitGymState(res.state);
+          } catch {
+            // ignore invalid selection
+          }
+        }}
+        onAuthSuccess={handleStaffAuthSuccess}
+        onGoToMemberPortal={() => {
+          setLoginRouteMode(false);
+          setAdminMasterRouteMode(false);
+          handleOpenPortal();
+        }}
+      />
+    );
+  }
+
+  if (monitorMode) {
+    return (
+      <SecondMonitorView
+        initialState={gymState}
+        onExitMonitor={() => setMonitorMode(false)}
+        onOpenTab={(tab) => setActiveTab(tab)}
+        onOpenTurnstile={() => {
+          const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
+          const port = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
+          if (backendOnline) {
+            backendSync.openTurnstile('manual', 'Apertura rápida desde 2do Monitor', secs, port);
+          }
+          showToast(`Torniquete abierto por ${secs}s (${port}).`);
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#F8F9FA] text-[#0A0A0A]">
+      <Navbar
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        gymConfig={gymState.gymConfig}
+        theme={theme}
+        liveOccupancy={liveOccupancy}
+        totalMembers={scopedMembers.length}
+        backendOnline={backendOnline}
+        localBridgeOnline={localBridgeOnline}
+        canUseHardwareBridge={canUseHardwareBridge}
+        connectivityMode={connectivityMode}
+        isOfflineEffective={isOfflineEffective}
+        isSyncing={isSyncing}
+        pendingSyncCount={pendingSyncCount}
+        onChangeConnectivityMode={handleChangeConnectivityMode}
+        onForceSync={handleForceSyncNow}
+        onOpenPortal={handleOpenPortal}
+        activeUser={activeUser}
+        users={scopedUsers}
+        isAdmin={isAdmin}
+        isManagerOrAdmin={isManagerAdmin}
+        canEditCoach={canEditCoach}
+        canOperateReception={canReception}
+        onSwitchUser={handleSwitchStaffUser}
+        onLockOrSwitchOperator={handleLockOrSwitchOperator}
+        onOpenSecondMonitor={handleOpenSecondMonitor}
+        onQuickOpenDoor={() => {
+          const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
+          const port = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
+          triggerTurnstileOpen(
+            'Pulso manual desde barra superior',
+            gymState.gymConfig?.hardwareConfig?.accessHardware
+          ).catch(() => {});
+          if (backendOnline && !isOfflineEffective) {
+            backendSync.openTurnstile('manual_header', 'Apertura rápida desde barra superior', secs, port);
+          }
+          showToast(`Pulso de apertura enviado a puerta / torniquete (${port}).`);
+        }}
+        onResetDemo={handleResetDemo}
+        onLogout={handleStaffLogout}
+        isResetting={isResetting}
+      />
+
+      <main className="flex-1 mx-auto w-full max-w-7xl min-w-0 overflow-x-hidden px-3 sm:px-6 py-4 sm:py-8 pb-24 md:pb-8">
+        {activeTab === 'membresias' && canReception && (
+          <CashAndMembersPage
+            sectionView="membresias"
+            members={scopedMembers}
+            machines={scopedMachines}
+            products={gymState.products}
+            timeSlot={gymState.timeSlot}
+            renewals={scopedRenewals}
+            transactions={scopedTransactions}
+            expenses={scopedExpenses}
+            shiftHistory={scopedShiftHistory}
+            auditTrail={gymState.auditTrail}
+            paymentNotices={scopedPaymentNotices}
+            gymConfig={gymState.gymConfig}
+            theme={theme}
+            activeUser={activeUser}
+            liveOccupancy={liveOccupancy}
+            currentShift={detectShiftFromDate()}
+            cashShiftSession={gymState.cashShiftSession}
+            onOpenCashShift={handleOpenCashShift}
+            isAdmin={isAdmin}
+            canViewCharts={canViewCharts}
+            canDeleteHistory={canDeleteHistory}
+            preselectedMemberId={preselectedMemberId}
+            onClearPreselectedMember={() => setPreselectedMemberId(null)}
+            onRegisterPayment={(payload) => {
+              const targetMember =
+                gymState.members.find((m) => m.id === payload.memberId) || null;
+              if (!targetMember) {
+                showToast('Socio no encontrado para enviar a cobro.');
+                return;
+              }
+              const ticketPlan =
+                payload.feeType || targetMember.tarifaHabitual || 'Mensualidad';
+              const configuredPrice =
+                gymState.gymConfig?.preciosPlanes?.[ticketPlan] ||
+                targetMember.montoHabitualMXN ||
+                750;
+              const ticketAmount =
+                Math.max(10, Number(payload.amount) || Number(configuredPrice) || 750);
+              const ticketMethod = payload.method || 'Efectivo';
+              pushMembershipToTicketAndOpenCaja({
+                nombre: `Mensualidad - ${targetMember.nombre} (${ticketPlan})`,
+                precioMXN: ticketAmount,
+                metodo: ticketMethod,
+                memberId: targetMember.id,
+                memberData: targetMember,
+                planId: ticketPlan,
+                planName: ticketPlan,
+              });
+            }}
+            onConfirmPaymentNotice={(notice) => {
+              const ok = applyServiceTransition(confirmMemberPaymentNotice, {
+                noticeId: notice.id,
+              });
+              if (ok) {
+                syncOrQueueOperation(
+                  'RENEW_MEMBER',
+                  {
+                    memberId: notice.memberId,
+                    tipo: String(notice.tarifa || 'mensualidad').toLowerCase(),
+                    metodo: String(notice.metodoPago || 'efectivo').toLowerCase(),
+                    montoMXN: notice.montoMXN,
+                  },
+                  () =>
+                    backendSync.confirmPaymentNotice(notice.id, {
+                      tarifa: notice.tarifa,
+                      metodoPago: notice.metodoPago,
+                      montoMXN: notice.montoMXN,
+                    })
+                );
+              }
+            }}
+            onConfirmAllPaymentNotices={handleConfirmAllPaymentNotices}
+            onCancelPaymentNotice={(noticeId) => {
+              const ok = applyServiceTransition(cancelMemberPaymentNotice, { noticeId });
+              if (ok && backendOnline && !isOfflineEffective) {
+                backendSync.cancelPaymentNotice(noticeId);
+              }
+            }}
+            onSaveMember={(payload) => {
+              const shouldQueueInitialPayment = !payload.id && payload.cobrarAhora !== false;
+              const savePayload = shouldQueueInitialPayment
+                ? { ...payload, cobrarAhora: false }
+                : payload;
+              const ok = applyServiceTransition(saveMemberProfile, savePayload);
+              if (ok) {
+                const explicitPin = payload.pinPortal ?? payload.pin;
+                const nowUpdatedAt = payload.updated_at || new Date().toISOString();
+                if (payload.id) {
+                  syncOrQueueOperation(
+                    'UPDATE_MEMBER',
+                    { ...payload, updated_at: nowUpdatedAt },
+                    () =>
+                      backendSync.updateMember(payload.id, {
+                        nombre: payload.nombre,
+                        telefono: payload.telefono,
+                        ...(explicitPin ? { pinPortal: explicitPin, pin: explicitPin } : {}),
+                        fotoUrl: payload.fotoUrl,
+                        huellaId: payload.huellaId,
+                        huellaTemplate: payload.huellaTemplate,
+                        huellaFpHash: payload.huellaFpHash,
+                        huellaFormat: payload.huellaFormat,
+                        sexo: payload.sexo,
+                        rutinaSemanal: payload.rutinaSemanal,
+                        objetivo: payload.objetivo,
+                        notasRecomendacion: payload.notasRecomendacion,
+                        nivel: payload.nivel,
+                        estaturaCm: payload.estaturaCm,
+                        tarifaHabitual: payload.tarifaHabitual?.toLowerCase(),
+                        updated_at: nowUpdatedAt,
+                      })
+                  );
+                } else {
+                  const createdMember = ok.members?.[0];
+                  const createPayload = {
+                    id: createdMember?.id,
+                    nombre: createdMember?.nombre || payload.nombre,
+                    telefono: createdMember?.telefono ?? payload.telefono,
+                    ...(explicitPin ? { pinPortal: explicitPin, pin: explicitPin } : {}),
+                    fotoUrl: payload.fotoUrl,
+                    huellaId: payload.huellaId,
+                    huellaTemplate: payload.huellaTemplate,
+                    huellaFpHash: payload.huellaFpHash,
+                    huellaFormat: payload.huellaFormat,
+                    huellaPuertoUsb: payload.huellaPuertoUsb,
+                    sexo: payload.sexo,
+                    objetivo: payload.objetivo,
+                    nivel: payload.nivel,
+                    estaturaCm: payload.estaturaCm,
+                    tarifaHabitual: payload.feeType?.toLowerCase() || 'mensualidad',
+                    montoMXN: 0,
+                    metodo: payload.method?.toLowerCase() || 'efectivo',
+                    cobrarAhora: false,
+                    updated_at: createdMember?.updated_at || nowUpdatedAt,
+                  };
+                  syncOrQueueOperation('CREATE_MEMBER', createPayload, () =>
+                    backendSync.createMember(createPayload)
+                  );
+                  if (shouldQueueInitialPayment && createdMember) {
+                    const ticketPlan =
+                      payload.feeType || createdMember.tarifaHabitual || 'Mensualidad';
+                    const configuredPrice =
+                      gymState.gymConfig?.preciosPlanes?.[ticketPlan] ||
+                      createdMember.montoHabitualMXN ||
+                      750;
+                    const ticketAmount =
+                      Math.max(10, Number(payload.amount) || Number(configuredPrice) || 750);
+                    const ticketMethod = payload.method || 'Efectivo';
+                    pushMembershipToTicketAndOpenCaja({
+                      nombre: `Mensualidad - ${createdMember.nombre || payload.nombre || 'Socio'} (${ticketPlan})`,
+                      precioMXN: ticketAmount,
+                      metodo: ticketMethod,
+                      memberId: createdMember.id,
+                      memberData: createdMember,
+                      planId: ticketPlan,
+                      planName: ticketPlan,
+                    });
+                  }
+                }
+              }
+              return Boolean(ok);
+            }}
+            onRegisterFingerprint={(payload) => {
+              const ok = applyServiceTransition(registerMemberFingerprint, payload);
+              if (ok && backendOnline && payload?.memberId && !payload?.savedToDb) {
+                backendSync.registerFingerprint(payload.memberId, {
+                  huellaId: payload.huellaId,
+                  puertoUsb: payload.puertoUsb,
+                  huellaTemplate: payload.huellaTemplate,
+                  huellaFpHash: payload.huellaFpHash,
+                  huellaFormat: payload.huellaFormat,
+                });
+              }
+            }}
+            onProbeUsb={handleTestUsbReader}
+            onDeleteMember={(memberId) => {
+              const ok = applyServiceTransition(deleteGymMember, memberId);
+              if (ok && backendOnline) backendSync.deleteMember(memberId);
+            }}
+            onRegisterExpense={(payload) => {
+              const ok = applyServiceTransition(registerShiftExpense, payload);
+              if (ok) {
+                syncOrQueueOperation('REGISTER_EXPENSE', payload, () =>
+                  backendSync.registerExpense(payload)
+                );
+              }
+            }}
+            onCloseShiftCut={handleCloseShiftCut}
+            onUpdateClosedCut={handleUpdateClosedCut}
+            onCancelPosSale={handleCancelPosSale}
+            onGoToPhysicalCount={() => {
+              setInitialCajaTab('inventario');
+              setInitialPosTab('conteo');
+              handleSelectTab('cash');
+            }}
+            onQuickCheckIn={(memberId) => {
+              const res = handleSimulateCheckIn({
+                memberId,
+                method: 'Check-in Recepción',
+              });
+              showToast(
+                res?.allowed
+                  ? `Acceso concedido: ${res.member?.nombre || 'Socio'}`
+                  : `Acceso denegado: ${res?.motivo || 'Membresía vencida'}`
+              );
+            }}
+            onGoToCash={() => handleSelectTab('cash')}
+            onGoToPos={() => {
+              setInitialCajaTab('inventario');
+              setInitialPosTab('inventario');
+              handleSelectTab('cash');
+            }}
+            onLockOrSwitchOperator={handleLockOrSwitchOperator}
+          />
+        )}
+
+        {activeTab === 'cash' && canReception && (
+          <CajaPage
+            products={gymState.products}
+            inventoryMovements={gymState.inventoryMovements}
+            renewals={scopedRenewals}
+            transactions={scopedTransactions}
+            expenses={scopedExpenses}
+            shiftHistory={scopedShiftHistory}
+            gymConfig={{ ...gymState.gymConfig, apparelEnabled: gymState.apparelEnabled }}
+            posCart={posCart}
+            onPosCartChange={setPosCart}
+            theme={theme}
+            activeUser={activeUser}
+            currentShift={detectShiftFromDate()}
+            cashShiftSession={gymState.cashShiftSession}
+            isAdmin={isAdmin}
+            canViewCharts={canViewCharts}
+            canDeleteHistory={canDeleteHistory}
+            initialCajaTab={initialCajaTab}
+            onClearInitialCajaTab={clearInitialCajaTab}
+            initialPosTab={initialPosTab}
+            onClearInitialPosTab={clearInitialPosTab}
+            onOpenCashShift={handleOpenCashShift}
+            onCloseShiftCut={handleCloseShiftCut}
+            onUpdateClosedCut={handleUpdateClosedCut}
+            onCancelPosSale={handleCancelPosSale}
+            onSaveProduct={handleSaveProduct}
+            onCompleteSale={handleCompletePosSale}
+            onSubmitPhysicalCount={(counts) => {
+              const ok = applyServiceTransition(submitPhysicalCount, counts);
+              if (ok && backendOnline) backendSync.submitPhysicalCount(counts);
+            }}
+            onRegisterPurchaseOrExpense={handleRegisterPurchaseOrExpense}
+            onGoToMembers={() => handleSelectTab('membresias')}
+          />
+        )}
+
+        {(activeTab === 'access' || activeTab === 'turnstile') && (
+          <TurnstilePage
+            members={gymState.members}
+            accessLogs={gymState.accessLogs}
+            gymConfig={gymState.gymConfig}
+            theme={theme}
+            liveOccupancy={liveOccupancy}
+            lastCheckinDisplay={gymState.lastCheckinDisplay}
+            graceRuleEnabled={gymState.graceRuleEnabled}
+            graceDaysLimit={gymState.graceDaysLimit}
+            isAdmin={isAdmin}
+            localBridgeOnline={localBridgeOnline}
+            onToggleGraceRule={() =>
+              commitGymState((prev) => ({ ...prev, graceRuleEnabled: !prev.graceRuleEnabled }))
+            }
+            onToggleSplash={() => {
+              commitGymState((prev) => ({
+                ...prev,
+                gymConfig: {
+                  ...prev.gymConfig,
+                  mostrarPantallazo: prev.gymConfig?.mostrarPantallazo === false,
+                },
+              }));
+            }}
+            onSimulateCheckIn={handleSimulateCheckIn}
+            onPhysicalFingerprintCheckIn={handlePhysicalFingerprintCheckIn}
+            onManualOpenTurnstile={(opts = {}) => {
+              const pulseMs = Number(opts.pulseMs) || 600;
+              const port = opts.puertoUsb || gymState.gymConfig?.turnstileUsb?.puerto || 'COM18';
+              if (backendOnline) {
+                backendSync.openTurnstile('manual', 'Apertura manual desde recepción', 1, port);
+              }
+              showToast(`Pulso rápido (${pulseMs}ms) enviado a ${port}.`);
+            }}
+            onSimulateExit={(payload = {}) => {
+              const ok = applyServiceTransition(recordTurnstileExit, payload);
+              if (ok && backendOnline) backendSync.checkout(payload);
+              return ok;
+            }}
+            onChangeExitMode={(nextMode) => {
+              const ok = applyServiceTransition(updateGymConfig, { modoSalida: nextMode });
+              if (ok && backendOnline) {
+                backendSync.updateGym({ modoSalida: nextMode });
+              }
+            }}
+            onOpenSecondMonitor={handleOpenSecondMonitor}
+            onGoToChargeMember={(memberId) => {
+              setPreselectedMemberId(memberId);
+              setActiveTab('cash');
+            }}
+            onDetectUsbPorts={handleDetectUsbPorts}
+            onSaveUsbPort={handleSaveUsbPort}
+            onTestUsbReader={handleTestUsbReader}
+            onSaveTurnstileUsbConfig={handleSaveTurnstileUsbConfig}
+            onTestTurnstileUsb={handleTestTurnstileUsb}
+          />
+        )}
+
+        {activeTab === 'routines' && (isAdmin || canReception || canEditCoach) && (
+          <RoutinesPage
+            machines={gymState.machines}
+            members={gymState.members}
+            accessLogs={scopedAccessLogs}
+            frequencyRequests={scopedFrequencyRequests}
+            gymConfig={gymState.gymConfig}
+            theme={theme}
+            timeSlot={gymState.timeSlot}
+            liveOccupancy={liveOccupancy}
+            canEditCoach={canEditCoach || canReception || isAdmin}
+            activeUser={activeUser}
+            onChangeTimeSlot={(slotId) =>
+              commitGymState((prev) => ({ ...prev, timeSlot: slotId }))
+            }
+            onSaveMachine={handleSaveMachine}
+            onDeleteMachine={handleDeleteMachine}
+            onUpdateMachineOccupancy={handleUpdateMachineOccupancy}
+            onSaveMember={(payload) => {
+              const ok = applyServiceTransition(saveMemberProfile, payload);
+              if (ok && backendOnline && payload.id) {
+                backendSync.updateMember(payload.id, {
+                  nombre: payload.nombre,
+                  sexo: payload.sexo,
+                  objetivo: payload.objetivo,
+                  nivel: payload.nivel,
+                  diasPorSemana: payload.diasPorSemana,
+                  rutinaSemanal: payload.rutinaSemanal,
+                });
+              }
+            }}
+            onSaveGymRoutineTemplate={(payload) => {
+              const nextState = applyServiceTransition(updateGymRoutineTemplate, payload);
+              if (nextState && backendOnline) {
+                backendSync.updateGym({
+                  plantillasRutina: nextState.gymConfig.plantillasRutina,
+                });
+              }
+            }}
+            onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
+            onResolveFrequencyRequest={handleResolveFrequencyRequest}
+          />
+        )}
+
+        {activeTab === 'machines' && (isAdmin || canReception || canEditCoach) && (
+          <MachinesPage
+            machines={gymState.machines}
+            theme={theme}
+            isAdmin={isAdmin}
+            onSaveMachine={handleSaveMachine}
+            onToggleMaintenance={handleToggleMachineMaintenance}
+            onAdjustUnits={handleAdjustMachineUnits}
+            onUpdateOccupancy={handleUpdateMachineOccupancy}
+            onDeleteMachine={handleDeleteMachine}
+          />
+        )}
+
+        {activeTab === 'reports' && isAdmin && canViewCharts && (
+          <ReportsAndCutsPage
+            transactions={gymState.transactions}
+            expenses={gymState.expenses}
+            shiftHistory={gymState.shiftHistory}
+            accessLogs={scopedAccessLogs}
+            members={scopedMembers}
+            theme={theme}
+            onCancelPosSale={
+              canDeleteHistory
+                ? (saleId) => {
+                    const ok = applyServiceTransition(cancelPosSale, saleId);
+                    if (ok && backendOnline) backendSync.cancelPosSale(saleId);
+                  }
+                : undefined
+            }
+          />
+        )}
+
+        {activeTab === 'settings' && isAdmin && (
+          <SettingsPage
+            gymState={gymState}
+            gymConfig={gymState.gymConfig}
+            theme={theme}
+            backendOnline={backendOnline}
+            users={gymState.users}
+            activeUser={activeUser}
+            isAdmin={isAdmin}
+            onSaveGymConfig={async (patch) => {
+              const ok = applyServiceTransition(updateGymConfig, patch);
+              if (!ok) {
+                throw new Error('No se pudieron validar los datos de configuración.');
+              }
+              if (patch?.nombreGym && staffSession) {
+                const updatedSess = saveStaffSession({
+                  ...staffSession,
+                  nombreGym: ok.gymConfig?.nombreGym || patch.nombreGym,
+                });
+                setStaffSession(updatedSess);
+              }
+              if (backendOnline) {
+                try {
+                  await backendSync.updateGym({
+                    ...patch,
+                    ...(patch.preciosPlanes
+                      ? {
+                          preciosPlanes: {
+                            mensualidad: patch.preciosPlanes.Mensualidad,
+                            semana: patch.preciosPlanes.Semana,
+                            visita: patch.preciosPlanes.Visita,
+                          },
+                        }
+                      : {}),
+                  });
+                } catch {
+                  // Offline/local fallback already persisted via applyServiceTransition
+                }
+              }
+              showToast('Cambios guardados correctamente');
+              handleSelectTab('membresias');
+            }}
+            onSaveHardwareConfig={(hwCfg) => {
+              applyServiceTransition(updateGymConfig, { hardwareConfig: hwCfg });
+            }}
+            onOpenSecondMonitor={handleOpenSecondMonitor}
+            onSwitchUser={handleSwitchStaffUser}
+            onSaveUser={(payload) => {
+              const exists = (gymState.users || []).some((u) => u.id === payload.id);
+              const ok = applyServiceTransition(saveStaffUser, payload);
+              if (ok && backendOnline) {
+                if (exists) backendSync.updateUser(payload.id, payload);
+                else backendSync.createUser(payload);
+              }
+            }}
+            onDeleteUser={(userId) => {
+              const ok = applyServiceTransition(deleteStaffUser, userId);
+              if (ok && backendOnline) backendSync.deleteUser(userId);
+            }}
+            onRestoreBackup={(rawPayload) => {
+              const ok = applyServiceTransition(restoreFullBackup, rawPayload);
+              if (ok && backendOnline) backendSync.restoreBackup(rawPayload);
+            }}
+            onDetectUsbPorts={handleDetectUsbPorts}
+            onSaveUsbPort={handleSaveUsbPort}
+            onTestUsbReader={handleTestUsbReader}
+            onSaveTurnstileUsbConfig={handleSaveTurnstileUsbConfig}
+            onTestTurnstileUsb={handleTestTurnstileUsb}
+            onImportMembersBulk={handleImportMembersBulk}
+            onResetSystemToZero={handleResetSystemToZero}
+          />
+        )}
+      </main>
+
+      <footer className="border-t border-neutral-200 bg-white py-4 px-4 sm:px-6">
+        <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2 text-sm text-neutral-500">
+          <span>
+            {gymState.gymConfig.nombreGym} · J$O (
+            {backendOnline || isSupabaseConfigured() ? 'Híbrido Nube/Local' : 'Respaldo Local'})
+          </span>
+          <span className="font-mono font-semibold text-neutral-700 tracking-wide">
+            Powered by J$O
+          </span>
+        </div>
+      </footer>
+
+      {splashDisplay && (
+        <CheckinSplashModal
+          display={splashDisplay}
+          gymConfig={gymState.gymConfig}
+          theme={theme}
+          onClose={() => setSplashDisplay(null)}
+        />
+      )}
+
+      {operatorLocked && (
+        <OperatorSwitchModal
+          gymConfig={gymState.gymConfig}
+          users={scopedUsers}
+          activeUser={activeUser}
+          onUnlockOperator={handleUnlockOperatorWithPin}
+          onLogoutGymAccount={performStaffLogout}
+          onClose={() => {
+            saveOperatorLock(false);
+            setOperatorLocked(false);
+          }}
+        />
+      )}
+
+      {handoverConfirmIntent && (() => {
+        const handoverCashSummary = computeCashSummary(scopedTransactions, scopedExpenses);
+        const handoverFondoInicial = Math.max(
+          0,
+          Number(gymState.cashShiftSession?.fondoInicialMXN) || 0
+        );
+        const handoverExpectedCash = Math.max(
+          0,
+          handoverFondoInicial +
+            (handoverCashSummary.byMethod?.Efectivo || 0) -
+            (handoverCashSummary.efectivoExpensesMXN || 0)
+        );
+        const handoverDigitalTotal =
+          (handoverCashSummary.byMethod?.Transferencia || 0) +
+          (handoverCashSummary.byMethod?.Tarjeta || 0);
+        return (
+        <ShiftHandoverConfirmModal
+          isOpen={Boolean(handoverConfirmIntent)}
+          turnoActual={
+            resolveAutoShiftInfo({
+              cashShiftSession: gymState.cashShiftSession,
+              currentShift: gymState.currentShift,
+            }).previousOpenShift ||
+            detectShiftFromDate()
+          }
+          operadorNombre={activeUser?.nombre || 'Operador'}
+          operadorRol={activeUser?.rol || 'Admin'}
+          totalRecaudadoMXN={handoverCashSummary.netTotal}
+          fondoInicialMXN={handoverFondoInicial}
+          efectivoEsperadoMXN={handoverExpectedCash}
+          digitalTotalMXN={handoverDigitalTotal}
+          efectivoContadoMXN={null}
+          intent={handoverConfirmIntent}
+          onCloseAndCut={() => {
+            const activeShiftLabel =
+              resolveAutoShiftInfo({
+                cashShiftSession: gymState.cashShiftSession,
+                currentShift: gymState.currentShift,
+              }).previousOpenShift || detectShiftFromDate();
+            setHandoverConfirmIntent(null);
+            setInitialCajaTab('corte');
+            handleSelectTab('cash');
+            showToast(
+              `Captura aguas restantes y cierra el corte del turno ${activeShiftLabel}.`
+            );
+          }}
+          onKeepOpenAndSwitch={() => {
+            const pendingIntent = handoverConfirmIntent;
+            setHandoverConfirmIntent(null);
+            if (pendingIntent === 'logout') {
+              performStaffLogout();
+            } else {
+              performOperatorSwitchLock();
+            }
+          }}
+          onCancel={() => setHandoverConfirmIntent(null)}
+        />
+        );
+      })()}
+
+      {canReception && (
+        <GlobalBarcodePOSListener
+          products={gymState.products}
+          gymConfig={gymState.gymConfig}
+          theme={theme}
+          activeUser={activeUser}
+          currentShift={
+            typeof gymState.currentShift === 'string'
+              ? gymState.currentShift
+              : gymState.cashShiftSession?.turno || 'Matutino'
+          }
+          isCashOpen={gymState.cashShiftSession?.isOpen !== false}
+          isAdmin={isAdmin}
+          disabled={operatorLocked || monitorMode || Boolean(barcodeDraftForNewProduct)}
+          onBarcodeMatchedProduct={handleBarcodeMatchedProduct}
+          onCompleteSale={handleCompletePosSale}
+          onOpenCashShift={handleOpenCashShift}
+          onRegisterProductWithBarcode={(code) => setBarcodeDraftForNewProduct(code)}
+          onNotify={showToast}
+        />
+      )}
+
+      {barcodeDraftForNewProduct && (
+        <ProductFormModal
+          products={gymState.products}
+          initialBarcode={barcodeDraftForNewProduct}
+          theme={theme}
+          onClose={() => setBarcodeDraftForNewProduct(null)}
+          onSaveProduct={(saved) => {
+            const ok = handleSaveProduct(saved);
+            if (ok !== false) {
+              setBarcodeDraftForNewProduct(null);
+              showToast(`Producto guardado (${saved.barcode || saved.nombre})`);
+            }
+          }}
+        />
+      )}
+
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-neutral-800 bg-neutral-950 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
+          {toast.message}
+        </div>
+      )}
+    </div>
+  );
+}

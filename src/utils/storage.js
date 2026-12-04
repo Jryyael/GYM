@@ -1,0 +1,1156 @@
+import {
+  DEFAULT_ACCESS_LOGS,
+  DEFAULT_MACHINES,
+  DEFAULT_PRODUCTS,
+  DEFAULT_STAFF_USERS,
+  INITIAL_LIVE_OCCUPANCY_BASE,
+  createDefaultExpenses,
+  createDefaultGymConfig,
+  createDefaultGymRequests,
+  createDefaultInventoryMovements,
+  createDefaultMembers,
+  createDefaultRenewals,
+  createDefaultShiftHistory,
+  createDefaultTransactions,
+} from '../data/mockData.js';
+import { mirrorStateToIndexedDB } from './syncQueue.js';
+import { getLocalDateString } from './memberEnrich.js';
+
+const STORAGE_KEY = 'gymflow_os_unified_v3';
+export const JSO_MASTER_GYMS_KEY = 'jso_master_gyms_v1';
+export const JSO_MASTER_REQUESTS_KEY = 'jso_master_requests_v1';
+export const POS_CART_STORAGE_KEY = 'gymflow_pos_cart_v1';
+export const PORTAL_SESSION_KEY = 'gymflow_member_portal_session_v1';
+export const STAFF_SESSION_KEY = 'gymflow_staff_auth_session_v1';
+export const OPERATOR_LOCK_KEY = 'gymflow_operator_shift_locked_v1';
+const PORTAL_LOCKOUT_KEY = 'gymflow_portal_lockout_v1';
+export const DEFAULT_GYM_ID = 'gym-centro-01';
+const EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
+
+export function isValidEmail(email = '') {
+  return EMAIL_RE.test(String(email || '').trim().toLowerCase());
+}
+
+export function normalizeEmail(email = '') {
+  return String(email || '').trim().toLowerCase();
+}
+const PORTAL_MAX_ATTEMPTS = 5;
+const PORTAL_LOCKOUT_MS = 5 * 60 * 1000;
+
+export function normalizarTelefono(tel = '') {
+  const digits = String(tel || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length > 10 && digits.startsWith('0052')) {
+    return digits.slice(4).slice(-10);
+  }
+  if (digits.length > 10 && digits.startsWith('52')) {
+    return digits.slice(2).slice(-10);
+  }
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+export function generateRandomPortalPin(excludePin = '') {
+  const cleanExclude = String(excludePin || '').trim();
+  for (let i = 0; i < 12; i += 1) {
+    const candidate = String(Math.floor(1000 + Math.random() * 9000));
+    if (candidate !== cleanExclude) return candidate;
+  }
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+export function resolveMemberPortalPin(member = {}) {
+  const raw = member?.pinPortal ?? member?.pin ?? '';
+  if (typeof raw === 'string' && /^\d{4}$/.test(raw.trim())) {
+    return raw.trim();
+  }
+  const cleanPhone = normalizarTelefono(member.telefono || '');
+  return cleanPhone.length >= 4 ? cleanPhone.slice(-4) : '1234';
+}
+
+export function computePortalSessionProof({ gym_id = DEFAULT_GYM_ID, memberId = '', telefono = '', pin = '' } = {}) {
+  const raw = `${gym_id}|${memberId}|${normalizarTelefono(telefono)}|${String(pin || '').trim()}|gf_portal_v1`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export function verifyPortalSessionProof(session, member) {
+  if (!session || !member) return false;
+  if (session.memberId !== member.id) return false;
+  const sessionGym = session.gym_id || DEFAULT_GYM_ID;
+  const memberGym = member.gym_id || DEFAULT_GYM_ID;
+  if (sessionGym !== memberGym) return false;
+  if (!session.sessionProof) return Boolean(session.portalToken);
+  const expected = computePortalSessionProof({
+    gym_id: memberGym,
+    memberId: member.id,
+    telefono: member.telefono,
+    pin: resolveMemberPortalPin(member),
+  });
+  return session.sessionProof === expected;
+}
+
+export function sanitizeMemberForClientPortal(member = {}) {
+  if (!member || typeof member !== 'object') return null;
+  return {
+    id: member.id,
+    gym_id: member.gym_id || DEFAULT_GYM_ID,
+    nombre: member.nombre || '',
+    telefono: member.telefono || '',
+    fotoUrl: member.fotoUrl || '',
+    objetivo: member.objetivo || 'Hipertrofia',
+    nivel: member.nivel || 'Intermedio',
+    sexo: member.sexo === 'mujer' ? 'mujer' : 'hombre',
+    diasPorSemana: Number(member.diasPorSemana) || 5,
+    estaturaCm: Number(member.estaturaCm) > 0 ? Number(member.estaturaCm) : null,
+    pesoHistorial: Array.isArray(member.pesoHistorial) ? member.pesoHistorial : [],
+    exerciseLogs: Array.isArray(member.exerciseLogs) ? member.exerciseLogs : [],
+    notasRecomendacion:
+      typeof member.notasRecomendacion === 'string' ? member.notasRecomendacion : '',
+    coachAsignado: member.coachAsignado || '',
+    tarifaHabitual: member.tarifaHabitual || 'Mensualidad',
+    fechaInicioGym: member.fechaInicioGym || '',
+    fechaVencimiento: member.fechaVencimiento || '',
+    diasRestantes: member.diasRestantes,
+    diasVencido: member.diasVencido,
+    estadoVencimiento: member.estadoVencimiento,
+    estadoEtiqueta: member.estadoEtiqueta,
+    mesesEnGym: member.mesesEnGym || 1,
+    adeudoMXN: member.adeudoMXN || 0,
+    enPiso: Boolean(member.enPiso),
+    ultimaVisita: member.ultimaVisita || '',
+    ultimaEntradaAt: member.ultimaEntradaAt || null,
+    ultimaEntradaHora: member.ultimaEntradaHora || '',
+    ultimaSalidaHora: member.ultimaSalidaHora || '',
+    diasDescanso: Array.isArray(member.diasDescanso) ? member.diasDescanso : [],
+    rutinaSemanal: member.rutinaSemanal,
+    rutinaManual: member.rutinaManual,
+    rutinasAgrupadas: member.rutinasAgrupadas,
+    updated_at: member.updated_at || '',
+  };
+}
+
+function readLockoutMap() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const parsed = JSON.parse(window.localStorage.getItem(PORTAL_LOCKOUT_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLockoutMap(map) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PORTAL_LOCKOUT_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function checkPortalLoginLockout(gymId = DEFAULT_GYM_ID, telefono = '') {
+  const key = `${gymId}:${normalizarTelefono(telefono) || 'unknown'}`;
+  const map = readLockoutMap();
+  const entry = map[key];
+  if (!entry) return { locked: false, remainingMs: 0, attempts: 0, remainingAttempts: PORTAL_MAX_ATTEMPTS };
+  const now = Date.now();
+  if (entry.lockedUntil && entry.lockedUntil > now) {
+    return {
+      locked: true,
+      remainingMs: entry.lockedUntil - now,
+      attempts: entry.attempts || PORTAL_MAX_ATTEMPTS,
+      remainingAttempts: 0,
+    };
+  }
+  if (entry.lockedUntil && entry.lockedUntil <= now) {
+    delete map[key];
+    writeLockoutMap(map);
+    return { locked: false, remainingMs: 0, attempts: 0, remainingAttempts: PORTAL_MAX_ATTEMPTS };
+  }
+  const attempts = Number(entry.attempts) || 0;
+  return {
+    locked: false,
+    remainingMs: 0,
+    attempts,
+    remainingAttempts: Math.max(0, PORTAL_MAX_ATTEMPTS - attempts),
+  };
+}
+
+export function recordPortalLoginFailure(gymId = DEFAULT_GYM_ID, telefono = '', forcedLockedUntilMs = 0) {
+  const key = `${gymId}:${normalizarTelefono(telefono) || 'unknown'}`;
+  const map = readLockoutMap();
+  const now = Date.now();
+  const prev = map[key] || { attempts: 0, lockedUntil: 0 };
+  const nextAttempts = (Number(prev.attempts) || 0) + 1;
+  const lockedUntil =
+    forcedLockedUntilMs > now
+      ? forcedLockedUntilMs
+      : nextAttempts >= PORTAL_MAX_ATTEMPTS
+      ? now + PORTAL_LOCKOUT_MS
+      : 0;
+  map[key] = { attempts: nextAttempts, lockedUntil, lastAttemptAt: now };
+  writeLockoutMap(map);
+  return checkPortalLoginLockout(gymId, telefono);
+}
+
+export function clearPortalLoginFailures(gymId = DEFAULT_GYM_ID, telefono = '') {
+  const key = `${gymId}:${normalizarTelefono(telefono) || 'unknown'}`;
+  const map = readLockoutMap();
+  if (map[key]) {
+    delete map[key];
+    writeLockoutMap(map);
+  }
+}
+
+export function buildPortalAccessWhatsApp({ member = {}, pin = '', gymConfig = {}, portalUrl = '' } = {}) {
+  const cleanPin = resolveMemberPortalPin({ ...member, pinPortal: pin || member.pinPortal || member.pin });
+  const gymName = gymConfig?.nombreGym || 'GymFlow Centro';
+  const resolvedPortalUrl =
+    portalUrl ||
+    (typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}/mi-gym`
+      : '/mi-gym');
+  const rawPhone = String(member?.telefono || '').trim();
+  const clean10 = normalizarTelefono(rawPhone);
+  const waDigits = clean10.length === 10 ? `52${clean10}` : rawPhone.replace(/\D/g, '');
+
+  const message = [
+    `Hola ${member?.nombre || 'Socio'}, ¡bienvenido a ${gymName}!`,
+    `Ya puedes consultar tu membresía, tu rutina del mes y avisar tus renovaciones desde nuestro Portal de Socios:`,
+    `🔗 Enlace: ${resolvedPortalUrl}`,
+    `📱 Teléfono: ${clean10 || rawPhone || 'Tu número registrado'}`,
+    `🔐 PIN de acceso (4 dígitos): ${cleanPin}`,
+  ].join('\n');
+
+  const waLink = waDigits
+    ? `https://wa.me/${waDigits}?text=${encodeURIComponent(message)}`
+    : `https://wa.me/?text=${encodeURIComponent(message)}`;
+
+  return {
+    pin: cleanPin,
+    portalUrl: resolvedPortalUrl,
+    plainText: message,
+    waLink,
+  };
+}
+
+export function loadPortalSession(expectedGymId = '') {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(PORTAL_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.memberId) return null;
+    if (expectedGymId && (parsed.gym_id || DEFAULT_GYM_ID) !== expectedGymId) return null;
+    const role = String(parsed.role || '').toLowerCase();
+    if (role !== 'socio' && role !== 'cliente') return null;
+    if (!parsed.portalToken && !parsed.sessionProof) return null;
+    return {
+      ...parsed,
+      gym_id: parsed.gym_id || DEFAULT_GYM_ID,
+      role: 'socio',
+      tipo: 'cliente',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function savePortalSession(session = {}) {
+  const gymId = session.gym_id || DEFAULT_GYM_ID;
+  const cleanPhone = normalizarTelefono(session.telefono || '');
+  const clean = {
+    gym_id: gymId,
+    memberId: session.memberId,
+    nombre: session.nombre || '',
+    telefono: cleanPhone,
+    portalToken: typeof session.portalToken === 'string' ? session.portalToken : '',
+    sessionProof:
+      session.sessionProof ||
+      computePortalSessionProof({
+        gym_id: gymId,
+        memberId: session.memberId,
+        telefono: cleanPhone,
+        pin: session.pin || '',
+      }),
+    memberSnapshot: session.memberSnapshot
+      ? sanitizeMemberForClientPortal(session.memberSnapshot)
+      : null,
+    monthlyPlan: session.monthlyPlan || null,
+    portalGym: session.portalGym || null,
+    paymentNotices: Array.isArray(session.paymentNotices) ? session.paymentNotices : null,
+    attendanceSummary: session.attendanceSummary || null,
+    role: 'socio',
+    tipo: 'cliente',
+    loggedInAt: session.loggedInAt || new Date().toISOString(),
+  };
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PORTAL_SESSION_KEY, JSON.stringify(clean));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
+export function clearPortalSession() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(PORTAL_SESSION_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadStaffSession() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(STAFF_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.userId || !parsed.rol) return null;
+    return {
+      userId: parsed.userId,
+      email: normalizeEmail(parsed.email || ''),
+      nombre: parsed.nombre || 'Staff',
+      rol: parsed.rol,
+      gym_id: parsed.gym_id || DEFAULT_GYM_ID,
+      nombreGym: parsed.nombreGym || '',
+      token: typeof parsed.token === 'string' ? parsed.token : '',
+      authProvider: parsed.authProvider || 'local',
+      loggedInAt: parsed.loggedInAt || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveStaffSession(session = {}) {
+  const clean = {
+    userId: session.userId,
+    email: normalizeEmail(session.email || ''),
+    nombre: session.nombre || 'Administrador',
+    rol: session.rol || 'Admin',
+    gym_id: session.gym_id || DEFAULT_GYM_ID,
+    nombreGym: session.nombreGym || '',
+    token: typeof session.token === 'string' ? session.token : '',
+    authProvider: session.authProvider || 'local',
+    loggedInAt: session.loggedInAt || new Date().toISOString(),
+  };
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(clean));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
+export function clearStaffSession() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(STAFF_SESSION_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadOperatorLock() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    return window.localStorage.getItem(OPERATOR_LOCK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveOperatorLock(locked) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      if (locked) {
+        window.localStorage.setItem(OPERATOR_LOCK_KEY, '1');
+      } else {
+        window.localStorage.removeItem(OPERATOR_LOCK_KEY);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function stampCollectionGymId(list, gymId = DEFAULT_GYM_ID) {
+  return Array.isArray(list)
+    ? list.map((item) => (item && typeof item === 'object' ? { ...item, gym_id: item.gym_id || gymId } : item))
+    : [];
+}
+
+export function deriveMachineStatus(ocupacionActual) {
+  const pct = Number(ocupacionActual) || 0;
+  if (pct >= 75) return 'Saturada';
+  if (pct >= 50) return 'Alta demanda';
+  return 'Disponible';
+}
+
+export function normalizeMachineRecord(m = {}) {
+  const validStates = new Set(['activa', 'mantenimiento', 'baja']);
+  const ocupacion = Math.min(
+    100,
+    Math.max(0, Number(m.ocupacionActual ?? m.ocupacionEstimada ?? 35) || 0)
+  );
+  const totales = Math.max(
+    1,
+    Number(m.unidadesTotales ?? m.unidadesDisponibles ?? 1) || 1
+  );
+  const rawDisp =
+    m.unidadesDisponibles === undefined || m.unidadesDisponibles === null
+      ? totales
+      : Number(m.unidadesDisponibles);
+  const disponibles = Math.min(totales, Math.max(0, Number.isFinite(rawDisp) ? rawDisp : totales));
+  const estado = validStates.has(m.estado) ? m.estado : 'activa';
+
+  return {
+    ...m,
+    unidadesTotales: totales,
+    unidadesDisponibles: estado === 'baja' ? 0 : disponibles,
+    ocupacionActual: ocupacion,
+    ocupacionEstimada: ocupacion,
+    estado,
+    estadoOcupacion: deriveMachineStatus(ocupacion),
+    alternativaId: typeof m.alternativaId === 'string' ? m.alternativaId : '',
+    tiempoPromedioMin: Math.max(3, Number(m.tiempoPromedioMin) || 12),
+    zona: m.zona || 'Máquinas Guiadas',
+  };
+}
+
+export function syncScopedGymStorage(state) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage || !state) return;
+    const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
+    const prefix = `jso_${gymId}_`;
+    const byGym = (arr) =>
+      Array.isArray(arr)
+        ? arr.filter((item) => (item?.gym_id || DEFAULT_GYM_ID) === gymId)
+        : [];
+
+    window.localStorage.setItem(`${prefix}gymSettings`, JSON.stringify(state.gymConfig || {}));
+    window.localStorage.setItem(`${prefix}members`, JSON.stringify(byGym(state.members)));
+    window.localStorage.setItem(`${prefix}staff`, JSON.stringify(byGym(state.users)));
+    window.localStorage.setItem(`${prefix}inventory`, JSON.stringify(byGym(state.products)));
+    window.localStorage.setItem(
+      `${prefix}movements`,
+      JSON.stringify({
+        transactions: byGym(state.transactions),
+        expenses: byGym(state.expenses),
+        inventoryMovements: byGym(state.inventoryMovements),
+      })
+    );
+    window.localStorage.setItem(
+      `${prefix}shifts`,
+      JSON.stringify({
+        currentShift: state.currentShift || 'Matutino',
+        cashShiftSession: state.cashShiftSession || null,
+        shiftHistory: byGym(state.shiftHistory),
+      })
+    );
+    window.localStorage.setItem(`${prefix}machines`, JSON.stringify(byGym(state.machines)));
+    window.localStorage.setItem(`${prefix}access_logs`, JSON.stringify(byGym(state.accessLogs)));
+
+    if (Array.isArray(state.gyms)) {
+      window.localStorage.setItem(JSO_MASTER_GYMS_KEY, JSON.stringify(state.gyms));
+    }
+    if (Array.isArray(state.gymRequests)) {
+      window.localStorage.setItem(JSO_MASTER_REQUESTS_KEY, JSON.stringify(state.gymRequests));
+    }
+  } catch {
+    // Non-fatal; unified key fallback handles tight storage quota cleanly
+  }
+}
+
+export function loadScopedGymDomain(gymId, domain) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage || !gymId) return null;
+    const raw = window.localStorage.getItem(`jso_${gymId}_${domain}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveScopedGymDatabase(gymId, domainMap = {}) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage || !gymId) return;
+    const prefix = `jso_${gymId}_`;
+    Object.entries(domainMap).forEach(([domain, data]) => {
+      window.localStorage.setItem(`${prefix}${domain}`, JSON.stringify(data));
+    });
+  } catch {
+    // ignore quota limits
+  }
+}
+
+/** Estado inicial limpio en Modo Producción Real ($0 y 0 registros). */
+export function getDefaultGymState() {
+  const now = new Date();
+  const gymConfig = createDefaultGymConfig();
+  const gymId = gymConfig.gym_id || DEFAULT_GYM_ID;
+  return {
+    gymConfig,
+    gyms: [
+      {
+        gym_id: gymId,
+        nombreGym: gymConfig.nombreGym || 'J$O Centro',
+        ciudad: 'Tehuantepec',
+        duenoNombre: 'Jeremy',
+        telefono: '9711000001',
+        email: 'admin@gymflow.mx',
+        whatsappNumero: gymConfig.whatsappNumero || '525512345678',
+        plan: 'Master',
+        vigenciaISO: addDaysISO_safe(now, 365),
+        activo: true,
+        suspended: false,
+        createdAt: getLocalDateString(now),
+      },
+    ],
+    gymRequests: createDefaultGymRequests(now),
+    members: [],
+    renewals: [],
+    products: stampCollectionGymId(
+      DEFAULT_PRODUCTS.map((p) => ({ ...p })),
+      gymId
+    ),
+    apparelEnabled: true,
+    transactions: [],
+    expenses: [],
+    shiftHistory: [],
+    inventoryMovements: [],
+    machines: stampCollectionGymId(
+      DEFAULT_MACHINES.map((m) => normalizeMachineRecord(m)),
+      gymId
+    ),
+    accessLogs: [],
+    paymentNotices: [],
+    frequencyRequests: [],
+    currentShift: 'Matutino',
+    cashShiftSession: {
+      isOpen: true,
+      turno: 'Matutino',
+      fondoInicialMXN: 0,
+      trabajadorId: DEFAULT_STAFF_USERS[0].id,
+      trabajadorNombre: DEFAULT_STAFF_USERS[0].nombre,
+      openedAt: now.toISOString(),
+      openedDateISO: getLocalDateString(now),
+      openedHora24: '06:00',
+      closedAt: null,
+    },
+    auditTrail: [],
+    lastCheckinDisplay: null,
+    baseOccupancy: 0,
+    graceRuleEnabled: false,
+    graceDaysLimit: 1,
+    timeSlot: 'pico',
+    users: stampCollectionGymId(
+      DEFAULT_STAFF_USERS.map((u) => ({ ...u })),
+      gymId
+    ),
+    activeUserId: DEFAULT_STAFF_USERS[0].id,
+  };
+}
+
+function addDaysISO_safe(baseDate = new Date(), days = 30) {
+  const d = new Date(baseDate);
+  d.setDate(d.getDate() + days);
+  return getLocalDateString(d);
+}
+
+/** Estado de demostración con datos semilla para pruebas o demos controladas. */
+export function getDemoGymState() {
+  const now = new Date();
+  const gymConfig = createDefaultGymConfig();
+  const gymId = gymConfig.gym_id || DEFAULT_GYM_ID;
+  return {
+    gymConfig,
+    gyms: [
+      {
+        gym_id: gymId,
+        nombreGym: gymConfig.nombreGym || 'J$O Centro',
+        ciudad: 'Tehuantepec',
+        duenoNombre: 'Jeremy',
+        telefono: '9711000001',
+        email: 'admin@gymflow.mx',
+        whatsappNumero: gymConfig.whatsappNumero || '525512345678',
+        plan: 'Master',
+        vigenciaISO: addDaysISO_safe(now, 365),
+        activo: true,
+        suspended: false,
+        createdAt: getLocalDateString(now),
+      },
+    ],
+    gymRequests: createDefaultGymRequests(now),
+    members: stampCollectionGymId(createDefaultMembers(now), gymId).map((m) => ({
+      ...m,
+      pinPortal: resolveMemberPortalPin(m),
+    })),
+    renewals: stampCollectionGymId(createDefaultRenewals(now), gymId),
+    products: stampCollectionGymId(
+      DEFAULT_PRODUCTS.map((p) => ({ ...p })),
+      gymId
+    ),
+    apparelEnabled: true,
+    transactions: stampCollectionGymId(createDefaultTransactions(now), gymId),
+    expenses: stampCollectionGymId(createDefaultExpenses(now), gymId),
+    shiftHistory: stampCollectionGymId(createDefaultShiftHistory(now), gymId),
+    inventoryMovements: stampCollectionGymId(createDefaultInventoryMovements(now), gymId),
+    machines: stampCollectionGymId(
+      DEFAULT_MACHINES.map((m) => normalizeMachineRecord(m)),
+      gymId
+    ),
+    accessLogs: stampCollectionGymId(
+      DEFAULT_ACCESS_LOGS.map((l) => ({ ...l })),
+      gymId
+    ),
+    paymentNotices: [],
+    frequencyRequests: [],
+    currentShift: 'Matutino',
+    cashShiftSession: {
+      isOpen: true,
+      turno: 'Matutino',
+      fondoInicialMXN: 500,
+      trabajadorId: DEFAULT_STAFF_USERS[0].id,
+      trabajadorNombre: DEFAULT_STAFF_USERS[0].nombre,
+      openedAt: now.toISOString(),
+      openedDateISO: getLocalDateString(now),
+      openedHora24: '06:00',
+      closedAt: null,
+    },
+    auditTrail: [
+      {
+        id: 'AUD-100',
+        gym_id: gymId,
+        hora: '06:00',
+        actor: 'Sistema',
+        accion: 'APERTURA_TURNO',
+        detalle: 'Turno iniciado con padrón, calendario e inventario sincronizados.',
+      },
+    ],
+    lastCheckinDisplay: null,
+    baseOccupancy: INITIAL_LIVE_OCCUPANCY_BASE,
+    graceRuleEnabled: false,
+    graceDaysLimit: 1,
+    timeSlot: 'pico',
+    users: stampCollectionGymId(
+      DEFAULT_STAFF_USERS.map((u) => ({ ...u })),
+      gymId
+    ),
+    activeUserId: DEFAULT_STAFF_USERS[0].id,
+  };
+}
+
+export function normalizeLoadedState(parsed) {
+  const fallback = getDefaultGymState();
+  if (!parsed || typeof parsed !== 'object') {
+    return fallback;
+  }
+
+  const normalizeOfficialRole = (raw) => {
+    const low = String(raw || '').trim().toLowerCase();
+    if (low === 'admin' || low === 'dueño / admin' || low === 'dueno / admin') return 'Admin';
+    if (low === 'coach' || low === 'entrenador') return 'Coach';
+    return 'Recepcionista';
+  };
+  const defaultById = new Map(fallback.users.map((def) => [def.id, def]));
+  const isGhostLegacyUser = (u) => {
+    const cleanName = String(u?.nombre || '').trim().toLowerCase();
+    const isDefaultId = defaultById.has(u?.id);
+    if (isDefaultId) return false;
+    return (
+      /^recepci[oó]n\s*[\/·-]\s*trabajador$/i.test(cleanName) ||
+      cleanName === 'recepción' ||
+      cleanName === 'recepcion' ||
+      cleanName === 'trabajador' ||
+      cleanName === 'coach en turno' ||
+      ['5500000001', '5500000002', '5500000003'].includes(String(u?.telefono || '').trim())
+    );
+  };
+  const migrateDefaultUserFields = (u, defUser) => {
+    if (!defUser) return u;
+    const rawName = String(u.nombre || '').trim();
+    const rawPhone = String(u.telefono || '').trim();
+    const rawPin = String(u.pin || '').trim();
+    if (defUser.id === 'USR-ADMIN') {
+      return {
+        ...u,
+        nombre: !rawName || rawName === 'Dueño / Administrador' ? defUser.nombre : rawName,
+        telefono: !rawPhone || rawPhone === '5500000001' ? defUser.telefono : rawPhone,
+        pin: !rawPin || rawPin === '1234' ? defUser.pin : rawPin,
+      };
+    }
+    if (defUser.id === 'USR-RECEP') {
+      return {
+        ...u,
+        nombre:
+          !rawName || /^recepci[oó]n\s*[\/·-]\s*trabajador$/i.test(rawName)
+            ? defUser.nombre
+            : rawName,
+        telefono: !rawPhone || rawPhone === '5500000003' ? defUser.telefono : rawPhone,
+        pin: !rawPin || rawPin === '1111' || rawPin === '1234' ? defUser.pin : rawPin,
+      };
+    }
+    if (defUser.id === 'USR-COACH') {
+      return {
+        ...u,
+        nombre: !rawName || /^coach en turno$/i.test(rawName) ? defUser.nombre : rawName,
+        telefono: !rawPhone || rawPhone === '5500000002' ? defUser.telefono : rawPhone,
+        pin: !rawPin || rawPin === '2222' || rawPin === '1234' ? defUser.pin : rawPin,
+      };
+    }
+    return u;
+  };
+  const parsedUsers =
+    Array.isArray(parsed.users) && parsed.users.length > 0
+      ? parsed.users
+          .filter((u) => u && !isGhostLegacyUser(u))
+          .map((u) => {
+            const rol = normalizeOfficialRole(u.rol);
+            const defUser = defaultById.get(u.id);
+            const migrated = migrateDefaultUserFields(u, defUser);
+            return {
+              ...(defUser || {}),
+              ...migrated,
+              email: normalizeEmail(migrated.email || defUser?.email || ''),
+              password:
+                typeof migrated.password === 'string' && migrated.password.trim()
+                  ? migrated.password.trim()
+                  : defUser?.password || '',
+              telefono: migrated.telefono || defUser?.telefono || '',
+              pin: String(migrated.pin || defUser?.pin || '1010').trim(),
+              rol,
+              permisos: {
+                editarRutinasCoach:
+                  rol === 'Admin' ||
+                  rol === 'Coach' ||
+                  Boolean(u.permisos?.editarRutinasCoach),
+                atiendeRecepcion:
+                  rol === 'Admin' ||
+                  rol === 'Recepcionista' ||
+                  Boolean(u.permisos?.atiendeRecepcion),
+                supervisarTurnos: rol === 'Admin',
+                eliminarHistorial: rol === 'Admin',
+              },
+            };
+          })
+      : [];
+
+  const dedupedUsers = [];
+  const seenUserIds = new Set();
+  for (const u of parsedUsers) {
+    if (!seenUserIds.has(u.id)) {
+      seenUserIds.add(u.id);
+      dedupedUsers.push(u);
+    }
+  }
+  const users = dedupedUsers.length > 0 ? [...dedupedUsers] : [...fallback.users];
+  if (dedupedUsers.length > 0) {
+    for (const defUser of fallback.users) {
+      const existsByIdOrEmail = users.some(
+        (u) =>
+          u.id === defUser.id ||
+          (defUser.email && normalizeEmail(u.email) === normalizeEmail(defUser.email))
+      );
+      if (!existsByIdOrEmail) {
+        users.push({ ...defUser });
+      }
+    }
+  }
+  const defaultOrder = { 'USR-ADMIN': 0, 'USR-RECEP': 1, 'USR-COACH': 2 };
+  users.sort((a, b) => {
+    const oa = defaultOrder[a.id] ?? 99;
+    const ob = defaultOrder[b.id] ?? 99;
+    return oa - ob;
+  });
+  const activeUserId = users.some((u) => u.id === parsed.activeUserId && u.activo !== false)
+    ? parsed.activeUserId
+    : users[0].id;
+  const activeUserObj = users.find((u) => u.id === activeUserId) || users[0];
+
+  const activeGymId = parsed.gymConfig?.gym_id || DEFAULT_GYM_ID;
+
+  return {
+    gymConfig:
+      parsed.gymConfig && typeof parsed.gymConfig === 'object'
+        ? {
+            ...fallback.gymConfig,
+            ...parsed.gymConfig,
+            gym_id: activeGymId,
+            coloresPorZona: {
+              ...fallback.gymConfig.coloresPorZona,
+              ...(parsed.gymConfig.coloresPorZona || {}),
+            },
+            monitor2Config: {
+              ...fallback.gymConfig.monitor2Config,
+              ...(parsed.gymConfig.monitor2Config || {}),
+            },
+            preciosPlanes: {
+              ...fallback.gymConfig.preciosPlanes,
+              ...(parsed.gymConfig.preciosPlanes || {}),
+            },
+            horarioOperacion: {
+              apertura: /^\d{2}:\d{2}$/.test(parsed.gymConfig.horarioOperacion?.apertura || '')
+                ? parsed.gymConfig.horarioOperacion.apertura
+                : '06:00',
+              cierre: /^\d{2}:\d{2}$/.test(parsed.gymConfig.horarioOperacion?.cierre || '')
+                ? parsed.gymConfig.horarioOperacion.cierre
+                : '22:00',
+            },
+            diasApertura: {
+              ...(fallback.gymConfig.diasApertura || {
+                lunes: true,
+                martes: true,
+                miercoles: true,
+                jueves: true,
+                viernes: true,
+                sabado: true,
+                domingo: false,
+              }),
+              ...(parsed.gymConfig.diasApertura || {}),
+            },
+            usbReader: {
+              ...fallback.gymConfig.usbReader,
+              ...(parsed.gymConfig.usbReader || {}),
+            },
+            turnstileUsb: {
+              ...fallback.gymConfig.turnstileUsb,
+              ...(parsed.gymConfig.turnstileUsb || {}),
+            },
+            plantillasManualesCoach: stampCollectionGymId(
+              Array.isArray(parsed.gymConfig.plantillasManualesCoach)
+                ? parsed.gymConfig.plantillasManualesCoach
+                : fallback.gymConfig.plantillasManualesCoach,
+              activeGymId
+            ),
+            plantillasRutina: {
+              hombre: {
+                ...fallback.gymConfig.plantillasRutina.hombre,
+                ...(parsed.gymConfig.plantillasRutina?.hombre || {}),
+              },
+              mujer: {
+                ...fallback.gymConfig.plantillasRutina.mujer,
+                ...(parsed.gymConfig.plantillasRutina?.mujer || {}),
+              },
+            },
+            frasesMotivacionales: Array.isArray(parsed.gymConfig.frasesMotivacionales)
+              ? parsed.gymConfig.frasesMotivacionales
+              : fallback.gymConfig.frasesMotivacionales,
+            recomendacionesObjetivo: {
+              ...fallback.gymConfig.recomendacionesObjetivo,
+              ...(parsed.gymConfig.recomendacionesObjetivo || {}),
+            },
+          }
+        : fallback.gymConfig,
+    gyms:
+      Array.isArray(parsed.gyms) && parsed.gyms.length > 0
+        ? parsed.gyms.map((g) => ({
+            ...g,
+            activo: g.activo !== false,
+            suspended: Boolean(g.suspended || g.activo === false),
+          }))
+        : fallback.gyms,
+    gymRequests: Array.isArray(parsed.gymRequests) ? parsed.gymRequests : fallback.gymRequests,
+    members: Array.isArray(parsed.members)
+      ? stampCollectionGymId(parsed.members, activeGymId).map((m) => ({
+          ...m,
+          sexo: m.sexo === 'mujer' ? 'mujer' : 'hombre',
+          pinPortal: resolveMemberPortalPin(m),
+        }))
+      : [],
+    renewals: stampCollectionGymId(
+      Array.isArray(parsed.renewals) ? parsed.renewals : [],
+      activeGymId
+    ),
+    products: stampCollectionGymId(
+      Array.isArray(parsed.products) && parsed.products.length > 0
+        ? parsed.products
+        : fallback.products,
+      activeGymId
+    ),
+    apparelEnabled:
+      typeof parsed.apparelEnabled === 'boolean'
+        ? parsed.apparelEnabled
+        : fallback.apparelEnabled,
+    transactions: stampCollectionGymId(
+      Array.isArray(parsed.transactions) ? parsed.transactions : [],
+      activeGymId
+    ),
+    expenses: stampCollectionGymId(
+      Array.isArray(parsed.expenses) ? parsed.expenses : [],
+      activeGymId
+    ),
+    shiftHistory: stampCollectionGymId(
+      Array.isArray(parsed.shiftHistory) ? parsed.shiftHistory : [],
+      activeGymId
+    ),
+    inventoryMovements: stampCollectionGymId(
+      Array.isArray(parsed.inventoryMovements) ? parsed.inventoryMovements : [],
+      activeGymId
+    ),
+    machines: (() => {
+      if (!Array.isArray(parsed.machines) || parsed.machines.length === 0) {
+        return fallback.machines;
+      }
+      const existing = parsed.machines.map((m) => normalizeMachineRecord(m));
+      const existingIds = new Set(existing.map((m) => m.id));
+      const missingNewDefaults = fallback.machines.filter(
+        (m) => ['MAC-19', 'MAC-20', 'MAC-21', 'MAC-22', 'MAC-23'].includes(m.id) && !existingIds.has(m.id)
+      );
+      return stampCollectionGymId([...existing, ...missingNewDefaults], activeGymId);
+    })(),
+    accessLogs: stampCollectionGymId(
+      Array.isArray(parsed.accessLogs) ? parsed.accessLogs : fallback.accessLogs,
+      activeGymId
+    ),
+    paymentNotices: stampCollectionGymId(
+      Array.isArray(parsed.paymentNotices) ? parsed.paymentNotices : [],
+      activeGymId
+    ),
+    frequencyRequests: stampCollectionGymId(
+      Array.isArray(parsed.frequencyRequests) ? parsed.frequencyRequests : [],
+      activeGymId
+    ),
+    currentShift:
+      typeof parsed.currentShift === 'string' &&
+      ['Matutino', 'Vespertino', 'Fin de semana'].includes(parsed.currentShift)
+        ? parsed.currentShift
+        : typeof parsed.currentShift?.turno === 'string' &&
+          ['Matutino', 'Vespertino', 'Fin de semana'].includes(parsed.currentShift.turno)
+        ? parsed.currentShift.turno
+        : 'Matutino',
+    cashShiftSession:
+      parsed.cashShiftSession && typeof parsed.cashShiftSession === 'object'
+        ? {
+            isOpen: parsed.cashShiftSession.isOpen !== false,
+            turno: ['Matutino', 'Vespertino', 'Fin de semana'].includes(parsed.cashShiftSession.turno)
+              ? parsed.cashShiftSession.turno
+              : 'Matutino',
+            fondoInicialMXN: Math.max(0, Number(parsed.cashShiftSession.fondoInicialMXN) || 0),
+            trabajadorId: parsed.cashShiftSession.trabajadorId || activeUserId,
+            trabajadorNombre:
+              !parsed.cashShiftSession.trabajadorNombre ||
+              parsed.cashShiftSession.trabajadorNombre === 'Dueño / Administrador' ||
+              /^recepci[oó]n\s*[\/·-]\s*trabajador$/i.test(parsed.cashShiftSession.trabajadorNombre)
+                ? activeUserObj?.nombre || 'Jeremy'
+                : parsed.cashShiftSession.trabajadorNombre,
+            openedAt: parsed.cashShiftSession.openedAt || new Date().toISOString(),
+            openedDateISO:
+              parsed.cashShiftSession.openedDateISO ||
+              (parsed.cashShiftSession.openedAt && !Number.isNaN(new Date(parsed.cashShiftSession.openedAt).getTime())
+                ? getLocalDateString(new Date(parsed.cashShiftSession.openedAt))
+                : getLocalDateString()),
+            openedHora24: parsed.cashShiftSession.openedHora24 || '06:00',
+            closedAt: parsed.cashShiftSession.closedAt || null,
+          }
+        : parsed.currentShift && typeof parsed.currentShift === 'object'
+        ? {
+            isOpen: true,
+            turno: parsed.currentShift.turno || 'Matutino',
+            fondoInicialMXN: 500,
+            trabajadorId: parsed.currentShift.trabajadorId || activeUserId,
+            trabajadorNombre: parsed.currentShift.trabajadorNombre || 'Recepción',
+            openedAt: parsed.currentShift.openedAt || new Date().toISOString(),
+            openedDateISO:
+              parsed.currentShift.openedAt && !Number.isNaN(new Date(parsed.currentShift.openedAt).getTime())
+                ? getLocalDateString(new Date(parsed.currentShift.openedAt))
+                : getLocalDateString(),
+            openedHora24: '06:00',
+            closedAt: null,
+          }
+        : fallback.cashShiftSession,
+    auditTrail: stampCollectionGymId(
+      Array.isArray(parsed.auditTrail) ? parsed.auditTrail : fallback.auditTrail,
+      activeGymId
+    ),
+    lastCheckinDisplay:
+      parsed.lastCheckinDisplay && typeof parsed.lastCheckinDisplay === 'object'
+        ? parsed.lastCheckinDisplay
+        : null,
+    baseOccupancy:
+      typeof parsed.baseOccupancy === 'number'
+        ? parsed.baseOccupancy
+        : fallback.baseOccupancy,
+    graceRuleEnabled:
+      typeof parsed.graceRuleEnabled === 'boolean'
+        ? parsed.graceRuleEnabled
+        : fallback.graceRuleEnabled,
+    graceDaysLimit: 1,
+    timeSlot: ['valle', 'media', 'pico'].includes(parsed.timeSlot)
+      ? parsed.timeSlot
+      : fallback.timeSlot,
+    users: stampCollectionGymId(users, activeGymId),
+    activeUserId,
+  };
+}
+
+export function loadGymState(preferredGymId = null) {
+  const fallback = getDefaultGymState();
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return fallback;
+    }
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const baseState = raw ? normalizeLoadedState(JSON.parse(raw)) : fallback;
+    const targetGymId = preferredGymId || baseState.gymConfig?.gym_id || DEFAULT_GYM_ID;
+
+    // Overlay strictly-scoped jso_${gym_id}_* slices if present in localStorage
+    const scopedSettings = loadScopedGymDomain(targetGymId, 'gymSettings');
+    if (scopedSettings && typeof scopedSettings === 'object' && scopedSettings.gym_id === targetGymId) {
+      baseState.gymConfig = { ...baseState.gymConfig, ...scopedSettings };
+    }
+    return baseState;
+  } catch (err) {
+    console.warn('J$O: fallo al leer localStorage, restaurando valores iniciales.', err);
+    return fallback;
+  }
+}
+
+export function saveGymState(state) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return false;
+    }
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // QuotaExceeded recovery: compact old high-volume logs while preserving members, config, products, cash & users
+      const compacted = {
+        ...state,
+        auditTrail: Array.isArray(state?.auditTrail) ? state.auditTrail.slice(0, 15) : [],
+        accessLogs: Array.isArray(state?.accessLogs) ? state.accessLogs.slice(0, 50) : [],
+        inventoryMovements: Array.isArray(state?.inventoryMovements)
+          ? state.inventoryMovements.slice(0, 60)
+          : [],
+        shiftHistory: Array.isArray(state?.shiftHistory)
+          ? state.shiftHistory.map((cut, idx) =>
+              idx < 10 ? cut : { ...cut, detalles: undefined }
+            )
+          : [],
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(compacted));
+    }
+    syncScopedGymStorage(state);
+    mirrorStateToIndexedDB(state?.gymConfig?.gym_id || DEFAULT_GYM_ID, state);
+    return true;
+  } catch (err) {
+    console.warn('J$O: no se pudo guardar en localStorage (posible límite de cuota).', err);
+    return false;
+  }
+}
+
+export function loadPosCart() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(POS_CART_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePosCart(cart = []) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    window.localStorage.setItem(POS_CART_STORAGE_KEY, JSON.stringify(Array.isArray(cart) ? cart : []));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resetGymState() {
+  const fresh = getDemoGymState();
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+    }
+  } catch (err) {
+    console.warn('GymFlow OS: error al restaurar localStorage.', err);
+  }
+  return fresh;
+}
+
+/** Reinicia todo el sistema en ceros ($0 y 0 registros) borrando datos residuales de prueba en localStorage. */
+export function resetSystemToZero(currentState = null) {
+  const base = getDefaultGymState();
+  const preservedGymId = currentState?.gymConfig?.gym_id || base.gymConfig.gym_id;
+  const zeroState = {
+    ...base,
+    gymConfig: currentState?.gymConfig
+      ? { ...base.gymConfig, ...currentState.gymConfig, gym_id: preservedGymId }
+      : base.gymConfig,
+    gyms:
+      Array.isArray(currentState?.gyms) && currentState.gyms.length > 0
+        ? currentState.gyms
+        : base.gyms,
+    users:
+      Array.isArray(currentState?.users) && currentState.users.length > 0
+        ? stampCollectionGymId(currentState.users, preservedGymId)
+        : stampCollectionGymId(base.users, preservedGymId),
+    activeUserId: currentState?.activeUserId || base.activeUserId,
+    products:
+      Array.isArray(currentState?.products) && currentState.products.length > 0
+        ? stampCollectionGymId(currentState.products, preservedGymId)
+        : base.products,
+    machines:
+      Array.isArray(currentState?.machines) && currentState.machines.length > 0
+        ? stampCollectionGymId(currentState.machines, preservedGymId)
+        : base.machines,
+  };
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(zeroState));
+      mirrorStateToIndexedDB(preservedGymId, zeroState);
+    }
+  } catch (err) {
+    console.warn('GymFlow OS: error al reiniciar sistema en ceros.', err);
+  }
+  return zeroState;
+}
+
+export function formatMXN(amount) {
+  const value = Number(amount) || 0;
+  return new Intl.NumberFormat('es-MX', {
+    style: 'currency',
+    currency: 'MXN',
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+export function formatTimeNow() {
+  return new Date().toLocaleTimeString('es-MX', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+export function formatShortTimeNow() {
+  return new Date().toLocaleTimeString('es-MX', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}

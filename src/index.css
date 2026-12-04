@@ -1,0 +1,113 @@
+@import "tailwindcss";
+@source not "../server";
+@source not "../dist";
+
+@theme {
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-size: 16px;
+    color-scheme: light;
+    scroll-behavior: smooth;
+    background-color: #f8f9fa;
+    color: #0a0a0a;
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.5;
+    background-color: #f8f9fa;
+    color: #0a0a0a;
+    min-height: 100vh;
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
+  #root {
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f3f5;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d4d4d8;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #0a0a0a;
+}
+
+@keyframes shiftSunSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes shiftFloatSoft {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-1.5px) scale(1.04);
+  }
+}
+
+@keyframes shiftTwinkle {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes shiftSunsetGlow {
+  0%,
+  100% {
+    transform: translateY(0px);
+    filter: brightness(1);
+  }
+  50% {
+    transform: translateY(1.5px);
+    filter: brightness(1.08);
+  }
+}
+
+.animate-shift-sun {
+  animation: shiftSunSpin 18s linear infinite;
+}
+
+.animate-shift-float {
+  animation: shiftFloatSoft 3.6s ease-in-out infinite;
+}
+
+.animate-shift-twinkle {
+  animation: shiftTwinkle 2.4s ease-in-out infinite;
+}
+
+.animate-shift-sunset {
+  animation: shiftSunsetGlow 3.2s ease-in-out infinite;
+}

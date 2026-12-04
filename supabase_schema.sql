@@ -1,0 +1,224 @@
+-- =============================================================================
+-- J$O SaaS Multi-Gimnasio — Esquema Completo para Supabase (PostgreSQL)
+-- Ejecuta este script en Supabase SQL Editor para habilitar la nube híbrida.
+-- Todas las tablas operativas están indexadas estrictamente por `gym_id`.
+-- =============================================================================
+
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- 1. Catálogo Maestro de Gimnasios (Controlado por /jri-command)
+CREATE TABLE IF NOT EXISTS public.gyms (
+  gym_id TEXT PRIMARY KEY,
+  nombre_gym TEXT NOT NULL,
+  ciudad TEXT DEFAULT '',
+  dueno_nombre TEXT DEFAULT '',
+  telefono TEXT DEFAULT '',
+  email TEXT DEFAULT '',
+  plan TEXT DEFAULT 'Pro Mensual',
+  vigencia_iso DATE,
+  activo BOOLEAN NOT NULL DEFAULT TRUE,
+  suspended BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2. Bandeja de Solicitudes de Alta de Gimnasios
+CREATE TABLE IF NOT EXISTS public.gym_requests (
+  id TEXT PRIMARY KEY,
+  nombre_gym TEXT NOT NULL,
+  ciudad TEXT DEFAULT '',
+  dueno_nombre TEXT NOT NULL,
+  telefono TEXT DEFAULT '',
+  email TEXT DEFAULT '',
+  plan TEXT DEFAULT 'Pro Mensual',
+  estado TEXT NOT NULL DEFAULT 'pendiente', -- 'pendiente' | 'aprobada' | 'rechazada'
+  gym_id_asignado TEXT REFERENCES public.gyms(gym_id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 3. Configuración Personalizada por Gimnasio
+CREATE TABLE IF NOT EXISTS public.gym_settings (
+  gym_id TEXT PRIMARY KEY REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  nombre_gym TEXT NOT NULL,
+  logo_url TEXT DEFAULT '',
+  whatsapp_numero TEXT DEFAULT '',
+  capacidad_maxima INTEGER NOT NULL DEFAULT 120,
+  colores_por_zona JSONB NOT NULL DEFAULT '{}'::jsonb,
+  monitor2_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  precios_planes JSONB NOT NULL DEFAULT '{"Mensualidad":750,"Semana":260,"Visita":90}'::jsonb,
+  horario_operacion JSONB NOT NULL DEFAULT '{"apertura":"06:00","cierre":"22:00"}'::jsonb,
+  dias_apertura JSONB NOT NULL DEFAULT '{}'::jsonb,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 4. Socios por Gimnasio
+CREATE TABLE IF NOT EXISTS public.members (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  nombre TEXT NOT NULL,
+  telefono TEXT DEFAULT '',
+  pin_portal TEXT DEFAULT '1234',
+  huella_id TEXT DEFAULT '',
+  tarifa_habitual TEXT DEFAULT 'Mensualidad',
+  monto_habitual_mxn NUMERIC(10,2) DEFAULT 750,
+  fecha_inicio_gym DATE,
+  fecha_vencimiento DATE,
+  en_piso BOOLEAN NOT NULL DEFAULT FALSE,
+  objetivo TEXT DEFAULT '',
+  estatura_cm INTEGER,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_members_gym_id ON public.members(gym_id);
+CREATE INDEX IF NOT EXISTS idx_members_gym_vencimiento ON public.members(gym_id, fecha_vencimiento);
+
+-- 5. Personal / Operadores por Gimnasio
+CREATE TABLE IF NOT EXISTS public.staff (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  nombre TEXT NOT NULL,
+  rol TEXT NOT NULL DEFAULT 'Recepcionista',
+  telefono TEXT DEFAULT '',
+  email TEXT DEFAULT '',
+  pin TEXT DEFAULT '2020',
+  activo BOOLEAN NOT NULL DEFAULT TRUE,
+  permisos JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_staff_gym_id ON public.staff(gym_id);
+
+-- 6. Inventario / Productos por Gimnasio
+CREATE TABLE IF NOT EXISTS public.inventory (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  nombre TEXT NOT NULL,
+  categoria TEXT DEFAULT 'General',
+  barcode TEXT DEFAULT '',
+  precio_mxn NUMERIC(10,2) NOT NULL DEFAULT 0,
+  costo_mxn NUMERIC(10,2) DEFAULT 0,
+  stock INTEGER NOT NULL DEFAULT 0,
+  stock_minimo INTEGER NOT NULL DEFAULT 5,
+  unidad TEXT DEFAULT 'pieza',
+  imagen_url TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_gym_id ON public.inventory(gym_id);
+
+-- 7. Movimientos de Caja (Ingresos y Egresos) por Gimnasio
+CREATE TABLE IF NOT EXISTS public.movements (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  tipo TEXT NOT NULL, -- 'ingreso' | 'gasto'
+  origen TEXT DEFAULT 'Mostrador',
+  concepto TEXT NOT NULL,
+  metodo TEXT NOT NULL DEFAULT 'Efectivo',
+  monto_mxn NUMERIC(10,2) NOT NULL DEFAULT 0,
+  turno TEXT DEFAULT 'Matutino',
+  operador TEXT DEFAULT '',
+  fecha DATE NOT NULL,
+  hora TEXT DEFAULT '',
+  anulada BOOLEAN NOT NULL DEFAULT FALSE,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_movements_gym_fecha ON public.movements(gym_id, fecha);
+
+-- 8. Cortes de Caja y Turnos por Gimnasio
+CREATE TABLE IF NOT EXISTS public.shifts (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  turno TEXT NOT NULL,
+  fecha_iso DATE,
+  hora_cierre TEXT DEFAULT '',
+  trabajador_nombre TEXT DEFAULT '',
+  fondo_inicial_mxn NUMERIC(10,2) DEFAULT 0,
+  efectivo_ingresos_mxn NUMERIC(10,2) DEFAULT 0,
+  efectivo_egresos_mxn NUMERIC(10,2) DEFAULT 0,
+  efectivo_esperado_mxn NUMERIC(10,2) DEFAULT 0,
+  efectivo_contado_mxn NUMERIC(10,2),
+  diferencia_efectivo_mxn NUMERIC(10,2),
+  fondo_siguiente_turno_mxn NUMERIC(10,2) DEFAULT 0,
+  efectivo_retirar_mxn NUMERIC(10,2) DEFAULT 0,
+  neto_mxn NUMERIC(10,2) DEFAULT 0,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_shifts_gym_fecha ON public.shifts(gym_id, fecha_iso);
+
+-- 9. Máquinas del Gimnasio
+CREATE TABLE IF NOT EXISTS public.machines (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  nombre TEXT NOT NULL,
+  zona TEXT DEFAULT '',
+  grupo_muscular TEXT DEFAULT '',
+  estado TEXT NOT NULL DEFAULT 'activa',
+  unidades_totales INTEGER NOT NULL DEFAULT 1,
+  unidades_disponibles INTEGER NOT NULL DEFAULT 1,
+  ocupacion_actual INTEGER NOT NULL DEFAULT 0,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_machines_gym_id ON public.machines(gym_id);
+
+-- 10. Rutinas y Plantillas por Gimnasio / Socio
+CREATE TABLE IF NOT EXISTS public.routines (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  member_id TEXT,
+  nombre TEXT NOT NULL,
+  sexo TEXT DEFAULT 'hombre',
+  objetivo TEXT DEFAULT '',
+  nivel TEXT DEFAULT 'Intermedio',
+  dias_semana JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_routines_gym_id ON public.routines(gym_id);
+
+-- 11. Bitácora de Accesos y Torniquete por Gimnasio
+CREATE TABLE IF NOT EXISTS public.access_logs (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  member_id TEXT,
+  member_nombre TEXT DEFAULT '',
+  tipo TEXT DEFAULT 'entrada',
+  metodo TEXT DEFAULT 'Huella',
+  permitido BOOLEAN NOT NULL DEFAULT TRUE,
+  motivo TEXT DEFAULT '',
+  fecha DATE,
+  hora TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_access_logs_gym_fecha ON public.access_logs(gym_id, fecha);
+
+-- 12. Snapshot Completo para Sincronización Híbrida Instantánea
+CREATE TABLE IF NOT EXISTS public.gym_snapshots (
+  gym_id TEXT PRIMARY KEY REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Semilla inicial opcional
+INSERT INTO public.gyms (gym_id, nombre_gym, ciudad, dueno_nombre, telefono, email, plan, activo, suspended)
+VALUES ('gym-centro-01', 'J$O Centro', 'Tehuantepec', 'Jeremy', '9711000001', 'admin@gymflow.mx', 'Master', TRUE, FALSE)
+ON CONFLICT (gym_id) DO NOTHING;
+
+-- Habilitar Realtime en tablas clave (opcional si usas Supabase Realtime)
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.access_logs, public.gym_snapshots';
+  END IF;
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END $$;

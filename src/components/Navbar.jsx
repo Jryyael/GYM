@@ -1,0 +1,924 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  BarChart3,
+  Barcode,
+  ChevronDown,
+  CreditCard,
+  DoorOpen,
+  Dumbbell,
+  Fingerprint,
+  LogOut,
+  Monitor,
+  Printer,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  Smartphone,
+  User,
+  Wallet,
+  Wifi,
+  WifiOff,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { getTurnstileBadgeInfo } from '../services/gymApi';
+import { loadHardwareConfig } from '../services/hardwareConfigStore';
+import {
+  checkBluetoothAvailability,
+  getBluetoothPrinterStatus,
+  getBluetoothScannerStatus,
+  subscribeBluetoothAvailability,
+} from '../services/thermalPrinterService';
+import { subscribeSerialPortEvents } from '../services/accessHardwareService';
+import SafeImage from './SafeImage';
+import JsoLogo from './JsoLogo';
+import RoleBadge, { RoleIcon, normalizeRoleKey } from './RoleBadge';
+
+function formatOfficialNavRole(rol) {
+  if (rol === 'Admin') return 'Dueño / Admin';
+  if (rol === 'Coach') return 'Coach';
+  return 'Recepcionista';
+}
+
+const UNIFIED_NAV_ITEMS = [
+  { id: 'membresias', label: 'Membresías', icon: CreditCard },
+  { id: 'cash', label: 'Caja', icon: Wallet },
+  { id: 'access', label: 'Acceso', icon: Fingerprint },
+  { id: 'routines', label: 'Rutinas', icon: Dumbbell },
+  { id: 'machines', label: 'Máquinas', icon: Wrench },
+  { id: 'reports', label: 'Reportes', icon: BarChart3 },
+  { id: 'settings', label: 'Ajustes', icon: Settings },
+];
+
+export default function Navbar({
+  activeTab,
+  onSelectTab,
+  gymConfig,
+  theme,
+  liveOccupancy,
+  totalMembers,
+  backendOnline,
+  localBridgeOnline = backendOnline,
+  canUseHardwareBridge = true,
+  connectivityMode = 'auto',
+  isOfflineEffective = false,
+  isSyncing = false,
+  pendingSyncCount = 0,
+  onChangeConnectivityMode,
+  onForceSync,
+  onOpenPortal,
+  activeUser,
+  users = [],
+  isAdmin = true,
+  isManagerOrAdmin = true,
+  canEditCoach = false,
+  canOperateReception = true,
+  onSwitchUser,
+  onLockOrSwitchOperator,
+  onOpenSecondMonitor,
+  onQuickOpenDoor,
+  onResetDemo,
+  onLogout,
+  isResetting,
+  initialSystemMenuOpen = false,
+}) {
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [showSystemMenu, setShowSystemMenu] = useState(Boolean(initialSystemMenuOpen));
+  const [showConnectivityModal, setShowConnectivityModal] = useState(false);
+  const [showUserMenu, setShowUserMenu] = useState(false);
+  const [hwRevision, setHwRevision] = useState(0);
+  const [btRadioAvailable, setBtRadioAvailable] = useState(true);
+
+  const systemMenuRef = useRef(null);
+  const userMenuRef = useRef(null);
+
+  useEffect(() => {
+    let mounted = true;
+    checkBluetoothAvailability().then((res) => {
+      if (mounted && res.supported) {
+        setBtRadioAvailable(res.available);
+      }
+    });
+    const bump = () => setHwRevision((r) => r + 1);
+    const unsubBt = subscribeBluetoothAvailability((avail) => {
+      if (mounted) setBtRadioAvailable(avail);
+      bump();
+    });
+    const unsubSerial = subscribeSerialPortEvents({ onConnect: bump, onDisconnect: bump });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('gymflow:hardware-status-changed', bump);
+      window.addEventListener('storage', bump);
+    }
+    return () => {
+      mounted = false;
+      unsubBt();
+      unsubSerial();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('gymflow:hardware-status-changed', bump);
+        window.removeEventListener('storage', bump);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showSystemMenu && !showUserMenu) return undefined;
+    const handleOutside = (e) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
+        setShowUserMenu(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') {
+        setShowSystemMenu(false);
+        setShowUserMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [showSystemMenu, showUserMenu]);
+
+  const isDarkHeader = theme?.headerIsDark;
+  const subtleBorder = isDarkHeader ? 'border-white/15' : 'border-neutral-200';
+  const subtleBg = isDarkHeader ? 'bg-white/10' : 'bg-neutral-100/80';
+  const mutedText = isDarkHeader ? 'text-white/75' : 'text-neutral-600';
+
+  const rawRole = activeUser?.rol || (isAdmin ? 'Admin' : 'Recepcionista');
+  const activeRole = normalizeRoleKey(rawRole);
+  const activeRoleLabel = formatOfficialNavRole(activeRole);
+
+  const canViewItem = (id) => {
+    if (activeRole === 'Admin' || isAdmin) return true;
+    if (activeRole === 'Coach') {
+      return (
+        ['routines', 'machines'].includes(id) ||
+        (canOperateReception && ['membresias', 'cash', 'access'].includes(id))
+      );
+    }
+    return ['membresias', 'cash', 'access', 'routines', 'machines'].includes(id);
+  };
+
+  const visibleNavItems = UNIFIED_NAV_ITEMS.filter(
+    (item, idx, arr) =>
+      canViewItem(item.id) && arr.findIndex((other) => other.id === item.id) === idx
+  );
+  const normalizedActiveTab = activeTab === 'turnstile' ? 'access' : activeTab;
+
+  const usbReader = gymConfig?.usbReader || {
+    puerto: 'DigitalPersona U.are.U 4500',
+    conectado: false,
+  };
+  const usbConnected = canUseHardwareBridge && localBridgeOnline && Boolean(usbReader.conectado);
+  const hardwareNotDetected = canUseHardwareBridge && !localBridgeOnline;
+  const usbLabel = hardwareNotDetected
+    ? 'Hardware local no detectado en este equipo'
+    : usbConnected
+    ? `USB: ${usbReader.puerto || 'DigitalPersona'} ✓`
+    : 'USB: Desconectado';
+
+  const turnstileUsb = gymConfig?.turnstileUsb || {};
+  const { label: rawTurnLabel, connected: rawTurnConnected } = getTurnstileBadgeInfo(turnstileUsb);
+  const turnConnected = canUseHardwareBridge && localBridgeOnline && rawTurnConnected;
+  const turnLabel = hardwareNotDetected
+    ? 'Hardware local no detectado en este equipo'
+    : rawTurnLabel;
+
+  const liveHwConfig = loadHardwareConfig(gymConfig?.hardwareConfig);
+  void hwRevision;
+  const scannerConnected =
+    liveHwConfig.barcode.mode === 'bluetooth'
+      ? Boolean(btRadioAvailable && getBluetoothScannerStatus().connected)
+      : Boolean(liveHwConfig.barcode.connected);
+  const printerConnected =
+    liveHwConfig.printer.mode === 'bluetooth_escpos'
+      ? Boolean(btRadioAvailable && getBluetoothPrinterStatus().connected)
+      : Boolean(liveHwConfig.printer.usbConnected);
+
+  const peripheralItems = [
+    {
+      id: 'fingerprint',
+      label: 'Lector de Huella',
+      connected: usbConnected,
+      icon: Fingerprint,
+    },
+    {
+      id: 'turnstile',
+      label: 'Torniquete',
+      connected: turnConnected,
+      icon: DoorOpen,
+    },
+    {
+      id: 'scanner',
+      label: 'Pistola Escáner',
+      connected: scannerConnected,
+      icon: Barcode,
+    },
+    {
+      id: 'printer',
+      label: 'Impresora de Tickets',
+      connected: printerConnected,
+      icon: Printer,
+    },
+  ];
+
+  const syncStatusLabel = isSyncing
+    ? `Sincronizando (${pendingSyncCount})...`
+    : isOfflineEffective
+    ? `Sin internet - Guardado local${pendingSyncCount > 0 ? ` (${pendingSyncCount})` : ''}`
+    : hardwareNotDetected
+    ? 'Nube activa · Hardware local no detectado'
+    : pendingSyncCount > 0
+    ? `En línea · Pendientes (${pendingSyncCount})`
+    : 'En línea';
+
+  const nextConnectivityMode =
+    connectivityMode === 'auto'
+      ? 'offline'
+      : connectivityMode === 'offline'
+      ? 'online'
+      : 'auto';
+  const connectivityModeLabel =
+    connectivityMode === 'offline'
+      ? 'Modo Offline'
+      : connectivityMode === 'online'
+      ? 'Modo En Línea'
+      : 'Automático';
+
+  const statusPillLabel = isSyncing
+    ? 'Sincronizando'
+    : isOfflineEffective
+    ? `Offline${pendingSyncCount > 0 ? ` (${pendingSyncCount})` : ''}`
+    : 'Sistema OK';
+
+  const statusDotClass = isSyncing
+    ? 'bg-amber-500 animate-pulse'
+    : isOfflineEffective
+    ? 'bg-red-500'
+    : 'bg-emerald-500';
+
+  const adminAccount = users.find((u) => u.rol === 'Admin' && u.activo !== false);
+
+  const handleRoleButtonClick = () => {
+    setShowUserMenu(false);
+    setShowSystemMenu(false);
+    if (isAdmin) {
+      onSelectTab('settings');
+    } else {
+      setPinInput('');
+      setShowPinModal(true);
+    }
+  };
+
+  const handleUnlockAdmin = (e) => {
+    e.preventDefault();
+    if (!adminAccount || !onSwitchUser) return;
+    const ok = onSwitchUser({ userId: adminAccount.id, pin: pinInput });
+    if (ok) {
+      setShowPinModal(false);
+      setPinInput('');
+    }
+  };
+
+  const renderNavButton = (item) => {
+    const Icon = item.icon;
+    const isActive = normalizedActiveTab === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => onSelectTab(item.id)}
+        style={isActive ? theme?.buttonStyle : undefined}
+        className={`flex-1 whitespace-nowrap shrink-0 h-9 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+          isActive
+            ? 'shadow-xs'
+            : isDarkHeader
+            ? 'text-white/85 hover:text-white hover:bg-white/10'
+            : 'text-neutral-700 hover:text-neutral-950 hover:bg-neutral-200/60'
+        }`}
+      >
+        <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+        <span>{item.label}</span>
+      </button>
+    );
+  };
+
+  return (
+    <>
+    <header
+      style={theme?.headerStyle}
+      className={`sticky top-0 z-40 w-full max-w-full overflow-x-hidden border-b backdrop-blur-md transition-colors ${subtleBorder}`}
+    >
+      <div className="mx-auto w-full max-w-7xl px-3 sm:px-6">
+        {/* Top Row: Left Occupancy/Exit | Center Fixed Logo + Gym Name | Right System & Operator Controls */}
+        <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-2.5 sm:gap-3 py-2.5 sm:py-3">
+          {/* Mobile Compact Occupancy Pill */}
+          <div className="flex md:hidden items-center justify-center gap-2 text-[11px]">
+            <div
+              className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1 whitespace-nowrap ${subtleBorder} ${subtleBg}`}
+            >
+              <span>
+                <span className={mutedText}>En gym: </span>
+                <strong className="font-mono font-bold">{liveOccupancy}</strong>
+              </span>
+              <span className={mutedText}>|</span>
+              <span>
+                <span className={mutedText}>Socios: </span>
+                <strong className="font-mono font-bold">{totalMembers}</strong>
+              </span>
+            </div>
+          </div>
+
+          {/* Left Utilities (Desktop) */}
+          <div className="hidden md:flex items-center gap-2 justify-start min-w-0">
+            <div
+              className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs whitespace-nowrap ${subtleBorder} ${subtleBg}`}
+            >
+              <span>
+                <span className={mutedText}>En gym: </span>
+                <strong className="font-mono font-bold">{liveOccupancy}</strong>
+              </span>
+              <span className={mutedText}>|</span>
+              <span>
+                <span className={mutedText}>Miembros: </span>
+                <strong className="font-mono font-bold">{totalMembers}</strong>
+              </span>
+            </div>
+
+            {onOpenSecondMonitor && (
+              <button
+                type="button"
+                onClick={onOpenSecondMonitor}
+                title="Abrir pantalla del Segundo Monitor"
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold hover:opacity-90 transition cursor-pointer shrink-0 ${subtleBorder} ${subtleBg}`}
+              >
+                <Monitor className="h-3.5 w-3.5 shrink-0" />
+                <span>Segundo Monitor</span>
+              </button>
+            )}
+
+            {onQuickOpenDoor && (
+              <button
+                type="button"
+                onClick={onQuickOpenDoor}
+                style={theme?.buttonStyle}
+                title="Enviar pulso para abrir puerta / torniquete"
+                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold hover:opacity-90 transition cursor-pointer shrink-0"
+              >
+                <DoorOpen className="h-3.5 w-3.5 shrink-0" />
+                <span>Pulso Abrir Puerta</span>
+              </button>
+            )}
+          </div>
+
+          {/* Centered Brand Identity: LOGO above + NOMBRE DEL GIMNASIO below */}
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={() => onSelectTab('membresias')}
+              className="flex flex-col items-center justify-center text-center cursor-pointer group"
+            >
+              {gymConfig?.logoUrl ? (
+                <SafeImage
+                  src={gymConfig.logoUrl}
+                  fallbackLabel={gymConfig?.nombreGym || 'J$O'}
+                  className="h-11 w-11 rounded-xl shrink-0 mx-auto"
+                />
+              ) : (
+                <JsoLogo size="md" className="mx-auto" />
+              )}
+              <div className="mt-1 flex items-center justify-center gap-1.5">
+                <span className="text-base sm:text-lg font-extrabold tracking-tight truncate max-w-[240px]">
+                  {gymConfig?.nombreGym || 'J$O'}
+                </span>
+                {backendOnline && !isOfflineEffective && (
+                  <span
+                    title="Sincronización Activa"
+                    style={{ backgroundColor: theme?.accentColor }}
+                    className="inline-block h-2 w-2 rounded-full shrink-0"
+                  />
+                )}
+              </div>
+              <div className={`text-[10px] font-semibold uppercase tracking-wider ${mutedText}`}>
+                J$O
+              </div>
+            </button>
+          </div>
+
+          {/* Right Utilities: System Pill, Turno/Operator Switch & Menu */}
+          <div className="flex flex-wrap items-center justify-center md:justify-end gap-2">
+            {/* Single System Status Pill */}
+            <div className="relative" ref={systemMenuRef}>
+              <button
+                type="button"
+                aria-expanded={showSystemMenu}
+                onClick={() => {
+                  setShowUserMenu(false);
+                  setShowSystemMenu((prev) => !prev);
+                }}
+                title={`${syncStatusLabel} · ${usbLabel} · ${turnLabel}`}
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  isOfflineEffective
+                    ? 'border-red-300 bg-red-50 text-red-800'
+                    : `${subtleBorder} ${subtleBg}`
+                }`}
+              >
+                <span className={`h-2 w-2 rounded-full shrink-0 ${statusDotClass}`} />
+                <span>{statusPillLabel}</span>
+                <ChevronDown className="h-3.5 w-3.5 opacity-70 shrink-0" />
+              </button>
+
+              {showSystemMenu &&
+                (() => {
+                  const systemModalContent = (
+                    <div
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label="Estado del Sistema y Hardware"
+                      onClick={() => setShowSystemMenu(false)}
+                      className="fixed inset-0 z-[9998] flex items-center justify-center bg-neutral-950/75 backdrop-blur-sm p-4"
+                    >
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full max-w-3xl rounded-2xl border border-neutral-200 bg-white text-neutral-950 shadow-2xl overflow-hidden"
+                      >
+                        <div className="flex items-center justify-between gap-3 bg-neutral-950 px-5 py-4 text-white">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${statusDotClass}`} />
+                            <div>
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                                Diagnóstico en Tiempo Real
+                              </div>
+                              <h3 className="text-base font-extrabold truncate">
+                                Estado del Sistema y Hardware
+                              </h3>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowSystemMenu(false)}
+                            aria-label="Cerrar ventana de sistema"
+                            className="rounded-lg bg-zinc-800 p-1.5 text-neutral-200 hover:bg-zinc-700 cursor-pointer shrink-0"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {/* Columna 1: Estado de Conexión y Sincronización */}
+                          <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 flex flex-col justify-between gap-3">
+                            <div className="space-y-3">
+                              <div className="flex items-center justify-between gap-2 border-b border-neutral-200 pb-2">
+                                <span className="text-xs font-extrabold uppercase tracking-wider text-neutral-700">
+                                  Conexión y Sincronización
+                                </span>
+                                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-neutral-950">
+                                  <span className={`h-2 w-2 rounded-full ${statusDotClass}`} />
+                                  {syncStatusLabel}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-xs">
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-neutral-700">
+                                  {isOfflineEffective ? (
+                                    <WifiOff className="h-4 w-4 text-red-600" />
+                                  ) : (
+                                    <Wifi className="h-4 w-4 text-emerald-600" />
+                                  )}
+                                  Modo actual:{' '}
+                                  <strong className="text-neutral-950">{connectivityModeLabel}</strong>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowSystemMenu(false);
+                                    setShowConnectivityModal(true);
+                                  }}
+                                  className="whitespace-nowrap rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-indigo-700 transition cursor-pointer"
+                                >
+                                  Cambiar modo
+                                </button>
+                              </div>
+
+                              <div className="flex items-center justify-between text-xs px-1 text-neutral-600">
+                                <span>Operaciones en cola local:</span>
+                                <span className="font-mono font-bold text-neutral-950">
+                                  {pendingSyncCount} pendiente(s)
+                                </span>
+                              </div>
+                            </div>
+
+                            {onForceSync && (
+                              <button
+                                type="button"
+                                disabled={isSyncing}
+                                onClick={() => onForceSync()}
+                                className="w-full whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition cursor-pointer disabled:opacity-50"
+                              >
+                                <RefreshCw
+                                  className={`h-3.5 w-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+                                />
+                                Forzar sincronización ahora
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Columna 2: Periféricos Completos sin Scroll */}
+                          <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 flex flex-col justify-between gap-3">
+                            <div className="space-y-2.5">
+                              <div className="border-b border-neutral-200 pb-2 text-xs font-extrabold uppercase tracking-wider text-neutral-700">
+                                Periféricos de Recepción (4)
+                              </div>
+
+                              <div className="grid grid-cols-1 gap-2 text-xs">
+                                {peripheralItems.map((hw) => {
+                                  const HwIcon = hw.icon;
+                                  const detailText =
+                                    hw.id === 'fingerprint'
+                                      ? usbLabel
+                                      : hw.id === 'turnstile'
+                                      ? turnLabel
+                                      : hw.connected
+                                      ? 'Conectado'
+                                      : 'Desconectado';
+                                  return (
+                                    <div
+                                      key={`sys-modal-${hw.id}`}
+                                      className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2"
+                                    >
+                                      <span className="inline-flex items-center gap-2 font-bold text-neutral-800">
+                                        <HwIcon className="h-3.5 w-3.5 shrink-0 text-neutral-600" />
+                                        <span>{hw.label}</span>
+                                      </span>
+                                      <span
+                                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
+                                          hw.connected
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                            : 'bg-red-50 text-red-700 border-red-200'
+                                        }`}
+                                      >
+                                        {detailText}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowSystemMenu(false);
+                                  onSelectTab('access');
+                                }}
+                                className="flex-1 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 transition cursor-pointer"
+                              >
+                                Configurar Hardware y Acceso
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setShowSystemMenu(false)}
+                                className="rounded-xl bg-zinc-800 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-700 transition cursor-pointer"
+                              >
+                                Cerrar
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                  return typeof document !== 'undefined'
+                    ? createPortal(systemModalContent, document.body)
+                    : systemModalContent;
+                })()}
+            </div>
+
+            {/* Cápsula Visual de los 4 Periféricos */}
+            <div
+              aria-label="Estado de periféricos"
+              className={`inline-flex items-center gap-1 rounded-xl border px-1.5 py-1 ${subtleBorder} ${subtleBg}`}
+            >
+              {peripheralItems.map((hw) => {
+                const HwIcon = hw.icon;
+                return (
+                  <button
+                    key={hw.id}
+                    type="button"
+                    onClick={() => onSelectTab('access')}
+                    title={`${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`}
+                    aria-label={`${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`}
+                    className={`h-7 w-7 inline-flex items-center justify-center rounded-lg border transition cursor-pointer ${
+                      hw.connected
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                        : 'border-red-300 bg-red-50 text-red-600 hover:bg-red-100'
+                    }`}
+                  >
+                    <HwIcon className="h-3.5 w-3.5 shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+
+            {onLockOrSwitchOperator && (
+              <button
+                type="button"
+                onClick={onLockOrSwitchOperator}
+                title={`Turno: ${activeUser?.nombre || 'Admin'} (${activeRoleLabel}) — Cerrar Turno / Cambiar Operador`}
+                className={`min-h-[40px] sm:min-h-0 whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer shrink-0 max-w-full ${subtleBorder} ${subtleBg} hover:border-neutral-950`}
+              >
+                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0" />
+                <span className="max-w-[165px] sm:max-w-[180px] truncate">
+                  Turno: {activeUser?.nombre || 'Admin'} ({activeRoleLabel})
+                </span>
+                <span className="opacity-40">·</span>
+                <span className="hidden xl:inline">Cerrar Turno / Cambiar Operador</span>
+                <span className="xl:hidden">Cambiar</span>
+              </button>
+            )}
+
+            <div className="relative" ref={userMenuRef}>
+              <button
+                type="button"
+                aria-expanded={showUserMenu}
+                onClick={() => {
+                  setShowSystemMenu(false);
+                  setShowUserMenu((prev) => !prev);
+                }}
+                title={`Turno: ${activeUser?.nombre || 'Admin'} (${activeRoleLabel})`}
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${subtleBorder} ${subtleBg}`}
+              >
+                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0" />
+                {!onLockOrSwitchOperator && (
+                  <span className="hidden sm:inline">{activeUser?.nombre || activeRoleLabel}</span>
+                )}
+                <ChevronDown className="h-3.5 w-3.5 opacity-70 shrink-0" />
+              </button>
+
+              <div
+                aria-hidden={!showUserMenu}
+                className={`${
+                  showUserMenu ? 'block' : 'hidden'
+                } absolute right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] z-50 rounded-2xl border border-neutral-200 bg-white text-neutral-950 shadow-xl p-3 space-y-2`}
+              >
+                <div className="px-2 py-1.5 border-b border-neutral-100">
+                  <div className="text-xs font-bold text-neutral-950 truncate">
+                    <RoleBadge nombre={activeUser?.nombre || 'Administrador'} rol={activeRole} showRoleText={false} />
+                  </div>
+                  <div className="text-[11px] text-neutral-500 mt-0.5">
+                    Rol: {activeRoleLabel}
+                  </div>
+                </div>
+
+                {onOpenPortal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowUserMenu(false);
+                      onOpenPortal();
+                    }}
+                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
+                  >
+                    <Smartphone className="h-4 w-4 shrink-0" />
+                    <span>Abrir Portal de Socios</span>
+                  </button>
+                )}
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={handleRoleButtonClick}
+                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
+                  >
+                    <Settings className="h-4 w-4 shrink-0" />
+                    <span>Ajustes y Roles</span>
+                  </button>
+                )}
+
+                {isAdmin && onResetDemo && (
+                  <button
+                    type="button"
+                    disabled={isResetting}
+                    onClick={() => {
+                      setShowUserMenu(false);
+                      onResetDemo();
+                    }}
+                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCcw className={`h-4 w-4 shrink-0 ${isResetting ? 'animate-spin' : ''}`} />
+                    <span>Restaurar datos demo</span>
+                  </button>
+                )}
+
+                {onLogout && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowUserMenu(false);
+                      onLogout();
+                    }}
+                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 transition cursor-pointer border-t border-neutral-100 mt-1 pt-2"
+                  >
+                    <LogOut className="h-4 w-4 shrink-0" />
+                    <span>Cerrar sesión</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Desktop Unified Single-Row Full-Width Horizontal Navigation Bar */}
+      <div className={`hidden md:block w-full border-t ${subtleBorder} ${subtleBg}`}>
+        <nav
+          aria-label="Navegación principal"
+          className="mx-auto w-full max-w-7xl px-4 sm:px-6 py-2 flex items-center justify-between gap-1.5 overflow-x-auto"
+        >
+          {visibleNavItems.map(renderNavButton)}
+        </nav>
+      </div>
+
+      {showPinModal && !isAdmin && (
+        <div
+          onClick={() => setShowPinModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+        >
+          <form
+            onSubmit={handleUnlockAdmin}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xl text-neutral-950"
+          >
+            <div>
+              <h3 className="text-base font-bold">Cambiar a modo Administrador</h3>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                Ingresa el PIN de Admin (por defecto: 1010) para desbloquear reportes y ajustes.
+              </p>
+            </div>
+            <input
+              type="password"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder="PIN Admin"
+              maxLength={8}
+              className="w-full rounded-xl border border-neutral-300 px-3.5 py-2.5 text-base font-mono focus:border-neutral-950 focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPinModal(false)}
+                className="whitespace-nowrap rounded-xl bg-zinc-800 px-4 py-2 text-sm font-semibold text-white hover:bg-zinc-700 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="whitespace-nowrap rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                Desbloquear
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showConnectivityModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Modo de Conexión del Sistema"
+            onClick={() => setShowConnectivityModal(false)}
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-neutral-950/75 backdrop-blur-sm p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white text-neutral-950 shadow-2xl overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-3 bg-neutral-950 px-5 py-4 text-white">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {isOfflineEffective ? (
+                    <WifiOff className="h-5 w-5 text-red-400 shrink-0" />
+                  ) : (
+                    <Wifi className="h-5 w-5 text-emerald-400 shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                      Conectividad y Respaldo
+                    </div>
+                    <h3 className="text-base font-extrabold truncate">
+                      Modo de Operación: {connectivityModeLabel}
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowConnectivityModal(false)}
+                  aria-label="Cerrar modal de conectividad"
+                  className="rounded-lg bg-zinc-800 p-1.5 text-neutral-200 hover:bg-zinc-700 cursor-pointer shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-neutral-700">
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full ${
+                        typeof navigator !== 'undefined' && !navigator.onLine
+                          ? 'bg-red-500'
+                          : 'bg-emerald-500'
+                      }`}
+                    />
+                    Red:{' '}
+                    <strong className="text-neutral-950">
+                      {typeof navigator !== 'undefined' && !navigator.onLine
+                        ? 'Sin internet'
+                        : 'Activa'}
+                    </strong>
+                  </span>
+                  <span className="font-mono font-bold text-neutral-700">
+                    Cola sync: {pendingSyncCount}
+                  </span>
+                </div>
+
+                <p className="text-xs text-neutral-600 text-center">
+                  <strong className="text-emerald-700">En Línea:</strong> sincroniza en tiempo real ·{' '}
+                  <strong className="text-indigo-700">Local:</strong> guarda en equipo y sube al reconectar.
+                </p>
+
+                <div className="flex flex-col sm:flex-row flex-wrap gap-2 pt-2 border-t border-neutral-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeConnectivityMode?.('online');
+                      if (typeof navigator === 'undefined' || navigator.onLine) {
+                        onForceSync?.();
+                      }
+                      setShowConnectivityModal(false);
+                    }}
+                    className="flex-1 whitespace-nowrap rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition cursor-pointer"
+                  >
+                    Activar Modo en Línea
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeConnectivityMode?.('offline');
+                      setShowConnectivityModal(false);
+                    }}
+                    className="flex-1 whitespace-nowrap rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 transition cursor-pointer"
+                  >
+                    Seguir en Local
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowConnectivityModal(false)}
+                    className="whitespace-nowrap rounded-xl bg-zinc-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-zinc-700 transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </header>
+
+    {/* Mobile Fixed Bottom Touch Navigation Bar */}
+    <nav
+      aria-label="Navegación móvil"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-neutral-200 bg-white/95 text-neutral-950 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.08)] px-1.5 py-1.5"
+    >
+      <div className="grid grid-flow-col auto-cols-fr gap-1">
+        {visibleNavItems.map((item) => {
+          const Icon = item.icon;
+          const isActive = normalizedActiveTab === item.id;
+          return (
+            <button
+              key={`mob-nav-${item.id}`}
+              type="button"
+              onClick={() => onSelectTab(item.id)}
+              style={isActive ? theme?.buttonStyle : undefined}
+              className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-bold transition cursor-pointer ${
+                isActive ? 'shadow-xs' : 'text-neutral-600 hover:bg-neutral-100'
+              }`}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate max-w-full">{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+    </>
+  );
+}
