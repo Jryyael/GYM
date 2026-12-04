@@ -1,14 +1,28 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from './apiClient.js';
 import { enqueueSyncOperation, loadConnectivityMode, loadSyncQueue } from '../utils/syncQueue.js';
 import { DEFAULT_GYM_ID, loadGymState, saveGymState } from '../utils/storage.js';
+
+const envMeta: Record<string, any> =
+  typeof import.meta !== 'undefined' && (import.meta as any).env
+    ? (import.meta as any).env
+    : {};
+
+export const SUPABASE_URL = String(envMeta.VITE_SUPABASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
+export const SUPABASE_ANON_KEY = String(envMeta.VITE_SUPABASE_ANON_KEY || '').trim();
 
 let cachedSupabaseClient: SupabaseClient | null = null;
 let lastCloudSyncAt = '';
 let lastCloudSyncError = '';
 
 export function isSupabaseConfigured(): boolean {
-  return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
+  return Boolean(
+    SUPABASE_URL &&
+      SUPABASE_ANON_KEY &&
+      /^https?:\/\//i.test(SUPABASE_URL) &&
+      !SUPABASE_ANON_KEY.includes('PEGA_AQUI')
+  );
 }
 
 export function getSupabaseClient(): SupabaseClient | null {
@@ -90,31 +104,54 @@ export async function syncGymStateToCloud(
   try {
     const nowIso = new Date().toISOString();
     const gymsList = Array.isArray(gymState.gyms) ? gymState.gyms : [];
-    const currentGymRow =
-      gymsList.find((g: any) => g.gym_id === gymId) || {
-        gym_id: gymId,
-        nombreGym: gymState.gymConfig?.nombreGym || 'J$O',
-        whatsappNumero: gymState.gymConfig?.whatsappNumero || '',
-        activo: true,
-        suspended: false,
-      };
+    const gymsToUpsert =
+      gymsList.length > 0
+        ? gymsList
+        : [
+            {
+              gym_id: gymId,
+              nombreGym: gymState.gymConfig?.nombreGym || 'J$O',
+              whatsappNumero: gymState.gymConfig?.whatsappNumero || '',
+              activo: true,
+              suspended: false,
+            },
+          ];
 
     await client.from('gyms').upsert(
-      {
-        gym_id: currentGymRow.gym_id,
-        nombre_gym: currentGymRow.nombreGym || gymState.gymConfig?.nombreGym || 'J$O',
-        ciudad: currentGymRow.ciudad || '',
-        dueno_nombre: currentGymRow.duenoNombre || '',
-        telefono: currentGymRow.telefono || currentGymRow.whatsappNumero || '',
-        email: currentGymRow.email || '',
-        plan: currentGymRow.plan || 'Pro Mensual',
-        vigencia_iso: currentGymRow.vigenciaISO || null,
-        activo: currentGymRow.activo !== false,
-        suspended: Boolean(currentGymRow.suspended),
+      gymsToUpsert.map((g: any) => ({
+        gym_id: g.gym_id || gymId,
+        nombre_gym: g.nombreGym || 'J$O',
+        ciudad: g.ciudad || '',
+        dueno_nombre: g.duenoNombre || '',
+        telefono: g.telefono || g.whatsappNumero || '',
+        email: g.email || '',
+        plan: g.plan || 'Pro Mensual',
+        vigencia_iso: g.vigenciaISO || null,
+        activo: g.activo !== false,
+        suspended: Boolean(g.suspended),
         updated_at: nowIso,
-      },
+      })),
       { onConflict: 'gym_id' }
     );
+
+    const requestsList = Array.isArray(gymState.gymRequests) ? gymState.gymRequests : [];
+    if (requestsList.length > 0) {
+      await client.from('gym_requests').upsert(
+        requestsList.map((r: any) => ({
+          id: r.id,
+          nombre_gym: r.nombreGym,
+          ciudad: r.ciudad || '',
+          dueno_nombre: r.duenoNombre || '',
+          telefono: r.telefono || '',
+          email: r.email || '',
+          plan: r.plan || 'Pro Mensual',
+          estado: r.estado || 'pendiente',
+          gym_id_asignado: r.gymIdAsignado || null,
+          updated_at: nowIso,
+        })),
+        { onConflict: 'id' }
+      );
+    }
 
     await client.from('gym_settings').upsert(
       {
@@ -134,9 +171,12 @@ export async function syncGymStateToCloud(
       { onConflict: 'gym_id' }
     );
 
-    const gymMembers = (gymState.members || []).filter(
-      (m: any) => (m.gym_id || DEFAULT_GYM_ID) === gymId
-    );
+    const byActiveGym = (arr: any[]) =>
+      Array.isArray(arr)
+        ? arr.filter((item: any) => (item?.gym_id || DEFAULT_GYM_ID) === gymId)
+        : [];
+
+    const gymMembers = byActiveGym(gymState.members || []);
     if (gymMembers.length > 0) {
       await client.from('members').upsert(
         gymMembers.map((m: any) => ({
@@ -155,6 +195,148 @@ export async function syncGymStateToCloud(
           estatura_cm: m.estaturaCm || null,
           payload: m,
           updated_at: nowIso,
+        })),
+        { onConflict: 'gym_id,id' }
+      );
+    }
+
+    const gymStaff = byActiveGym(gymState.users || []);
+    if (gymStaff.length > 0) {
+      await client.from('staff').upsert(
+        gymStaff.map((u: any) => ({
+          id: u.id,
+          gym_id: gymId,
+          nombre: u.nombre,
+          rol: u.rol || 'Recepcionista',
+          telefono: u.telefono || '',
+          email: u.email || '',
+          pin: u.pin || '2020',
+          activo: u.activo !== false,
+          permisos: u.permisos || {},
+          updated_at: nowIso,
+        })),
+        { onConflict: 'gym_id,id' }
+      );
+    }
+
+    const gymInventory = byActiveGym(gymState.products || []);
+    if (gymInventory.length > 0) {
+      await client.from('inventory').upsert(
+        gymInventory.map((p: any) => ({
+          id: p.id,
+          gym_id: gymId,
+          nombre: p.nombre,
+          categoria: p.categoria || 'General',
+          barcode: p.barcode || '',
+          precio_mxn: Number(p.precioMXN) || 0,
+          costo_mxn: Number(p.costoMXN) || 0,
+          stock: Number(p.stock) || 0,
+          stock_minimo: Number(p.stockMinimo) || 5,
+          unidad: p.unidad || 'pieza',
+          imagen_url: p.imagenUrl || '',
+          updated_at: nowIso,
+        })),
+        { onConflict: 'gym_id,id' }
+      );
+    }
+
+    const gymTransactions = byActiveGym(gymState.transactions || []);
+    const gymExpenses = byActiveGym(gymState.expenses || []);
+    const movementRows = [
+      ...gymTransactions.map((t: any) => ({
+        id: t.id,
+        gym_id: gymId,
+        tipo: 'ingreso',
+        origen: t.origen || 'Mostrador',
+        concepto: t.concepto || 'Cobro',
+        metodo: t.metodo || 'Efectivo',
+        monto_mxn: Number(t.montoMXN) || 0,
+        turno: t.turno || 'Matutino',
+        operador: t.trabajadorNombre || '',
+        fecha: t.fecha || nowIso.slice(0, 10),
+        hora: t.hora || '',
+        anulada: Boolean(t.anulada),
+        payload: t,
+      })),
+      ...gymExpenses.map((e: any) => ({
+        id: e.id,
+        gym_id: gymId,
+        tipo: 'gasto',
+        origen: e.tipo === 'compra' ? 'Compra / Surtido' : 'Gasto',
+        concepto: e.concepto || 'Egreso',
+        metodo: e.metodo || 'Efectivo',
+        monto_mxn: Number(e.montoMXN) || 0,
+        turno: e.turno || 'Matutino',
+        operador: e.trabajadorNombre || '',
+        fecha: e.fecha || nowIso.slice(0, 10),
+        hora: e.hora || '',
+        anulada: false,
+        payload: e,
+      })),
+    ];
+    if (movementRows.length > 0) {
+      await client.from('movements').upsert(movementRows, { onConflict: 'gym_id,id' });
+    }
+
+    const gymShifts = byActiveGym(gymState.shiftHistory || []);
+    if (gymShifts.length > 0) {
+      await client.from('shifts').upsert(
+        gymShifts.map((s: any) => ({
+          id: s.id,
+          gym_id: gymId,
+          turno: s.turno || 'Matutino',
+          fecha_iso: s.fechaISO || null,
+          hora_cierre: s.horaCierre || '',
+          trabajador_nombre: s.trabajadorNombre || '',
+          fondo_inicial_mxn: Number(s.fondoInicialMXN) || 0,
+          efectivo_ingresos_mxn: Number(s.efectivoIngresosMXN) || 0,
+          efectivo_egresos_mxn: Number(s.efectivoEgresosMXN) || 0,
+          efectivo_esperado_mxn: Number(s.efectivoEsperadoMXN) || 0,
+          efectivo_contado_mxn: s.efectivoContadoMXN ?? null,
+          diferencia_efectivo_mxn: s.diferenciaEfectivoMXN ?? null,
+          fondo_siguiente_turno_mxn: Number(s.fondoSiguienteTurnoMXN) || 0,
+          efectivo_retirar_mxn: Number(s.efectivoRetirarMXN) || 0,
+          neto_mxn: Number(s.netoMXN) || 0,
+          payload: s,
+        })),
+        { onConflict: 'gym_id,id' }
+      );
+    }
+
+    const gymMachines = byActiveGym(gymState.machines || []);
+    if (gymMachines.length > 0) {
+      await client.from('machines').upsert(
+        gymMachines.map((mac: any) => ({
+          id: mac.id,
+          gym_id: gymId,
+          nombre: mac.nombre,
+          zona: mac.zona || '',
+          grupo_muscular: mac.grupoMuscular || '',
+          estado: mac.estado || 'activa',
+          unidades_totales: Number(mac.unidadesTotales) || 1,
+          unidades_disponibles: Number(mac.unidadesDisponibles) || 1,
+          ocupacion_actual: Number(mac.ocupacionActual) || 0,
+          payload: mac,
+          updated_at: nowIso,
+        })),
+        { onConflict: 'gym_id,id' }
+      );
+    }
+
+    const gymAccessLogs = byActiveGym(gymState.accessLogs || []).slice(0, 100);
+    if (gymAccessLogs.length > 0) {
+      await client.from('access_logs').upsert(
+        gymAccessLogs.map((a: any) => ({
+          id: a.id,
+          gym_id: gymId,
+          member_id: a.memberId || a.socioId || null,
+          member_nombre: a.nombre || a.memberNombre || '',
+          tipo: a.tipo || a.tipoEvento || 'entrada',
+          metodo: a.metodo || 'Huella',
+          permitido: a.permitido !== false,
+          motivo: a.motivo || '',
+          fecha: a.fecha || null,
+          hora: a.hora || '',
         })),
         { onConflict: 'gym_id,id' }
       );

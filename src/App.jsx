@@ -665,11 +665,16 @@ export default function App() {
     }
   };
 
-  // Safe localStorage persistence + notify 2nd monitor
+  // Safe localStorage persistence + debounced Supabase sync + notify 2nd monitor
   useEffect(() => {
     saveGymState(gymState);
     broadcastMonitorUpdate();
-  }, [gymState]);
+    if (isOfflineEffective || !isSupabaseConfigured()) return undefined;
+    const timer = setTimeout(() => {
+      syncGymStateToCloud(gymStateRef.current).catch(() => {});
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [gymState, isOfflineEffective]);
 
   useEffect(() => {
     if (!toast) return;
@@ -737,27 +742,31 @@ export default function App() {
     }
     setIsSyncing(true);
     try {
+      const cloudRes = isSupabaseConfigured()
+        ? await syncGymStateToCloud(gymStateRef.current, { force: true })
+        : null;
       const reachable = await checkBackendHealth(true);
-      setBackendOnline(reachable);
-      if (!reachable) {
-        showToast('Sin conexión con el servidor. Las operaciones siguen guardadas localmente.');
+      setBackendOnline(reachable || Boolean(cloudRes?.syncedToCloud));
+      if (!reachable && !cloudRes?.syncedToCloud) {
+        showToast(
+          cloudRes?.message ||
+            'Sin conexión con el servidor. Las operaciones siguen guardadas localmente.'
+        );
         return;
       }
-      const res = await flushSyncQueue({
-        gymId: activeGymId,
-        syncBatchFn: backendSync.syncBatch,
-      });
+      if (reachable) {
+        await flushSyncQueue({
+          gymId: activeGymId,
+          syncBatchFn: backendSync.syncBatch,
+        });
+      }
       const left = loadSyncQueue().length;
       setPendingSyncCount(left);
-      if (res.ok) {
-        showToast(
-          res.synced > 0
-            ? `Sincronización completada: ${res.synced} operación(es) enviadas.`
-            : 'Todo está al día (0 operaciones pendientes).'
-        );
-      } else {
-        showToast(res.error?.message || 'Error al sincronizar cola pendiente.');
-      }
+      showToast(
+        cloudRes?.syncedToCloud
+          ? `Sincronización completada con Supabase (${activeGymId}).`
+          : 'Todo está al día (0 operaciones pendientes).'
+      );
     } finally {
       setIsSyncing(false);
     }

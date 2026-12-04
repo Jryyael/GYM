@@ -16,6 +16,11 @@ export const LOCAL_BRIDGE_ORIGIN =
 export const CLOUD_API_ORIGIN = normalizeOrigin(envMeta.VITE_API_URL || '');
 export const SUPABASE_URL = normalizeOrigin(envMeta.VITE_SUPABASE_URL || '');
 export const SUPABASE_ANON_KEY = String(envMeta.VITE_SUPABASE_ANON_KEY || '').trim();
+const SUPABASE_KEY_READY = Boolean(
+  SUPABASE_URL &&
+    SUPABASE_ANON_KEY &&
+    !SUPABASE_ANON_KEY.includes('PEGA_AQUI')
+);
 
 const LOCAL_BRIDGE_API_BASE = toApiBase(LOCAL_BRIDGE_ORIGIN);
 const API_BASE = toApiBase(CLOUD_API_ORIGIN || LOCAL_BRIDGE_ORIGIN);
@@ -41,7 +46,7 @@ export function getApiEndpointsConfig() {
     localBridgeOrigin: LOCAL_BRIDGE_ORIGIN,
     localBridgeApiBase: LOCAL_BRIDGE_API_BASE,
     cloudApiOrigin: CLOUD_API_ORIGIN,
-    supabaseConfigured: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY),
+    supabaseConfigured: SUPABASE_KEY_READY,
   };
 }
 
