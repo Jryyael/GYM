@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { backendSync, setApiUserRole } from '../services/apiClient';
 import { filterCollectionByGymId } from '../services/gymApi';
+import { authenticateMemberPortalInSupabase, isSupabaseConfigured } from '../services/syncEngine';
 import {
   applyMissedWorkoutAdjustment,
   buildMemberWeeklySummary,
@@ -215,7 +216,11 @@ export default function MemberPortalPage({
       }
       return sanitizeMemberForClientPortal(enrichMember(localHit));
     }
-    if (remoteMember && remoteMember.id === sessionMemberId && (remoteMember.gym_id || gymId) === gymId) {
+    if (
+      remoteMember &&
+      remoteMember.id === sessionMemberId &&
+      (remoteMember.gym_id || gymId) === (portalSession?.gym_id || gymId)
+    ) {
       return sanitizeMemberForClientPortal(remoteMember);
     }
     return null;
@@ -375,6 +380,7 @@ export default function MemberPortalPage({
     setIsLoggingIn(true);
     try {
       let matchedId = '';
+      let matchedGymId = gymId;
       let matchedName = '';
       let portalToken = '';
       let memberSnapshot = null;
@@ -385,7 +391,32 @@ export default function MemberPortalPage({
       let attendanceSummary = null;
       let serverUnreachable = false;
 
-      if (!isOfflineEffective) {
+      if (!isOfflineEffective && isSupabaseConfigured()) {
+        const supaRes = await authenticateMemberPortalInSupabase({
+          gymId,
+          phone: cleanPhone,
+          pin: cleanPin,
+        });
+        if (supaRes?.ok && supaRes.member?.id) {
+          matchedId = supaRes.member.id;
+          matchedGymId = supaRes.member.gym_id || gymId;
+          matchedName = supaRes.member.nombre || '';
+          memberSnapshot = sanitizeMemberForClientPortal(enrichMember(supaRes.member));
+          portalGym = supaRes.gym || null;
+        } else if (supaRes?.wrongPin) {
+          const failState = recordPortalLoginFailure(gymId, cleanPhone);
+          setAuthError(
+            failState.locked
+              ? 'Demasiados intentos fallidos. Bloqueado temporalmente por 5 minutos.'
+              : `PIN incorrecto. Te quedan ${failState.remainingAttempts} intento(s) antes del bloqueo de 5 minutos.`
+          );
+          return;
+        } else if (supaRes?.unreachable) {
+          serverUnreachable = true;
+        }
+      }
+
+      if (!matchedId && !isOfflineEffective) {
         const res = await backendSync.portalLogin({
           gym_id: gymId,
           whatsapp: cleanPhone,
@@ -393,6 +424,7 @@ export default function MemberPortalPage({
         });
         if (res?.ok && res.member?.id) {
           matchedId = res.member.id;
+          matchedGymId = res.member.gym_id || gymId;
           matchedName = res.member.nombre || '';
           portalToken = res.portalToken || '';
           memberSnapshot = sanitizeMemberForClientPortal(res.member);
@@ -468,7 +500,7 @@ export default function MemberPortalPage({
       setRemoteAttendance(attendanceSummary);
 
       const savedSession = savePortalSession({
-        gym_id: gymId,
+        gym_id: matchedGymId,
         memberId: matchedId,
         nombre: matchedName,
         telefono: cleanPhone,
@@ -637,6 +669,27 @@ export default function MemberPortalPage({
     const coachNombre =
       rawMember.coachAsignado || gymConfig?.coachPrincipal || 'Coach Principal';
     return WEEKDAY_ORDER.slice(0, daysCount).map((dayKey) => {
+      const customDay = rawMember?.rutinaSemanal?.[dayKey];
+      if (customDay && Array.isArray(customDay.ejercicios) && customDay.ejercicios.length > 0) {
+        return {
+          dayKey,
+          dayLabel: WEEKDAY_LABELS[dayKey],
+          focusLabel: customDay.label || 'Rutina personalizada',
+          exercises: customDay.ejercicios.map((ex, idx) => ({
+            uid: ex.uid || `SEED-${dayKey}-${idx + 1}`,
+            ejercicio: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
+            series: Number(ex.series) || 3,
+            reps: ex.reps || '10–12 reps',
+            descansoSeg: Number(ex.descansoSeg) || 60,
+            notas: ex.notas || '',
+            machine: {
+              id: ex.machineId || `SEED-${dayKey}-${idx + 1}`,
+              nombre: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
+              zonaMuscular: ex.grupoMuscular || customDay.grupos?.[0] || 'Fuerza',
+            },
+          })),
+        };
+      }
       const r = generateSmartRoutine({
         machines: machinesList,
         timeSlot: gymState?.timeSlot || 'pico',
@@ -870,21 +923,6 @@ export default function MemberPortalPage({
                 <div className="text-xs text-neutral-500">Portal Móvil para Socios · J$O</div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (onGoToStaffLogin) {
-                  onGoToStaffLogin();
-                } else if (onExitPortal) {
-                  onExitPortal();
-                } else if (typeof window !== 'undefined') {
-                  window.location.href = '/login';
-                }
-              }}
-              className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:border-neutral-950 hover:text-neutral-950 transition cursor-pointer"
-            >
-              Soy Administrador / Recepción
-            </button>
           </div>
 
           <form
@@ -924,7 +962,7 @@ export default function MemberPortalPage({
                 type="tel"
                 value={whatsappInput}
                 onChange={(e) => setWhatsappInput(e.target.value)}
-                placeholder="Ej. 5541208831"
+                placeholder="Ej. 971 116 0394"
                 className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-3 text-base font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
               />
             </div>
@@ -967,7 +1005,13 @@ export default function MemberPortalPage({
   const isExpiring = member.estadoVencimiento === 'por_vencer';
 
   const planTotalDays =
-    member.tarifaHabitual === 'Semana' ? 7 : member.tarifaHabitual === 'Visita' ? 1 : 30;
+    member.tarifaHabitual === 'Trimestral'
+      ? 90
+      : member.tarifaHabitual === 'Semana'
+      ? 7
+      : member.tarifaHabitual === 'Visita'
+      ? 1
+      : 30;
   const remainingCycleDays = isExpired ? 0 : Math.max(0, Number(member.diasRestantes) || 0);
   const membershipProgressPct = Math.min(
     100,
@@ -1120,11 +1164,15 @@ export default function MemberPortalPage({
       <header className="sticky top-0 z-20 border-b border-neutral-200 bg-white/95 backdrop-blur-sm">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <SafeImage
-              src={member.fotoUrl || gymConfig.logoUrl}
-              fallbackLabel={member.nombre}
-              className="h-10 w-10 rounded-xl shrink-0"
-            />
+            {member.fotoUrl || gymConfig.logoUrl ? (
+              <SafeImage
+                src={member.fotoUrl || gymConfig.logoUrl}
+                fallbackLabel={member.nombre}
+                className="h-10 w-10 rounded-xl shrink-0"
+              />
+            ) : (
+              <JsoLogo size="sm" />
+            )}
             <div className="min-w-0">
               <div className="text-sm sm:text-base font-extrabold text-neutral-950 truncate">
                 {member.nombre}
@@ -1958,6 +2006,11 @@ export default function MemberPortalPage({
                         {ex.series} series × {ex.reps}
                         {ex.descansoSeg > 0 ? ` · ${ex.descansoSeg}s desc.` : ''}
                       </div>
+                      {(ex.notas || ex.aiNote) && (
+                        <div className={`text-[11px] mt-1 ${isDone ? 'text-neutral-300' : 'text-neutral-500'}`}>
+                          {ex.notas || ex.aiNote}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button

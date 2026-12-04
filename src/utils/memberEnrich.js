@@ -51,6 +51,9 @@ export function addMonthsAndDaysISO(baseDateStr, monthsToAdd = 1, extraDays = 1)
  */
 export function computeMembershipExpiryISO(baseDateStr, feeType = 'Mensualidad') {
   const key = String(feeType || 'Mensualidad').toLowerCase().trim();
+  if (key === 'trimestral') {
+    return addMonthsAndDaysISO(baseDateStr, 3, 1);
+  }
   if (key === 'mensualidad') {
     return addMonthsAndDaysISO(baseDateStr, 1, 1);
   }

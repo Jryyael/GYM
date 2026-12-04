@@ -208,10 +208,121 @@ CREATE TABLE IF NOT EXISTS public.gym_snapshots (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Semilla inicial opcional
+-- Semilla inicial de gimnasio maestro y socios activos (/mi-gym)
 INSERT INTO public.gyms (gym_id, nombre_gym, ciudad, dueno_nombre, telefono, email, plan, activo, suspended)
 VALUES ('gym-centro-01', 'J$O Centro', 'Tehuantepec', 'Jeremy', '9711000001', 'admin@gymflow.mx', 'Master', TRUE, FALSE)
 ON CONFLICT (gym_id) DO NOTHING;
+
+INSERT INTO public.gym_settings (gym_id, nombre_gym, capacidad_maxima)
+VALUES ('gym-centro-01', 'J$O Centro', 120)
+ON CONFLICT (gym_id) DO NOTHING;
+
+INSERT INTO public.members (
+  id, gym_id, nombre, telefono, pin_portal, huella_id, tarifa_habitual,
+  monto_habitual_mxn, fecha_inicio_gym, fecha_vencimiento, en_piso, objetivo, payload
+)
+VALUES
+  (
+    'SOC-111',
+    'gym-centro-01',
+    'Osvaldo Joel',
+    '9711160394',
+    '0394',
+    'FP-111',
+    'Mensualidad',
+    750,
+    CURRENT_DATE - INTERVAL '65 days',
+    CURRENT_DATE + INTERVAL '25 days',
+    FALSE,
+    'Hipertrofia / Push-Pull-Legs',
+    jsonb_build_object(
+      'id', 'SOC-111',
+      'gym_id', 'gym-centro-01',
+      'nombre', 'Osvaldo Joel',
+      'telefono', '9711160394',
+      'pinPortal', '0394',
+      'tarifaHabitual', 'Mensualidad',
+      'montoHabitualMXN', 750,
+      'objetivo', 'Hipertrofia / Push-Pull-Legs',
+      'nivel', 'Intermedio',
+      'sexo', 'hombre',
+      'diasPorSemana', 6,
+      'coachAsignado', 'Coach Principal',
+      'notasRecomendacion', 'Control excéntrico de 2-3s en compuestos; sube carga cuando completes el rango superior.'
+    )
+  ),
+  (
+    'SOC-101',
+    'gym-centro-01',
+    'Carlos Mendoza',
+    '9711204510',
+    '4510',
+    'FP-101',
+    'Trimestral',
+    1950,
+    CURRENT_DATE - INTERVAL '110 days',
+    CURRENT_DATE + INTERVAL '75 days',
+    TRUE,
+    'Fuerza & Acondicionamiento',
+    jsonb_build_object(
+      'id', 'SOC-101',
+      'gym_id', 'gym-centro-01',
+      'nombre', 'Carlos Mendoza',
+      'telefono', '9711204510',
+      'pinPortal', '4510',
+      'tarifaHabitual', 'Trimestral',
+      'montoHabitualMXN', 1950,
+      'objetivo', 'Fuerza & Acondicionamiento',
+      'nivel', 'Intermedio',
+      'sexo', 'hombre',
+      'diasPorSemana', 5,
+      'coachAsignado', 'Coach Principal',
+      'notasRecomendacion', 'Prioriza levantamientos compuestos RIR 2 y acondicionamiento metabólico.'
+    )
+  ),
+  (
+    'SOC-112',
+    'gym-centro-01',
+    'Sofía Ramírez',
+    '9711348821',
+    '8821',
+    'FP-112',
+    'Mensualidad',
+    750,
+    CURRENT_DATE - INTERVAL '40 days',
+    CURRENT_DATE + INTERVAL '22 days',
+    FALSE,
+    'Glúteo y Pierna / Full Body',
+    jsonb_build_object(
+      'id', 'SOC-112',
+      'gym_id', 'gym-centro-01',
+      'nombre', 'Sofía Ramírez',
+      'telefono', '9711348821',
+      'pinPortal', '8821',
+      'tarifaHabitual', 'Mensualidad',
+      'montoHabitualMXN', 750,
+      'objetivo', 'Glúteo y Pierna / Full Body',
+      'nivel', 'Intermedio',
+      'sexo', 'mujer',
+      'diasPorSemana', 5,
+      'coachAsignado', 'Coach Principal',
+      'notasRecomendacion', 'Pausa de 2 seg arriba en Hip Thrust y rango completo en sentadilla búlgara.'
+    )
+  )
+ON CONFLICT (gym_id, id) DO UPDATE SET
+  nombre = EXCLUDED.nombre,
+  telefono = EXCLUDED.telefono,
+  pin_portal = EXCLUDED.pin_portal,
+  tarifa_habitual = EXCLUDED.tarifa_habitual,
+  monto_habitual_mxn = EXCLUDED.monto_habitual_mxn,
+  fecha_vencimiento = EXCLUDED.fecha_vencimiento,
+  objetivo = EXCLUDED.objetivo,
+  payload = EXCLUDED.payload,
+  updated_at = NOW();
+
+-- Permisos de API pública (Supabase publishable / anon y authenticated)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
 
 -- Habilitar Realtime en tablas clave (opcional si usas Supabase Realtime)
 DO $$

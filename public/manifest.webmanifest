@@ -1,0 +1,17 @@
+{
+  "name": "J$O · Sistema Multi-Gimnasio",
+  "short_name": "J$O",
+  "description": "Sistema operativo para gimnasios, control de acceso, caja y portal móvil de socios.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0A0A0A",
+  "icons": [
+    {
+      "src": "/logo-jso.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

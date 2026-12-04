@@ -1,6 +1,12 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { enqueueSyncOperation, loadConnectivityMode, loadSyncQueue } from '../utils/syncQueue.js';
-import { DEFAULT_GYM_ID, loadGymState, saveGymState } from '../utils/storage.js';
+import {
+  DEFAULT_GYM_ID,
+  loadGymState,
+  normalizarTelefono,
+  resolveMemberPortalPin,
+  saveGymState,
+} from '../utils/storage.js';
 
 const envMeta: Record<string, any> =
   typeof import.meta !== 'undefined' && (import.meta as any).env
@@ -514,4 +520,162 @@ export function loadScopedLocalGymData(gymId: string) {
     machines: (base.machines || []).filter((mac) => (mac.gym_id || gymId) === gymId),
     accessLogs: (base.accessLogs || []).filter((a) => (a.gym_id || gymId) === gymId),
   };
+}
+
+function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
+  const payload = row?.payload && typeof row.payload === 'object' ? row.payload : {};
+  return {
+    ...payload,
+    id: row.id || payload.id,
+    gym_id: row.gym_id || payload.gym_id || DEFAULT_GYM_ID,
+    nombre: row.nombre || payload.nombre || '',
+    telefono: row.telefono || payload.telefono || '',
+    pinPortal: row.pin_portal || payload.pinPortal || payload.pin || '',
+    huellaId: row.huella_id || payload.huellaId || '',
+    tarifaHabitual: row.tarifa_habitual || payload.tarifaHabitual || 'Mensualidad',
+    montoHabitualMXN:
+      row.monto_habitual_mxn !== undefined && row.monto_habitual_mxn !== null
+        ? Number(row.monto_habitual_mxn)
+        : Number(payload.montoHabitualMXN) || 750,
+    fechaInicioGym: row.fecha_inicio_gym || payload.fechaInicioGym || '',
+    fechaVencimiento: row.fecha_vencimiento || payload.fechaVencimiento || '',
+    enPiso: typeof row.en_piso === 'boolean' ? row.en_piso : Boolean(payload.enPiso),
+    objetivo: row.objetivo || payload.objetivo || 'Hipertrofia',
+    estaturaCm:
+      row.estatura_cm !== undefined && row.estatura_cm !== null
+        ? Number(row.estatura_cm)
+        : payload.estaturaCm ?? null,
+    updated_at: row.updated_at || payload.updated_at || '',
+  };
+}
+
+/**
+ * Autentica a un socio en /mi-gym consultando directamente Supabase por teléfono
+ * (normalizado, aceptando espacios o sin espacios) y PIN de 4 dígitos.
+ */
+export async function authenticateMemberPortalInSupabase({
+  gymId = DEFAULT_GYM_ID,
+  phone = '',
+  pin = '',
+}: {
+  gymId?: string;
+  phone: string;
+  pin: string;
+}): Promise<{
+  ok: boolean;
+  unreachable?: boolean;
+  wrongPin?: boolean;
+  notFound?: boolean;
+  message?: string;
+  member?: Record<string, any>;
+  gym?: Record<string, any> | null;
+  machines?: Record<string, any>[];
+}> {
+  const cleanPhone = normalizarTelefono(phone);
+  const cleanPin = String(pin || '').replace(/\D/g, '').trim();
+  const client = getSupabaseClient();
+
+  if (!client || !cleanPhone || !/^\d{4}$/.test(cleanPin)) {
+    return { ok: false, unreachable: !client };
+  }
+
+  try {
+    const membersRes = await client.from('members').select('*').eq('gym_id', gymId);
+    if (membersRes.error) {
+      return { ok: false, unreachable: true, message: membersRes.error.message };
+    }
+
+    let pool: Record<string, any>[] = Array.isArray(membersRes.data)
+      ? membersRes.data.map(hydrateMemberFromSupabaseRow)
+      : [];
+
+    let phoneMatch = pool.find((m) => normalizarTelefono(m.telefono) === cleanPhone) || null;
+
+    // Fallback a snapshot de nube si aún no hay filas directas en members
+    if (!phoneMatch) {
+      const snap = await pullGymSnapshotFromCloud(gymId);
+      if (Array.isArray(snap?.members)) {
+        phoneMatch =
+          snap.members.find((m: any) => normalizarTelefono(m?.telefono) === cleanPhone) || null;
+      }
+    }
+
+    // Si es /mi-gym genérico, busca también en otras sucursales registradas en Supabase
+    if (!phoneMatch && gymId === DEFAULT_GYM_ID) {
+      const allRes = await client.from('members').select('*').limit(500);
+      if (!allRes.error && Array.isArray(allRes.data)) {
+        const allHydrated = allRes.data.map(hydrateMemberFromSupabaseRow);
+        const crossMatch =
+          allHydrated.find((m) => normalizarTelefono(m.telefono) === cleanPhone) || null;
+        if (crossMatch) {
+          phoneMatch = crossMatch;
+          pool = allHydrated.filter((m) => m.gym_id === crossMatch.gym_id);
+        }
+      }
+    }
+
+    if (!phoneMatch) {
+      return { ok: false, notFound: true };
+    }
+
+    if (resolveMemberPortalPin(phoneMatch) !== cleanPin) {
+      return {
+        ok: false,
+        wrongPin: true,
+        message: 'PIN incorrecto para este número de teléfono.',
+      };
+    }
+
+    const resolvedGymId = phoneMatch.gym_id || gymId;
+    const [settingsRes, machinesRes] = await Promise.all([
+      client.from('gym_settings').select('*').eq('gym_id', resolvedGymId).maybeSingle(),
+      client.from('machines').select('*').eq('gym_id', resolvedGymId),
+    ]);
+
+    const settingsPayload =
+      settingsRes?.data?.payload && typeof settingsRes.data.payload === 'object'
+        ? settingsRes.data.payload
+        : {};
+    const gymInfo = settingsRes?.data
+      ? {
+          ...settingsPayload,
+          gym_id: resolvedGymId,
+          nombreGym: settingsRes.data.nombre_gym || settingsPayload.nombreGym || 'J$O',
+          capacidadMaxima:
+            Number(settingsRes.data.capacidad_maxima || settingsPayload.capacidadMaxima) || 120,
+          enPisoCount: pool.filter((m) => Boolean(m.enPiso)).length,
+        }
+      : null;
+
+    const machinesList = Array.isArray(machinesRes?.data)
+      ? machinesRes.data.map((row: any) => ({
+          ...(row.payload && typeof row.payload === 'object' ? row.payload : {}),
+          id: row.id,
+          gym_id: row.gym_id,
+          nombre: row.nombre,
+          zona: row.zona || row.payload?.zona || '',
+          grupoMuscular: row.grupo_muscular || row.payload?.grupoMuscular || '',
+          estado: row.estado || 'activa',
+          unidadesTotales: Number(row.unidades_totales) || 1,
+          unidadesDisponibles: Number(row.unidades_disponibles) || 1,
+          ocupacionActual: Number(row.ocupacion_actual) || 0,
+        }))
+      : [];
+
+    lastCloudSyncAt = new Date().toISOString();
+    lastCloudSyncError = '';
+
+    return {
+      ok: true,
+      member: phoneMatch,
+      gym: gymInfo,
+      machines: machinesList,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      unreachable: true,
+      message: err instanceof Error ? err.message : 'Error al consultar Supabase.',
+    };
+  }
 }
