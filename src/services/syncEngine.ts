@@ -7,10 +7,39 @@ const envMeta: Record<string, any> =
     ? (import.meta as any).env
     : {};
 
-export const SUPABASE_URL = String(envMeta.VITE_SUPABASE_URL || '')
-  .trim()
-  .replace(/\/+$/, '');
-export const SUPABASE_ANON_KEY = String(envMeta.VITE_SUPABASE_ANON_KEY || '').trim();
+export const DEFAULT_SUPABASE_URL = 'https://nfuaycfauiozemhqbnhp.supabase.co';
+export const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_Pq2IMmkKtizi2PTqLveGEg_Jp6F9hTF'.trim();
+
+function resolveSafeSupabaseUrl(rawUrl: unknown): string {
+  const cleaned = String(rawUrl || '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/^\[([^\]]+)\]\([^)]+\)$/, '$1')
+    .replace(/\/+$/, '');
+  if (!cleaned) return DEFAULT_SUPABASE_URL;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+    }
+  } catch {
+    // Fall back safely so createClient never throws "Invalid supabaseUrl"
+  }
+  return DEFAULT_SUPABASE_URL;
+}
+
+function resolveSafeSupabaseKey(rawKey: unknown): string {
+  const cleaned = String(rawKey || '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
+  if (!cleaned || cleaned.includes('PEGA_AQUI')) {
+    return DEFAULT_SUPABASE_ANON_KEY.trim();
+  }
+  return cleaned;
+}
+
+export const SUPABASE_URL = resolveSafeSupabaseUrl(envMeta.VITE_SUPABASE_URL);
+export const SUPABASE_ANON_KEY = resolveSafeSupabaseKey(envMeta.VITE_SUPABASE_ANON_KEY);
 
 let cachedSupabaseClient: SupabaseClient | null = null;
 let lastCloudSyncAt = '';
@@ -28,17 +57,22 @@ export function isSupabaseConfigured(): boolean {
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
   if (!cachedSupabaseClient) {
-    cachedSupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-      },
-      realtime: {
-        params: {
-          eventsPerSecond: 5,
+    try {
+      cachedSupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
         },
-      },
-    });
+        realtime: {
+          params: {
+            eventsPerSecond: 5,
+          },
+        },
+      });
+    } catch (err) {
+      lastCloudSyncError = err instanceof Error ? err.message : 'Error al inicializar Supabase';
+      return null;
+    }
   }
   return cachedSupabaseClient;
 }

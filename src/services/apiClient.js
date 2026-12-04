@@ -11,11 +11,42 @@ function toApiBase(originOrBase) {
 const envMeta =
   typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
 
+const DEFAULT_SUPABASE_URL = 'https://nfuaycfauiozemhqbnhp.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_Pq2IMmkKtizi2PTqLveGEg_Jp6F9hTF'.trim();
+
+function resolveSafeSupabaseUrl(rawUrl) {
+  const cleaned = String(rawUrl || '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/^\[([^\]]+)\]\([^)]+\)$/, '$1')
+    .replace(/\/+$/, '');
+  if (!cleaned) return DEFAULT_SUPABASE_URL;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+    }
+  } catch {
+    // Fallback to clean project URL
+  }
+  return DEFAULT_SUPABASE_URL;
+}
+
+function resolveSafeSupabaseKey(rawKey) {
+  const cleaned = String(rawKey || '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
+  if (!cleaned || cleaned.includes('PEGA_AQUI')) {
+    return DEFAULT_SUPABASE_ANON_KEY.trim();
+  }
+  return cleaned;
+}
+
 export const LOCAL_BRIDGE_ORIGIN =
   normalizeOrigin(envMeta.VITE_LOCAL_BRIDGE_URL) || 'http://localhost:4000';
 export const CLOUD_API_ORIGIN = normalizeOrigin(envMeta.VITE_API_URL || '');
-export const SUPABASE_URL = normalizeOrigin(envMeta.VITE_SUPABASE_URL || '');
-export const SUPABASE_ANON_KEY = String(envMeta.VITE_SUPABASE_ANON_KEY || '').trim();
+export const SUPABASE_URL = resolveSafeSupabaseUrl(envMeta.VITE_SUPABASE_URL);
+export const SUPABASE_ANON_KEY = resolveSafeSupabaseKey(envMeta.VITE_SUPABASE_ANON_KEY);
 const SUPABASE_KEY_READY = Boolean(
   SUPABASE_URL &&
     SUPABASE_ANON_KEY &&
