@@ -20,6 +20,11 @@ import SettingsPage from './pages/SettingsPage';
 import { GYM_CAPACITY } from './data/mockData';
 import { triggerTurnstileOpen } from './services/accessHardwareService';
 import {
+  openBridgeGate,
+  verifyBridgeFingerprint,
+} from './services/hardwareBridge';
+import { enrichMember } from './utils/memberEnrich';
+import {
   backendSync,
   checkBackendHealth,
   checkLocalBridgeHealth,
@@ -1057,12 +1062,82 @@ export default function App() {
   };
 
   const handlePhysicalFingerprintCheckIn = async ({ signal } = {}) => {
+    const activeMembersWithTemplates = (scopedMembers || [])
+      .filter((m) => Boolean(m.huellaTemplate))
+      .map((m) => {
+        const enriched = enrichMember(m);
+        const graceLimit = Number(gymStateRef.current?.graceDaysLimit) || 1;
+        const graceEnabled = Boolean(gymStateRef.current?.graceRuleEnabled);
+        const isAllowed =
+          enriched.estadoVencimiento !== 'vencido' ||
+          (graceEnabled && enriched.diasVencido <= graceLimit);
+        return {
+          id: m.id,
+          memberId: m.id,
+          huellaId: m.huellaId || '',
+          allowed: isAllowed,
+          template: m.huellaTemplate,
+        };
+      });
+
+    // 1) Intentar primero contra el Conector PC local (http://localhost:5000/verify-fingerprint)
+    const bridgeVer = await verifyBridgeFingerprint({
+      templates: activeMembersWithTemplates,
+      openGate: true,
+      signal,
+    });
+
+    if (bridgeVer?.aborted) {
+      return {
+        ok: false,
+        allowed: false,
+        aborted: true,
+        message: 'Lectura cancelada.',
+      };
+    }
+
+    if (bridgeVer?.ok) {
+      if (bridgeVer.matched && bridgeVer.memberId) {
+        const { state: nextState, result } = validateTurnstileAccess(gymStateRef.current, {
+          memberId: bridgeVer.memberId,
+          method: 'DigitalPersona U.are.U 4500 (Conector PC)',
+          direction: 'auto',
+        });
+        commitGymState(nextState);
+        if (
+          result.allowed &&
+          !result.isExit &&
+          nextState.gymConfig?.mostrarPantallazo !== false &&
+          result.checkinDisplay
+        ) {
+          setSplashDisplay(result.checkinDisplay);
+        }
+        return { ok: true, ...result, gateOpened: Boolean(bridgeVer.gateOpened) };
+      }
+      return {
+        ok: false,
+        allowed: false,
+        message:
+          activeMembersWithTemplates.length === 0
+            ? 'No hay huellas Base64 registradas en este gimnasio todavía.'
+            : 'Huella no reconocida en el padrón de socios.',
+      };
+    }
+
+    if (!bridgeVer?.unreachable) {
+      return {
+        ok: false,
+        allowed: false,
+        message: bridgeVer?.error || 'No se pudo validar la huella en U.are.U 4500.',
+      };
+    }
+
     if (!backendOnline) {
       return {
         ok: false,
         allowed: false,
         message:
-          'No se pudo conectar con el lector DigitalPersona (servidor local sin conexión).',
+          'Conector PC (localhost:5000) no detectado. Abre JSO-Hardware-Bridge.exe en recepción.',
       };
     }
 
@@ -1704,15 +1779,24 @@ export default function App() {
         onOpenSecondMonitor={handleOpenSecondMonitor}
         onQuickOpenDoor={() => {
           const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
-          const port = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
+          const rawPort = gymState.gymConfig?.turnstileUsb?.puerto || 'COM5';
+          const targetPort = rawPort === 'AUTO' ? 'COM5' : rawPort;
+          openBridgeGate({
+            port: targetPort,
+            reason: 'Pulso manual desde barra superior',
+          }).then((res) => {
+            if (res?.ok) {
+              showToast(res.message || `Torniquete abierto en ${targetPort} ✓`);
+            }
+          });
           triggerTurnstileOpen(
             'Pulso manual desde barra superior',
             gymState.gymConfig?.hardwareConfig?.accessHardware
           ).catch(() => {});
           if (backendOnline && !isOfflineEffective) {
-            backendSync.openTurnstile('manual_header', 'Apertura rápida desde barra superior', secs, port);
+            backendSync.openTurnstile('manual_header', 'Apertura rápida desde barra superior', secs, rawPort);
           }
-          showToast(`Pulso de apertura enviado a puerta / torniquete (${port}).`);
+          showToast(`Pulso de apertura enviado a puerta / torniquete (${targetPort}).`);
         }}
         onResetDemo={handleResetDemo}
         onLogout={handleStaffLogout}

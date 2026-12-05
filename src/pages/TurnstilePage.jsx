@@ -35,9 +35,11 @@ import {
 import { enrichMember, normalizeText } from '../utils/memberEnrich';
 import { formatMXN, formatTimeNow } from '../utils/storage';
 import HardwareGuidePanel from '../components/HardwareGuidePanel';
+import LocalBridgeConnectorCard from '../components/LocalBridgeConnectorCard';
 import SafeImage from '../components/SafeImage';
 import TurnstileUsbPanel from '../components/TurnstileUsbPanel';
 import UsbReaderPanel from '../components/UsbReaderPanel';
+import { getBridgeStatus, openBridgeGate } from '../services/hardwareBridge';
 
 function formatLiveDateShort(date = new Date()) {
   try {
@@ -96,6 +98,7 @@ export default function TurnstilePage({
   const [showGuide, setShowGuide] = useState(false);
   const [hardwareNote, setHardwareNote] = useState('');
   const [detectedPortsLabel, setDetectedPortsLabel] = useState('');
+  const [bridgeStatus, setBridgeStatus] = useState(null);
   const [btAvailable, setBtAvailable] = useState(true);
   const [btSupported, setBtSupported] = useState(true);
   const [btOffAlert, setBtOffAlert] = useState(false);
@@ -145,6 +148,15 @@ export default function TurnstilePage({
       setDateNow(formatLiveDateShort(new Date()));
     }, 1000);
 
+    let mounted = true;
+    const pollBridge = () => {
+      getBridgeStatus().then((st) => {
+        if (mounted) setBridgeStatus(st);
+      });
+    };
+    pollBridge();
+    const bridgePollTimer = setInterval(pollBridge, 15000);
+
     recheckBluetoothAvailability();
     listAuthorizedSerialPorts().then((res) => {
       if (res.portsCount > 0 && res.labels.length > 0) {
@@ -190,7 +202,9 @@ export default function TurnstilePage({
     }
 
     return () => {
+      mounted = false;
       clearInterval(tick);
+      clearInterval(bridgePollTimer);
       unsubBt();
       unsubSerial();
       if (typeof window !== 'undefined') {
@@ -311,17 +325,31 @@ export default function TurnstilePage({
     setTurnstileMessage('Lectura cancelada.');
   };
 
-  const handleManualOpen = () => {
+  const handleManualOpen = async () => {
+    const targetPort =
+      turnstilePort && turnstilePort !== 'AUTO'
+        ? turnstilePort
+        : bridgeStatus?.hardware?.torniquete?.port || 'COM5';
     onManualOpenTurnstile?.({
       pulseMs: 600,
-      puertoUsb: turnstilePort,
+      puertoUsb: targetPort,
     });
+    const bridgeRes = await openBridgeGate({
+      port: targetPort,
+      reason: 'Apertura manual desde Acceso',
+    });
+    if (bridgeRes?.ok) {
+      startTurnstileOpen(bridgeRes.message || `Pulso '@' enviado a ${targetPort} ✓`);
+      return;
+    }
     triggerTurnstileOpen(
       'Pulso manual desde Acceso',
       gymConfig?.hardwareConfig?.accessHardware
     ).catch(() => {});
     startTurnstileOpen(
-      `Pulso rápido (600ms) enviado en ${turnstilePort} · Listo para siguiente socio.`
+      bridgeRes?.unreachable
+        ? `Pulso local enviado (${targetPort}) · Conector PC no detectado en localhost:5000.`
+        : bridgeRes?.error || `Pulso rápido (600ms) enviado en ${targetPort}.`
     );
   };
 
@@ -472,19 +500,24 @@ export default function TurnstilePage({
             </div>
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                gymConfig?.usbReader?.conectado
+                bridgeStatus?.hardware?.lector?.connected || gymConfig?.usbReader?.conectado
                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                   : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
               }`}
             >
-              {gymConfig?.usbReader?.conectado ? 'Conectado' : 'Desconectado'}
+              {bridgeStatus?.hardware?.lector?.connected || gymConfig?.usbReader?.conectado
+                ? 'Conectado'
+                : 'Desconectado'}
             </span>
           </div>
 
           <div className="text-[11px] text-neutral-600 truncate">
-            Puerto:{' '}
+            Dispositivo:{' '}
             <strong className="font-mono text-neutral-950">
-              {detectedPortsLabel || gymConfig?.usbReader?.puerto || 'U.are.U 4500'}
+              {bridgeStatus?.hardware?.lector?.label ||
+                detectedPortsLabel ||
+                gymConfig?.usbReader?.puerto ||
+                'U.are.U 4500'}
             </strong>
           </div>
 
@@ -545,18 +578,26 @@ export default function TurnstilePage({
               className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                 countdown > 0
                   ? 'bg-emerald-500 text-white'
-                  : gymConfig?.turnstileUsb?.conectado
+                  : bridgeStatus?.hardware?.torniquete?.connected ||
+                    gymConfig?.turnstileUsb?.conectado
                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                   : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
               }`}
             >
-              {gymConfig?.turnstileUsb?.conectado || countdown > 0 ? 'Conectado' : 'Desconectado'}
+              {bridgeStatus?.hardware?.torniquete?.connected ||
+              gymConfig?.turnstileUsb?.conectado ||
+              countdown > 0
+                ? 'Conectado'
+                : 'Desconectado'}
             </span>
           </div>
 
           <div className="text-[11px] opacity-85 truncate">
-            Puerto: <strong className="font-mono">{detectedPortsLabel || turnstileBadge}</strong> ·{' '}
-            {turnstileState}
+            Puerto:{' '}
+            <strong className="font-mono">
+              {bridgeStatus?.hardware?.torniquete?.port || detectedPortsLabel || turnstileBadge}
+            </strong>{' '}
+            · {turnstileState}
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -772,6 +813,8 @@ export default function TurnstilePage({
           </div>
         </article>
       </section>
+
+      <LocalBridgeConnectorCard compact theme={theme} />
 
       {/* 2. Zona Principal: Checador (Izq) + Recepción Respaldo & Conexión USB (Arriba Derecha) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

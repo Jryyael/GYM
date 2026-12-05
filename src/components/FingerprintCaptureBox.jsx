@@ -1,8 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Fingerprint, RotateCcw, Usb, X } from 'lucide-react';
 import { backendSync } from '../services/apiClient';
+import {
+  captureBridgeFingerprint,
+  getBridgeStatus,
+} from '../services/hardwareBridge';
 
-const DEFAULT_MESSAGE = 'Presiona "Capturar huella" para iniciar lectura física (3 toques).';
+const DEFAULT_MESSAGE = 'Presiona "Capturar huella" para iniciar lectura física en U.are.U 4500.';
 
 export default function FingerprintCaptureBox({
   value = '',
@@ -15,7 +19,9 @@ export default function FingerprintCaptureBox({
   compact = false,
 }) {
   const activePort = usbReader?.puerto || 'DigitalPersona U.are.U 4500';
-  const usbConnected = Boolean(usbReader?.conectado);
+  const [bridgeLectorConnected, setBridgeLectorConnected] = useState(false);
+  const [bridgeLectorLabel, setBridgeLectorLabel] = useState('');
+  const usbConnected = bridgeLectorConnected || Boolean(usbReader?.conectado);
 
   const [step, setStep] = useState(value ? 3 : 0);
   const [isReading, setIsReading] = useState(false);
@@ -30,6 +36,13 @@ export default function FingerprintCaptureBox({
 
   useEffect(() => {
     mountedRef.current = true;
+    getBridgeStatus().then((st) => {
+      if (!mountedRef.current) return;
+      if (st?.online) {
+        setBridgeLectorConnected(Boolean(st.hardware?.lector?.connected));
+        setBridgeLectorLabel(st.hardware?.lector?.label || 'U.are.U 4500');
+      }
+    });
     return () => {
       mountedRef.current = false;
       if (abortRef.current) {
@@ -75,6 +88,18 @@ export default function FingerprintCaptureBox({
   const handleProbeUsb = async () => {
     if (isReading) return;
     setErrorMsg('');
+    const bridgeStatus = await getBridgeStatus();
+    if (!mountedRef.current) return;
+    if (bridgeStatus?.online) {
+      const lectorOn = Boolean(bridgeStatus.hardware?.lector?.connected);
+      const label = bridgeStatus.hardware?.lector?.label || 'U.are.U 4500';
+      setBridgeLectorConnected(lectorOn);
+      setBridgeLectorLabel(label);
+      if (lectorOn) {
+        setHardwareNote(`Conector PC activo: ${label} conectado ✓`);
+        return;
+      }
+    }
     const res = await onProbeUsb?.(activePort);
     if (!mountedRef.current) return;
     if (res?.conectado) {
@@ -82,7 +107,7 @@ export default function FingerprintCaptureBox({
     } else {
       setErrorMsg(
         res?.mensaje ||
-          'No se pudo conectar con el lector DigitalPersona. Verifica conexión USB y runtime en Windows.'
+          'No se detectó el lector U.are.U 4500 ni el Conector PC (localhost:5000). Verifica USB y que el conector esté abierto.'
       );
     }
   };
@@ -94,11 +119,52 @@ export default function FingerprintCaptureBox({
     const controller = new AbortController();
     abortRef.current = controller;
 
-    setStep(0);
+    setStep(1);
     setIsReading(true);
     setErrorMsg('');
     setHardwareNote('');
-    setStatusMessage('Abriendo lector DigitalPersona U.are.U 4500...');
+    setStatusMessage('Abriendo lector DigitalPersona U.are.U 4500 (Conector PC)...');
+
+    // 1) Intentar primero con el Conector PC local (http://localhost:5000/capture-fingerprint)
+    const bridgeCap = await captureBridgeFingerprint({
+      memberId,
+      signal: controller.signal,
+    });
+
+    if (!mountedRef.current || controller.signal.aborted || bridgeCap?.aborted) {
+      setIsReading(false);
+      return;
+    }
+
+    if (bridgeCap?.ok && bridgeCap?.template) {
+      abortRef.current = null;
+      setIsReading(false);
+      setBridgeLectorConnected(true);
+      const nextHuellaId = bridgeCap.huellaId || `FP-${Date.now().toString().slice(-6)}`;
+      setStep(3);
+      setStatusMessage('Huella registrada correctamente ✓');
+      setHardwareNote(`Template Base64 capturado desde Conector PC (${nextHuellaId}).`);
+      onChange?.(nextHuellaId, bridgeLectorLabel || activePort, {
+        huellaTemplate: bridgeCap.template,
+        huellaFpHash: bridgeCap.fpHash || '',
+        huellaFormat: bridgeCap.format || 'DPFP_TEMPLATE',
+        savedToDb: false,
+      });
+      return;
+    }
+
+    // Si el conector PC está en línea pero rechazó/expiró la captura, mostrar error real sin falsos positivos
+    if (!bridgeCap?.unreachable) {
+      abortRef.current = null;
+      setIsReading(false);
+      setStep(0);
+      setErrorMsg(bridgeCap?.error || 'No se completó la captura en U.are.U 4500.');
+      setStatusMessage('Captura interrumpida.');
+      return;
+    }
+
+    setStep(0);
+    setStatusMessage('Conector PC no detectado; intentando puente heredado...');
 
     const finalRes = await backendSync.captureFingerprintStream({
       memberId,

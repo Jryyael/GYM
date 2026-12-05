@@ -18,6 +18,7 @@ import {
   normalizeHexInput,
 } from '../utils/theme';
 import ImagePickerField from '../components/ImagePickerField';
+import LocalBridgeConnectorCard from '../components/LocalBridgeConnectorCard';
 import RoleBadge from '../components/RoleBadge';
 
 const OFFICIAL_ROLES = [
@@ -962,6 +963,9 @@ export default function SettingsPage({
           </button>
         </div>
       </form>
+
+      {/* CONECTOR PC RECEPCIÓN (HARDWARE LOCAL) */}
+      <LocalBridgeConnectorCard theme={theme} />
 
       {/* PRIORIDAD #2: PERSONALIZACIÓN DEL SEGUNDO MONITOR / PANTALLA CLIENTE */}
       <section
