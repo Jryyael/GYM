@@ -1,0 +1,72 @@
+{
+  "name": "jso-hardware-agent",
+  "version": "1.0.0",
+  "author": "JSO Gym Systems",
+  "description": "Agente instalable de hardware local para JSO (DigitalPersona U.are.U 4500, Torniquete Arduino CH340, Impresora Termica y Escaner USB)",
+  "main": "src/main.js",
+  "scripts": {
+    "prepare-drivers": "node scripts/prepare-drivers.mjs",
+    "prebuild": "node scripts/prepare-drivers.mjs",
+    "start": "electron .",
+    "build": "electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.jso.hardware.agent",
+    "productName": "JSO Hardware Agent",
+    "artifactName": "JSO-Hardware-Setup.exe",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "package.json",
+      "drivers-manifest.json",
+      "src/**/*",
+      "build/icon.png",
+      "build/icon.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "bundled-drivers",
+        "to": "bundled-drivers",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "drivers-manifest.json",
+        "to": "drivers-manifest.json"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "JSO Hardware Agent",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "uninstallDisplayName": "JSO Hardware Agent"
+    }
+  }
+}

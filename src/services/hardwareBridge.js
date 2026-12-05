@@ -21,6 +21,14 @@ export function getHardwareBridgeUrl() {
   return HARDWARE_BRIDGE_BASE_URL;
 }
 
+export function getHardwareBridgeWsUrl() {
+  const httpUrl = getHardwareBridgeUrl();
+  if (/^https:\/\//i.test(httpUrl)) {
+    return httpUrl.replace(/^https:\/\//i, 'wss://');
+  }
+  return httpUrl.replace(/^http:\/\//i, 'ws://');
+}
+
 async function fetchBridgeJson(path, { method = 'GET', body, timeoutMs = STATUS_TIMEOUT_MS, signal } = {}) {
   const controller = new AbortController();
   let timedOut = false;
@@ -329,51 +337,128 @@ export async function waitForBridgeNextScan({ mode = 'verify', timeoutMs = 25000
 }
 
 /**
- * Suscripción SSE en tiempo real a GET http://localhost:5000/events
+ * Suscripción en tiempo real a localhost:5000 (WebSocket ws://localhost:5000 primario + SSE /events respaldo)
  */
-export function subscribeBridgeEvents({ onScan, onStatus, onMode, onError } = {}) {
-  if (typeof EventSource === 'undefined') {
-    return () => {};
-  }
+export function subscribeBridgeEvents({
+  onScan,
+  onStatus,
+  onMode,
+  onGateOpened,
+  onCheckinDisplay,
+  onError,
+} = {}) {
+  let ws = null;
   let es = null;
   let closed = false;
-  try {
-    es = new EventSource(`${getHardwareBridgeUrl()}/events`);
-    es.addEventListener('status', (evt) => {
-      if (closed) return;
-      try {
-        const parsed = JSON.parse(evt.data);
-        onStatus?.(parsed);
-      } catch {
-        // ignore parse errors
-      }
-    });
-    es.addEventListener('mode', (evt) => {
-      if (closed) return;
-      try {
-        const parsed = JSON.parse(evt.data);
-        onMode?.(parsed);
-      } catch {
-        // ignore parse errors
-      }
-    });
-    es.addEventListener('scan', (evt) => {
-      if (closed) return;
-      try {
-        const parsed = JSON.parse(evt.data);
-        onScan?.(parsed);
-      } catch {
-        // ignore parse errors
-      }
-    });
-    es.onerror = (err) => {
-      if (!closed) onError?.(err);
-    };
-  } catch (err) {
-    onError?.(err);
+  let sseFallbackStarted = false;
+
+  const startSseFallback = () => {
+    if (closed || sseFallbackStarted || typeof EventSource === 'undefined') return;
+    sseFallbackStarted = true;
+    try {
+      es = new EventSource(`${getHardwareBridgeUrl()}/events`);
+      es.addEventListener('status', (evt) => {
+        if (closed) return;
+        try {
+          onStatus?.(JSON.parse(evt.data));
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('mode', (evt) => {
+        if (closed) return;
+        try {
+          onMode?.(JSON.parse(evt.data));
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('scan', (evt) => {
+        if (closed) return;
+        try {
+          onScan?.(JSON.parse(evt.data));
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('gate_opened', (evt) => {
+        if (closed) return;
+        try {
+          onGateOpened?.(JSON.parse(evt.data));
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('checkin_display', (evt) => {
+        if (closed) return;
+        try {
+          const parsed = JSON.parse(evt.data);
+          onCheckinDisplay?.(parsed?.payload || parsed);
+        } catch {
+          // ignore
+        }
+      });
+      es.onerror = (err) => {
+        if (!closed) onError?.(err);
+      };
+    } catch (err) {
+      onError?.(err);
+    }
+  };
+
+  if (typeof WebSocket !== 'undefined') {
+    try {
+      ws = new WebSocket(getHardwareBridgeWsUrl());
+      let opened = false;
+      ws.onopen = () => {
+        opened = true;
+      };
+      ws.onmessage = (evt) => {
+        if (closed) return;
+        try {
+          const parsed = JSON.parse(evt.data);
+          const kind = parsed?.event || parsed?.type;
+          if (kind === 'hello' && parsed.status) {
+            onStatus?.(parsed.status);
+          } else if (kind === 'status') {
+            onStatus?.(parsed);
+          } else if (kind === 'mode') {
+            onMode?.(parsed);
+          } else if (kind === 'scan') {
+            onScan?.(parsed);
+          } else if (kind === 'gate_opened') {
+            onGateOpened?.(parsed);
+          } else if (kind === 'checkin_display') {
+            onCheckinDisplay?.(parsed?.payload || parsed);
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      };
+      ws.onerror = () => {
+        if (!closed && !opened) {
+          startSseFallback();
+        }
+      };
+      ws.onclose = () => {
+        if (!closed && !opened) {
+          startSseFallback();
+        }
+      };
+    } catch {
+      startSseFallback();
+    }
+  } else {
+    startSseFallback();
   }
+
   return () => {
     closed = true;
+    try {
+      ws?.close();
+    } catch {
+      // ignore
+    }
     try {
       es?.close();
     } catch {
@@ -382,9 +467,17 @@ export function subscribeBridgeEvents({ onScan, onStatus, onMode, onError } = {}
   };
 }
 
+export async function printBridgeTicket({ printerName = '', title = '', lines = [] } = {}) {
+  return fetchBridgeJson('/print-ticket', {
+    method: 'POST',
+    body: { printerName, title, lines },
+    timeoutMs: 12000,
+  });
+}
+
 /**
- * Emite el resultado de check-in hacia el 2.º monitor vía BroadcastChannel('jso_checkin_display')
- * y localStorage('jso_last_checkin').
+ * Emite el resultado de check-in hacia el 2.º monitor vía BroadcastChannel('jso_checkin_display'),
+ * localStorage('jso_last_checkin') y puente WebSocket/HTTP localhost:5000.
  */
 export function broadcastJsoCheckinDisplay({
   memberId = '',
@@ -422,6 +515,17 @@ export function broadcastJsoCheckinDisplay({
   } catch {
     // ignore BroadcastChannel errors
   }
+  try {
+    if (typeof fetch !== 'undefined' && typeof window !== 'undefined') {
+      fetch(`${getHardwareBridgeUrl()}/checkin-display`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    }
+  } catch {
+    // ignore unreachable local bridge
+  }
   return payload;
 }
 
@@ -430,6 +534,7 @@ const hardwareBridge = {
   CHECKIN_BROADCAST_CHANNEL,
   LAST_CHECKIN_STORAGE_KEY,
   getHardwareBridgeUrl,
+  getHardwareBridgeWsUrl,
   getBridgeStatus,
   openBridgeGate,
   captureBridgeFingerprint,
@@ -438,6 +543,7 @@ const hardwareBridge = {
   setBridgeListenerMode,
   waitForBridgeNextScan,
   subscribeBridgeEvents,
+  printBridgeTicket,
   broadcastJsoCheckinDisplay,
 };
 

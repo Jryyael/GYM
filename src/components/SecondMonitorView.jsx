@@ -17,6 +17,7 @@ import { backendSync, subscribeAccessStream } from '../services/apiClient.js';
 import {
   CHECKIN_BROADCAST_CHANNEL,
   LAST_CHECKIN_STORAGE_KEY,
+  subscribeBridgeEvents,
 } from '../services/hardwareBridge.js';
 
 function convertJsoCheckinToDisplay(evt) {
@@ -293,11 +294,20 @@ export default function SecondMonitorView({
       },
     });
 
+    const unsubscribeBridgeWs = subscribeBridgeEvents({
+      onStatus: () => setStreamConnected(true),
+      onCheckinDisplay: (payload) => {
+        setStreamConnected(true);
+        applyJsoCheckinEvent(payload);
+      },
+    });
+
     return () => {
       if (channel) channel.close();
       if (jsoCheckinChannel) jsoCheckinChannel.close();
       window.removeEventListener('storage', onStorage);
       unsubscribeStream();
+      unsubscribeBridgeWs();
     };
   }, [registroActivo]);
 

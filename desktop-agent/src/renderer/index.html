@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>JSO Hardware Agent · Diagnóstico y Control</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <img src="../../build/icon.png" alt="JSO" class="brand-logo" />
+          <div>
+            <h1>J$O Hardware Agent</h1>
+            <p class="subtitle">
+              Puente residente <span class="mono">http://localhost:5000</span> · WebSocket <span class="mono">ws://localhost:5000</span>
+            </p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span id="wsBadge" class="pill pill-neutral">Conectando...</span>
+          <button id="btnRefreshAll" class="btn btn-outline">Actualizar estado</button>
+          <button id="btnMinimizeTray" class="btn btn-dark">Minimizar a bandeja</button>
+        </div>
+      </header>
+
+      <!-- Banner rojo de alerta con auto-reparación -->
+      <section id="alertBanner" class="alert-banner hidden" role="alert">
+        <div class="alert-body">
+          <div class="alert-title">Atención de Hardware / Servicio</div>
+          <ul id="alertList" class="alert-list"></ul>
+        </div>
+        <button id="btnFixNow" class="btn btn-danger">Solucionar ahora</button>
+      </section>
+
+      <div id="repairLog" class="status-toast hidden"></div>
+
+      <!-- 4 Tarjetas en vivo -->
+      <main class="grid">
+        <!-- 1. Lector de Huella -->
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>a) Lector de Huella</h2>
+              <p class="card-sub">Proceso residente PowerShell 32-bit (-STA)</p>
+            </div>
+            <span id="lectorBadge" class="pill pill-danger">Desconectado</span>
+          </div>
+
+          <div class="field-row">
+            <label for="readerModelSelect">Modelo de lector</label>
+            <select id="readerModelSelect" class="select"></select>
+          </div>
+
+          <div class="meta-box">
+            <div><strong>Dispositivo:</strong> <span id="lectorLabel">—</span></div>
+            <div><strong>Servicio Windows (WbioSrvc):</strong> <span id="wbioStatus" class="mono">—</span></div>
+            <div><strong>DLLs DPFP:</strong> <span id="dllBadges" class="dll-badges"></span></div>
+            <div class="small-muted mono" id="sdkDirText">Ruta SDK: —</div>
+          </div>
+
+          <div id="fpFeedback" class="feedback-box">Listo para captura instantánea.</div>
+
+          <div class="card-actions">
+            <button id="btnTestCapture" class="btn btn-dark">Probar captura</button>
+            <button id="btnRepairReader" class="btn btn-outline">Reparar / Instalar Driver</button>
+          </div>
+        </section>
+
+        <!-- 2. Torniquete -->
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>b) Torniquete Serial</h2>
+              <p class="card-sub">Puerto COM persistente abierto en memoria (9600 baudios)</p>
+            </div>
+            <span id="gateBadge" class="pill pill-danger">Desconectado</span>
+          </div>
+
+          <div class="two-cols">
+            <div class="field-row">
+              <label for="comPortSelect">Puerto COM</label>
+              <select id="comPortSelect" class="select"></select>
+            </div>
+            <div class="field-row">
+              <label for="gateProfileSelect">Perfil / Controlador</label>
+              <select id="gateProfileSelect" class="select"></select>
+            </div>
+          </div>
+
+          <div class="meta-box">
+            <div><strong>Puerto activo:</strong> <span id="activePortLabel" class="mono">—</span></div>
+            <div><strong>Última latencia de pulso:</strong> <span id="gateLatencyLabel" class="mono">—</span></div>
+            <div class="small-muted">Sin reiniciar Arduino (<span class="mono">DtrEnable = false, RtsEnable = false</span>).</div>
+          </div>
+
+          <div id="gateFeedback" class="feedback-box">Listo para apertura instantánea (&lt; 20 ms).</div>
+
+          <div class="card-actions">
+            <button id="btnScanPorts" class="btn btn-outline">Escanear COM</button>
+            <button id="btnSaveGateCfg" class="btn btn-outline">Guardar config.json</button>
+            <button id="btnOpenGate" class="btn btn-emerald">Abrir Torniquete (Test instantáneo)</button>
+          </div>
+        </section>
+
+        <!-- 3. Impresora Térmica -->
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>c) Impresora Térmica de Tickets</h2>
+              <p class="card-sub">Detección de impresoras Windows (<span class="mono">POST /print-ticket</span>)</p>
+            </div>
+            <span id="printerBadge" class="pill pill-neutral">Verificando...</span>
+          </div>
+
+          <div class="field-row">
+            <label for="printerSelect">Impresora predeterminada para J$O</label>
+            <select id="printerSelect" class="select"></select>
+          </div>
+
+          <div id="printerFeedback" class="feedback-box">Selecciona tu impresora de 58mm/80mm y envía un ticket de prueba.</div>
+
+          <div class="card-actions">
+            <button id="btnScanPrinters" class="btn btn-outline">Actualizar lista</button>
+            <button id="btnSavePrinter" class="btn btn-outline">Guardar predeterminada</button>
+            <button id="btnPrintTest" class="btn btn-dark">Imprimir Ticket de Prueba</button>
+          </div>
+        </section>
+
+        <!-- 4. Pistola Escáner USB -->
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>d) Pistola Escáner USB</h2>
+              <p class="card-sub">Prueba rápida HID + verificación de sufijo <span class="mono">Enter</span></p>
+            </div>
+            <span id="scannerBadge" class="pill pill-ok">En espera de lectura</span>
+          </div>
+
+          <div class="field-row">
+            <label for="scannerInput">Haz clic aquí y escanea un código de barras</label>
+            <input
+              id="scannerInput"
+              type="text"
+              class="input mono"
+              placeholder="Apunta la pistola aquí y escanea..."
+              autocomplete="off"
+            />
+          </div>
+
+          <div id="scannerFeedback" class="feedback-box">
+            Verificará velocidad de entrada y confirmación automática con tecla Enter.
+          </div>
+
+          <div class="card-actions">
+            <button id="btnFocusScanner" class="btn btn-outline">Enfocar campo de prueba</button>
+            <button id="btnClearScanner" class="btn btn-outline">Limpiar registro</button>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script src="./app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0.0",
+  "updatedAt": "2026-12-05",
+  "githubReleaseBaseUrl": "https://github.com/Jryyael/GYM/releases/latest/download",
+  "dpfp": {
+    "packageName": "DigitalPersona One Touch SDK .NET Runtime",
+    "version": "1.6.1.0",
+    "requiredDlls": [
+      "DPFPDevNET.dll",
+      "DPFPEngNET.dll",
+      "DPFPShrNET.dll",
+      "DPFPVerNET.dll"
+    ],
+    "fallbackDownloadUrl": "https://github.com/Jryyael/GYM/releases/latest/download/dpfp-net-1.6.1.zip",
+    "mirrorNugetPackageUrl": "https://www.nuget.org/api/v2/package/DigitalPersona.OneTouch.SDK/1.6.1"
+  },
+  "readers": [
+    {
+      "id": "uareu-4500",
+      "label": "DigitalPersona U.are.U 4500",
+      "vendorId": "05BA",
+      "productIds": ["000A", "0007"],
+      "driverService": "WbioSrvc",
+      "sdkKind": "DPFP",
+      "driverDownloadUrl": "https://github.com/Jryyael/GYM/releases/latest/download/UareU-4500-RTE-x64.msi",
+      "notes": "Requiere servicio biometrico de Windows (WbioSrvc) y DLLs DPFP .NET 32-bit."
+    },
+    {
+      "id": "uareu-5100",
+      "label": "DigitalPersona U.are.U 5100 / 5300",
+      "vendorId": "05BA",
+      "productIds": ["000B", "000C"],
+      "driverService": "WbioSrvc",
+      "sdkKind": "DPFP",
+      "driverDownloadUrl": "https://github.com/Jryyael/GYM/releases/latest/download/UareU-5100-RTE-x64.msi",
+      "notes": "Compatible con One Touch SDK y WinBio."
+    },
+    {
+      "id": "secugen-hamster-pro-20",
+      "label": "SecuGen Hamster Pro 20 (Futuro)",
+      "vendorId": "1162",
+      "productIds": ["2200"],
+      "driverService": "SGFPLib",
+      "sdkKind": "SECUGEN",
+      "driverDownloadUrl": "https://github.com/Jryyael/GYM/releases/latest/download/SecuGen-WBF-Driver.exe",
+      "notes": "Soporte declarativo listo para actualizacion via GitHub Releases."
+    }
+  ],
+  "gateProfiles": [
+    {
+      "id": "arduino-ch340-at",
+      "label": "Arduino CH340 - Pulso @",
+      "baudRate": 9600,
+      "command": "@",
+      "lineEnding": "\n",
+      "dtrEnable": false,
+      "rtsEnable": false,
+      "usbKeywords": ["CH340", "USB-SERIAL CH340", "1A86"],
+      "driverDownloadUrl": "https://github.com/Jryyael/GYM/releases/latest/download/CH341SER.EXE"
+    },
+    {
+      "id": "arduino-uno-open",
+      "label": "Arduino UNO / Mega (FTDI/CDC) - OPEN",
+      "baudRate": 9600,
+      "command": "OPEN",
+      "lineEnding": "\n",
+      "dtrEnable": false,
+      "rtsEnable": false,
+      "usbKeywords": ["Arduino", "FTDI", "2341", "0403"],
+      "driverDownloadUrl": "https://github.com/Jryyael/GYM/releases/latest/download/Arduino-USB-Driver.zip"
+    },
+    {
+      "id": "relay-generic-at",
+      "label": "Controlador Relevador Serial - Pulso @",
+      "baudRate": 9600,
+      "command": "@",
+      "lineEnding": "\n",
+      "dtrEnable": false,
+      "rtsEnable": false,
+      "usbKeywords": ["USB Serial", "CP210", "Prolific"],
+      "driverDownloadUrl": "https://github.com/Jryyael/GYM/releases/latest/download/CP210x-Universal-Driver.zip"
+    }
+  ]
+}

@@ -63,10 +63,10 @@ export default function LocalBridgeConnectorCard({ theme, compact = false }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-extrabold text-neutral-950">
-            Conector PC Recepción (U.are.U 4500 + Torniquete COM5)
+            Conector PC Recepción (JSO Hardware Agent)
           </h2>
           <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
-            Puente local en <span className="font-mono font-semibold">http://localhost:5000</span> para captura biométrica y apertura serial Arduino.
+            Agente instalable de Windows en <span className="font-mono font-semibold">http://localhost:5000</span> y <span className="font-mono font-semibold">ws://localhost:5000</span> para lector U.are.U 4500, torniquete COM5, impresora y escáner USB.
           </p>
         </div>
 
@@ -157,10 +157,10 @@ export default function LocalBridgeConnectorCard({ theme, compact = false }) {
       <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1 text-xs text-neutral-700">
           <div className="font-extrabold text-neutral-950">
-            Instalación rápida en PC de Recepción (Windows x64)
+            Instalador Clásico de Windows x64 (con drivers DPFP incluidos e inicio automático)
           </div>
-          <div>1. Descarga y abre el archivo.</div>
-          <div>2. Permite el acceso a red local en el navegador</div>
+          <div>1. Descarga y ejecuta <span className="font-mono font-semibold">JSO-Hardware-Setup.exe</span>.</div>
+          <div>2. Se minimizará en la bandeja del sistema e iniciará automáticamente con Windows.</div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -185,13 +185,13 @@ export default function LocalBridgeConnectorCard({ theme, compact = false }) {
           </button>
 
           <a
-            href="/JSO-Hardware-Bridge.exe"
-            download="JSO-Hardware-Bridge.exe"
+            href="/JSO-Hardware-Setup.exe"
+            download="JSO-Hardware-Setup.exe"
             style={theme?.buttonStyle}
             className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold hover:opacity-90 transition cursor-pointer shadow-xs"
           >
             <Download className="h-3.5 w-3.5 shrink-0" />
-            Descargar Conector PC Recepción (.exe)
+            Descargar Instalador J$O (.exe)
           </a>
         </div>
       </div>

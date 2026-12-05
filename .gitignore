@@ -1,12 +1,16 @@
 # Dependencies
 node_modules/
 server/node_modules/
+desktop-agent/node_modules/
 .pnp
 .pnp.js
 
 # Build outputs
 dist/
+desktop-agent/dist/
 build/
+!desktop-agent/build/
+!desktop-agent/build/**
 .vite/
 .vercel/
 server/native/obj/
