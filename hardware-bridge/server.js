@@ -155,7 +155,7 @@ namespace JsoHardwareBridgeUi {
           return;
         }
         enroller = new Enrollment();
-        capturer = new Capture(Priority.Cooperative);
+        capturer = new Capture();
         capturer.EventHandler = this;
         capturer.StartCapture();
         timeoutTimer.Start();
@@ -462,7 +462,7 @@ namespace JsoHardwareBridgeUi {
           FinishAndClose(false);
           return;
         }
-        capturer = new Capture(Priority.Cooperative);
+        capturer = new Capture();
         capturer.EventHandler = this;
         capturer.StartCapture();
         timeoutTimer.Start();
