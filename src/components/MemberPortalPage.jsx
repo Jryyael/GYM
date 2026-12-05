@@ -127,6 +127,20 @@ export default function MemberPortalPage({
   const [pinInput, setPinInput] = useState('');
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [lockTick, setLockTick] = useState(0);
+  const cleanPhoneTyped = useMemo(() => normalizarTelefono(whatsappInput), [whatsappInput]);
+  const liveLockStatus = useMemo(() => {
+    if (!cleanPhoneTyped || cleanPhoneTyped.length < 10) {
+      return { locked: false, remainingMs: 0 };
+    }
+    return checkPortalLoginLockout(gymId, cleanPhoneTyped);
+  }, [gymId, cleanPhoneTyped, lockTick, authError]);
+
+  useEffect(() => {
+    if (!liveLockStatus.locked) return undefined;
+    const t = setInterval(() => setLockTick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [liveLockStatus.locked]);
 
   const [selectedDayKey, setSelectedDayKey] = useState(() => getWeekdayKey());
   const [completedExercises, setCompletedExercises] = useState({});
@@ -372,7 +386,9 @@ export default function MemberPortalPage({
     const lockStatus = checkPortalLoginLockout(gymId, cleanPhone);
     if (lockStatus.locked) {
       setAuthError(
-        `Demasiados intentos fallidos para este teléfono. Bloqueado temporalmente por 5 minutos (restan ${formatCountdown(lockStatus.remainingMs)}).`
+        `Bloqueo temporal del Portal Móvil de Socios (/mi-gym) para este teléfono por demasiados intentos fallidos (restan ${formatCountdown(
+          lockStatus.remainingMs
+        )}). El acceso del staff es independiente en Panel de Recepción (/).`
       );
       return;
     }
@@ -407,8 +423,8 @@ export default function MemberPortalPage({
           const failState = recordPortalLoginFailure(gymId, cleanPhone);
           setAuthError(
             failState.locked
-              ? 'Demasiados intentos fallidos. Bloqueado temporalmente por 5 minutos.'
-              : `PIN incorrecto. Te quedan ${failState.remainingAttempts} intento(s) antes del bloqueo de 5 minutos.`
+              ? 'Demasiados intentos fallidos en el Portal de Socios (/mi-gym). Bloqueado temporalmente 5 minutos (Panel de Recepción / es independiente).'
+              : `PIN incorrecto en Portal de Socios. Te quedan ${failState.remainingAttempts} intento(s) antes del bloqueo de 5 minutos.`
           );
           return;
         } else if (supaRes?.unreachable) {
@@ -468,7 +484,7 @@ export default function MemberPortalPage({
           const failState = recordPortalLoginFailure(gymId, cleanPhone);
           if (failState.locked) {
             setAuthError(
-              'Demasiados intentos fallidos (5). Acceso bloqueado temporalmente por 5 minutos para este teléfono.'
+              'Demasiados intentos fallidos (5) en el Portal Móvil de Socios (/mi-gym). Acceso bloqueado temporalmente 5 minutos para este teléfono (Panel de Recepción / no se bloquea aquí).'
             );
             return;
           }
@@ -931,7 +947,7 @@ export default function MemberPortalPage({
           >
             <div className="space-y-1">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-neutral-500">
-                <Smartphone className="h-3.5 w-3.5" /> Acceso rápido sin contraseñas
+                <Smartphone className="h-3.5 w-3.5" /> Portal Móvil de Socios (/mi-gym)
               </div>
               <h1 className="text-2xl font-extrabold tracking-tight text-neutral-950">
                 Mi membresía y rutina
@@ -942,6 +958,17 @@ export default function MemberPortalPage({
               <div className="rounded-xl border border-neutral-950 border-dashed bg-neutral-100 px-3 py-2 text-xs font-semibold text-neutral-900 flex items-center gap-2">
                 <WifiOff className="h-3.5 w-3.5 shrink-0" />
                 Modo sin internet: validación con copia local.
+              </div>
+            )}
+
+            {liveLockStatus.locked && (
+              <div
+                role="status"
+                className="rounded-xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900"
+              >
+                Bloqueo activo en <strong>Portal Móvil de Socios (/mi-gym)</strong> para este teléfono: restan{' '}
+                <span className="font-mono font-bold">{formatCountdown(liveLockStatus.remainingMs)}</span>.{' '}
+                Si buscas el <strong>Panel de Recepción</strong>, accede desde la ruta principal <code>/</code>.
               </div>
             )}
 

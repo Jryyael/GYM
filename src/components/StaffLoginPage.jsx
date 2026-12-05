@@ -553,7 +553,7 @@ export default function StaffLoginPage({
               <div className="md:col-span-7 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-extrabold text-neutral-950">
-                    1. Acceso Personal del Gimnasio
+                    1. Panel de Recepción / Personal (/)
                   </h2>
                   <div className="inline-flex rounded-lg bg-neutral-100 p-0.5 text-[11px] font-bold">
                     <button

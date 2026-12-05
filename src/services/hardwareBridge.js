@@ -1,8 +1,10 @@
 export const HARDWARE_BRIDGE_BASE_URL = 'http://localhost:5000';
+export const CHECKIN_BROADCAST_CHANNEL = 'jso_checkin_display';
+export const LAST_CHECKIN_STORAGE_KEY = 'jso_last_checkin';
 
 const STATUS_TIMEOUT_MS = 3000;
 const OPEN_GATE_TIMEOUT_MS = 7000;
-const CAPTURE_TIMEOUT_MS = 20000;
+const CAPTURE_TIMEOUT_MS = 25000;
 const VERIFY_TIMEOUT_MS = 22000;
 
 export function getHardwareBridgeUrl() {
@@ -246,19 +248,25 @@ export async function captureBridgeSample({ signal } = {}) {
 }
 
 /**
- * Envía POST http://localhost:5000/verify-fingerprint con `{ templates: [...], openGate: true }`
- * Valida la huella y abre el torniquete automáticamente si `data.verified === true`.
+ * Envía POST http://localhost:5000/verify-fingerprint con `{ sample?, templates: [...], openGate }`
+ * Valida la muestra contra todos los DPFP.Template y abre el torniquete si `openGate` y `verified === true`.
  */
 export async function verifyBridgeFingerprint({
+  sample = '',
   templates = [],
   openGate = true,
   signal,
 } = {}) {
   try {
     const cleanTemplates = Array.isArray(templates) ? templates.filter(Boolean) : [];
+    const payload = {
+      ...(sample ? { sample } : {}),
+      templates: cleanTemplates,
+      openGate: Boolean(openGate),
+    };
     const data = await fetchBridgeJson('/verify-fingerprint', {
       method: 'POST',
-      body: { templates: cleanTemplates, openGate: Boolean(openGate) },
+      body: payload,
       timeoutMs: VERIFY_TIMEOUT_MS,
       signal,
     });
@@ -297,14 +305,140 @@ export async function verifyBridgeFingerprint({
   }
 }
 
+/**
+ * Cambia el modo del listener en segundo plano ('verify' | 'enroll').
+ */
+export async function setBridgeListenerMode(mode = 'verify') {
+  return fetchBridgeJson('/listener-mode', {
+    method: 'POST',
+    body: { mode: mode === 'enroll' ? 'enroll' : 'verify' },
+    timeoutMs: STATUS_TIMEOUT_MS,
+  });
+}
+
+/**
+ * Long-polling rápido a GET http://localhost:5000/next-scan
+ */
+export async function waitForBridgeNextScan({ mode = 'verify', timeoutMs = 25000, signal } = {}) {
+  const qs = `?mode=${encodeURIComponent(mode)}&timeoutMs=${encodeURIComponent(timeoutMs)}`;
+  return fetchBridgeJson(`/next-scan${qs}`, {
+    method: 'GET',
+    timeoutMs: timeoutMs + 2000,
+    signal,
+  });
+}
+
+/**
+ * Suscripción SSE en tiempo real a GET http://localhost:5000/events
+ */
+export function subscribeBridgeEvents({ onScan, onStatus, onMode, onError } = {}) {
+  if (typeof EventSource === 'undefined') {
+    return () => {};
+  }
+  let es = null;
+  let closed = false;
+  try {
+    es = new EventSource(`${getHardwareBridgeUrl()}/events`);
+    es.addEventListener('status', (evt) => {
+      if (closed) return;
+      try {
+        const parsed = JSON.parse(evt.data);
+        onStatus?.(parsed);
+      } catch {
+        // ignore parse errors
+      }
+    });
+    es.addEventListener('mode', (evt) => {
+      if (closed) return;
+      try {
+        const parsed = JSON.parse(evt.data);
+        onMode?.(parsed);
+      } catch {
+        // ignore parse errors
+      }
+    });
+    es.addEventListener('scan', (evt) => {
+      if (closed) return;
+      try {
+        const parsed = JSON.parse(evt.data);
+        onScan?.(parsed);
+      } catch {
+        // ignore parse errors
+      }
+    });
+    es.onerror = (err) => {
+      if (!closed) onError?.(err);
+    };
+  } catch (err) {
+    onError?.(err);
+  }
+  return () => {
+    closed = true;
+    try {
+      es?.close();
+    } catch {
+      // ignore
+    }
+  };
+}
+
+/**
+ * Emite el resultado de check-in hacia el 2.º monitor vía BroadcastChannel('jso_checkin_display')
+ * y localStorage('jso_last_checkin').
+ */
+export function broadcastJsoCheckinDisplay({
+  memberId = '',
+  nombre = '',
+  foto = '',
+  plan = '',
+  diasRestantes = 0,
+  status = 'granted',
+  motivo = '',
+  timestamp = Date.now(),
+} = {}) {
+  const payload = {
+    memberId,
+    nombre,
+    foto,
+    plan,
+    diasRestantes,
+    status,
+    motivo,
+    timestamp,
+  };
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(LAST_CHECKIN_STORAGE_KEY, JSON.stringify(payload));
+    }
+  } catch {
+    // ignore quota errors
+  }
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(CHECKIN_BROADCAST_CHANNEL);
+      ch.postMessage(payload);
+      ch.close();
+    }
+  } catch {
+    // ignore BroadcastChannel errors
+  }
+  return payload;
+}
+
 const hardwareBridge = {
   HARDWARE_BRIDGE_BASE_URL,
+  CHECKIN_BROADCAST_CHANNEL,
+  LAST_CHECKIN_STORAGE_KEY,
   getHardwareBridgeUrl,
   getBridgeStatus,
   openBridgeGate,
   captureBridgeFingerprint,
   captureBridgeSample,
   verifyBridgeFingerprint,
+  setBridgeListenerMode,
+  waitForBridgeNextScan,
+  subscribeBridgeEvents,
+  broadcastJsoCheckinDisplay,
 };
 
 export default hardwareBridge;

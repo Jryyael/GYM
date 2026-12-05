@@ -439,12 +439,9 @@ namespace JsoHardwareBridgeUi {
       this.FormClosing += (s, e) => StopSafe();
     }
 
-    private void LoadCandidates(string inputFile) {
-      string raw = File.ReadAllText(inputFile, Encoding.UTF8);
-      var js = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
-      var root = js.Deserialize<Dictionary<string, object>>(raw);
-      var arr = root.ContainsKey("templates") ? (root["templates"] as ArrayList) : null;
-      if (arr == null) return;
+    public static List<VerifyCandidate> ParseCandidates(ArrayList arr) {
+      var list = new List<VerifyCandidate>();
+      if (arr == null) return list;
 
       foreach (object item in arr) {
         try {
@@ -469,7 +466,7 @@ namespace JsoHardwareBridgeUi {
           if (string.IsNullOrWhiteSpace(tplB64)) continue;
           byte[] bytes = Convert.FromBase64String(tplB64);
           using (var ms = new MemoryStream(bytes)) {
-            candidates.Add(new VerifyCandidate {
+            list.Add(new VerifyCandidate {
               Id = !string.IsNullOrEmpty(mid) ? mid : cid,
               MemberId = mid,
               HuellaId = hid,
@@ -479,6 +476,74 @@ namespace JsoHardwareBridgeUi {
           }
         } catch {}
       }
+      return list;
+    }
+
+    public static string VerifyFromSampleJson(string inputFile) {
+      string raw = File.ReadAllText(inputFile, Encoding.UTF8);
+      var js = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+      var root = js.Deserialize<Dictionary<string, object>>(raw);
+      string sampleB64 = null;
+      if (root.ContainsKey("sample")) sampleB64 = Convert.ToString(root["sample"]);
+      else if (root.ContainsKey("probeBase64")) sampleB64 = Convert.ToString(root["probeBase64"]);
+      if (string.IsNullOrWhiteSpace(sampleB64)) return null;
+
+      byte[] sampleBytes = Convert.FromBase64String(sampleB64);
+      FeatureSet fs;
+      using (var ms = new MemoryStream(sampleBytes)) {
+        fs = new FeatureSet(ms);
+      }
+
+      string hashHex;
+      using (var sha = SHA256.Create()) {
+        byte[] h = sha.ComputeHash(sampleBytes);
+        var sb = new StringBuilder();
+        for (int i = 0; i < h.Length; i++) sb.Append(h[i].ToString("x2"));
+        hashHex = sb.ToString();
+      }
+
+      var arr = root.ContainsKey("templates") ? (root["templates"] as ArrayList) : null;
+      var cands = ParseCandidates(arr);
+      var verifier = new Verification();
+      var vr = new Verification.Result();
+
+      for (int i = 0; i < cands.Count; i++) {
+        var cand = cands[i];
+        verifier.Verify(fs, cand.Tpl, ref vr);
+        if (vr.Verified) {
+          return js.Serialize(new {
+            ok = true,
+            verified = cand.Allowed,
+            matched = true,
+            allowed = cand.Allowed,
+            matchedId = cand.Id,
+            memberId = cand.Id,
+            huellaId = cand.HuellaId,
+            matchedIndex = i,
+            fpHash = hashHex
+          });
+        }
+      }
+
+      return js.Serialize(new {
+        ok = true,
+        verified = false,
+        matched = false,
+        allowed = true,
+        matchedId = "",
+        memberId = "",
+        huellaId = "",
+        matchedIndex = -1,
+        fpHash = hashHex
+      });
+    }
+
+    private void LoadCandidates(string inputFile) {
+      string raw = File.ReadAllText(inputFile, Encoding.UTF8);
+      var js = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+      var root = js.Deserialize<Dictionary<string, object>>(raw);
+      var arr = root.ContainsKey("templates") ? (root["templates"] as ArrayList) : null;
+      candidates = ParseCandidates(arr);
     }
 
     private void OnFormLoad(object sender, EventArgs e) {
@@ -580,6 +645,12 @@ namespace JsoHardwareBridgeUi {
 
 Add-Type -TypeDefinition $csharpCode -ReferencedAssemblies @($dllShr, $dllDev, $dllEng, $dllVer, 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Web.Extensions.dll')
 
+$directJson = [JsoHardwareBridgeUi.CleanCaptureForm]::VerifyFromSampleJson($InputFile)
+if ($directJson) {
+  Write-Output $directJson
+  exit 0
+}
+
 $form = New-Object JsoHardwareBridgeUi.CleanCaptureForm($InputFile, $TimeoutSeconds)
 [void][System.Windows.Forms.Application]::Run($form)
 
@@ -657,7 +728,8 @@ try {
 
 const STATUS_PS1 = String.raw`param(
   [string]$PortName = "COM5",
-  [string]$SdkDir = "C:\gym 2.0\gym hdeleon 2.0"
+  [string]$SdkDir = "C:\gym 2.0\gym hdeleon 2.0",
+  [switch]$SkipReader
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -668,24 +740,26 @@ $gateConnected = $ports -contains $PortName
 $readerConnected = $false
 $readerLabel = "U.are.U 4500"
 
-try {
-  $dllShr = Join-Path $SdkDir 'DPFPShrNET.dll'
-  $dllDev = Join-Path $SdkDir 'DPFPDevNET.dll'
-  if ((Test-Path $dllShr) -and (Test-Path $dllDev)) {
-    [void][System.Reflection.Assembly]::LoadFrom($dllShr)
-    [void][System.Reflection.Assembly]::LoadFrom($dllDev)
-    $readers = New-Object DPFP.Capture.ReadersCollection
-    if ($readers.Count -gt 0) {
-      $readerConnected = $true
-      foreach ($rd in $readers.Values) {
-        if ($rd.ProductName) { $readerLabel = $rd.ProductName }
-        break
+if (-not $SkipReader) {
+  try {
+    $dllShr = Join-Path $SdkDir 'DPFPShrNET.dll'
+    $dllDev = Join-Path $SdkDir 'DPFPDevNET.dll'
+    if ((Test-Path $dllShr) -and (Test-Path $dllDev)) {
+      [void][System.Reflection.Assembly]::LoadFrom($dllShr)
+      [void][System.Reflection.Assembly]::LoadFrom($dllDev)
+      $readers = New-Object DPFP.Capture.ReadersCollection
+      if ($readers.Count -gt 0) {
+        $readerConnected = $true
+        foreach ($rd in $readers.Values) {
+          if ($rd.ProductName) { $readerLabel = $rd.ProductName }
+          break
+        }
       }
     }
-  }
-} catch {}
+  } catch {}
+}
 
-if (-not $readerConnected) {
+if (-not $readerConnected -and -not $SkipReader) {
   try {
     $usb = Get-CimInstance Win32_PnPEntity | Where-Object {
       $_.Name -match 'U\.are\.U|DigitalPersona|Crossmatch|Biometric' -and $_.Status -eq 'OK'
@@ -707,6 +781,314 @@ if (-not $readerConnected) {
 } | ConvertTo-Json -Compress
 `;
 
+const LISTENER_PS1 = String.raw`param(
+  [string]$SdkDir = "C:\gym 2.0\gym hdeleon 2.0"
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Emit-Json($obj) {
+  [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress -Depth 6))
+  [Console]::Out.Flush()
+}
+
+$lookupDirs = @(
+  $SdkDir,
+  "C:\gym 2.0\gym hdeleon 2.0",
+  "C:\Program Files (x86)\DigitalPersona\One Touch SDK\.NET\Bin",
+  "C:\Program Files\DigitalPersona\One Touch SDK\.NET\Bin"
+) | Select-Object -Unique
+
+$resolvedDir = $null
+foreach ($d in $lookupDirs) {
+  if ($d -and (Test-Path (Join-Path $d 'DPFPDevNET.dll')) -and (Test-Path (Join-Path $d 'DPFPEngNET.dll')) -and (Test-Path (Join-Path $d 'DPFPShrNET.dll'))) {
+    $resolvedDir = $d
+    break
+  }
+}
+
+if (-not $resolvedDir) {
+  Emit-Json @{
+    ok = $false
+    type = "status"
+    code = "SDK_NOT_FOUND"
+    connected = $false
+    error = "No se encontraron las DLLs de DigitalPersona en '$SdkDir'."
+  }
+  exit 1
+}
+
+$dllShr = Join-Path $resolvedDir 'DPFPShrNET.dll'
+$dllDev = Join-Path $resolvedDir 'DPFPDevNET.dll'
+$dllEng = Join-Path $resolvedDir 'DPFPEngNET.dll'
+
+[void][System.Reflection.Assembly]::LoadFrom($dllShr)
+[void][System.Reflection.Assembly]::LoadFrom($dllDev)
+[void][System.Reflection.Assembly]::LoadFrom($dllEng)
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Web.Extensions
+
+$csharpCode = @"
+using System;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using DPFP;
+using DPFP.Capture;
+using DPFP.Processing;
+
+namespace JsoHardwareBridgeUi {
+  public class BackgroundFingerprintListener : ApplicationContext, DPFP.Capture.EventHandler {
+    private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+    private readonly object syncRoot = new object();
+    private Capture capturer;
+    private Enrollment enroller;
+    private string currentMode = "verify";
+    private bool stopped = false;
+
+    public string ReaderLabel { get; private set; }
+
+    public BackgroundFingerprintListener() {
+      ReaderLabel = "DigitalPersona U.are.U 4500";
+    }
+
+    public bool Start() {
+      try {
+        var readers = new ReadersCollection();
+        if (readers.Count == 0) {
+          Emit(new {
+            ok = false,
+            type = "status",
+            code = "READER_NOT_CONNECTED",
+            connected = false,
+            readerLabel = ReaderLabel,
+            error = "Lector DigitalPersona U.are.U 4500 no conectado."
+          });
+          return false;
+        }
+        foreach (ReaderDescription rd in readers.Values) {
+          if (!string.IsNullOrEmpty(rd.ProductName)) {
+            ReaderLabel = rd.ProductName;
+          }
+          break;
+        }
+
+        capturer = new Capture();
+        capturer.EventHandler = this;
+        capturer.StartCapture();
+
+        var cmdThread = new Thread(ReadCommandsLoop);
+        cmdThread.IsBackground = true;
+        cmdThread.Start();
+
+        Emit(new {
+          ok = true,
+          type = "ready",
+          connected = true,
+          mode = currentMode,
+          readerLabel = ReaderLabel
+        });
+        return true;
+      } catch (Exception ex) {
+        Emit(new {
+          ok = false,
+          type = "status",
+          code = "LISTENER_START_ERROR",
+          connected = false,
+          readerLabel = ReaderLabel,
+          error = ex.Message
+        });
+        return false;
+      }
+    }
+
+    private void ReadCommandsLoop() {
+      try {
+        string line;
+        while (!stopped && (line = Console.In.ReadLine()) != null) {
+          string cmd = line.Trim();
+          if (cmd.Equals("STOP", StringComparison.OrdinalIgnoreCase)) {
+            Shutdown();
+            break;
+          }
+          if (cmd.Equals("MODE enroll", StringComparison.OrdinalIgnoreCase)) {
+            lock (syncRoot) {
+              currentMode = "enroll";
+              enroller = new Enrollment();
+            }
+            Emit(new { ok = true, type = "mode", mode = "enroll", progress = 0 });
+          } else if (cmd.Equals("MODE verify", StringComparison.OrdinalIgnoreCase)) {
+            lock (syncRoot) {
+              currentMode = "verify";
+              enroller = null;
+            }
+            Emit(new { ok = true, type = "mode", mode = "verify", progress = 0 });
+          }
+        }
+      } catch {
+        Shutdown();
+      }
+    }
+
+    private void Shutdown() {
+      if (stopped) return;
+      stopped = true;
+      try { if (capturer != null) capturer.StopCapture(); } catch {}
+      try { this.ExitThread(); } catch {}
+    }
+
+    private static void Emit(object payload) {
+      try {
+        Console.Out.WriteLine(Json.Serialize(payload));
+        Console.Out.Flush();
+      } catch {}
+    }
+
+    private static string Sha256Hex(byte[] bytes) {
+      using (var sha = SHA256.Create()) {
+        byte[] h = sha.ComputeHash(bytes);
+        var sb = new StringBuilder();
+        for (int i = 0; i < h.Length; i++) sb.Append(h[i].ToString("x2"));
+        return sb.ToString();
+      }
+    }
+
+    public void OnComplete(object CaptureObj, string ReaderSerialNumber, Sample Sample) {
+      if (stopped || Sample == null) return;
+      try {
+        var extractor = new FeatureExtraction();
+        CaptureFeedback fbVerify = CaptureFeedback.None;
+        var fsVerify = new FeatureSet();
+        extractor.CreateFeatureSet(Sample, DataPurpose.Verification, ref fbVerify, ref fsVerify);
+
+        if (fbVerify != CaptureFeedback.Good || fsVerify == null) {
+          Emit(new {
+            ok = true,
+            type = "retry",
+            mode = currentMode,
+            progress = 0,
+            message = "Muestra incompleta (" + fbVerify.ToString() + "). Vuelve a colocar el dedo."
+          });
+          return;
+        }
+
+        string sampleB64 = Convert.ToBase64String(fsVerify.Bytes);
+        string sampleHash = Sha256Hex(fsVerify.Bytes);
+
+        string activeMode;
+        lock (syncRoot) {
+          activeMode = currentMode;
+        }
+
+        if (activeMode == "enroll") {
+          CaptureFeedback fbEnroll = CaptureFeedback.None;
+          var fsEnroll = new FeatureSet();
+          extractor.CreateFeatureSet(Sample, DataPurpose.Enrollment, ref fbEnroll, ref fsEnroll);
+          if (fbEnroll != CaptureFeedback.Good || fsEnroll == null) {
+            Emit(new {
+              ok = true,
+              type = "retry",
+              mode = "enroll",
+              progress = enroller != null ? (int)Math.Max(0, 4 - enroller.FeaturesNeeded) : 0,
+              message = "Coloca el dedo completo para registro."
+            });
+            return;
+          }
+
+          string tplB64 = null;
+          string tplHash = sampleHash;
+          int progress = 0;
+          bool done = false;
+          bool failed = false;
+
+          lock (syncRoot) {
+            if (enroller == null) enroller = new Enrollment();
+            enroller.AddFeatures(fsEnroll);
+            progress = Math.Max(0, Math.Min(4, 4 - (int)enroller.FeaturesNeeded));
+            if (enroller.TemplateStatus == Enrollment.Status.Ready && enroller.Template != null) {
+              byte[] tplBytes = enroller.Template.Bytes;
+              tplB64 = Convert.ToBase64String(tplBytes);
+              tplHash = Sha256Hex(tplBytes);
+              done = true;
+              enroller = null;
+              currentMode = "verify";
+            } else if (enroller.TemplateStatus == Enrollment.Status.Failed) {
+              enroller.Clear();
+              failed = true;
+              progress = 0;
+            }
+          }
+
+          if (failed) {
+            Emit(new {
+              ok = true,
+              type = "retry",
+              mode = "enroll",
+              progress = 0,
+              message = "Las muestras no coincidieron. Intenta 4 toques nuevamente."
+            });
+            return;
+          }
+
+          Emit(new {
+            ok = true,
+            type = "scan",
+            mode = "enroll",
+            sample = sampleB64,
+            template = tplB64,
+            progress = progress,
+            done = done,
+            fpHash = tplHash
+          });
+          return;
+        }
+
+        Emit(new {
+          ok = true,
+          type = "scan",
+          mode = "verify",
+          sample = sampleB64,
+          template = (string)null,
+          progress = 1,
+          done = true,
+          fpHash = sampleHash
+        });
+      } catch (Exception ex) {
+        Emit(new {
+          ok = false,
+          type = "error",
+          mode = currentMode,
+          error = ex.Message
+        });
+      }
+    }
+
+    public void OnFingerGone(object CaptureObj, string ReaderSerialNumber) {}
+    public void OnFingerTouch(object CaptureObj, string ReaderSerialNumber) {}
+    public void OnReaderConnect(object CaptureObj, string ReaderSerialNumber) {
+      Emit(new { ok = true, type = "status", connected = true, readerLabel = ReaderLabel });
+    }
+    public void OnReaderDisconnect(object CaptureObj, string ReaderSerialNumber) {
+      Emit(new { ok = false, type = "status", code = "READER_DISCONNECTED", connected = false, readerLabel = ReaderLabel });
+      Shutdown();
+    }
+    public void OnSampleQuality(object CaptureObj, string ReaderSerialNumber, CaptureFeedback CaptureFeedback) {}
+  }
+}
+"@
+
+Add-Type -TypeDefinition $csharpCode -ReferencedAssemblies @($dllShr, $dllDev, $dllEng, 'System.Windows.Forms.dll', 'System.Web.Extensions.dll')
+
+$listener = New-Object JsoHardwareBridgeUi.BackgroundFingerprintListener
+if ($listener.Start()) {
+  [void][System.Windows.Forms.Application]::Run($listener)
+  exit 0
+}
+exit 1
+`;
+
 function ensureBridgeFilesAndStartup() {
   try {
     if (!fs.existsSync(BRIDGE_DIR)) {
@@ -716,6 +1098,7 @@ function ensureBridgeFilesAndStartup() {
     fs.writeFileSync(path.join(BRIDGE_DIR, 'verify.ps1'), VERIFY_PS1, 'utf8');
     fs.writeFileSync(path.join(BRIDGE_DIR, 'open-gate.ps1'), OPEN_GATE_PS1, 'utf8');
     fs.writeFileSync(path.join(BRIDGE_DIR, 'status.ps1'), STATUS_PS1, 'utf8');
+    fs.writeFileSync(path.join(BRIDGE_DIR, 'listener.ps1'), LISTENER_PS1, 'utf8');
   } catch (err) {
     console.error('[JSO-Bridge] Error extrayendo scripts en C:\\jso-bridge:', err.message);
   }
@@ -857,37 +1240,248 @@ const triggerSerialGatePulse = triggerGatePulse;
 let cachedStatus = null;
 let cachedStatusAt = 0;
 
+const sseClients = new Set();
+const scanWaiters = new Set();
+
+const listenerState = {
+  proc: null,
+  connected: false,
+  label: 'DigitalPersona U.are.U 4500',
+  mode: 'verify',
+  restartTimer: null,
+  lastScan: null,
+};
+
+function sendSseEvent(eventName, data) {
+  const frame = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const clientRes of sseClients) {
+    try {
+      if (!clientRes.writableEnded) {
+        clientRes.write(frame);
+      } else {
+        sseClients.delete(clientRes);
+      }
+    } catch {
+      sseClients.delete(clientRes);
+    }
+  }
+}
+
+function setListenerMode(mode = 'verify') {
+  const normalized = mode === 'enroll' ? 'enroll' : 'verify';
+  listenerState.mode = normalized;
+  if (listenerState.proc && listenerState.proc.stdin && !listenerState.proc.stdin.destroyed) {
+    try {
+      listenerState.proc.stdin.write(`MODE ${normalized}\n`);
+    } catch {
+      // ignore stdin write failures
+    }
+  }
+}
+
+function waitForListenerScan({ modeFilter = '', requireDone = false, timeoutMs = 25000, signal = null } = {}) {
+  return new Promise((resolve) => {
+    if (signal && signal.aborted) {
+      resolve({ ok: false, aborted: true });
+      return;
+    }
+
+    const waiter = {
+      modeFilter,
+      requireDone,
+      timer: null,
+      resolve: null,
+    };
+
+    const cleanup = () => {
+      if (waiter.timer) clearTimeout(waiter.timer);
+      scanWaiters.delete(waiter);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    const onAbort = () => {
+      cleanup();
+      resolve({ ok: false, aborted: true, error: 'Operación cancelada.' });
+    };
+
+    waiter.resolve = (payload) => {
+      cleanup();
+      resolve(payload);
+    };
+
+    waiter.timer = setTimeout(() => {
+      cleanup();
+      resolve({
+        ok: false,
+        timeout: true,
+        code: 'CAPTURE_TIMEOUT',
+        error: 'Tiempo de espera agotado esperando huella.',
+      });
+    }, timeoutMs);
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    scanWaiters.add(waiter);
+  });
+}
+
+function handleListenerMessage(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'ready' || msg.type === 'status') {
+    listenerState.connected = Boolean(msg.connected);
+    if (msg.readerLabel) listenerState.label = msg.readerLabel;
+    if (msg.mode) listenerState.mode = msg.mode;
+    cachedStatus = null;
+    sendSseEvent('status', {
+      ok: true,
+      connected: listenerState.connected,
+      mode: listenerState.mode,
+      readerLabel: listenerState.label,
+      timestamp: Date.now(),
+    });
+    return;
+  }
+
+  if (msg.type === 'mode') {
+    listenerState.mode = msg.mode || listenerState.mode;
+    sendSseEvent('mode', {
+      ok: true,
+      mode: listenerState.mode,
+      progress: Number(msg.progress) || 0,
+      timestamp: Date.now(),
+    });
+    return;
+  }
+
+  if (msg.type === 'scan' || msg.type === 'retry') {
+    const payload = {
+      ok: true,
+      type: msg.type,
+      mode: msg.mode || listenerState.mode || 'verify',
+      sample: msg.sample || '',
+      template: msg.template || null,
+      progress: Number(msg.progress) || 0,
+      done: Boolean(msg.done),
+      fpHash: msg.fpHash || '',
+      message: msg.message || '',
+      timestamp: Date.now(),
+    };
+    listenerState.lastScan = payload;
+    if (payload.mode === 'enroll' && payload.done && payload.template) {
+      listenerState.mode = 'verify';
+    }
+    sendSseEvent('scan', payload);
+
+    if (msg.type === 'scan') {
+      for (const w of Array.from(scanWaiters)) {
+        if (w.modeFilter && w.modeFilter !== payload.mode) continue;
+        if (w.requireDone && (!payload.done || !payload.template)) continue;
+        w.resolve(payload);
+      }
+    }
+  }
+}
+
+function startBackgroundListener() {
+  if (listenerState.restartTimer) {
+    clearTimeout(listenerState.restartTimer);
+    listenerState.restartTimer = null;
+  }
+  if (listenerState.proc) return;
+  if (process.env.JSO_SKIP_LISTENER === '1') return;
+
+  const scriptPath = path.join(BRIDGE_DIR, 'listener.ps1');
+  if (!fs.existsSync(scriptPath)) return;
+
+  try {
+    const child = spawn(
+      getPowerShell32Exe(),
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', scriptPath, '-SdkDir', SDK_DEFAULT_DIR],
+      {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      }
+    );
+    listenerState.proc = child;
+    let buffer = '';
+
+    child.stdout.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      let idx;
+      while ((idx = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        if (!line) continue;
+        try {
+          handleListenerMessage(JSON.parse(line));
+        } catch {
+          // ignore non-JSON debug lines
+        }
+      }
+    });
+
+    child.on('close', () => {
+      if (listenerState.proc === child) {
+        listenerState.proc = null;
+      }
+      if (listenerState.connected) {
+        listenerState.connected = false;
+        cachedStatus = null;
+        sendSseEvent('status', {
+          ok: true,
+          connected: false,
+          mode: listenerState.mode,
+          readerLabel: listenerState.label,
+          timestamp: Date.now(),
+        });
+      }
+      listenerState.restartTimer = setTimeout(() => {
+        startBackgroundListener();
+      }, 3500);
+    });
+  } catch {
+    listenerState.proc = null;
+  }
+}
+
 async function queryHardwareStatus() {
   const now = Date.now();
   if (cachedStatus && now - cachedStatusAt < 1500) {
     return cachedStatus;
   }
   const scriptPath = path.join(BRIDGE_DIR, 'status.ps1');
-  const res = await runPowerShell(
-    getPowerShell32Exe(),
-    [
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-STA',
-      '-File',
-      scriptPath,
-      '-PortName',
-      DEFAULT_COM_PORT,
-      '-SdkDir',
-      SDK_DEFAULT_DIR,
-    ],
-    2600
-  );
+  const args = [
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-STA',
+    '-File',
+    scriptPath,
+    '-PortName',
+    DEFAULT_COM_PORT,
+    '-SdkDir',
+    SDK_DEFAULT_DIR,
+  ];
+  if (listenerState.connected) {
+    args.push('-SkipReader');
+  }
+
+  const res = await runPowerShell(getPowerShell32Exe(), args, 2600);
+  const lectorConnected = listenerState.connected || Boolean(res?.lectorConnected);
+  const lectorLabel = listenerState.connected
+    ? listenerState.label
+    : res?.lectorLabel || 'DigitalPersona U.are.U 4500';
 
   const payload = {
     ok: true,
     version: VERSION,
+    mode: listenerState.mode,
     hardware: {
       lector: {
-        connected: Boolean(res?.lectorConnected),
-        label: res?.lectorLabel || 'DigitalPersona U.are.U 4500',
-        status: res?.lectorConnected ? 'connected' : 'disconnected',
+        connected: lectorConnected,
+        label: lectorLabel,
+        status: lectorConnected ? 'connected' : 'disconnected',
       },
       torniquete: {
         connected: Boolean(res?.torniqueteConnected),
@@ -939,6 +1533,7 @@ function readJsonBody(req) {
 let hardwareBusy = false;
 
 ensureBridgeFilesAndStartup();
+startBackgroundListener();
 
 async function captureFingerprint(req, res, mode = 'enroll') {
   if (hardwareBusy) {
@@ -954,6 +1549,38 @@ async function captureFingerprint(req, res, mode = 'enroll') {
   };
   res.on('close', onClose);
   try {
+    // Usar el listener continuo en segundo plano si está conectado (sin ventana modal)
+    if (listenerState.connected && listenerState.proc) {
+      setListenerMode(mode === 'sample' ? 'verify' : 'enroll');
+      const scanRes = await waitForListenerScan({
+        modeFilter: mode === 'sample' ? 'verify' : 'enroll',
+        requireDone: mode !== 'sample',
+        timeoutMs: 25000,
+        signal: abortController.signal,
+      });
+      setListenerMode('verify');
+      if (res.writableEnded) return;
+      const tpl = mode === 'sample' ? scanRes?.sample : scanRes?.template;
+      if (scanRes?.ok && tpl) {
+        sendJson(res, 200, {
+          ok: true,
+          template: tpl,
+          sample: scanRes.sample || tpl,
+          huellaId: `FP-${Date.now().toString().slice(-6)}`,
+          fpHash: scanRes.fpHash || '',
+          format: mode === 'sample' ? 'DPFP_FEATURESET' : 'DPFP_TEMPLATE',
+          message: 'Huella capturada correctamente.',
+        });
+      } else {
+        sendJson(res, 400, {
+          ok: false,
+          timeout: Boolean(scanRes?.timeout),
+          error: scanRes?.error || 'No se pudo capturar la huella.',
+        });
+      }
+      return;
+    }
+
     const scriptPath = path.join(BRIDGE_DIR, 'capture.ps1');
     const capRes = await runPowerShell(
       getPowerShell32Exe(),
@@ -993,6 +1620,7 @@ async function captureFingerprint(req, res, mode = 'enroll') {
     }
   } finally {
     res.removeListener('close', onClose);
+    if (mode !== 'sample') setListenerMode('verify');
     hardwareBusy = false;
   }
 }
@@ -1040,10 +1668,71 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && route === '/events') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Private-Network': 'true',
+    });
+    sseClients.add(res);
+    res.write(
+      `event: status\ndata: ${JSON.stringify({
+        ok: true,
+        connected: listenerState.connected,
+        mode: listenerState.mode,
+        readerLabel: listenerState.label,
+        timestamp: Date.now(),
+      })}\n\n`
+    );
+    const keepAlive = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 15000);
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && route === '/next-scan') {
+    const modeFilter = reqUrl.searchParams.get('mode') || '';
+    const timeoutMs = Math.min(60000, Math.max(1000, Number(reqUrl.searchParams.get('timeoutMs')) || 25000));
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+    res.on('close', onClose);
+    try {
+      const scanRes = await waitForListenerScan({
+        modeFilter,
+        requireDone: false,
+        timeoutMs,
+        signal: abortController.signal,
+      });
+      if (res.writableEnded || scanRes?.aborted) return;
+      sendJson(res, 200, scanRes);
+    } finally {
+      res.removeListener('close', onClose);
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && route === '/listener-mode') {
+    const body = await readJsonBody(req);
+    const nextMode = body.mode === 'enroll' ? 'enroll' : 'verify';
+    setListenerMode(nextMode);
+    sendJson(res, 200, { ok: true, mode: listenerState.mode });
+    return;
+  }
+
   if (req.method === 'POST' && OPEN_GATE_ROUTE_ALIASES.has(route)) {
     const body = await readJsonBody(req);
     const targetPort = typeof body.port === 'string' && body.port.trim() ? body.port.trim() : DEFAULT_COM_PORT;
-    const gateRes = await triggerSerialGatePulse(targetPort);
+    const gateRes = await triggerGatePulse(targetPort);
     sendJson(res, gateRes?.ok ? 200 : 500, {
       ok: Boolean(gateRes?.ok),
       opened: Boolean(gateRes?.opened ?? gateRes?.ok),
@@ -1070,19 +1759,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'POST' && VERIFY_ROUTE_ALIASES.has(route)) {
-    if (hardwareBusy) {
-      sendJson(res, 409, {
-        ok: false,
-        verified: false,
-        error: 'El lector biométrico está ocupado en este momento.',
-      });
-      return;
-    }
-    hardwareBusy = true;
-    const tempFile = path.join(
-      os.tmpdir(),
-      `jso-verify-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.json`
-    );
+    const body = await readJsonBody(req);
+    const templates = Array.isArray(body.templates) ? body.templates : [];
+    const openGate = body.openGate !== false;
+    const targetPort =
+      typeof body.port === 'string' && body.port.trim() ? body.port.trim() : DEFAULT_COM_PORT;
+    let incomingSample =
+      typeof body.sample === 'string' && body.sample.trim()
+        ? body.sample.trim()
+        : typeof body.probeBase64 === 'string' && body.probeBase64.trim()
+        ? body.probeBase64.trim()
+        : '';
+
     const abortController = new AbortController();
     const onClose = () => {
       if (!res.writableEnded) {
@@ -1090,14 +1778,61 @@ const server = http.createServer(async (req, res) => {
       }
     };
     res.on('close', onClose);
-    try {
-      const body = await readJsonBody(req);
-      const templates = Array.isArray(body.templates) ? body.templates : [];
-      const openGate = body.openGate !== false;
-      const targetPort =
-        typeof body.port === 'string' && body.port.trim() ? body.port.trim() : DEFAULT_COM_PORT;
 
-      fs.writeFileSync(tempFile, JSON.stringify({ templates }), 'utf8');
+    // Si no viene sample y el listener continuo está conectado, esperar el siguiente toque del lector
+    if (!incomingSample && listenerState.connected && listenerState.proc) {
+      setListenerMode('verify');
+      const scanRes = await waitForListenerScan({
+        modeFilter: 'verify',
+        requireDone: false,
+        timeoutMs: 18000,
+        signal: abortController.signal,
+      });
+      if (res.writableEnded || scanRes?.aborted) {
+        res.removeListener('close', onClose);
+        return;
+      }
+      if (!scanRes?.ok || !scanRes?.sample) {
+        res.removeListener('close', onClose);
+        sendJson(res, 400, {
+          ok: false,
+          verified: false,
+          matched: false,
+          timeout: Boolean(scanRes?.timeout),
+          code: scanRes?.code || 'CAPTURE_TIMEOUT',
+          error: scanRes?.error || 'Tiempo de espera agotado esperando huella.',
+        });
+        return;
+      }
+      incomingSample = scanRes.sample;
+    }
+
+    if (!incomingSample && hardwareBusy) {
+      res.removeListener('close', onClose);
+      sendJson(res, 409, {
+        ok: false,
+        verified: false,
+        error: 'El lector biométrico está ocupado en este momento.',
+      });
+      return;
+    }
+
+    const usedLock = !incomingSample;
+    if (usedLock) hardwareBusy = true;
+    const tempFile = path.join(
+      os.tmpdir(),
+      `jso-verify-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.json`
+    );
+
+    try {
+      fs.writeFileSync(
+        tempFile,
+        JSON.stringify({
+          templates,
+          ...(incomingSample ? { sample: incomingSample } : {}),
+        }),
+        'utf8'
+      );
       const scriptPath = path.join(BRIDGE_DIR, 'verify.ps1');
       const verRes = await runPowerShell(
         getPowerShell32Exe(),
@@ -1144,7 +1879,7 @@ const server = http.createServer(async (req, res) => {
       });
     } finally {
       res.removeListener('close', onClose);
-      hardwareBusy = false;
+      if (usedLock) hardwareBusy = false;
       try {
         if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
       } catch {

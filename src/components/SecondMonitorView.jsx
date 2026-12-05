@@ -15,6 +15,36 @@ import { getLocalDateString } from '../utils/memberEnrich.js';
 import { DEFAULT_MONITOR2_CONFIG } from '../utils/theme.js';
 import { backendSync, subscribeAccessStream } from '../services/apiClient.js';
 import {
+  CHECKIN_BROADCAST_CHANNEL,
+  LAST_CHECKIN_STORAGE_KEY,
+} from '../services/hardwareBridge.js';
+
+function convertJsoCheckinToDisplay(evt) {
+  if (!evt || typeof evt !== 'object') return null;
+  const status = evt.status || 'granted';
+  if (status === 'unknown') {
+    return {
+      allowed: false,
+      detalle: evt.motivo || 'Huella no registrada en el sistema.',
+      member: null,
+      timestamp: evt.timestamp || Date.now(),
+    };
+  }
+  return {
+    allowed: status === 'granted',
+    detalle: evt.motivo || (status === 'granted' ? 'Acceso concedido' : 'Membresía vencida'),
+    member: {
+      id: evt.memberId || '',
+      nombre: evt.nombre || 'Socio',
+      fotoUrl: evt.foto || '',
+      tarifaHabitual: evt.plan || 'Mensualidad',
+      diasRestantes: evt.diasRestantes ?? 0,
+      estadoVencimiento: status === 'denied' ? 'vencido' : 'al_dia',
+    },
+    timestamp: evt.timestamp || Date.now(),
+  };
+}
+import {
   WEEKDAY_LABELS,
   WEEKDAY_ORDER,
   generateSmartRoutine,
@@ -147,11 +177,59 @@ export default function SecondMonitorView({
             }
             return event.data.payload;
           });
+        } else if (event?.data?.type === 'SYNC') {
+          const next = loadGymState();
+          setState((prev) => ({
+            ...next,
+            lastCheckinDisplay: registroActivo ? next.lastCheckinDisplay : prev.lastCheckinDisplay,
+          }));
         }
       };
     }
 
-    const onStorage = () => {
+    const jsoCheckinChannel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(CHECKIN_BROADCAST_CHANNEL)
+        : null;
+
+    const applyJsoCheckinEvent = (rawEvt) => {
+      if (!registroActivo) return;
+      const converted = convertJsoCheckinToDisplay(rawEvt);
+      if (!converted) return;
+      setState((prev) => ({
+        ...prev,
+        lastCheckinDisplay: converted,
+      }));
+    };
+
+    if (jsoCheckinChannel) {
+      jsoCheckinChannel.onmessage = (event) => {
+        applyJsoCheckinEvent(event?.data);
+      };
+    }
+
+    try {
+      const savedLast = window.localStorage?.getItem(LAST_CHECKIN_STORAGE_KEY);
+      if (savedLast) {
+        const parsedLast = JSON.parse(savedLast);
+        const existingTs = Number(state?.lastCheckinDisplay?.timestamp) || 0;
+        if (parsedLast && (!existingTs || Number(parsedLast.timestamp) > existingTs)) {
+          applyJsoCheckinEvent(parsedLast);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const onStorage = (e) => {
+      if (e?.key === LAST_CHECKIN_STORAGE_KEY && e.newValue) {
+        try {
+          applyJsoCheckinEvent(JSON.parse(e.newValue));
+          return;
+        } catch {
+          // ignore
+        }
+      }
       const next = loadGymState();
       setState((prev) => {
         if (!registroActivo) {
@@ -217,6 +295,7 @@ export default function SecondMonitorView({
 
     return () => {
       if (channel) channel.close();
+      if (jsoCheckinChannel) jsoCheckinChannel.close();
       window.removeEventListener('storage', onStorage);
       unsubscribeStream();
     };

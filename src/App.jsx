@@ -20,8 +20,12 @@ import SettingsPage from './pages/SettingsPage';
 import { GYM_CAPACITY } from './data/mockData';
 import { triggerTurnstileOpen } from './services/accessHardwareService';
 import {
+  broadcastJsoCheckinDisplay,
+  getBridgeStatus,
   openBridgeGate,
+  subscribeBridgeEvents,
   verifyBridgeFingerprint,
+  waitForBridgeNextScan,
 } from './services/hardwareBridge';
 import { enrichMember } from './utils/memberEnrich';
 import {
@@ -269,6 +273,17 @@ export default function App() {
     () => filterCollectionByGymId(gymState.members, activeGymId),
     [gymState.members, activeGymId]
   );
+  const [bridgeStatus, setBridgeStatus] = useState(null);
+  const [autoCheckinEnabled, setAutoCheckinEnabled] = useState(false);
+  const [autoListeningActive, setAutoListeningActive] = useState(false);
+  const [autoUnrecognizedAlert, setAutoUnrecognizedAlert] = useState('');
+  const [enrollmentPaused, setEnrollmentPaused] = useState(false);
+  const userOverrodeAutoRef = React.useRef(false);
+  const lastScanSignatureRef = React.useRef({ sig: '', at: 0 });
+  const scopedMembersRef = React.useRef(scopedMembers);
+  scopedMembersRef.current = scopedMembers;
+  const handleSimulateCheckInRef = React.useRef(null);
+  const showToastRef = React.useRef(null);
   const scopedMachines = useMemo(
     () => filterCollectionByGymId(gymState.machines, activeGymId),
     [gymState.machines, activeGymId]
@@ -650,6 +665,274 @@ export default function App() {
     return () => unsubRealtime();
   }, [activeGymId, isOfflineEffective, commitGymState]);
 
+  // Listen to enrollment-active event so verification pauses cleanly during 4-touch enrollment
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onEnrollEvt = (evt) => {
+      setEnrollmentPaused(Boolean(evt?.detail?.active));
+    };
+    window.addEventListener('jso:enrollment-active', onEnrollEvt);
+    return () => window.removeEventListener('jso:enrollment-active', onEnrollEvt);
+  }, []);
+
+  // Poll local hardware bridge status (http://localhost:5000/status) across Reception tabs
+  useEffect(() => {
+    if (!canUseHardwareBridge || monitorMode || jriCommandMode) {
+      setBridgeStatus(null);
+      return undefined;
+    }
+    let mounted = true;
+    const poll = () => {
+      getBridgeStatus().then((st) => {
+        if (!mounted) return;
+        setBridgeStatus(st);
+        const lectorOn = Boolean(
+          st?.hardware?.lector === true || st?.hardware?.lector?.connected
+        );
+        if (lectorOn && !userOverrodeAutoRef.current) {
+          setAutoCheckinEnabled(true);
+        }
+      });
+    };
+    poll();
+    const timer = setInterval(poll, 15000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, [canUseHardwareBridge, monitorMode, jriCommandMode]);
+
+  const bridgeLectorOnline = Boolean(
+    bridgeStatus?.hardware?.lector === true || bridgeStatus?.hardware?.lector?.connected
+  );
+
+  // Reception-wide silent background biometric listener (SSE primary + long-poll fallback)
+  useEffect(() => {
+    const shouldListen =
+      canUseHardwareBridge &&
+      !monitorMode &&
+      !jriCommandMode &&
+      autoCheckinEnabled &&
+      bridgeLectorOnline &&
+      !enrollmentPaused &&
+      !operatorLocked;
+
+    if (!shouldListen) {
+      setAutoListeningActive(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    let verifying = false;
+    let sseHasDeliveredOrConnected = false;
+    const pollAbort = new AbortController();
+    let pollStarted = false;
+
+    const processVerifiedScan = async (scan) => {
+      if (cancelled || !scan || scan.ok === false || !scan.sample) return;
+      if (scan.mode === 'enroll') return;
+
+      const sig = `${scan.id || ''}:${String(scan.sample).slice(0, 32)}`;
+      const now = Date.now();
+      if (
+        lastScanSignatureRef.current.sig === sig &&
+        now - lastScanSignatureRef.current.at < 2200
+      ) {
+        return;
+      }
+      if (verifying) return;
+      verifying = true;
+      lastScanSignatureRef.current = { sig, at: now };
+
+      try {
+        const currentMembers = scopedMembersRef.current || [];
+        const graceOn = Boolean(gymStateRef.current?.graceRuleEnabled);
+        const graceDays = Number(gymStateRef.current?.graceDaysLimit) || 1;
+        const templatesPayload = currentMembers
+          .filter((m) => Boolean(m?.huellaTemplate))
+          .map((s) => {
+            const enriched = enrichMember(s);
+            const allowed =
+              enriched.estadoVencimiento !== 'vencido' ||
+              (graceOn && enriched.diasVencido <= graceDays);
+            return {
+              id: s.id,
+              memberId: s.id,
+              huellaId: s.huellaId || '',
+              allowed,
+              template: s.huellaTemplate,
+            };
+          });
+
+        if (templatesPayload.length === 0) {
+          broadcastJsoCheckinDisplay({
+            memberId: '',
+            nombre: 'Sin huellas registradas',
+            motivo: 'Registra al menos un socio con huella Base64.',
+            status: 'unknown',
+            timestamp: Date.now(),
+          });
+          setAutoUnrecognizedAlert('Sin huellas registradas');
+          setTimeout(() => {
+            if (!cancelled) setAutoUnrecognizedAlert('');
+          }, 2500);
+          return;
+        }
+
+        const res = await verifyBridgeFingerprint({
+          sample: scan.sample,
+          templates: templatesPayload,
+          openGate: false,
+          signal: pollAbort.signal,
+        });
+
+        if (cancelled || res?.aborted) return;
+
+        if (res?.ok && res?.verified === true && res?.memberId) {
+          setAutoUnrecognizedAlert('');
+          const accessResult = handleSimulateCheckInRef.current?.({
+            memberId: res.memberId,
+            method: 'Lector Biométrico Auto Check-in (U.are.U 4500)',
+            direction: 'auto',
+          });
+
+          if (accessResult?.allowed) {
+            const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'COM5';
+            const gateRes = await openBridgeGate({
+              port,
+              reason: 'auto-biometric-checkin',
+            });
+            showToastRef.current?.(
+              gateRes?.ok
+                ? `${accessResult.member?.nombre || 'Socio'}: Acceso concedido · Torniquete abierto`
+                : `${accessResult.member?.nombre || 'Socio'}: Acceso concedido`
+            );
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('jso:auto-checkin-result', {
+                  detail: {
+                    ok: true,
+                    allowed: true,
+                    memberId: res.memberId,
+                    message: accessResult.message || 'Acceso concedido · Torniquete abierto ✓',
+                  },
+                })
+              );
+            }
+          } else {
+            const deniedMsg = accessResult?.message || 'Membresía vencida. Acceso denegado.';
+            showToastRef.current?.(deniedMsg);
+            setAutoUnrecognizedAlert(deniedMsg);
+            setTimeout(() => {
+              if (!cancelled) setAutoUnrecognizedAlert('');
+            }, 2500);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('jso:auto-checkin-result', {
+                  detail: {
+                    ok: true,
+                    allowed: false,
+                    memberId: res.memberId,
+                    message: deniedMsg,
+                  },
+                })
+              );
+            }
+          }
+          return;
+        }
+
+        if (res?.ok && !res?.verified) {
+          broadcastJsoCheckinDisplay({
+            memberId: '',
+            nombre: 'Huella no registrada',
+            motivo: 'Huella no reconocida en el padrón de socios.',
+            status: 'unknown',
+            timestamp: Date.now(),
+          });
+          setAutoUnrecognizedAlert('Huella no reconocida');
+          showToastRef.current?.('Huella no reconocida en el padrón de socios.');
+          setTimeout(() => {
+            if (!cancelled) setAutoUnrecognizedAlert('');
+          }, 2200);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('jso:auto-checkin-result', {
+                detail: {
+                  ok: true,
+                  allowed: false,
+                  unrecognized: true,
+                  message: 'Huella no reconocida',
+                },
+              })
+            );
+          }
+        }
+      } finally {
+        verifying = false;
+      }
+    };
+
+    const startLongPollFallback = async () => {
+      if (pollStarted || cancelled) return;
+      pollStarted = true;
+      setAutoListeningActive(true);
+      while (!cancelled && !pollAbort.signal.aborted && !sseHasDeliveredOrConnected) {
+        const nextScan = await waitForBridgeNextScan({
+          mode: 'verify',
+          timeoutMs: 25000,
+          signal: pollAbort.signal,
+        });
+        if (cancelled || pollAbort.signal.aborted || nextScan?.aborted) break;
+        if (nextScan?.ok && nextScan?.sample) {
+          await processVerifiedScan(nextScan);
+        } else if (nextScan?.unreachable) {
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      }
+    };
+
+    const unsubEvents = subscribeBridgeEvents({
+      onStatus: () => {
+        sseHasDeliveredOrConnected = true;
+        if (!cancelled) setAutoListeningActive(true);
+      },
+      onScan: (evt) => {
+        sseHasDeliveredOrConnected = true;
+        if (!cancelled) setAutoListeningActive(true);
+        processVerifiedScan(evt);
+      },
+      onError: () => {
+        if (!cancelled && !sseHasDeliveredOrConnected) {
+          startLongPollFallback();
+        }
+      },
+    });
+
+    // If SSE doesn't exist or doesn't emit connected status shortly, start fallback cleanly
+    const fallbackTimer = setTimeout(() => {
+      if (!cancelled && !sseHasDeliveredOrConnected) {
+        startLongPollFallback();
+      }
+    }, 1200);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(fallbackTimer);
+      pollAbort.abort();
+      unsubEvents();
+      setAutoListeningActive(false);
+    };
+  }, [
+    canUseHardwareBridge,
+    monitorMode,
+    jriCommandMode,
+    autoCheckinEnabled,
+    bridgeLectorOnline,
+    enrollmentPaused,
+    operatorLocked,
+  ]);
+
   // Scroll always to (0, 0) on tab or view change
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -691,6 +974,7 @@ export default function App() {
     if (!message) return;
     setToast({ message, id: Date.now() });
   };
+  showToastRef.current = showToast;
 
   const liveOccupancy = useMemo(() => {
     const maxCap = Number(gymState.gymConfig?.capacidadMaxima) || GYM_CAPACITY;
@@ -1041,6 +1325,28 @@ export default function App() {
       return result;
     }
 
+    const resolvedMember =
+      result.checkinDisplay?.member ||
+      (result.memberId
+        ? (nextState.members || []).find((m) => m.id === result.memberId)
+        : null);
+    const enrichedMember = resolvedMember ? enrichMember(resolvedMember) : null;
+    if (enrichedMember || result.checkinDisplay) {
+      broadcastJsoCheckinDisplay({
+        memberId: result.memberId || enrichedMember?.id || '',
+        nombre: enrichedMember?.nombre || 'Socio',
+        foto: enrichedMember?.fotoUrl || '',
+        plan: enrichedMember?.tarifaHabitual || 'Mensualidad',
+        diasRestantes: enrichedMember?.diasRestantes ?? 0,
+        status: result.allowed ? 'granted' : 'denied',
+        motivo:
+          result.checkinDisplay?.detalle ||
+          result.message ||
+          (result.allowed ? 'Acceso concedido' : 'Membresía vencida'),
+        timestamp: Date.now(),
+      });
+    }
+
     if (result.allowed) {
       syncOrQueueOperation(
         'CHECKIN_MEMBER',
@@ -1060,6 +1366,7 @@ export default function App() {
 
     return result;
   };
+  handleSimulateCheckInRef.current = handleSimulateCheckIn;
 
   const handlePhysicalFingerprintCheckIn = async ({ signal } = {}) => {
     const activeMembersWithTemplates = (scopedMembers || [])
@@ -1104,6 +1411,25 @@ export default function App() {
           direction: 'auto',
         });
         commitGymState(nextState);
+        if (!result.isExit) {
+          const resolved =
+            result.checkinDisplay?.member ||
+            (nextState.members || []).find((m) => m.id === (result.memberId || bridgeVer.memberId));
+          const enriched = resolved ? enrichMember(resolved) : null;
+          broadcastJsoCheckinDisplay({
+            memberId: result.memberId || bridgeVer.memberId || '',
+            nombre: enriched?.nombre || 'Socio',
+            foto: enriched?.fotoUrl || '',
+            plan: enriched?.tarifaHabitual || 'Mensualidad',
+            diasRestantes: enriched?.diasRestantes ?? 0,
+            status: result.allowed ? 'granted' : 'denied',
+            motivo:
+              result.checkinDisplay?.detalle ||
+              result.message ||
+              (result.allowed ? 'Acceso concedido' : 'Membresía vencida'),
+            timestamp: Date.now(),
+          });
+        }
         if (
           result.allowed &&
           !result.isExit &&
@@ -1114,6 +1440,13 @@ export default function App() {
         }
         return { ok: true, ...result, gateOpened: Boolean(bridgeVer.gateOpened) };
       }
+      broadcastJsoCheckinDisplay({
+        memberId: '',
+        nombre: 'Huella no registrada',
+        motivo: 'Huella no reconocida en el padrón de socios.',
+        status: 'unknown',
+        timestamp: Date.now(),
+      });
       return {
         ok: false,
         allowed: false,
@@ -2070,6 +2403,14 @@ export default function App() {
             graceDaysLimit={gymState.graceDaysLimit}
             isAdmin={isAdmin}
             localBridgeOnline={localBridgeOnline}
+            bridgeStatus={bridgeStatus}
+            autoCheckinEnabled={autoCheckinEnabled}
+            onToggleAutoCheckin={(nextVal) => {
+              userOverrodeAutoRef.current = true;
+              setAutoCheckinEnabled(Boolean(nextVal));
+            }}
+            autoListeningActive={autoListeningActive}
+            autoUnrecognizedAlert={autoUnrecognizedAlert}
             onToggleGraceRule={() =>
               commitGymState((prev) => ({ ...prev, graceRuleEnabled: !prev.graceRuleEnabled }))
             }

@@ -72,6 +72,11 @@ export default function TurnstilePage({
   graceDaysLimit,
   isAdmin = true,
   localBridgeOnline = true,
+  bridgeStatus: controlledBridgeStatus,
+  autoCheckinEnabled: controlledAutoCheckinEnabled,
+  onToggleAutoCheckin,
+  autoListeningActive: controlledAutoListeningActive,
+  autoUnrecognizedAlert: controlledAutoUnrecognizedAlert,
   onToggleGraceRule,
   onToggleSplash,
   onSimulateCheckIn,
@@ -105,10 +110,25 @@ export default function TurnstilePage({
   const [showGuide, setShowGuide] = useState(false);
   const [hardwareNote, setHardwareNote] = useState('');
   const [detectedPortsLabel, setDetectedPortsLabel] = useState('');
-  const [bridgeStatus, setBridgeStatus] = useState(null);
-  const [autoCheckinEnabled, setAutoCheckinEnabled] = useState(false);
-  const [autoListeningActive, setAutoListeningActive] = useState(false);
-  const [autoUnrecognizedAlert, setAutoUnrecognizedAlert] = useState('');
+  const [localBridgeStatus, setLocalBridgeStatus] = useState(null);
+  const [localAutoCheckinEnabled, setLocalAutoCheckinEnabled] = useState(false);
+  const [localAutoListeningActive, setLocalAutoListeningActive] = useState(false);
+  const [localAutoUnrecognizedAlert, setLocalAutoUnrecognizedAlert] = useState('');
+  const hasExternalListener = typeof onToggleAutoCheckin === 'function';
+  const bridgeStatus = hasExternalListener ? controlledBridgeStatus : localBridgeStatus;
+  const autoCheckinEnabled = hasExternalListener
+    ? Boolean(controlledAutoCheckinEnabled)
+    : localAutoCheckinEnabled;
+  const autoListeningActive = hasExternalListener
+    ? Boolean(controlledAutoListeningActive)
+    : localAutoListeningActive;
+  const autoUnrecognizedAlert = hasExternalListener
+    ? controlledAutoUnrecognizedAlert || ''
+    : localAutoUnrecognizedAlert;
+  const setBridgeStatus = setLocalBridgeStatus;
+  const setAutoCheckinEnabled = setLocalAutoCheckinEnabled;
+  const setAutoListeningActive = setLocalAutoListeningActive;
+  const setAutoUnrecognizedAlert = setLocalAutoUnrecognizedAlert;
   const [btAvailable, setBtAvailable] = useState(true);
   const [btSupported, setBtSupported] = useState(true);
   const [btOffAlert, setBtOffAlert] = useState(false);
@@ -167,18 +187,23 @@ export default function TurnstilePage({
     }, 1000);
 
     let mounted = true;
-    const pollBridge = () => {
-      getBridgeStatus().then((st) => {
-        if (!mounted) return;
-        setBridgeStatus(st);
-        const lectorOn = Boolean(st?.hardware?.lector === true || st?.hardware?.lector?.connected);
-        if (lectorOn && !userOverrodeAutoRef.current) {
-          setAutoCheckinEnabled(true);
-        }
-      });
-    };
-    pollBridge();
-    const bridgePollTimer = setInterval(pollBridge, 15000);
+    let bridgePollTimer = null;
+    if (!hasExternalListener) {
+      const pollBridge = () => {
+        getBridgeStatus().then((st) => {
+          if (!mounted) return;
+          setBridgeStatus(st);
+          const lectorOn = Boolean(
+            st?.hardware?.lector === true || st?.hardware?.lector?.connected
+          );
+          if (lectorOn && !userOverrodeAutoRef.current) {
+            setAutoCheckinEnabled(true);
+          }
+        });
+      };
+      pollBridge();
+      bridgePollTimer = setInterval(pollBridge, 15000);
+    }
 
     recheckBluetoothAvailability();
     listAuthorizedSerialPorts().then((res) => {
@@ -227,7 +252,7 @@ export default function TurnstilePage({
     return () => {
       mounted = false;
       clearInterval(tick);
-      clearInterval(bridgePollTimer);
+      if (bridgePollTimer) clearInterval(bridgePollTimer);
       unsubBt();
       unsubSerial();
       if (typeof window !== 'undefined') {
@@ -237,14 +262,40 @@ export default function TurnstilePage({
       if (physicalAbortRef.current) physicalAbortRef.current.abort();
       if (autoLoopAbortRef.current) autoLoopAbortRef.current.abort();
     };
-  }, []);
+  }, [hasExternalListener]);
+
+  // Listen for reception-wide global auto-checkin results to reflect status on Turnstile card
+  useEffect(() => {
+    if (!hasExternalListener || typeof window === 'undefined') return undefined;
+    const onGlobalCheckin = (evt) => {
+      const detail = evt?.detail;
+      if (!detail) return;
+      if (detail.allowed) {
+        setDeniedMemberId(null);
+        setPhysicalScanError('');
+        startTurnstileOpen(detail.message || 'Acceso concedido · Torniquete abierto ✓');
+      } else {
+        notifyAccessDeniedTone();
+        if (detail.memberId) setDeniedMemberId(detail.memberId);
+        setTurnstileState('Acceso Denegado');
+        setTurnstileMessage(
+          detail.message || (detail.unrecognized ? 'Huella no reconocida' : 'Membresía vencida')
+        );
+      }
+    };
+    window.addEventListener('jso:auto-checkin-result', onGlobalCheckin);
+    return () => window.removeEventListener('jso:auto-checkin-result', onGlobalCheckin);
+  }, [hasExternalListener]);
 
   const bridgeLectorOnline = Boolean(
     bridgeStatus?.hardware?.lector === true || bridgeStatus?.hardware?.lector?.connected
   );
 
-  // Escucha automática continua en recepción (sin traslapar peticiones)
+  // Escucha automática continua en recepción (solo fallback standalone si App.jsx no controla el listener)
   useEffect(() => {
+    if (hasExternalListener) {
+      return undefined;
+    }
     if (!autoCheckinEnabled || !bridgeLectorOnline || hasOpenModal || isScanning) {
       if (autoLoopAbortRef.current) {
         autoLoopAbortRef.current.abort();
@@ -382,7 +433,7 @@ export default function TurnstilePage({
       }
       setAutoListeningActive(false);
     };
-  }, [autoCheckinEnabled, bridgeLectorOnline, hasOpenModal, isScanning]);
+  }, [hasExternalListener, autoCheckinEnabled, bridgeLectorOnline, hasOpenModal, isScanning]);
 
   const exitMode = gymConfig?.modoSalida || 'boton';
   const membersOnFloor = useMemo(
@@ -1058,9 +1109,13 @@ export default function TurnstilePage({
                 onChange={(e) => {
                   userOverrodeAutoRef.current = true;
                   const next = e.target.checked;
-                  setAutoCheckinEnabled(next);
-                  if (!next && autoLoopAbortRef.current) {
-                    autoLoopAbortRef.current.abort();
+                  if (hasExternalListener) {
+                    onToggleAutoCheckin(next);
+                  } else {
+                    setAutoCheckinEnabled(next);
+                    if (!next && autoLoopAbortRef.current) {
+                      autoLoopAbortRef.current.abort();
+                    }
                   }
                 }}
                 className="h-4 w-4 accent-emerald-600 cursor-pointer"

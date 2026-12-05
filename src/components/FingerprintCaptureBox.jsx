@@ -4,9 +4,20 @@ import { backendSync } from '../services/apiClient';
 import {
   captureBridgeFingerprint,
   getBridgeStatus,
+  subscribeBridgeEvents,
 } from '../services/hardwareBridge';
 
-const DEFAULT_MESSAGE = 'Presiona "Capturar huella" para iniciar lectura física en U.are.U 4500.';
+const DEFAULT_MESSAGE = 'Presiona "Capturar huella" para iniciar lectura física en U.are.U 4500 (4 toques).';
+
+function notifyEnrollmentActive(active) {
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('jso:enrollment-active', { detail: { active } }));
+    }
+  } catch {
+    // ignore
+  }
+}
 
 export default function FingerprintCaptureBox({
   value = '',
@@ -119,17 +130,41 @@ export default function FingerprintCaptureBox({
     const controller = new AbortController();
     abortRef.current = controller;
 
-    setStep(1);
+    setStep(0);
     setIsReading(true);
     setErrorMsg('');
     setHardwareNote('');
-    setStatusMessage('Abriendo lector DigitalPersona U.are.U 4500 (Conector PC)...');
+    setStatusMessage('Coloca el dedo en el lector U.are.U 4500 (toque 1 de 4)...');
+    notifyEnrollmentActive(true);
+
+    const unsubEvents = subscribeBridgeEvents({
+      onScan: (evt) => {
+        if (!mountedRef.current || controller.signal.aborted || evt?.mode !== 'enroll') return;
+        if (evt.type === 'retry') {
+          setStep(0);
+          setStatusMessage(evt.message || 'Muestras distintas. Inicia nuevamente (0/4)...');
+          return;
+        }
+        const prog = Math.min(4, Math.max(0, Number(evt.progress) || 0));
+        if (prog > 0) {
+          setStep(prog >= 4 ? 3 : prog === 3 ? 2 : prog === 2 ? 2 : 1);
+          setStatusMessage(
+            prog >= 4
+              ? 'Huella registrada correctamente ✓'
+              : `Lectura ${prog} de 4 capturada ✓ Coloca el dedo nuevamente...`
+          );
+          setHardwareNote(`Enrolamiento biométrico ${prog}/4 (DPFP Template)`);
+        }
+      },
+    });
 
     // 1) Intentar primero con el Conector PC local (http://localhost:5000/capture-fingerprint)
     const bridgeCap = await captureBridgeFingerprint({
       memberId,
       signal: controller.signal,
     });
+    unsubEvents();
+    notifyEnrollmentActive(false);
 
     if (!mountedRef.current || controller.signal.aborted || bridgeCap?.aborted) {
       setIsReading(false);
