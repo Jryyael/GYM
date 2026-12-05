@@ -881,6 +881,70 @@ let hardwareBusy = false;
 
 ensureBridgeFilesAndStartup();
 
+async function captureFingerprint(req, res) {
+  if (hardwareBusy) {
+    sendJson(res, 409, { ok: false, error: 'El lector biométrico ya está ocupado en otra captura.' });
+    return;
+  }
+  hardwareBusy = true;
+  try {
+    const scriptPath = path.join(BRIDGE_DIR, 'capture.ps1');
+    const capRes = await runPowerShell(
+      getPowerShell32Exe(),
+      [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-STA',
+        '-File',
+        scriptPath,
+        '-TimeoutSeconds',
+        '18',
+        '-SdkDir',
+        SDK_DEFAULT_DIR,
+      ],
+      20000
+    );
+    if (capRes?.ok && capRes?.template) {
+      sendJson(res, 200, {
+        ok: true,
+        template: capRes.template,
+        huellaId: `FP-${Date.now().toString().slice(-6)}`,
+        fpHash: capRes.fpHash || '',
+        format: capRes.format || 'DPFP_TEMPLATE',
+        message: capRes.message || 'Huella capturada correctamente.',
+      });
+    } else {
+      sendJson(res, 400, {
+        ok: false,
+        error: capRes?.error || 'No se pudo capturar la huella.',
+      });
+    }
+  } finally {
+    hardwareBusy = false;
+  }
+}
+
+const CAPTURE_ROUTE_ALIASES = new Set([
+  '/capture-fingerprint',
+  '/fingerprint',
+  '/scan',
+  '/read-fingerprint',
+  '/api/capture-fingerprint',
+  '/api/fingerprint',
+  '/api/scan',
+  '/api/read-fingerprint',
+]);
+
+const STATUS_ROUTE_ALIASES = new Set(['/status', '/api/status', '/health']);
+const OPEN_GATE_ROUTE_ALIASES = new Set(['/open-gate', '/api/open-gate']);
+const VERIFY_ROUTE_ALIASES = new Set([
+  '/verify-fingerprint',
+  '/verify',
+  '/api/verify-fingerprint',
+  '/api/verify',
+]);
+
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
@@ -894,15 +958,15 @@ const server = http.createServer(async (req, res) => {
   }
 
   const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
-  const route = reqUrl.pathname;
+  const route = (reqUrl.pathname || '/').replace(/\/+$/, '').toLowerCase() || '/';
 
-  if (req.method === 'GET' && route === '/status') {
+  if (req.method === 'GET' && STATUS_ROUTE_ALIASES.has(route)) {
     const statusData = await queryHardwareStatus();
     sendJson(res, 200, statusData);
     return;
   }
 
-  if (req.method === 'POST' && route === '/open-gate') {
+  if (req.method === 'POST' && OPEN_GATE_ROUTE_ALIASES.has(route)) {
     const body = await readJsonBody(req);
     const targetPort = typeof body.port === 'string' && body.port.trim() ? body.port.trim() : DEFAULT_COM_PORT;
     const gateRes = await triggerSerialGatePulse(targetPort);
@@ -921,52 +985,12 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === 'POST' && route === '/capture-fingerprint') {
-    if (hardwareBusy) {
-      sendJson(res, 409, { ok: false, error: 'El lector biométrico ya está ocupado en otra captura.' });
-      return;
-    }
-    hardwareBusy = true;
-    try {
-      const scriptPath = path.join(BRIDGE_DIR, 'capture.ps1');
-      const capRes = await runPowerShell(
-        getPowerShell32Exe(),
-        [
-          '-NoProfile',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-STA',
-          '-File',
-          scriptPath,
-          '-TimeoutSeconds',
-          '18',
-          '-SdkDir',
-          SDK_DEFAULT_DIR,
-        ],
-        20000
-      );
-      if (capRes?.ok && capRes?.template) {
-        sendJson(res, 200, {
-          ok: true,
-          template: capRes.template,
-          huellaId: `FP-${Date.now().toString().slice(-6)}`,
-          fpHash: capRes.fpHash || '',
-          format: capRes.format || 'DPFP_TEMPLATE',
-          message: capRes.message || 'Huella capturada correctamente.',
-        });
-      } else {
-        sendJson(res, 400, {
-          ok: false,
-          error: capRes?.error || 'No se pudo capturar la huella.',
-        });
-      }
-    } finally {
-      hardwareBusy = false;
-    }
+  if ((req.method === 'POST' || req.method === 'GET') && CAPTURE_ROUTE_ALIASES.has(route)) {
+    await captureFingerprint(req, res);
     return;
   }
 
-  if (req.method === 'POST' && route === '/verify-fingerprint') {
+  if (req.method === 'POST' && VERIFY_ROUTE_ALIASES.has(route)) {
     if (hardwareBusy) {
       sendJson(res, 409, {
         ok: false,

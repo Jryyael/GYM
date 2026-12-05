@@ -39,7 +39,11 @@ import LocalBridgeConnectorCard from '../components/LocalBridgeConnectorCard';
 import SafeImage from '../components/SafeImage';
 import TurnstileUsbPanel from '../components/TurnstileUsbPanel';
 import UsbReaderPanel from '../components/UsbReaderPanel';
-import { getBridgeStatus, openBridgeGate } from '../services/hardwareBridge';
+import {
+  captureBridgeFingerprint,
+  getBridgeStatus,
+  openBridgeGate,
+} from '../services/hardwareBridge';
 
 function formatLiveDateShort(date = new Date()) {
   try {
@@ -287,7 +291,46 @@ export default function TurnstilePage({
     physicalAbortRef.current = controller;
     setIsScanning(true);
     setPhysicalScanError('');
+    setHardwareNote('');
     setTurnstileMessage('Encendiendo sensor DigitalPersona U.are.U 4500... Coloca el dedo.');
+
+    try {
+      const capRes = await captureBridgeFingerprint({ signal: controller.signal });
+      if (controller.signal.aborted || capRes?.aborted) {
+        setTurnstileMessage('Lectura de huella cancelada.');
+        return;
+      }
+
+      if (capRes?.ok && capRes?.template) {
+        setPhysicalScanError('');
+        setHardwareNote(`Huella leída correctamente ✓ (${capRes.huellaId || 'U.are.U 4500'})`);
+        setTurnstileState('Huella leída ✓');
+        setTurnstileMessage(
+          capRes.message || 'Huella física leída correctamente desde U.are.U 4500 ✓'
+        );
+        return;
+      }
+
+      const errMsg =
+        capRes?.error || capRes?.message || 'No se pudo capturar huella en U.are.U 4500.';
+      setPhysicalScanError(errMsg);
+      setTurnstileState('Error Lector');
+      setTurnstileMessage(errMsg);
+    } finally {
+      physicalAbortRef.current = null;
+      setIsScanning(false);
+    }
+  };
+
+  const triggerBiometricAccessVerify = async () => {
+    if (isScanning) return;
+    if (physicalAbortRef.current) physicalAbortRef.current.abort();
+
+    const controller = new AbortController();
+    physicalAbortRef.current = controller;
+    setIsScanning(true);
+    setPhysicalScanError('');
+    setTurnstileMessage('Validando huella de acceso en U.are.U 4500...');
 
     try {
       const result = await onPhysicalFingerprintCheckIn?.({ signal: controller.signal });
@@ -304,9 +347,9 @@ export default function TurnstilePage({
         ).catch(() => {});
       } else {
         notifyAccessDeniedTone();
-        const errMsg = result?.message || 'No se pudo conectar con el lector DigitalPersona.';
+        const errMsg = result?.message || 'No se pudo validar la huella en U.are.U 4500.';
         setPhysicalScanError(errMsg);
-        setTurnstileState('Error Lector');
+        setTurnstileState('Acceso Denegado');
         setTurnstileMessage(errMsg);
         if (result?.memberId) setDeniedMemberId(result.memberId);
       }
@@ -902,14 +945,26 @@ export default function TurnstilePage({
               <h2 className="text-sm sm:text-base font-extrabold text-neutral-950 flex items-center gap-2">
                 <Fingerprint className="h-4 w-4" /> Recepción (Respaldo Huella)
               </h2>
-              <button
-                type="button"
-                onClick={() => setShowUsbPanel((prev) => !prev)}
-                className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
-              >
-                <Settings2 className="h-3.5 w-3.5" />
-                {showUsbPanel ? 'Ocultar USB' : 'Conexión USB'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isScanning}
+                  onClick={triggerBiometricAccessVerify}
+                  style={!isScanning ? theme.buttonStyle : undefined}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-50 hover:opacity-90 cursor-pointer"
+                >
+                  <Fingerprint className="h-3.5 w-3.5" />
+                  {isScanning ? 'Leyendo...' : 'Validar Acceso (Huella)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowUsbPanel((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  {showUsbPanel ? 'Ocultar USB' : 'Conexión USB'}
+                </button>
+              </div>
             </div>
 
             <div className="relative">

@@ -31,6 +31,8 @@ export default function LocalBridgeConnectorCard({ theme, compact = false }) {
 
   useEffect(() => {
     refreshBridgeStatus();
+    const timer = setInterval(refreshBridgeStatus, 15000);
+    return () => clearInterval(timer);
   }, [refreshBridgeStatus]);
 
   const handleOpenGateTest = async () => {
