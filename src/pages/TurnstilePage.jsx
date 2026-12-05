@@ -43,6 +43,7 @@ import {
   captureBridgeFingerprint,
   getBridgeStatus,
   openBridgeGate,
+  verifyBridgeFingerprint,
 } from '../services/hardwareBridge';
 
 function formatLiveDateShort(date = new Date()) {
@@ -75,6 +76,8 @@ export default function TurnstilePage({
   onToggleSplash,
   onSimulateCheckIn,
   onPhysicalFingerprintCheckIn,
+  onAutoFingerprintAccess,
+  hasOpenModal = false,
   onManualOpenTurnstile,
   onSimulateExit,
   onChangeExitMode,
@@ -103,6 +106,9 @@ export default function TurnstilePage({
   const [hardwareNote, setHardwareNote] = useState('');
   const [detectedPortsLabel, setDetectedPortsLabel] = useState('');
   const [bridgeStatus, setBridgeStatus] = useState(null);
+  const [autoCheckinEnabled, setAutoCheckinEnabled] = useState(false);
+  const [autoListeningActive, setAutoListeningActive] = useState(false);
+  const [autoUnrecognizedAlert, setAutoUnrecognizedAlert] = useState('');
   const [btAvailable, setBtAvailable] = useState(true);
   const [btSupported, setBtSupported] = useState(true);
   const [btOffAlert, setBtOffAlert] = useState(false);
@@ -133,6 +139,14 @@ export default function TurnstilePage({
 
   const timerRef = useRef(null);
   const physicalAbortRef = useRef(null);
+  const autoLoopAbortRef = useRef(null);
+  const userOverrodeAutoRef = useRef(false);
+  const membersRef = useRef(members);
+  membersRef.current = members;
+  const autoAccessRef = useRef(onAutoFingerprintAccess);
+  autoAccessRef.current = onAutoFingerprintAccess;
+  const graceRef = useRef({ graceRuleEnabled, graceDaysLimit });
+  graceRef.current = { graceRuleEnabled, graceDaysLimit };
 
   const recheckBluetoothAvailability = async () => {
     try {
@@ -155,7 +169,12 @@ export default function TurnstilePage({
     let mounted = true;
     const pollBridge = () => {
       getBridgeStatus().then((st) => {
-        if (mounted) setBridgeStatus(st);
+        if (!mounted) return;
+        setBridgeStatus(st);
+        const lectorOn = Boolean(st?.hardware?.lector === true || st?.hardware?.lector?.connected);
+        if (lectorOn && !userOverrodeAutoRef.current) {
+          setAutoCheckinEnabled(true);
+        }
       });
     };
     pollBridge();
@@ -216,8 +235,154 @@ export default function TurnstilePage({
       }
       if (timerRef.current) clearTimeout(timerRef.current);
       if (physicalAbortRef.current) physicalAbortRef.current.abort();
+      if (autoLoopAbortRef.current) autoLoopAbortRef.current.abort();
     };
   }, []);
+
+  const bridgeLectorOnline = Boolean(
+    bridgeStatus?.hardware?.lector === true || bridgeStatus?.hardware?.lector?.connected
+  );
+
+  // Escucha automática continua en recepción (sin traslapar peticiones)
+  useEffect(() => {
+    if (!autoCheckinEnabled || !bridgeLectorOnline || hasOpenModal || isScanning) {
+      if (autoLoopAbortRef.current) {
+        autoLoopAbortRef.current.abort();
+        autoLoopAbortRef.current = null;
+      }
+      setAutoListeningActive(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const loopController = new AbortController();
+    autoLoopAbortRef.current = loopController;
+
+    const sleepAbortable = (ms) =>
+      new Promise((resolve) => {
+        if (cancelled || loopController.signal.aborted) {
+          resolve();
+          return;
+        }
+        const t = setTimeout(() => {
+          loopController.signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, ms);
+        const onAbort = () => {
+          clearTimeout(t);
+          resolve();
+        };
+        loopController.signal.addEventListener('abort', onAbort, { once: true });
+      });
+
+    const runAutoCheckinLoop = async () => {
+      setAutoListeningActive(true);
+      while (!cancelled && !loopController.signal.aborted) {
+        const { graceRuleEnabled: graceOn, graceDaysLimit: graceDays } = graceRef.current;
+        const sociosConHuella = (membersRef.current || []).filter((m) =>
+          Boolean(m?.huellaTemplate)
+        );
+
+        if (sociosConHuella.length === 0) {
+          await sleepAbortable(2500);
+          continue;
+        }
+
+        const templatesPayload = sociosConHuella.map((s) => {
+          const enriched = enrichMember(s);
+          const allowed =
+            enriched.estadoVencimiento !== 'vencido' ||
+            (graceOn && enriched.diasVencido <= (Number(graceDays) || 1));
+          return {
+            id: s.id,
+            memberId: s.id,
+            huellaId: s.huellaId || '',
+            allowed,
+            template: s.huellaTemplate,
+          };
+        });
+
+        const res = await verifyBridgeFingerprint({
+          templates: templatesPayload,
+          openGate: true,
+          signal: loopController.signal,
+        });
+
+        if (cancelled || loopController.signal.aborted || res?.aborted) {
+          break;
+        }
+
+        if (res?.unreachable) {
+          setAutoListeningActive(false);
+          await sleepAbortable(3000);
+          continue;
+        }
+
+        if (res?.ok && res?.verified === true && res?.memberId) {
+          setAutoUnrecognizedAlert('');
+          setPhysicalScanError('');
+          const accessResult = autoAccessRef.current?.({
+            memberId: res.memberId,
+            gateOpened: res.gateOpened,
+          });
+          if (accessResult?.allowed) {
+            startTurnstileOpen(
+              accessResult.message || 'Acceso concedido · Torniquete abierto ✓'
+            );
+          }
+          // Pausa de 2s antes de escuchar al siguiente socio
+          await sleepAbortable(2000);
+          continue;
+        }
+
+        if (res?.ok && res?.matched && res?.allowed === false && res?.memberId) {
+          notifyAccessDeniedTone();
+          const deniedRes = autoAccessRef.current?.({
+            memberId: res.memberId,
+            gateOpened: false,
+          });
+          setDeniedMemberId(res.memberId);
+          setTurnstileState('Acceso Denegado');
+          setTurnstileMessage(deniedRes?.message || 'Membresía vencida. Acceso denegado.');
+          setAutoUnrecognizedAlert(deniedRes?.message || 'Membresía vencida');
+          setTimeout(() => setAutoUnrecognizedAlert(''), 2500);
+          await sleepAbortable(2000);
+          continue;
+        }
+
+        if (res?.ok && res?.verified === false && !res?.matched) {
+          notifyAccessDeniedTone();
+          setTurnstileState('Acceso Denegado');
+          setTurnstileMessage('Huella no reconocida');
+          setAutoUnrecognizedAlert('Huella no reconocida');
+          setTimeout(() => setAutoUnrecognizedAlert(''), 2200);
+          await sleepAbortable(1500);
+          continue;
+        }
+
+        if (res?.timeout) {
+          await sleepAbortable(250);
+          continue;
+        }
+
+        await sleepAbortable(1500);
+      }
+      if (!cancelled) {
+        setAutoListeningActive(false);
+      }
+    };
+
+    runAutoCheckinLoop();
+
+    return () => {
+      cancelled = true;
+      loopController.abort();
+      if (autoLoopAbortRef.current === loopController) {
+        autoLoopAbortRef.current = null;
+      }
+      setAutoListeningActive(false);
+    };
+  }, [autoCheckinEnabled, bridgeLectorOnline, hasOpenModal, isScanning]);
 
   const exitMode = gymConfig?.modoSalida || 'boton';
   const membersOnFloor = useMemo(
@@ -285,6 +450,7 @@ export default function TurnstilePage({
 
   const triggerPhysicalFingerprintScan = async () => {
     if (isScanning) return;
+    if (autoLoopAbortRef.current) autoLoopAbortRef.current.abort();
     if (physicalAbortRef.current) physicalAbortRef.current.abort();
 
     const controller = new AbortController();
@@ -324,6 +490,7 @@ export default function TurnstilePage({
 
   const triggerBiometricAccessVerify = async () => {
     if (isScanning) return;
+    if (autoLoopAbortRef.current) autoLoopAbortRef.current.abort();
     if (physicalAbortRef.current) physicalAbortRef.current.abort();
 
     const controller = new AbortController();
@@ -881,6 +1048,65 @@ export default function TurnstilePage({
               {dateNow} · {clockNow}
             </div>
           </div>
+
+          {/* Interruptor Lector Biométrico Activo (Auto Check-in) */}
+          <div className="border-b border-neutral-100 bg-neutral-50/80 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoCheckinEnabled}
+                onChange={(e) => {
+                  userOverrodeAutoRef.current = true;
+                  const next = e.target.checked;
+                  setAutoCheckinEnabled(next);
+                  if (!next && autoLoopAbortRef.current) {
+                    autoLoopAbortRef.current.abort();
+                  }
+                }}
+                className="h-4 w-4 accent-emerald-600 cursor-pointer"
+              />
+              <span className="text-xs font-extrabold text-neutral-900">
+                Lector Biométrico Activo (Auto Check-in)
+              </span>
+            </label>
+
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
+                autoListeningActive
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  : autoCheckinEnabled && hasOpenModal
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-neutral-200 bg-white text-neutral-600'
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  autoListeningActive
+                    ? 'bg-emerald-500 animate-pulse'
+                    : autoCheckinEnabled && bridgeLectorOnline
+                    ? 'bg-amber-500'
+                    : 'bg-neutral-400'
+                }`}
+              />
+              {autoListeningActive
+                ? 'Escuchando huellas en vivo...'
+                : autoCheckinEnabled && hasOpenModal
+                ? 'Pausado (ventana abierta)'
+                : autoCheckinEnabled && !bridgeLectorOnline
+                ? 'Esperando U.are.U 4500'
+                : 'Apagado'}
+            </span>
+          </div>
+
+          {autoUnrecognizedAlert && (
+            <div
+              role="alert"
+              className="mx-5 mt-4 rounded-xl border border-red-400 bg-red-50 px-3.5 py-2.5 text-xs font-extrabold text-red-700 flex items-center gap-2"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <span>{autoUnrecognizedAlert}</span>
+            </div>
+          )}
 
           {checadorMember ? (
             <div className="p-5 space-y-4">

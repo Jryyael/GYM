@@ -2084,6 +2084,16 @@ export default function App() {
             }}
             onSimulateCheckIn={handleSimulateCheckIn}
             onPhysicalFingerprintCheckIn={handlePhysicalFingerprintCheckIn}
+            onAutoFingerprintAccess={({ memberId }) =>
+              handleSimulateCheckIn({
+                memberId,
+                method: 'Lector Biométrico Auto Check-in',
+                direction: 'auto',
+              })
+            }
+            hasOpenModal={Boolean(
+              splashDisplay || handoverConfirmIntent || barcodeDraftForNewProduct || operatorLocked
+            )}
             onManualOpenTurnstile={(opts = {}) => {
               const pulseMs = Number(opts.pulseMs) || 600;
               const port = opts.puertoUsb || gymState.gymConfig?.turnstileUsb?.puerto || 'COM18';

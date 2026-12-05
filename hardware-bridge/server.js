@@ -24,7 +24,8 @@ function getPowerShell32Exe() {
 
 const CAPTURE_PS1 = String.raw`param(
   [int]$TimeoutSeconds = 18,
-  [string]$SdkDir = "C:\gym 2.0\gym hdeleon 2.0"
+  [string]$SdkDir = "C:\gym 2.0\gym hdeleon 2.0",
+  [string]$Mode = "enroll"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -78,7 +79,7 @@ using DPFP.Capture;
 using DPFP.Processing;
 
 namespace JsoHardwareBridgeUi {
-  public class CaptureForm : Form, DPFP.Capture.EventHandler {
+  public class EnrollmentForm : Form, DPFP.Capture.EventHandler {
     private Label lblTitle;
     private Label lblStatus;
     private ProgressBar progressBar;
@@ -86,49 +87,57 @@ namespace JsoHardwareBridgeUi {
     private System.Windows.Forms.Timer timeoutTimer;
     private Capture capturer;
     private Enrollment enroller;
+    private string captureMode;
     private bool finished = false;
 
     public bool Ok { get; private set; }
     public string TemplateBase64 { get; private set; }
+    public string FormatName { get; private set; }
     public string FpHash { get; private set; }
     public string ErrorMessage { get; private set; }
 
-    public CaptureForm(int timeoutSeconds) {
-      this.Text = "JSO - Captura Biometrica";
-      this.FormBorderStyle = FormBorderStyle.FixedDialog;
+    public EnrollmentForm(int timeoutSeconds, string mode) {
+      captureMode = (mode ?? "enroll").Trim().ToLowerInvariant();
+      bool isSample = captureMode == "sample";
+
+      this.Text = isSample ? "JSO - Lectura Rapida" : "JSO - Registro de Huella";
+      this.FormBorderStyle = FormBorderStyle.FixedToolWindow;
       this.MaximizeBox = false;
       this.MinimizeBox = false;
+      this.ShowInTaskbar = false;
       this.StartPosition = FormStartPosition.CenterScreen;
       this.TopMost = true;
-      this.ClientSize = new Size(420, 175);
+      this.ClientSize = new Size(370, 148);
       this.BackColor = Color.White;
 
       lblTitle = new Label();
       lblTitle.Text = "DigitalPersona U.are.U 4500";
-      lblTitle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
-      lblTitle.Location = new Point(20, 16);
+      lblTitle.Font = new Font("Segoe UI", 10, FontStyle.Bold);
+      lblTitle.Location = new Point(16, 12);
       lblTitle.AutoSize = true;
       this.Controls.Add(lblTitle);
 
       lblStatus = new Label();
-      lblStatus.Text = "Coloca tu dedo en el lector (4 toques)...";
-      lblStatus.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
-      lblStatus.Location = new Point(20, 48);
-      lblStatus.Size = new Size(380, 32);
+      lblStatus.Text = isSample
+        ? "Coloca tu dedo una vez en el lector..."
+        : "Coloca tu dedo en el lector (4 toques)...";
+      lblStatus.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
+      lblStatus.Location = new Point(16, 38);
+      lblStatus.Size = new Size(338, 28);
       this.Controls.Add(lblStatus);
 
       progressBar = new ProgressBar();
       progressBar.Minimum = 0;
-      progressBar.Maximum = 4;
+      progressBar.Maximum = isSample ? 1 : 4;
       progressBar.Value = 0;
-      progressBar.Location = new Point(20, 88);
-      progressBar.Size = new Size(380, 22);
+      progressBar.Location = new Point(16, 72);
+      progressBar.Size = new Size(338, 18);
       this.Controls.Add(progressBar);
 
       btnCancel = new Button();
       btnCancel.Text = "Cancelar";
-      btnCancel.Location = new Point(310, 126);
-      btnCancel.Size = new Size(90, 32);
+      btnCancel.Location = new Point(268, 102);
+      btnCancel.Size = new Size(86, 30);
       btnCancel.Click += (s, e) => {
         ErrorMessage = "Captura cancelada por el operador.";
         FinishAndClose(false);
@@ -154,7 +163,9 @@ namespace JsoHardwareBridgeUi {
           FinishAndClose(false);
           return;
         }
-        enroller = new Enrollment();
+        if (captureMode != "sample") {
+          enroller = new Enrollment();
+        }
         capturer = new Capture();
         capturer.EventHandler = this;
         capturer.StartCapture();
@@ -176,7 +187,12 @@ namespace JsoHardwareBridgeUi {
       Ok = ok;
       StopSafe();
       if (this.IsHandleCreated) {
-        try { this.BeginInvoke((Action)(() => this.Close())); } catch {}
+        try {
+          this.BeginInvoke((Action)(() => {
+            this.Hide();
+            this.Close();
+          }));
+        } catch {}
       }
     }
 
@@ -193,12 +209,37 @@ namespace JsoHardwareBridgeUi {
       }
     }
 
+    private static string ComputeHash(byte[] bytes) {
+      using (var sha = SHA256.Create()) {
+        byte[] h = sha.ComputeHash(bytes);
+        var sb = new StringBuilder();
+        for (int i = 0; i < h.Length; i++) sb.Append(h[i].ToString("x2"));
+        return sb.ToString();
+      }
+    }
+
     public void OnComplete(object CaptureObj, string ReaderSerialNumber, Sample Sample) {
       if (finished || Sample == null) return;
       try {
         var extractor = new FeatureExtraction();
         CaptureFeedback fb = CaptureFeedback.None;
         var fs = new FeatureSet();
+
+        if (captureMode == "sample") {
+          extractor.CreateFeatureSet(Sample, DataPurpose.Verification, ref fb, ref fs);
+          if (fb != CaptureFeedback.Good || fs == null) {
+            SetUi("Muestra incompleta. Vuelve a colocar el dedo...", 0);
+            return;
+          }
+          byte[] sampleBytes = fs.Bytes;
+          TemplateBase64 = Convert.ToBase64String(sampleBytes);
+          FormatName = "DPFP_FEATURESET";
+          FpHash = ComputeHash(sampleBytes);
+          SetUi("Muestra capturada.", 1);
+          FinishAndClose(true);
+          return;
+        }
+
         extractor.CreateFeatureSet(Sample, DataPurpose.Enrollment, ref fb, ref fs);
         if (fb != CaptureFeedback.Good || fs == null) {
           SetUi("Muestra incompleta. Vuelve a colocar el dedo...", (int)Math.Min(4, 4 - enroller.FeaturesNeeded));
@@ -210,13 +251,9 @@ namespace JsoHardwareBridgeUi {
         if (enroller.TemplateStatus == Enrollment.Status.Ready && enroller.Template != null) {
           byte[] bytes = enroller.Template.Bytes;
           TemplateBase64 = Convert.ToBase64String(bytes);
-          using (var sha = SHA256.Create()) {
-            byte[] h = sha.ComputeHash(bytes);
-            var sb = new StringBuilder();
-            for (int i = 0; i < h.Length; i++) sb.Append(h[i].ToString("x2"));
-            FpHash = sb.ToString();
-          }
-          SetUi("Huella capturada correctamente.", 4);
+          FormatName = "DPFP_TEMPLATE";
+          FpHash = ComputeHash(bytes);
+          SetUi("Huella registrada correctamente.", 4);
           FinishAndClose(true);
         } else if (enroller.TemplateStatus == Enrollment.Status.Failed) {
           enroller.Clear();
@@ -244,7 +281,7 @@ namespace JsoHardwareBridgeUi {
 
 Add-Type -TypeDefinition $csharpCode -ReferencedAssemblies @($dllShr, $dllDev, $dllEng, 'System.Windows.Forms.dll', 'System.Drawing.dll')
 
-$form = New-Object JsoHardwareBridgeUi.CaptureForm($TimeoutSeconds)
+$form = New-Object JsoHardwareBridgeUi.EnrollmentForm($TimeoutSeconds, $Mode)
 [void][System.Windows.Forms.Application]::Run($form)
 
 if ($form.Ok -and -not [string]::IsNullOrEmpty($form.TemplateBase64)) {
@@ -252,7 +289,7 @@ if ($form.Ok -and -not [string]::IsNullOrEmpty($form.TemplateBase64)) {
     ok = $true
     template = $form.TemplateBase64
     fpHash = $form.FpHash
-    format = "DPFP_TEMPLATE"
+    format = $(if ($form.FormatName) { $form.FormatName } else { "DPFP_TEMPLATE" })
     message = "Huella capturada correctamente."
   }
   exit 0
@@ -344,16 +381,15 @@ namespace JsoHardwareBridgeUi {
     public Template Tpl;
   }
 
-  public class VerifyForm : Form, DPFP.Capture.EventHandler {
-    private Label lblTitle;
+  public class CleanCaptureForm : Form, DPFP.Capture.EventHandler {
     private Label lblStatus;
-    private Button btnCancel;
     private System.Windows.Forms.Timer timeoutTimer;
     private Capture capturer;
     private List<VerifyCandidate> candidates = new List<VerifyCandidate>();
     private bool finished = false;
 
     public bool Ok { get; private set; }
+    public bool TimedOut { get; private set; }
     public bool Verified { get; private set; }
     public bool Matched { get; private set; }
     public bool Allowed { get; private set; }
@@ -363,47 +399,38 @@ namespace JsoHardwareBridgeUi {
     public string FpHash { get; private set; }
     public string ErrorMessage { get; private set; }
 
-    public VerifyForm(string inputFile, int timeoutSeconds) {
+    protected override bool ShowWithoutActivation {
+      get { return true; }
+    }
+
+    public CleanCaptureForm(string inputFile, int timeoutSeconds) {
       MatchedIndex = -1;
       Allowed = true;
       LoadCandidates(inputFile);
 
-      this.Text = "JSO - Verificacion de Acceso";
-      this.FormBorderStyle = FormBorderStyle.FixedDialog;
-      this.MaximizeBox = false;
-      this.MinimizeBox = false;
-      this.StartPosition = FormStartPosition.CenterScreen;
+      this.Text = "JSO Sensor";
+      this.FormBorderStyle = FormBorderStyle.None;
+      this.ShowInTaskbar = false;
+      this.StartPosition = FormStartPosition.Manual;
       this.TopMost = true;
-      this.ClientSize = new Size(400, 145);
-      this.BackColor = Color.White;
+      this.ClientSize = new Size(256, 40);
+      this.BackColor = Color.FromArgb(15, 23, 42);
 
-      lblTitle = new Label();
-      lblTitle.Text = "Validar Huella (U.are.U 4500)";
-      lblTitle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
-      lblTitle.Location = new Point(20, 16);
-      lblTitle.AutoSize = true;
-      this.Controls.Add(lblTitle);
+      var area = Screen.PrimaryScreen != null ? Screen.PrimaryScreen.WorkingArea : new Rectangle(0, 0, 1280, 720);
+      this.Location = new Point(Math.Max(8, area.Right - this.Width - 16), Math.Max(8, area.Bottom - this.Height - 16));
 
       lblStatus = new Label();
-      lblStatus.Text = "Coloca el dedo en el sensor para validar acceso...";
-      lblStatus.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
-      lblStatus.Location = new Point(20, 48);
-      lblStatus.Size = new Size(360, 34);
+      lblStatus.Text = "JSO · Lector activo (U.are.U 4500)";
+      lblStatus.ForeColor = Color.FromArgb(167, 243, 208);
+      lblStatus.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+      lblStatus.TextAlign = ContentAlignment.MiddleCenter;
+      lblStatus.Dock = DockStyle.Fill;
       this.Controls.Add(lblStatus);
-
-      btnCancel = new Button();
-      btnCancel.Text = "Cancelar";
-      btnCancel.Location = new Point(290, 94);
-      btnCancel.Size = new Size(90, 32);
-      btnCancel.Click += (s, e) => {
-        ErrorMessage = "Verificacion cancelada.";
-        FinishAndClose(false);
-      };
-      this.Controls.Add(btnCancel);
 
       timeoutTimer = new System.Windows.Forms.Timer();
       timeoutTimer.Interval = Math.Max(3000, timeoutSeconds * 1000);
       timeoutTimer.Tick += (s, e) => {
+        TimedOut = true;
         ErrorMessage = "Tiempo de espera agotado esperando huella.";
         FinishAndClose(false);
       };
@@ -483,7 +510,12 @@ namespace JsoHardwareBridgeUi {
       Ok = ok;
       StopSafe();
       if (this.IsHandleCreated) {
-        try { this.BeginInvoke((Action)(() => this.Close())); } catch {}
+        try {
+          this.BeginInvoke((Action)(() => {
+            this.Hide();
+            this.Close();
+          }));
+        } catch {}
       }
     }
 
@@ -548,7 +580,7 @@ namespace JsoHardwareBridgeUi {
 
 Add-Type -TypeDefinition $csharpCode -ReferencedAssemblies @($dllShr, $dllDev, $dllEng, $dllVer, 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Web.Extensions.dll')
 
-$form = New-Object JsoHardwareBridgeUi.VerifyForm($InputFile, $TimeoutSeconds)
+$form = New-Object JsoHardwareBridgeUi.CleanCaptureForm($InputFile, $TimeoutSeconds)
 [void][System.Windows.Forms.Application]::Run($form)
 
 if ($form.Ok) {
@@ -570,6 +602,8 @@ Emit-Json @{
   ok = $false
   verified = $false
   matched = $false
+  timeout = [bool]$form.TimedOut
+  code = $(if ($form.TimedOut) { "CAPTURE_TIMEOUT" } else { "VERIFY_FAILED" })
   error = $(if ($form.ErrorMessage) { $form.ErrorMessage } else { "Error al verificar huella." })
 }
 exit 1
@@ -595,9 +629,9 @@ try {
   $port.ReadTimeout = 1000
   $port.WriteTimeout = 1000
   $port.Open()
-  Start-Sleep -Seconds 2
+  Start-Sleep -Milliseconds 250
   $port.WriteLine('@')
-  Start-Sleep -Milliseconds 150
+  Start-Sleep -Milliseconds 100
   $port.Close()
   $port.Dispose()
 
@@ -727,10 +761,15 @@ function ensureBridgeFilesAndStartup() {
   }
 }
 
-function runPowerShell(psExe, args, timeoutMs = 25000) {
+function runPowerShell(psExe, args, timeoutMs = 25000, abortSignal = null) {
   return new Promise((resolve) => {
+    if (abortSignal && abortSignal.aborted) {
+      resolve({ ok: false, aborted: true, error: 'Operación cancelada por el cliente.' });
+      return;
+    }
+
     const child = spawn(psExe, args, {
-      windowsHide: false,
+      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -738,15 +777,32 @@ function runPowerShell(psExe, args, timeoutMs = 25000) {
     let stderr = '';
     let settled = false;
 
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
+    const cleanupChild = () => {
       try {
         child.kill();
       } catch {
         // ignore
       }
-      resolve({ ok: false, error: 'Tiempo de espera agotado en PowerShell.', stdout, stderr });
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanupChild();
+      resolve({ ok: false, aborted: true, error: 'Operación cancelada por el cliente.' });
+    };
+
+    if (abortSignal) {
+      abortSignal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
+      cleanupChild();
+      resolve({ ok: false, timeout: true, code: 'CAPTURE_TIMEOUT', error: 'Tiempo de espera agotado en PowerShell.', stdout, stderr });
     }, timeoutMs);
 
     child.stdout.on('data', (chunk) => {
@@ -760,6 +816,7 @@ function runPowerShell(psExe, args, timeoutMs = 25000) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
       resolve({ ok: false, error: err.message, stdout, stderr });
     });
 
@@ -767,6 +824,7 @@ function runPowerShell(psExe, args, timeoutMs = 25000) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
       const lines = stdout
         .split(/\r?\n/)
         .map((l) => l.trim())
@@ -786,14 +844,15 @@ function runPowerShell(psExe, args, timeoutMs = 25000) {
   });
 }
 
-async function triggerSerialGatePulse(portName = DEFAULT_COM_PORT) {
+async function triggerGatePulse(portName = DEFAULT_COM_PORT) {
   const scriptPath = path.join(BRIDGE_DIR, 'open-gate.ps1');
   return runPowerShell(
     getPowerShell32Exe(),
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-PortName', portName],
-    10000
+    6000
   );
 }
+const triggerSerialGatePulse = triggerGatePulse;
 
 let cachedStatus = null;
 let cachedStatusAt = 0;
@@ -881,12 +940,19 @@ let hardwareBusy = false;
 
 ensureBridgeFilesAndStartup();
 
-async function captureFingerprint(req, res) {
+async function captureFingerprint(req, res, mode = 'enroll') {
   if (hardwareBusy) {
     sendJson(res, 409, { ok: false, error: 'El lector biométrico ya está ocupado en otra captura.' });
     return;
   }
   hardwareBusy = true;
+  const abortController = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) {
+      abortController.abort();
+    }
+  };
+  res.on('close', onClose);
   try {
     const scriptPath = path.join(BRIDGE_DIR, 'capture.ps1');
     const capRes = await runPowerShell(
@@ -902,25 +968,31 @@ async function captureFingerprint(req, res) {
         '18',
         '-SdkDir',
         SDK_DEFAULT_DIR,
+        '-Mode',
+        mode,
       ],
-      20000
+      20000,
+      abortController.signal
     );
+    if (res.writableEnded) return;
     if (capRes?.ok && capRes?.template) {
       sendJson(res, 200, {
         ok: true,
         template: capRes.template,
         huellaId: `FP-${Date.now().toString().slice(-6)}`,
         fpHash: capRes.fpHash || '',
-        format: capRes.format || 'DPFP_TEMPLATE',
+        format: capRes.format || (mode === 'sample' ? 'DPFP_FEATURESET' : 'DPFP_TEMPLATE'),
         message: capRes.message || 'Huella capturada correctamente.',
       });
     } else {
       sendJson(res, 400, {
         ok: false,
+        timeout: Boolean(capRes?.timeout),
         error: capRes?.error || 'No se pudo capturar la huella.',
       });
     }
   } finally {
+    res.removeListener('close', onClose);
     hardwareBusy = false;
   }
 }
@@ -935,6 +1007,8 @@ const CAPTURE_ROUTE_ALIASES = new Set([
   '/api/scan',
   '/api/read-fingerprint',
 ]);
+
+const SAMPLE_ROUTE_ALIASES = new Set(['/capture-sample', '/api/capture-sample']);
 
 const STATUS_ROUTE_ALIASES = new Set(['/status', '/api/status', '/health']);
 const OPEN_GATE_ROUTE_ALIASES = new Set(['/open-gate', '/api/open-gate']);
@@ -986,7 +1060,12 @@ const server = http.createServer(async (req, res) => {
   }
 
   if ((req.method === 'POST' || req.method === 'GET') && CAPTURE_ROUTE_ALIASES.has(route)) {
-    await captureFingerprint(req, res);
+    await captureFingerprint(req, res, 'enroll');
+    return;
+  }
+
+  if ((req.method === 'POST' || req.method === 'GET') && SAMPLE_ROUTE_ALIASES.has(route)) {
+    await captureFingerprint(req, res, 'sample');
     return;
   }
 
@@ -1004,6 +1083,13 @@ const server = http.createServer(async (req, res) => {
       os.tmpdir(),
       `jso-verify-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.json`
     );
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    res.on('close', onClose);
     try {
       const body = await readJsonBody(req);
       const templates = Array.isArray(body.templates) ? body.templates : [];
@@ -1025,16 +1111,19 @@ const server = http.createServer(async (req, res) => {
           '-InputFile',
           tempFile,
           '-TimeoutSeconds',
-          '18',
+          '15',
           '-SdkDir',
           SDK_DEFAULT_DIR,
         ],
-        20000
+        18000,
+        abortController.signal
       );
+
+      if (res.writableEnded || verRes?.aborted) return;
 
       let gateOpened = false;
       if (verRes?.ok && verRes?.verified === true && openGate) {
-        const pulse = await triggerSerialGatePulse(targetPort);
+        const pulse = await triggerGatePulse(targetPort);
         gateOpened = Boolean(pulse?.ok);
       }
 
@@ -1043,6 +1132,8 @@ const server = http.createServer(async (req, res) => {
         verified: Boolean(verRes?.verified),
         matched: Boolean(verRes?.matched ?? verRes?.verified),
         allowed: verRes?.allowed !== false,
+        timeout: Boolean(verRes?.timeout || verRes?.code === 'CAPTURE_TIMEOUT'),
+        code: verRes?.code || '',
         matchedId: verRes?.matchedId || verRes?.memberId || '',
         memberId: verRes?.memberId || verRes?.matchedId || '',
         huellaId: verRes?.huellaId || '',
@@ -1052,6 +1143,7 @@ const server = http.createServer(async (req, res) => {
         error: verRes?.ok ? undefined : verRes?.error,
       });
     } finally {
+      res.removeListener('close', onClose);
       hardwareBusy = false;
       try {
         if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);

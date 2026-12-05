@@ -3,7 +3,7 @@ export const HARDWARE_BRIDGE_BASE_URL = 'http://localhost:5000';
 const STATUS_TIMEOUT_MS = 3000;
 const OPEN_GATE_TIMEOUT_MS = 7000;
 const CAPTURE_TIMEOUT_MS = 20000;
-const VERIFY_TIMEOUT_MS = 20000;
+const VERIFY_TIMEOUT_MS = 22000;
 
 export function getHardwareBridgeUrl() {
   try {
@@ -96,16 +96,32 @@ export async function getBridgeStatus() {
       timeoutMs: STATUS_TIMEOUT_MS,
     });
 
-    const lector = data?.hardware?.lector || {
-      connected: false,
-      label: 'U.are.U 4500',
-      status: 'offline',
-    };
-    const torniquete = data?.hardware?.torniquete || {
-      connected: false,
-      port: 'COM5',
-      status: 'offline',
-    };
+    const rawLector = data?.hardware?.lector;
+    const lector =
+      typeof rawLector === 'boolean'
+        ? {
+            connected: rawLector,
+            label: 'DigitalPersona U.are.U 4500',
+            status: rawLector ? 'connected' : 'disconnected',
+          }
+        : rawLector || {
+            connected: false,
+            label: 'U.are.U 4500',
+            status: 'offline',
+          };
+    const rawTorniquete = data?.hardware?.torniquete;
+    const torniquete =
+      typeof rawTorniquete === 'boolean'
+        ? {
+            connected: rawTorniquete,
+            port: 'COM5',
+            status: rawTorniquete ? 'connected' : 'disconnected',
+          }
+        : rawTorniquete || {
+            connected: false,
+            port: 'COM5',
+            status: 'offline',
+          };
 
     return {
       ok: Boolean(data?.ok),
@@ -197,6 +213,38 @@ export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
   }
 }
 
+export async function captureBridgeSample({ signal } = {}) {
+  try {
+    const data = await fetchBridgeJson('/capture-sample', {
+      method: 'POST',
+      body: {},
+      timeoutMs: CAPTURE_TIMEOUT_MS,
+      signal,
+    });
+    if (!data?.ok || !data?.template) {
+      return {
+        ok: false,
+        aborted: Boolean(data?.aborted),
+        unreachable: Boolean(data?.unreachable),
+        template: '',
+        message: data?.error || data?.message || 'No se capturó ninguna muestra.',
+        error: data?.error || 'No se capturó ninguna muestra.',
+      };
+    }
+    return {
+      ok: true,
+      template: String(data.template),
+      fpHash: data.fpHash || '',
+      format: data.format || 'DPFP_FEATURESET',
+      message: data.message || 'Muestra capturada correctamente ✓',
+      error: '',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Error al capturar muestra.';
+    return { ok: false, template: '', message: msg, error: msg };
+  }
+}
+
 /**
  * Envía POST http://localhost:5000/verify-fingerprint con `{ templates: [...], openGate: true }`
  * Valida la huella y abre el torniquete automáticamente si `data.verified === true`.
@@ -217,6 +265,7 @@ export async function verifyBridgeFingerprint({
     return {
       ok: Boolean(data?.ok),
       aborted: Boolean(data?.aborted),
+      timeout: Boolean(data?.timeout || data?.code === 'CAPTURE_TIMEOUT'),
       unreachable: Boolean(data?.unreachable),
       verified: Boolean(data?.verified),
       matched: Boolean(data?.matched ?? data?.verified),
@@ -238,6 +287,7 @@ export async function verifyBridgeFingerprint({
     const msg = err instanceof Error ? err.message : 'Error al verificar huella.';
     return {
       ok: false,
+      timeout: false,
       verified: false,
       matched: false,
       gateOpened: false,
@@ -253,6 +303,7 @@ const hardwareBridge = {
   getBridgeStatus,
   openBridgeGate,
   captureBridgeFingerprint,
+  captureBridgeSample,
   verifyBridgeFingerprint,
 };
 
