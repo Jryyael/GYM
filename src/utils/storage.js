@@ -37,17 +37,13 @@ export function normalizeEmail(email = '') {
 const PORTAL_MAX_ATTEMPTS = 5;
 const PORTAL_LOCKOUT_MS = 5 * 60 * 1000;
 
-export function normalizarTelefono(tel = '') {
-  const digits = String(tel || '').replace(/\D/g, '');
+export function normalizePhone(val = '') {
+  const digits = String(val || '').replace(/\D/g, '');
   if (!digits) return '';
-  if (digits.length > 10 && digits.startsWith('0052')) {
-    return digits.slice(4).slice(-10);
-  }
-  if (digits.length > 10 && digits.startsWith('52')) {
-    return digits.slice(2).slice(-10);
-  }
-  return digits.length >= 10 ? digits.slice(-10) : digits;
+  return digits.slice(-10);
 }
+
+export const normalizarTelefono = normalizePhone;
 
 export function generateRandomPortalPin(excludePin = '') {
   const cleanExclude = String(excludePin || '').trim();
@@ -60,10 +56,15 @@ export function generateRandomPortalPin(excludePin = '') {
 
 export function resolveMemberPortalPin(member = {}) {
   const raw = member?.pinPortal ?? member?.pin ?? '';
-  if (typeof raw === 'string' && /^\d{4}$/.test(raw.trim())) {
-    return raw.trim();
+  const strPin = String(raw).trim();
+  if (/^\d{4}$/.test(strPin)) {
+    return strPin;
   }
-  const cleanPhone = normalizarTelefono(member.telefono || '');
+  const cleanDigits = strPin.replace(/\D/g, '');
+  if (/^\d{4}$/.test(cleanDigits)) {
+    return cleanDigits;
+  }
+  const cleanPhone = normalizePhone(member.telefono || '');
   return cleanPhone.length >= 4 ? cleanPhone.slice(-4) : '1234';
 }
 
@@ -203,11 +204,35 @@ export function recordPortalLoginFailure(gymId = DEFAULT_GYM_ID, telefono = '', 
 }
 
 export function clearPortalLoginFailures(gymId = DEFAULT_GYM_ID, telefono = '') {
-  const key = `${gymId}:${normalizarTelefono(telefono) || 'unknown'}`;
+  const cleanPhone = normalizePhone(telefono) || 'unknown';
+  const targetKey = `${gymId}:${cleanPhone}`;
   const map = readLockoutMap();
-  if (map[key]) {
-    delete map[key];
-    writeLockoutMap(map);
+  const now = Date.now();
+  let changed = false;
+
+  for (const k of Object.keys(map)) {
+    const entry = map[k];
+    const isMatch = k === targetKey || (cleanPhone !== 'unknown' && k.endsWith(`:${cleanPhone}`));
+    const isExpired = Boolean(entry?.lockedUntil && entry.lockedUntil <= now);
+    const isStale = Boolean(entry?.lastAttemptAt && now - entry.lastAttemptAt > PORTAL_LOCKOUT_MS);
+    if (isMatch || isExpired || isStale) {
+      delete map[k];
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    if (Object.keys(map).length === 0) {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.removeItem(PORTAL_LOCKOUT_KEY);
+        }
+      } catch {
+        // ignore
+      }
+    } else {
+      writeLockoutMap(map);
+    }
   }
 }
 

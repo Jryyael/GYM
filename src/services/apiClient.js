@@ -203,7 +203,16 @@ function requestWithError(path, options = {}) {
   return requestJson(path, options, true);
 }
 
+export function hasRemoteBackendApi() {
+  if (CLOUD_API_ORIGIN) return true;
+  if (typeof window !== 'undefined' && window.location?.hostname) {
+    return /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+  }
+  return false;
+}
+
 export async function checkBackendHealth(allowWhenOfflineForced = false) {
+  if (!hasRemoteBackendApi()) return false;
   const data = await safeRequest('/health', {
     method: 'GET',
     allowWhenOfflineForced,

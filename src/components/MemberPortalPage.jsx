@@ -33,9 +33,13 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { backendSync, setApiUserRole } from '../services/apiClient';
+import { backendSync, hasRemoteBackendApi, setApiUserRole } from '../services/apiClient';
 import { filterCollectionByGymId } from '../services/gymApi';
-import { authenticateMemberPortalInSupabase, isSupabaseConfigured } from '../services/syncEngine';
+import {
+  authenticateMemberPortalInSupabase,
+  isSupabaseConfigured,
+  pullGymDataFromCloud,
+} from '../services/syncEngine';
 import {
   applyMissedWorkoutAdjustment,
   buildMemberWeeklySummary,
@@ -70,7 +74,7 @@ import {
   clearPortalSession,
   formatMXN,
   loadPortalSession,
-  normalizarTelefono,
+  normalizePhone,
   recordPortalLoginFailure,
   resolveMemberPortalPin,
   sanitizeMemberForClientPortal,
@@ -88,8 +92,8 @@ function formatCountdown(ms) {
 }
 
 function phoneMatches(a = '', b = '') {
-  const na = normalizarTelefono(a);
-  const nb = normalizarTelefono(b);
+  const na = normalizePhone(a);
+  const nb = normalizePhone(b);
   return Boolean(na && nb && na === nb);
 }
 
@@ -149,6 +153,36 @@ export default function MemberPortalPage({
   const [remoteAttendance, setRemoteAttendance] = useState(
     () => portalSession?.attendanceSummary || null
   );
+  const [remoteMembersPool, setRemoteMembersPool] = useState(
+    () => (Array.isArray(portalSession?.gymMembers) ? portalSession.gymMembers : [])
+  );
+  const [remoteAccessLogs, setRemoteAccessLogs] = useState(
+    () => (Array.isArray(portalSession?.accessLogs) ? portalSession.accessLogs : [])
+  );
+
+  const effectiveMembersList = useMemo(() => {
+    if (remoteMembersPool.length === 0) return membersList;
+    const byId = new Map();
+    membersList.forEach((m) => {
+      if (m?.id) byId.set(m.id, m);
+    });
+    remoteMembersPool.forEach((m) => {
+      if (m?.id) byId.set(m.id, m);
+    });
+    return Array.from(byId.values());
+  }, [membersList, remoteMembersPool]);
+
+  const effectiveAccessLogsList = useMemo(() => {
+    if (remoteAccessLogs.length === 0) return accessLogsList;
+    const byId = new Map();
+    accessLogsList.forEach((l) => {
+      if (l?.id) byId.set(l.id, l);
+    });
+    remoteAccessLogs.forEach((l) => {
+      if (l?.id) byId.set(l.id, l);
+    });
+    return Array.from(byId.values());
+  }, [accessLogsList, remoteAccessLogs]);
 
   const [activeTab, setActiveTab] = useState(initialTab); // 'inicio' | 'rutinas' | 'qr' | 'comunidad' | 'perfil'
   const [routineSubTab, setRoutineSubTab] = useState(initialRoutineSubTab); // 'rutina' | 'peso' | 'progreso' | 'recomendaciones'
@@ -159,7 +193,7 @@ export default function MemberPortalPage({
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [lockTick, setLockTick] = useState(0);
-  const cleanPhoneTyped = useMemo(() => normalizarTelefono(whatsappInput), [whatsappInput]);
+  const cleanPhoneTyped = useMemo(() => normalizePhone(whatsappInput), [whatsappInput]);
   const liveLockStatus = useMemo(() => {
     if (!cleanPhoneTyped || cleanPhoneTyped.length < 10) {
       return { locked: false, remainingMs: 0 };
@@ -225,7 +259,31 @@ export default function MemberPortalPage({
       return;
     }
 
-    if (currentSession.portalToken && !isOfflineEffective) {
+    if (!isOfflineEffective && isSupabaseConfigured()) {
+      const targetGymId = currentSession.gym_id || gymId;
+      let active = true;
+      pullGymDataFromCloud(targetGymId).then((cloudData) => {
+        if (!active || !cloudData?.ok) return;
+        if (Array.isArray(cloudData.members) && cloudData.members.length > 0) {
+          setRemoteMembersPool(cloudData.members);
+          const freshMe = cloudData.members.find((m) => m.id === currentSession.memberId);
+          if (freshMe) {
+            setRemoteMember(sanitizeMemberForClientPortal(enrichMember(freshMe)));
+          }
+        }
+        if (cloudData.gymConfig) {
+          setRemoteGym(cloudData.gymConfig);
+        }
+        if (Array.isArray(cloudData.accessLogs) && cloudData.accessLogs.length > 0) {
+          setRemoteAccessLogs(cloudData.accessLogs);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    if (currentSession.portalToken && !isOfflineEffective && hasRemoteBackendApi()) {
       let active = true;
       backendSync.portalMe(currentSession.portalToken, gymId).then((res) => {
         if (!active) return;
@@ -402,8 +460,8 @@ export default function MemberPortalPage({
     if (isLoggingIn) return;
     setAuthError('');
 
-    const cleanPhone = normalizarTelefono(whatsappInput);
-    const cleanPin = pinInput.replace(/\D/g, '').trim();
+    const cleanPhone = normalizePhone(whatsappInput);
+    const cleanPin = String(pinInput || '').trim();
     if (!cleanPhone || cleanPhone.length < 10) {
       setAuthError('Ingresa un número de teléfono válido a 10 dígitos (ej. 971 123 4567).');
       return;
@@ -435,6 +493,9 @@ export default function MemberPortalPage({
       let memberFreqRequests = [];
       let portalGym = null;
       let attendanceSummary = null;
+      let cloudMembersPool = [];
+      let cloudLogsList = [];
+      let cloudDiagError = null;
       let serverUnreachable = false;
 
       if (!isOfflineEffective && isSupabaseConfigured()) {
@@ -449,6 +510,8 @@ export default function MemberPortalPage({
           matchedName = supaRes.member.nombre || '';
           memberSnapshot = sanitizeMemberForClientPortal(enrichMember(supaRes.member));
           portalGym = supaRes.gym || null;
+          cloudMembersPool = Array.isArray(supaRes.gymMembers) ? supaRes.gymMembers : [];
+          cloudLogsList = Array.isArray(supaRes.accessLogs) ? supaRes.accessLogs : [];
         } else if (supaRes?.wrongPin) {
           const failState = recordPortalLoginFailure(gymId, cleanPhone);
           setAuthError(
@@ -457,12 +520,20 @@ export default function MemberPortalPage({
               : `PIN incorrecto en Portal de Socios. Te quedan ${failState.remainingAttempts} intento(s) antes del bloqueo de 5 minutos.`
           );
           return;
+        } else if (supaRes?.cloudError) {
+          cloudDiagError = {
+            code: supaRes.errorCode || 'SUPABASE_ERROR',
+            message: supaRes.message || 'Error consultando base de datos en la nube.',
+          };
         } else if (supaRes?.unreachable) {
           serverUnreachable = true;
+          cloudDiagError = supaRes?.message
+            ? { code: supaRes.errorCode || 'SUPABASE_UNREACHABLE', message: supaRes.message }
+            : null;
         }
       }
 
-      if (!matchedId && !isOfflineEffective) {
+      if (!matchedId && !isOfflineEffective && !cloudDiagError && hasRemoteBackendApi()) {
         const res = await backendSync.portalLogin({
           gym_id: gymId,
           whatsapp: cleanPhone,
@@ -501,13 +572,28 @@ export default function MemberPortalPage({
       }
 
       if (!matchedId) {
-        const phoneMatch = membersList.find((m) => phoneMatches(m.telefono, cleanPhone));
+        if (cloudDiagError && effectiveMembersList.length === 0) {
+          setAuthError(
+            `Error de base de datos en la nube [${cloudDiagError.code}]: ${cloudDiagError.message}`
+          );
+          return;
+        }
+
+        const phoneMatch = effectiveMembersList.find((m) => phoneMatches(m.telefono, cleanPhone));
         const localHit =
-          phoneMatch && resolveMemberPortalPin(phoneMatch) === cleanPin ? phoneMatch : null;
+          phoneMatch && String(resolveMemberPortalPin(phoneMatch)).trim() === cleanPin
+            ? phoneMatch
+            : null;
         if (!localHit) {
-          if (serverUnreachable && membersList.length === 0) {
+          if (cloudDiagError) {
             setAuthError(
-              'No hay conexión con el servidor en este momento. Verifica tu internet e intenta de nuevo.'
+              `Error de base de datos en la nube [${cloudDiagError.code}]: ${cloudDiagError.message}`
+            );
+            return;
+          }
+          if (serverUnreachable && effectiveMembersList.length === 0) {
+            setAuthError(
+              'No se pudo validar en el servidor local ni se encontró copia local para este dispositivo.'
             );
             return;
           }
@@ -521,13 +607,12 @@ export default function MemberPortalPage({
           setAuthError(
             phoneMatch
               ? `PIN incorrecto. Te quedan ${failState.remainingAttempts} intento(s) antes del bloqueo de 5 minutos.`
-              : serverUnreachable
-              ? `Sin conexión con el servidor y teléfono no encontrado en copia local. (${failState.remainingAttempts} intento(s) restantes).`
-              : `Teléfono no encontrado o PIN incorrecto para este gimnasio. Te quedan ${failState.remainingAttempts} intento(s).`
+              : `Teléfono (${cleanPhone}) no encontrado o PIN incorrecto para este gimnasio. Te quedan ${failState.remainingAttempts} intento(s).`
           );
           return;
         }
         matchedId = localHit.id;
+        matchedGymId = localHit.gym_id || gymId;
         matchedName = localHit.nombre || '';
         memberSnapshot = sanitizeMemberForClientPortal(enrichMember(localHit));
         memberFreqRequests = filterCollectionByGymId(
@@ -537,6 +622,7 @@ export default function MemberPortalPage({
       }
 
       clearPortalLoginFailures(gymId, cleanPhone);
+      clearPortalLoginFailures(matchedGymId, cleanPhone);
       setSessionMemberId(matchedId);
       setRemoteMember(memberSnapshot);
       setRemotePlan(monthlyPlan);
@@ -544,6 +630,8 @@ export default function MemberPortalPage({
       setRemoteFrequencyRequests(memberFreqRequests);
       setRemoteGym(portalGym);
       setRemoteAttendance(attendanceSummary);
+      if (cloudMembersPool.length > 0) setRemoteMembersPool(cloudMembersPool);
+      if (cloudLogsList.length > 0) setRemoteAccessLogs(cloudLogsList);
 
       const savedSession = savePortalSession({
         gym_id: matchedGymId,
@@ -556,6 +644,8 @@ export default function MemberPortalPage({
         monthlyPlan,
         portalGym,
         attendanceSummary,
+        gymMembers: cloudMembersPool,
+        accessLogs: cloudLogsList,
         paymentNotices: memberNotices,
         frequencyRequests: memberFreqRequests,
       });
@@ -563,7 +653,11 @@ export default function MemberPortalPage({
       setApiUserRole('socio', matchedName || 'Socio', false);
       onPortalSessionChange?.(savedSession);
     } catch (err) {
-      setAuthError(err?.message || 'Error al iniciar sesión. Verifica tu conexión e intenta de nuevo.');
+      setAuthError(
+        err?.message
+          ? `Error al validar acceso: ${err.message}`
+          : 'Error inesperado al iniciar sesión.'
+      );
     } finally {
       setIsLoggingIn(false);
     }
@@ -605,10 +699,10 @@ export default function MemberPortalPage({
       : [];
     return computeMemberAttendanceStats({
       member,
-      accessLogs: [...accessLogsList, ...remoteDates],
+      accessLogs: [...effectiveAccessLogsList, ...remoteDates],
       diasApertura: effectiveOpeningDays,
     });
-  }, [member, accessLogsList, remoteAttendance, effectiveOpeningDays]);
+  }, [member, effectiveAccessLogsList, remoteAttendance, effectiveOpeningDays]);
 
   const weeklySummary = useMemo(() => {
     if (!member) return null;
@@ -622,10 +716,10 @@ export default function MemberPortalPage({
       : [];
     return buildMemberWeeklySummary({
       member,
-      accessLogs: [...accessLogsList, ...remoteDates],
+      accessLogs: [...effectiveAccessLogsList, ...remoteDates],
       diasApertura: effectiveOpeningDays,
     });
-  }, [member, accessLogsList, remoteAttendance, effectiveOpeningDays]);
+  }, [member, effectiveAccessLogsList, remoteAttendance, effectiveOpeningDays]);
 
   const coachNombre =
     rawMember?.coachAsignado || gymConfig?.coachPrincipal || 'Coach Principal';
@@ -739,14 +833,14 @@ export default function MemberPortalPage({
 
   const memberLogsToday = useMemo(() => {
     if (!member?.id) return [];
-    return accessLogsList.filter(
+    return effectiveAccessLogsList.filter(
       (l) => (l?.memberId === member.id || l?.socioId === member.id) && l?.fecha === todayISO
     );
-  }, [accessLogsList, member?.id, todayISO]);
+  }, [effectiveAccessLogsList, member?.id, todayISO]);
 
   const memberRecentAttendances = useMemo(() => {
     if (!member?.id) return [];
-    const fromLogs = accessLogsList
+    const fromLogs = effectiveAccessLogsList
       .filter(
         (l) =>
           l &&
@@ -812,23 +906,23 @@ export default function MemberPortalPage({
 
   const communityRanking = useMemo(() => {
     if (!member) return { ranking: [], top3: [], rest: [], currentUserEntry: { rank: 1, streakDays: 0 } };
-    const membersPool = membersList.some((m) => m.id === member.id)
-      ? membersList
-      : [member, ...membersList];
+    const membersPool = effectiveMembersList.some((m) => m.id === member.id)
+      ? effectiveMembersList
+      : [member, ...effectiveMembersList];
     return buildCommunityStreakRanking({
       members: membersPool,
-      accessLogs: accessLogsList,
+      accessLogs: effectiveAccessLogsList,
       diasApertura: effectiveOpeningDays,
       currentMemberId: member.id,
       scope: communityScope,
     });
-  }, [member, membersList, accessLogsList, effectiveOpeningDays, communityScope]);
+  }, [member, effectiveMembersList, effectiveAccessLogsList, effectiveOpeningDays, communityScope]);
 
   const qrMatrix = useMemo(() => {
     if (!member?.id) return [];
-    const payload = `JSO|${gymId}|${member.id}|${member.huellaId || member.id}`;
+    const payload = `JSO|${gymId}|${member.id}|${normalizePhone(member.telefono) || member.huellaId || member.id}`;
     return buildMemberQrMatrix(payload, 25);
-  }, [gymId, member?.id, member?.huellaId]);
+  }, [gymId, member?.id, member?.telefono, member?.huellaId]);
 
   const gymNotices = useMemo(
     () => resolveGymPortalNotices(remoteGym || gymConfig),
@@ -1084,7 +1178,7 @@ export default function MemberPortalPage({
       0,
       Number.isFinite(Number(liveOccupancy))
         ? Number(liveOccupancy)
-        : membersList.filter((m) => m?.enPiso).length
+        : effectiveMembersList.filter((m) => m?.enPiso).length
     )
   );
   const occupancyPct = Math.min(100, Math.round((currentOccupancyCount / maxGymCapacity) * 100));
@@ -1291,7 +1385,6 @@ export default function MemberPortalPage({
   );
   const firstName = getFirstName(member?.nombre);
   const memberCodeLabel = `#${member?.huellaId || member?.id || 'SOCIO'}`;
-  const qrPayload = `JSO|${gymId}|${member.id}|${member.huellaId || member.id}`;
 
   const top3 = communityRanking?.top3 ?? [];
   const restRanking = communityRanking?.rest ?? [];

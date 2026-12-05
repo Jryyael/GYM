@@ -324,6 +324,24 @@ ON CONFLICT (gym_id, id) DO UPDATE SET
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
 
+-- Políticas RLS abiertas para cliente web J$O (Multi-tenant aislado por gym_id en app)
+DO $$
+DECLARE
+  tbl TEXT;
+BEGIN
+  FOR tbl IN
+    SELECT unnest(ARRAY[
+      'gyms', 'gym_requests', 'gym_settings', 'members', 'staff',
+      'inventory', 'movements', 'shifts', 'machines', 'routines',
+      'access_logs', 'gym_snapshots'
+    ])
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
+    EXECUTE format('DROP POLICY IF EXISTS "jso_anon_all_%s" ON public.%I', tbl, tbl);
+    EXECUTE format('CREATE POLICY "jso_anon_all_%s" ON public.%I FOR ALL TO anon, authenticated USING (true) WITH CHECK (true)', tbl, tbl);
+  END LOOP;
+END $$;
+
 -- Habilitar Realtime en tablas clave (opcional si usas Supabase Realtime)
 DO $$
 BEGIN
