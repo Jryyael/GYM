@@ -1,5 +1,11 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { enqueueSyncOperation, loadConnectivityMode, loadSyncQueue } from '../utils/syncQueue.js';
+import {
+  OFFLINE_QUEUE_STORAGE_KEY,
+  enqueueSyncOperation,
+  loadConnectivityMode,
+  loadSyncQueue,
+  removeSyncedOperations,
+} from '../utils/syncQueue.js';
 import {
   DEFAULT_GYM_ID,
   loadGymState,
@@ -448,6 +454,69 @@ export async function syncGymStateToCloud(
   }
 }
 
+export function isNetworkFailureError(code?: string, message?: string): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const hay = `${code || ''} ${message || ''}`.toLowerCase();
+  return (
+    hay.includes('failed to fetch') ||
+    hay.includes('networkerror') ||
+    hay.includes('network_error') ||
+    hay.includes('err_internet_disconnected') ||
+    hay.includes('err_network') ||
+    hay.includes('load failed') ||
+    hay.includes('timeout') ||
+    hay.includes('fetch')
+  );
+}
+
+export { OFFLINE_QUEUE_STORAGE_KEY };
+
+async function ensureCloudGymRow(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  gymId: string,
+  gymConfig: Record<string, any>,
+  nowIso: string
+) {
+  return client.from('gyms').upsert(
+    {
+      gym_id: gymId,
+      nombre_gym: gymConfig?.nombreGym || 'BLACK HORSE GYM',
+      telefono: normalizePhone(gymConfig?.whatsappNumero || ''),
+      activo: true,
+      suspended: false,
+      updated_at: nowIso,
+    },
+    { onConflict: 'gym_id' }
+  );
+}
+
+function buildMemberCloudRow(member: Record<string, any>, gymId: string, nowIso: string) {
+  const cleanPhone = normalizePhone(member.telefono || '');
+  const cleanPin = resolveMemberPortalPin({ ...member, telefono: cleanPhone });
+  return {
+    id: member.id,
+    gym_id: gymId,
+    nombre: member.nombre || 'Socio',
+    telefono: cleanPhone,
+    pin_portal: cleanPin,
+    huella_id: member.huellaId || '',
+    tarifa_habitual: member.tarifaHabitual || 'Mensualidad',
+    monto_habitual_mxn: Number(member.montoHabitualMXN) || 750,
+    fecha_inicio_gym: member.fechaInicioGym || null,
+    fecha_vencimiento: member.fechaVencimiento || null,
+    en_piso: Boolean(member.enPiso),
+    objetivo: member.objetivo || '',
+    estatura_cm: member.estaturaCm || null,
+    payload: {
+      ...member,
+      gym_id: gymId,
+      telefono: cleanPhone,
+      pinPortal: cleanPin,
+    },
+    updated_at: nowIso,
+  };
+}
+
 /**
  * Escritura/upsert directa e inmediata de un socio en Supabase (`public.members`)
  * asegurando teléfono normalizado a 10 dígitos y PIN limpio.
@@ -455,7 +524,7 @@ export async function syncGymStateToCloud(
 export async function upsertMemberToCloud(
   member: Record<string, any>,
   gymStateOrConfig: Record<string, any> = {}
-): Promise<{ ok: boolean; errorCode?: string; message: string }> {
+): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string }> {
   if (!member?.id) {
     return { ok: false, errorCode: 'INVALID_MEMBER', message: 'Socio sin ID.' };
   }
@@ -466,53 +535,20 @@ export async function upsertMemberToCloud(
 
   const gymConfig = gymStateOrConfig?.gymConfig || gymStateOrConfig || {};
   const gymId = member.gym_id || gymConfig?.gym_id || DEFAULT_GYM_ID;
-  const cleanPhone = normalizePhone(member.telefono || '');
-  const cleanPin = resolveMemberPortalPin({ ...member, telefono: cleanPhone });
   const nowIso = new Date().toISOString();
 
   try {
-    const gymUpsert = await client.from('gyms').upsert(
-      {
-        gym_id: gymId,
-        nombre_gym: gymConfig?.nombreGym || 'BLACK HORSE GYM',
-        telefono: normalizePhone(gymConfig?.whatsappNumero || ''),
-        activo: true,
-        suspended: false,
-        updated_at: nowIso,
-      },
-      { onConflict: 'gym_id' }
-    );
+    const gymUpsert = await ensureCloudGymRow(client, gymId, gymConfig, nowIso);
     if (gymUpsert.error) {
       return {
         ok: false,
         errorCode: gymUpsert.error.code || 'GYM_UPSERT_ERROR',
+        isNetworkError: isNetworkFailureError(gymUpsert.error.code, gymUpsert.error.message),
         message: gymUpsert.error.message,
       };
     }
 
-    const row = {
-      id: member.id,
-      gym_id: gymId,
-      nombre: member.nombre || 'Socio',
-      telefono: cleanPhone,
-      pin_portal: cleanPin,
-      huella_id: member.huellaId || '',
-      tarifa_habitual: member.tarifaHabitual || 'Mensualidad',
-      monto_habitual_mxn: Number(member.montoHabitualMXN) || 750,
-      fecha_inicio_gym: member.fechaInicioGym || null,
-      fecha_vencimiento: member.fechaVencimiento || null,
-      en_piso: Boolean(member.enPiso),
-      objetivo: member.objetivo || '',
-      estatura_cm: member.estaturaCm || null,
-      payload: {
-        ...member,
-        gym_id: gymId,
-        telefono: cleanPhone,
-        pinPortal: cleanPin,
-      },
-      updated_at: nowIso,
-    };
-
+    const row = buildMemberCloudRow(member, gymId, nowIso);
     const { error } = await client
       .from('members')
       .upsert(row, { onConflict: 'gym_id,id' });
@@ -522,6 +558,7 @@ export async function upsertMemberToCloud(
       return {
         ok: false,
         errorCode: error.code || 'MEMBER_UPSERT_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
         message:
           error.code === 'PGRST205'
             ? `[PGRST205] Tabla 'public.members' no existe en Supabase. Ejecuta supabase_schema.sql.`
@@ -539,8 +576,575 @@ export async function upsertMemberToCloud(
     const code = err?.code || 'NETWORK_ERROR';
     const msg = err instanceof Error ? err.message : 'Error de red al guardar en Supabase.';
     lastCloudSyncError = `[${code}] ${msg}`;
-    return { ok: false, errorCode: code, message: msg };
+    return {
+      ok: false,
+      errorCode: code,
+      isNetworkError: isNetworkFailureError(code, msg),
+      message: msg,
+    };
   }
+}
+
+/**
+ * Sincroniza en lote un arreglo de socios locales hacia `public.members` en Supabase
+ * aplicando normalización de teléfono (10 dígitos) y PIN de 4 dígitos.
+ */
+export async function bulkUpsertMembersToCloud(
+  members: Record<string, any>[] = [],
+  gymStateOrConfig: Record<string, any> = {}
+): Promise<{ ok: boolean; count: number; errorCode?: string; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      count: 0,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Cliente Supabase no configurado.',
+    };
+  }
+
+  const gymConfig = gymStateOrConfig?.gymConfig || gymStateOrConfig || {};
+  const defaultGymId = gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const validMembers = (Array.isArray(members) ? members : []).filter((m) => m && m.id);
+  if (validMembers.length === 0) {
+    return {
+      ok: true,
+      count: 0,
+      message: 'No hay socios locales pendientes por sincronizar.',
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const dedupedRowsMap = new Map<string, Record<string, any>>();
+  const gymIds = new Set<string>();
+
+  for (const m of validMembers) {
+    const gid = m.gym_id || defaultGymId;
+    gymIds.add(gid);
+    dedupedRowsMap.set(`${gid}::${m.id}`, buildMemberCloudRow(m, gid, nowIso));
+  }
+
+  const rows = Array.from(dedupedRowsMap.values());
+
+  try {
+    for (const gid of gymIds) {
+      const gymUpsert = await ensureCloudGymRow(client, gid, gymConfig, nowIso);
+      if (gymUpsert.error) {
+        const code = gymUpsert.error.code || 'GYM_UPSERT_ERROR';
+        lastCloudSyncError = `[${code}] ${gymUpsert.error.message}`;
+        return {
+          ok: false,
+          count: 0,
+          errorCode: code,
+          message:
+            code === 'PGRST205'
+              ? `[PGRST205] Tabla 'public.gyms' no existe en Supabase. Ejecuta supabase_schema.sql.`
+              : gymUpsert.error.message,
+        };
+      }
+    }
+
+    const CHUNK_SIZE = 200;
+    for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+      const chunk = rows.slice(i, i + CHUNK_SIZE);
+      const { error } = await client
+        .from('members')
+        .upsert(chunk, { onConflict: 'gym_id,id' });
+      if (error) {
+        const code = error.code || 'BULK_UPSERT_ERROR';
+        lastCloudSyncError = `[${code}] ${error.message}`;
+        return {
+          ok: false,
+          count: 0,
+          errorCode: code,
+          message:
+            code === 'PGRST205'
+              ? `[PGRST205] Tabla 'public.members' no existe en Supabase. Ejecuta supabase_schema.sql.`
+              : error.message,
+        };
+      }
+    }
+
+    lastCloudSyncAt = nowIso;
+    lastCloudSyncError = '';
+    return {
+      ok: true,
+      count: rows.length,
+      message: `${rows.length} socios sincronizados con Supabase (${Array.from(gymIds).join(', ')}).`,
+    };
+  } catch (err: any) {
+    const code = err?.code || 'NETWORK_ERROR';
+    const msg = err instanceof Error ? err.message : 'Error de red al sincronizar socios.';
+    lastCloudSyncError = `[${code}] ${msg}`;
+    return {
+      ok: false,
+      count: 0,
+      errorCode: code,
+      isNetworkError: isNetworkFailureError(code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Registra un check-in en Supabase (`public.access_logs` + espejo en `public.checkins`)
+ * y actualiza el estado `en_piso` del socio en `public.members`.
+ */
+export async function upsertCheckinToCloud(
+  checkin: Record<string, any>,
+  gymStateOrConfig: Record<string, any> = {},
+  memberSnapshot?: Record<string, any> | null
+): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const gymConfig = gymStateOrConfig?.gymConfig || gymStateOrConfig || {};
+  const gymId = checkin?.gym_id || gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const nowIso = checkin?.updated_at || new Date().toISOString();
+  const id = checkin?.id || `CHK-${Date.now()}`;
+  const fecha = checkin?.fecha || nowIso.slice(0, 10);
+  const hora = checkin?.hora || nowIso.slice(11, 16);
+
+  try {
+    const gymUpsert = await ensureCloudGymRow(client, gymId, gymConfig, nowIso);
+    if (gymUpsert.error) {
+      const code = gymUpsert.error.code || 'GYM_UPSERT_ERROR';
+      return {
+        ok: false,
+        errorCode: code,
+        isNetworkError: isNetworkFailureError(code, gymUpsert.error.message),
+        message: gymUpsert.error.message,
+      };
+    }
+
+    const memberId = checkin?.memberId || checkin?.member_id || memberSnapshot?.id || null;
+    const memberNombre =
+      checkin?.nombre || checkin?.memberNombre || memberSnapshot?.nombre || 'Socio';
+
+    const accessRow = {
+      id,
+      gym_id: gymId,
+      member_id: memberId,
+      member_nombre: memberNombre,
+      tipo: checkin?.tipo || 'entrada',
+      metodo: checkin?.metodo || checkin?.method || 'Huella',
+      permitido: checkin?.permitido !== false,
+      motivo: checkin?.motivo || '',
+      fecha,
+      hora,
+    };
+
+    const { error } = await client
+      .from('access_logs')
+      .upsert(accessRow, { onConflict: 'gym_id,id' });
+    if (error) {
+      const code = error.code || 'CHECKIN_UPSERT_ERROR';
+      return {
+        ok: false,
+        errorCode: code,
+        isNetworkError: isNetworkFailureError(code, error.message),
+        message: error.message,
+      };
+    }
+
+    // Espejo no bloqueante en public.checkins si la tabla existe
+    try {
+      await client.from('checkins').upsert(
+        {
+          id,
+          gym_id: gymId,
+          member_id: memberId,
+          member_nombre: memberNombre,
+          metodo: accessRow.metodo,
+          permitido: accessRow.permitido,
+          motivo: accessRow.motivo,
+          fecha,
+          hora,
+          updated_at: nowIso,
+        },
+        { onConflict: 'gym_id,id' }
+      );
+    } catch {
+      // ignore if optional checkins table is not yet created
+    }
+
+    if (memberSnapshot?.id) {
+      await upsertMemberToCloud(memberSnapshot, gymStateOrConfig).catch(() => {});
+    }
+
+    lastCloudSyncAt = nowIso;
+    lastCloudSyncError = '';
+    return { ok: true, message: `Check-in registrado en Supabase (${memberNombre}).` };
+  } catch (err: any) {
+    const code = err?.code || 'NETWORK_ERROR';
+    const msg = err instanceof Error ? err.message : 'Error de red al subir asistencia.';
+    lastCloudSyncError = `[${code}] ${msg}`;
+    return {
+      ok: false,
+      errorCode: code,
+      isNetworkError: isNetworkFailureError(code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Registra o sincroniza un anuncio de comunidad en Supabase (`public.announcements`).
+ */
+export async function upsertAnnouncementToCloud(
+  announcement: Record<string, any>,
+  gymStateOrConfig: Record<string, any> = {}
+): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const gymConfig = gymStateOrConfig?.gymConfig || gymStateOrConfig || {};
+  const gymId = announcement?.gym_id || gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const nowIso = announcement?.updated_at || new Date().toISOString();
+
+  try {
+    const { error } = await client.from('announcements').upsert(
+      {
+        id: announcement?.id || `ANN-${Date.now()}`,
+        gym_id: gymId,
+        titulo: announcement?.titulo || announcement?.title || 'Aviso del gimnasio',
+        mensaje: announcement?.mensaje || announcement?.body || announcement?.texto || '',
+        tipo: announcement?.tipo || 'info',
+        activo: announcement?.activo !== false,
+        updated_at: nowIso,
+      },
+      { onConflict: 'gym_id,id' }
+    );
+    if (error && error.code !== 'PGRST205') {
+      return {
+        ok: false,
+        errorCode: error.code || 'ANNOUNCEMENT_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+    return { ok: true, message: 'Aviso sincronizado en Supabase.' };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error de red al guardar aviso.';
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Registra un pago, renovación, venta POS o gasto en `public.movements`
+ * y actualiza al socio en `public.members` si aplica.
+ */
+export async function upsertPaymentToCloud(
+  payment: Record<string, any>,
+  gymStateOrConfig: Record<string, any> = {},
+  memberSnapshot?: Record<string, any> | null
+): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const gymConfig = gymStateOrConfig?.gymConfig || gymStateOrConfig || {};
+  const gymId = payment?.gym_id || gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const nowIso = payment?.updated_at || new Date().toISOString();
+
+  try {
+    const gymUpsert = await ensureCloudGymRow(client, gymId, gymConfig, nowIso);
+    if (gymUpsert.error) {
+      return {
+        ok: false,
+        errorCode: gymUpsert.error.code || 'GYM_UPSERT_ERROR',
+        isNetworkError: isNetworkFailureError(gymUpsert.error.code, gymUpsert.error.message),
+        message: gymUpsert.error.message,
+      };
+    }
+
+    const row = {
+      id: payment?.id || payment?.operationId || `MOV-${Date.now()}`,
+      gym_id: gymId,
+      tipo: payment?.tipo === 'gasto' ? 'gasto' : 'ingreso',
+      origen: payment?.origen || (payment?.memberId ? 'Membresía' : 'Mostrador'),
+      concepto:
+        payment?.concepto ||
+        (payment?.feeType ? `Renovación ${payment.feeType}` : 'Movimiento en caja'),
+      metodo: payment?.metodo || payment?.method || 'Efectivo',
+      monto_mxn: Number(payment?.montoMXN ?? payment?.amount ?? payment?.totalMXN ?? 0) || 0,
+      turno: payment?.turno || 'Matutino',
+      operador: payment?.trabajadorNombre || payment?.operador || '',
+      fecha: payment?.fecha || nowIso.slice(0, 10),
+      hora: payment?.hora || nowIso.slice(11, 16),
+      anulada: Boolean(payment?.anulada),
+      payload: { ...payment, gym_id: gymId, updated_at: nowIso },
+    };
+
+    const { error } = await client.from('movements').upsert(row, { onConflict: 'gym_id,id' });
+    if (error) {
+      return {
+        ok: false,
+        errorCode: error.code || 'MOVEMENT_UPSERT_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+
+    if (memberSnapshot?.id) {
+      const mRes = await upsertMemberToCloud(memberSnapshot, gymStateOrConfig);
+      if (!mRes.ok) {
+        return {
+          ok: false,
+          errorCode: mRes.errorCode,
+          isNetworkError: isNetworkFailureError(mRes.errorCode, mRes.message),
+          message: mRes.message,
+        };
+      }
+    }
+
+    lastCloudSyncAt = nowIso;
+    lastCloudSyncError = '';
+    return { ok: true, message: 'Pago sincronizado con Supabase.' };
+  } catch (err: any) {
+    const code = err?.code || 'NETWORK_ERROR';
+    const msg = err instanceof Error ? err.message : 'Error de red al subir movimiento.';
+    lastCloudSyncError = `[${code}] ${msg}`;
+    return {
+      ok: false,
+      errorCode: code,
+      isNetworkError: isNetworkFailureError(code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Envía una operación individual hacia Supabase según su tipo.
+ */
+export async function pushOperationToSupabase(
+  type: string,
+  payload: Record<string, any> = {},
+  gymState: Record<string, any> = {}
+): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const gymId = payload?.gym_id || gymState?.gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const membersList = Array.isArray(gymState?.members) ? gymState.members : [];
+  const findMember = (id?: string) =>
+    id ? membersList.find((m: any) => m?.id === id) || null : null;
+
+  if (type === 'CREATE_MEMBER' || type === 'UPDATE_MEMBER') {
+    const memberObj =
+      payload?.member && payload.member.id
+        ? payload.member
+        : findMember(payload?.id) || payload;
+    return upsertMemberToCloud(memberObj, gymState);
+  }
+
+  if (type === 'IMPORT_MEMBERS') {
+    const list = Array.isArray(payload?.members) ? payload.members : [];
+    const res = await bulkUpsertMembersToCloud(list, gymState);
+    return {
+      ok: res.ok,
+      errorCode: res.errorCode,
+      isNetworkError: (res as any).isNetworkError,
+      message: res.message,
+    };
+  }
+
+  if (type === 'CHECKIN_MEMBER') {
+    const memberObj = payload?.memberSnapshot || findMember(payload?.memberId);
+    return upsertCheckinToCloud({ ...payload, gym_id: gymId }, gymState, memberObj);
+  }
+
+  if (type === 'RENEW_MEMBER' || type === 'POS_SALE' || type === 'REGISTER_EXPENSE') {
+    const memberObj = payload?.memberSnapshot || findMember(payload?.memberId);
+    return upsertPaymentToCloud(
+      {
+        ...payload,
+        gym_id: gymId,
+        tipo: type === 'REGISTER_EXPENSE' ? 'gasto' : 'ingreso',
+      },
+      gymState,
+      memberObj
+    );
+  }
+
+  if (type === 'LOG_MEMBER_WEIGHT' || type === 'LOG_EXERCISE') {
+    const memberObj = findMember(payload?.memberId);
+    if (memberObj) {
+      return upsertMemberToCloud(memberObj, gymState);
+    }
+  }
+
+  if (type === 'CREATE_ANNOUNCEMENT' || type === 'SYNC_ANNOUNCEMENT') {
+    return upsertAnnouncementToCloud({ ...payload, gym_id: gymId }, gymState);
+  }
+
+  const snapRes = await syncGymStateToCloud(gymState, { force: true });
+  return {
+    ok: snapRes.ok,
+    errorCode: snapRes.errorCode,
+    isNetworkError: isNetworkFailureError(snapRes.errorCode, snapRes.message),
+    message: snapRes.message,
+  };
+}
+
+/**
+ * Sube socios que existen únicamente en localStorage (o con cambios más recientes) hacia `public.members`.
+ */
+export async function syncLocalOnlyMembersToCloud(
+  gymState: Record<string, any> = {}
+): Promise<{ ok: boolean; count: number; isNetworkError?: boolean; errorCode?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, count: 0, errorCode: 'NO_SUPABASE_CLIENT' };
+  const gymId = gymState?.gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const localMembers = (Array.isArray(gymState?.members) ? gymState.members : []).filter(
+    (m: any) => m && m.id && (m.gym_id || gymId) === gymId
+  );
+  if (localMembers.length === 0) return { ok: true, count: 0 };
+
+  try {
+    const { data, error } = await client
+      .from('members')
+      .select('id, updated_at')
+      .eq('gym_id', gymId);
+    if (error) {
+      return {
+        ok: false,
+        count: 0,
+        errorCode: error.code,
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+      };
+    }
+    const cloudMap = new Map((Array.isArray(data) ? data : []).map((r: any) => [r.id, r]));
+    const pending = localMembers.filter((m: any) => {
+      const remote = cloudMap.get(m.id);
+      if (!remote) return true;
+      return Boolean(m.updated_at && (!remote.updated_at || m.updated_at > remote.updated_at));
+    });
+    if (pending.length === 0) return { ok: true, count: 0 };
+    const pushRes = await bulkUpsertMembersToCloud(pending, gymState);
+    return {
+      ok: pushRes.ok,
+      count: pushRes.ok ? pushRes.count : 0,
+      errorCode: pushRes.errorCode,
+      isNetworkError: (pushRes as any).isNetworkError,
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : '';
+    return {
+      ok: false,
+      count: 0,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+    };
+  }
+}
+
+/**
+ * Worker de drenado Cloud-First de `jso_offline_queue`:
+ * vacía operaciones pendientes hacia Supabase en orden cronológico y sube socios locales faltantes.
+ */
+export async function flushOfflineQueueToSupabase({
+  gymId = DEFAULT_GYM_ID,
+  gymState = {},
+  backendOnline = false,
+  syncBatchFn,
+}: {
+  gymId?: string;
+  gymState?: Record<string, any>;
+  backendOnline?: boolean;
+  syncBatchFn?: (args: { gym_id: string; operations: any[] }) => Promise<any>;
+}): Promise<{
+  ok: boolean;
+  synced: number;
+  localMembersSynced: number;
+  remaining: number;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const queue = loadSyncQueue();
+  const pendingForGym = queue
+    .filter((item: any) => (item?.gym_id || gymId) === gymId)
+    .sort((a: any, b: any) => {
+      const ta = Date.parse(a.updated_at || a.payload?.updated_at || a.createdAt || 0) || 0;
+      const tb = Date.parse(b.updated_at || b.payload?.updated_at || b.createdAt || 0) || 0;
+      return ta - tb;
+    });
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      ok: false,
+      synced: 0,
+      localMembersSynced: 0,
+      remaining: queue.length,
+      isNetworkError: true,
+      message: 'Sin Wi-Fi detectado.',
+    };
+  }
+  if (loadConnectivityMode() === 'offline') {
+    return {
+      ok: false,
+      synced: 0,
+      localMembersSynced: 0,
+      remaining: queue.length,
+      message: 'Modo offline manual activo.',
+    };
+  }
+
+  const confirmedIds: string[] = [];
+  let netErr = false;
+
+  for (const op of pendingForGym) {
+    const res = await pushOperationToSupabase(op.type, op.payload || {}, gymState);
+    if (res.ok) {
+      confirmedIds.push(op.operationId || op.uuid);
+    } else if (res.isNetworkError) {
+      netErr = true;
+      break;
+    }
+  }
+
+  if (confirmedIds.length > 0) {
+    removeSyncedOperations(confirmedIds);
+    if (backendOnline && typeof syncBatchFn === 'function') {
+      const confirmedOps = pendingForGym.filter((op: any) =>
+        confirmedIds.includes(op.operationId || op.uuid)
+      );
+      syncBatchFn({ gym_id: gymId, operations: confirmedOps }).catch(() => {});
+    }
+  }
+
+  let localMembersSynced = 0;
+  if (!netErr) {
+    const missingRes = await syncLocalOnlyMembersToCloud(gymState);
+    if (missingRes.ok) {
+      localMembersSynced = missingRes.count;
+    } else if (missingRes.isNetworkError) {
+      netErr = true;
+    }
+  }
+
+  const remaining = loadSyncQueue().length;
+  return {
+    ok: !netErr,
+    synced: confirmedIds.length,
+    localMembersSynced,
+    remaining,
+    isNetworkError: netErr,
+    message:
+      confirmedIds.length > 0 || localMembersSynced > 0
+        ? `Sincronizado con la nube (${confirmedIds.length} ops, ${localMembersSynced} socios).`
+        : remaining === 0
+        ? 'En línea · Sincronizado'
+        : 'Pendiente de subir a Supabase.',
+  };
 }
 
 /**
@@ -550,33 +1154,49 @@ export async function upsertMemberToCloud(
 export async function pullGymDataFromCloud(gymId: string = DEFAULT_GYM_ID): Promise<{
   ok: boolean;
   errorCode?: string;
+  isNetworkError?: boolean;
   message?: string;
   members?: Record<string, any>[];
   gymConfig?: Record<string, any> | null;
   machines?: Record<string, any>[];
   accessLogs?: Record<string, any>[];
+  announcements?: Record<string, any>[];
   snapshot?: Record<string, any> | null;
 } | null> {
   const client = getSupabaseClient();
   if (!client || !gymId) return null;
   try {
-    const [membersRes, settingsRes, machinesRes, logsRes, snapRes] = await Promise.all([
-      client.from('members').select('*').eq('gym_id', gymId),
-      client.from('gym_settings').select('*').eq('gym_id', gymId).maybeSingle(),
-      client.from('machines').select('*').eq('gym_id', gymId),
-      client
-        .from('access_logs')
-        .select('*')
-        .eq('gym_id', gymId)
-        .order('created_at', { ascending: false })
-        .limit(250),
-      client.from('gym_snapshots').select('snapshot, updated_at').eq('gym_id', gymId).maybeSingle(),
-    ]);
+    const [membersRes, settingsRes, machinesRes, logsRes, snapRes, checkinsRes, announcementsRes] =
+      await Promise.all([
+        client.from('members').select('*').eq('gym_id', gymId),
+        client.from('gym_settings').select('*').eq('gym_id', gymId).maybeSingle(),
+        client.from('machines').select('*').eq('gym_id', gymId),
+        client
+          .from('access_logs')
+          .select('*')
+          .eq('gym_id', gymId)
+          .order('created_at', { ascending: false })
+          .limit(250),
+        client.from('gym_snapshots').select('snapshot, updated_at').eq('gym_id', gymId).maybeSingle(),
+        client
+          .from('checkins')
+          .select('*')
+          .eq('gym_id', gymId)
+          .order('updated_at', { ascending: false })
+          .limit(250),
+        client
+          .from('announcements')
+          .select('*')
+          .eq('gym_id', gymId)
+          .order('updated_at', { ascending: false })
+          .limit(50),
+      ]);
 
     if (membersRes.error) {
       return {
         ok: false,
         errorCode: membersRes.error.code || 'SUPABASE_READ_ERROR',
+        isNetworkError: isNetworkFailureError(membersRes.error.code, membersRes.error.message),
         message: membersRes.error.message,
       };
     }
@@ -592,6 +1212,20 @@ export async function pullGymDataFromCloud(gymId: string = DEFAULT_GYM_ID): Prom
         ? snap.members
         : [];
 
+    const directAnnouncements =
+      !announcementsRes?.error && Array.isArray(announcementsRes?.data)
+        ? announcementsRes.data
+            .filter((a: any) => a?.activo !== false)
+            .map((a: any) => ({
+              id: a.id,
+              gym_id: a.gym_id,
+              titulo: a.titulo || 'Aviso',
+              mensaje: a.mensaje || '',
+              tipo: a.tipo || 'info',
+              updated_at: a.updated_at || '',
+            }))
+        : [];
+
     const settingsPayload =
       settingsRes?.data?.payload && typeof settingsRes.data.payload === 'object'
         ? settingsRes.data.payload
@@ -604,6 +1238,7 @@ export async function pullGymDataFromCloud(gymId: string = DEFAULT_GYM_ID): Prom
           nombreGym: settingsRes.data.nombre_gym || settingsPayload?.nombreGym || snap?.gymConfig?.nombreGym || 'BLACK HORSE GYM',
           capacidadMaxima:
             Number(settingsRes.data.capacidad_maxima || settingsPayload?.capacidadMaxima || snap?.gymConfig?.capacidadMaxima) || 120,
+          ...(directAnnouncements.length > 0 ? { avisosComunidad: directAnnouncements } : {}),
         }
       : snap?.gymConfig || null;
 
@@ -622,20 +1257,31 @@ export async function pullGymDataFromCloud(gymId: string = DEFAULT_GYM_ID): Prom
         }))
       : [];
 
-    const directLogs = Array.isArray(logsRes?.data)
-      ? logsRes.data.map((l: any) => ({
-          id: l.id,
-          gym_id: l.gym_id,
-          memberId: l.member_id || '',
-          nombre: l.member_nombre || '',
-          tipo: l.tipo || 'entrada',
-          metodo: l.metodo || 'Huella',
-          permitido: l.permitido !== false,
-          motivo: l.motivo || '',
-          fecha: l.fecha || (typeof l.created_at === 'string' ? l.created_at.slice(0, 10) : ''),
-          hora: l.hora || '',
-        }))
-      : [];
+    const logsRaw =
+      Array.isArray(logsRes?.data) && logsRes.data.length > 0
+        ? logsRes.data
+        : !checkinsRes?.error && Array.isArray(checkinsRes?.data)
+        ? checkinsRes.data
+        : [];
+
+    const directLogs = logsRaw.map((l: any) => ({
+      id: l.id,
+      gym_id: l.gym_id,
+      memberId: l.member_id || '',
+      nombre: l.member_nombre || '',
+      tipo: l.tipo || 'entrada',
+      metodo: l.metodo || 'Huella',
+      permitido: l.permitido !== false,
+      motivo: l.motivo || '',
+      fecha:
+        l.fecha ||
+        (typeof l.created_at === 'string'
+          ? l.created_at.slice(0, 10)
+          : typeof l.updated_at === 'string'
+          ? l.updated_at.slice(0, 10)
+          : ''),
+      hora: l.hora || '',
+    }));
 
     lastCloudSyncAt = new Date().toISOString();
     lastCloudSyncError = '';
@@ -646,13 +1292,16 @@ export async function pullGymDataFromCloud(gymId: string = DEFAULT_GYM_ID): Prom
       gymConfig: hydratedConfig,
       machines: directMachines.length > 0 ? directMachines : snap?.machines || [],
       accessLogs: directLogs.length > 0 ? directLogs : snap?.accessLogs || [],
+      announcements: directAnnouncements,
       snapshot: snap,
     };
   } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error al consultar Supabase.';
     return {
       ok: false,
       errorCode: err?.code || 'SUPABASE_PULL_ERROR',
-      message: err instanceof Error ? err.message : 'Error al consultar Supabase.',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
     };
   }
 }
@@ -700,7 +1349,8 @@ export async function pullMasterRegistryFromCloud() {
 }
 
 /**
- * Suscripción en tiempo real a cambios de un gimnasio vía Supabase Realtime.
+ * Suscripción en tiempo real a cambios de un gimnasio vía Supabase Realtime
+ * (`gym_snapshots`, `members`, `access_logs`, `checkins`, `announcements`).
  */
 export function subscribeRealtimeGym(
   gymId: string,
@@ -709,6 +1359,17 @@ export function subscribeRealtimeGym(
   const client = getSupabaseClient();
   if (!client || !gymId) return () => {};
   try {
+    const notifyTableChange = (table: string, payload: any) => {
+      lastCloudSyncAt = new Date().toISOString();
+      onRemoteSnapshot({
+        __tableChange: true,
+        table,
+        eventType: payload?.eventType || 'UPDATE',
+        newRow: payload?.new || null,
+        oldRow: payload?.old || null,
+      });
+    };
+
     const channel = client
       .channel(`jso-gym-${gymId}`)
       .on(
@@ -726,6 +1387,26 @@ export function subscribeRealtimeGym(
             onRemoteSnapshot(snap);
           }
         }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'members', filter: `gym_id=eq.${gymId}` },
+        (payload: any) => notifyTableChange('members', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'access_logs', filter: `gym_id=eq.${gymId}` },
+        (payload: any) => notifyTableChange('access_logs', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'checkins', filter: `gym_id=eq.${gymId}` },
+        (payload: any) => notifyTableChange('checkins', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'announcements', filter: `gym_id=eq.${gymId}` },
+        (payload: any) => notifyTableChange('announcements', payload)
       )
       .subscribe();
 
@@ -759,7 +1440,7 @@ export function loadScopedLocalGymData(gymId: string) {
   };
 }
 
-function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
+export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
   const payload = row?.payload && typeof row.payload === 'object' ? row.payload : {};
   const cleanPhone = normalizePhone(row.telefono || payload.telefono || '');
   const cleanPin = String(row.pin_portal || payload.pinPortal || payload.pin || '').trim();

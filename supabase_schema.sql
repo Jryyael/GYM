@@ -201,6 +201,35 @@ CREATE TABLE IF NOT EXISTS public.access_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_access_logs_gym_fecha ON public.access_logs(gym_id, fecha);
 
+-- 11b. Registro de Check-ins en Tiempo Real (espejo cloud-first)
+CREATE TABLE IF NOT EXISTS public.checkins (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  member_id TEXT,
+  member_nombre TEXT DEFAULT '',
+  metodo TEXT DEFAULT 'Huella',
+  permitido BOOLEAN NOT NULL DEFAULT TRUE,
+  motivo TEXT DEFAULT '',
+  fecha DATE,
+  hora TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_checkins_gym_fecha ON public.checkins(gym_id, fecha);
+
+-- 11c. Avisos y Comunicados de Comunidad (/mi-gym)
+CREATE TABLE IF NOT EXISTS public.announcements (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  titulo TEXT NOT NULL DEFAULT '',
+  mensaje TEXT NOT NULL DEFAULT '',
+  tipo TEXT DEFAULT 'info',
+  activo BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_announcements_gym_id ON public.announcements(gym_id);
+
 -- 12. Snapshot Completo para Sincronización Híbrida Instantánea
 CREATE TABLE IF NOT EXISTS public.gym_snapshots (
   gym_id TEXT PRIMARY KEY REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
@@ -333,7 +362,7 @@ BEGIN
     SELECT unnest(ARRAY[
       'gyms', 'gym_requests', 'gym_settings', 'members', 'staff',
       'inventory', 'movements', 'shifts', 'machines', 'routines',
-      'access_logs', 'gym_snapshots'
+      'access_logs', 'checkins', 'announcements', 'gym_snapshots'
     ])
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
@@ -346,8 +375,10 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.access_logs, public.gym_snapshots';
+    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.access_logs, public.checkins, public.announcements, public.gym_snapshots';
   END IF;
 EXCEPTION WHEN OTHERS THEN
   NULL;
 END $$;
+
+NOTIFY pgrst, 'reload schema';

@@ -117,8 +117,12 @@ import {
   saveStaffSession,
 } from './utils/storage';
 import {
+  bulkUpsertMembersToCloud,
+  flushOfflineQueueToSupabase,
+  hydrateMemberFromSupabaseRow,
   isSupabaseConfigured,
   pullGymDataFromCloud,
+  pushOperationToSupabase,
   subscribeRealtimeGym,
   syncGymStateToCloud,
   upsertMemberToCloud,
@@ -250,6 +254,11 @@ export default function App() {
   const [connectivityMode, setConnectivityMode] = useState(() => loadConnectivityMode());
   const [pendingSyncCount, setPendingSyncCount] = useState(() => loadSyncQueue().length);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [cloudReachable, setCloudReachable] = useState(true);
+  const isFlushingCloudRef = React.useRef(false);
+  const runCloudQueueWorkerRef = React.useRef(null);
+  const [isSyncingMembersCloud, setIsSyncingMembersCloud] = useState(false);
+  const autoSyncedMembersGymRef = React.useRef('');
   const [isResetting, setIsResetting] = useState(false);
   const [toast, setToast] = useState(null);
   const showSplashRef = React.useRef(true);
@@ -261,6 +270,7 @@ export default function App() {
   const isOfflineEffective =
     connectivityMode === 'offline' ||
     !navigatorOnline ||
+    !cloudReachable ||
     (connectivityMode === 'online' && !backendOnline && !isSupabaseConfigured());
 
   useEffect(() => {
@@ -476,7 +486,11 @@ export default function App() {
 
     const onBrowserOnline = () => {
       setNavigatorOnline(true);
+      setCloudReachable(true);
       probeHealth();
+      if (typeof runCloudQueueWorkerRef.current === 'function') {
+        runCloudQueueWorkerRef.current({ reason: 'online' });
+      }
     };
     const onBrowserOffline = () => {
       setNavigatorOnline(false);
@@ -626,66 +640,192 @@ export default function App() {
     };
   }, [activeGymId, canUseHardwareBridge, cloudConfigured]);
 
-  // Automatic flush of offline syncQueue as soon as internet / online mode returns
-  useEffect(() => {
-    if (isOfflineEffective || isSyncing) return;
-    const pending = loadSyncQueue().filter((op) => (op.gym_id || activeGymId) === activeGymId);
-    if (pending.length === 0) return;
+  const mergeCloudDataIntoState = useCallback((cloudData) => {
+    if (!cloudData?.ok) return;
+    commitGymState((prev) => {
+      const nextMembers =
+        Array.isArray(cloudData.members) && cloudData.members.length > 0
+          ? (() => {
+              const merged = new Map(cloudData.members.map((m) => [m.id, m]));
+              for (const lm of prev.members || []) {
+                if (!lm?.id) continue;
+                const cm = merged.get(lm.id);
+                if (!cm || (lm.updated_at && (!cm.updated_at || lm.updated_at > cm.updated_at))) {
+                  merged.set(lm.id, lm);
+                }
+              }
+              return Array.from(merged.values());
+            })()
+          : prev.members;
+      const nextLogs =
+        Array.isArray(cloudData.accessLogs) && cloudData.accessLogs.length > 0
+          ? (() => {
+              const logMap = new Map(cloudData.accessLogs.map((l) => [l.id, l]));
+              for (const ll of prev.accessLogs || []) {
+                if (ll?.id && !logMap.has(ll.id)) {
+                  logMap.set(ll.id, ll);
+                }
+              }
+              return Array.from(logMap.values()).slice(0, 250);
+            })()
+          : prev.accessLogs;
+      return {
+        ...prev,
+        members: nextMembers,
+        ...(cloudData.gymConfig ? { gymConfig: { ...prev.gymConfig, ...cloudData.gymConfig } } : {}),
+        ...(Array.isArray(cloudData.machines) && cloudData.machines.length > 0
+          ? { machines: cloudData.machines }
+          : {}),
+        accessLogs: nextLogs,
+      };
+    });
+  }, [commitGymState]);
 
-    let cancelled = false;
-    setIsSyncing(true);
-    flushSyncQueue({ gymId: activeGymId, syncBatchFn: backendSync.syncBatch })
-      .then((res) => {
-        if (cancelled) return;
-        setPendingSyncCount(loadSyncQueue().length);
-        if (res.ok && res.synced > 0) {
-          showToast(`${res.synced} operación(es) offline sincronizada(s) con la nube.`);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsSyncing(false);
+  const runCloudQueueWorker = useCallback(async ({ reason = 'interval' } = {}) => {
+    if (isFlushingCloudRef.current) return null;
+    if (connectivityMode === 'offline') return null;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+    if (!isSupabaseConfigured()) return null;
+
+    isFlushingCloudRef.current = true;
+    const hadPending = loadSyncQueue().length > 0;
+    if (hadPending) setIsSyncing(true);
+    try {
+      const res = await flushOfflineQueueToSupabase({
+        gymId: activeGymId,
+        gymState: gymStateRef.current,
+        backendOnline,
+        syncBatchFn: backendSync.syncBatch,
       });
+      setPendingSyncCount(res.remaining);
+      setCloudReachable(!res.isNetworkError);
+      if (res.ok && (res.synced > 0 || res.localMembersSynced > 0)) {
+        showToastRef.current?.(
+          res.remaining === 0
+            ? `En línea · Sincronizado (${res.synced + res.localMembersSynced} registro(s) subidos).`
+            : `${res.synced} operación(es) offline sincronizada(s) con Supabase.`
+        );
+      }
+      if (res.ok && res.remaining === 0 && (reason === 'online' || reason === 'interval')) {
+        const refreshed = await pullGymDataFromCloud(activeGymId);
+        if (refreshed?.ok) {
+          mergeCloudDataIntoState(refreshed);
+        }
+      }
+      return res;
+    } finally {
+      isFlushingCloudRef.current = false;
+      setIsSyncing(false);
+    }
+  }, [activeGymId, backendOnline, connectivityMode, mergeCloudDataIntoState]);
+  runCloudQueueWorkerRef.current = runCloudQueueWorker;
 
-    return () => {
-      cancelled = true;
-    };
-  }, [isOfflineEffective, pendingSyncCount, activeGymId]);
+  // Automatic flush on recovery + 10-second background worker while internet is available
+  useEffect(() => {
+    if (isOfflineEffective || !isSupabaseConfigured()) return undefined;
+    runCloudQueueWorker({ reason: 'mount_or_online' });
+    const timer = setInterval(() => {
+      runCloudQueueWorker({ reason: 'interval' });
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [isOfflineEffective, pendingSyncCount, activeGymId, runCloudQueueWorker]);
 
-  // Real-time cloud pull on boot + Supabase Realtime subscription
+  // Real-time cloud pull on boot + Supabase Realtime subscription (Google Docs sync)
   useEffect(() => {
     if (isOfflineEffective || !isSupabaseConfigured()) return undefined;
     let active = true;
     pullGymDataFromCloud(activeGymId).then((cloudData) => {
       if (!active || !cloudData?.ok) return;
-      commitGymState((prev) => ({
-        ...prev,
-        ...(Array.isArray(cloudData.members) && cloudData.members.length > 0
-          ? { members: cloudData.members }
-          : {}),
-        ...(cloudData.gymConfig ? { gymConfig: cloudData.gymConfig } : {}),
-        ...(Array.isArray(cloudData.machines) && cloudData.machines.length > 0
-          ? { machines: cloudData.machines }
-          : {}),
-        ...(Array.isArray(cloudData.accessLogs) && cloudData.accessLogs.length > 0
-          ? { accessLogs: cloudData.accessLogs }
-          : {}),
-      }));
+      mergeCloudDataIntoState(cloudData);
     });
     const unsubRealtime = subscribeRealtimeGym(activeGymId, (remoteSnapshot) => {
-      if (remoteSnapshot && typeof remoteSnapshot === 'object') {
-        commitGymState((prev) => ({
-          ...prev,
-          ...(Array.isArray(remoteSnapshot.members) ? { members: remoteSnapshot.members } : {}),
-          ...(Array.isArray(remoteSnapshot.gyms) ? { gyms: remoteSnapshot.gyms } : {}),
-          ...(remoteSnapshot.gymConfig ? { gymConfig: remoteSnapshot.gymConfig } : {}),
-        }));
+      if (!remoteSnapshot || typeof remoteSnapshot !== 'object') return;
+      if (remoteSnapshot.__tableChange) {
+        const { table, newRow } = remoteSnapshot;
+        if (table === 'members' && newRow?.id) {
+          const hydrated = hydrateMemberFromSupabaseRow(newRow);
+          commitGymState((prev) => {
+            const exists = (prev.members || []).some((m) => m.id === hydrated.id);
+            const nextMembers = exists
+              ? (prev.members || []).map((m) => (m.id === hydrated.id ? hydrated : m))
+              : [hydrated, ...(prev.members || [])];
+            return { ...prev, members: nextMembers };
+          });
+        } else if ((table === 'access_logs' || table === 'checkins') && newRow?.id) {
+          const logItem = {
+            id: newRow.id,
+            gym_id: newRow.gym_id || activeGymId,
+            memberId: newRow.member_id || '',
+            nombre: newRow.member_nombre || '',
+            tipo: newRow.tipo || 'entrada',
+            metodo: newRow.metodo || 'Huella',
+            permitido: newRow.permitido !== false,
+            motivo: newRow.motivo || '',
+            fecha: newRow.fecha || '',
+            hora: newRow.hora || '',
+          };
+          commitGymState((prev) => ({
+            ...prev,
+            accessLogs: [
+              logItem,
+              ...(prev.accessLogs || []).filter((l) => l.id !== logItem.id),
+            ].slice(0, 250),
+          }));
+        } else if (table === 'announcements' && newRow?.id) {
+          pullGymDataFromCloud(activeGymId).then((fresh) => {
+            if (active && fresh?.ok) mergeCloudDataIntoState(fresh);
+          });
+        }
+        return;
       }
+      commitGymState((prev) => ({
+        ...prev,
+        ...(Array.isArray(remoteSnapshot.members) ? { members: remoteSnapshot.members } : {}),
+        ...(Array.isArray(remoteSnapshot.gyms) ? { gyms: remoteSnapshot.gyms } : {}),
+        ...(remoteSnapshot.gymConfig ? { gymConfig: remoteSnapshot.gymConfig } : {}),
+      }));
     });
     return () => {
       active = false;
       unsubRealtime();
     };
-  }, [activeGymId, isOfflineEffective, commitGymState]);
+  }, [activeGymId, isOfflineEffective, commitGymState, mergeCloudDataIntoState]);
+
+  // Silent Admin auto-sync: push local members missing from Supabase `public.members`
+  useEffect(() => {
+    if (
+      !isStaffAuthenticated ||
+      isMemberRoleActive ||
+      portalMode ||
+      isOfflineEffective ||
+      !isSupabaseConfigured()
+    ) {
+      return undefined;
+    }
+    if (autoSyncedMembersGymRef.current === activeGymId) return undefined;
+    let active = true;
+    pullGymDataFromCloud(activeGymId).then((cloudData) => {
+      if (!active || !cloudData?.ok) return;
+      const localMembers = (gymStateRef.current?.members || []).filter(
+        (m) => m && m.id && (m.gym_id || activeGymId) === activeGymId
+      );
+      const cloudMap = new Map(
+        (Array.isArray(cloudData.members) ? cloudData.members : []).map((m) => [m.id, m])
+      );
+      const pendingLocal = localMembers.filter((m) => {
+        const remote = cloudMap.get(m.id);
+        if (!remote) return true;
+        return Boolean(m.updated_at && (!remote.updated_at || m.updated_at > remote.updated_at));
+      });
+      autoSyncedMembersGymRef.current = activeGymId;
+      if (pendingLocal.length > 0) {
+        bulkUpsertMembersToCloud(pendingLocal, gymStateRef.current).catch(() => {});
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeGymId, isOfflineEffective, isStaffAuthenticated, isMemberRoleActive, portalMode]);
 
   // Listen to enrollment-active event so verification pauses cleanly during 4-touch enrollment
   useEffect(() => {
@@ -1024,12 +1164,26 @@ export default function App() {
   };
 
   const syncOrQueueOperation = async (type, payload, remoteCallFn) => {
+    const nowIso = payload?.updated_at || new Date().toISOString();
     const stampedPayload = {
       ...(payload || {}),
       gym_id: activeGymId,
-      updated_at: payload?.updated_at || new Date().toISOString(),
+      updated_at: nowIso,
     };
-    if (!isOfflineEffective && backendOnline && typeof remoteCallFn === 'function') {
+    const browserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (!isOfflineEffective && browserOnline && isSupabaseConfigured()) {
+      const supaRes = await pushOperationToSupabase(type, stampedPayload, gymStateRef.current);
+      if (supaRes?.ok) {
+        setCloudReachable(true);
+        if (backendOnline && typeof remoteCallFn === 'function') {
+          remoteCallFn().catch?.(() => {});
+        }
+        return supaRes;
+      }
+      if (supaRes?.isNetworkError) {
+        setCloudReachable(false);
+      }
+    } else if (!isOfflineEffective && backendOnline && typeof remoteCallFn === 'function') {
       const res = await remoteCallFn();
       if (res && res.ok !== false && !res.offlineForced) {
         return res;
@@ -1039,7 +1193,7 @@ export default function App() {
       gym_id: activeGymId,
       type,
       payload: stampedPayload,
-      updated_at: stampedPayload.updated_at,
+      updated_at: nowIso,
     });
     setPendingSyncCount(nextQueue.length);
     return null;
@@ -1051,35 +1205,65 @@ export default function App() {
       showToast('Tienes Modo Offline forzado. Cambia a Automático o En Línea para sincronizar.');
       return;
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast('Sin Wi-Fi. Los cambios se subirán automáticamente en cuanto regrese internet.');
+      return;
+    }
     setIsSyncing(true);
     try {
+      const queueRes = await flushOfflineQueueToSupabase({
+        gymId: activeGymId,
+        gymState: gymStateRef.current,
+        backendOnline,
+        syncBatchFn: backendSync.syncBatch,
+      });
       const cloudRes = isSupabaseConfigured()
         ? await syncGymStateToCloud(gymStateRef.current, { force: true })
         : null;
       const reachable = await checkBackendHealth(true);
-      setBackendOnline(reachable || Boolean(cloudRes?.syncedToCloud));
-      if (!reachable && !cloudRes?.syncedToCloud) {
+      const anyCloudOk = Boolean(cloudRes?.syncedToCloud || (queueRes?.ok && !queueRes?.isNetworkError));
+      setCloudReachable(!queueRes?.isNetworkError);
+      setBackendOnline(reachable || anyCloudOk);
+      if (!reachable && !anyCloudOk) {
         showToast(
           cloudRes?.message ||
-            'Sin conexión con el servidor. Las operaciones siguen guardadas localmente.'
+            'Sin Wi-Fi o sin conexión con Supabase. Operaciones guardadas en jso_offline_queue.'
         );
         return;
       }
-      if (reachable) {
-        await flushSyncQueue({
-          gymId: activeGymId,
-          syncBatchFn: backendSync.syncBatch,
-        });
-      }
       const left = loadSyncQueue().length;
       setPendingSyncCount(left);
+      if (anyCloudOk) {
+        const refreshed = await pullGymDataFromCloud(activeGymId);
+        if (refreshed?.ok) mergeCloudDataIntoState(refreshed);
+      }
       showToast(
-        cloudRes?.syncedToCloud
-          ? `Sincronización completada con Supabase (${activeGymId}).`
-          : 'Todo está al día (0 operaciones pendientes).'
+        left === 0
+          ? 'En línea · Sincronizado con Supabase.'
+          : `Sincronización parcial (${left} pendiente(s) en cola).`
       );
     } finally {
       setIsSyncing(false);
+    }
+  };
+
+  const handleSyncMembersToCloud = async () => {
+    if (isSyncingMembersCloud) return;
+    if (!isSupabaseConfigured()) {
+      showToast('Supabase no está configurado en el proyecto.');
+      return;
+    }
+    setIsSyncingMembersCloud(true);
+    try {
+      const res = await bulkUpsertMembersToCloud(scopedMembers, gymStateRef.current);
+      if (res.ok) {
+        autoSyncedMembersGymRef.current = activeGymId;
+        showToast(res.message);
+      } else {
+        showToast(`Error al sincronizar [${res.errorCode || 'SUPABASE'}]: ${res.message}`);
+      }
+    } finally {
+      setIsSyncingMembersCloud(false);
     }
   };
 
@@ -1376,14 +1560,21 @@ export default function App() {
     }
 
     if (result.allowed) {
+      const latestLog = nextState.accessLogs?.[0] || null;
       syncOrQueueOperation(
         'CHECKIN_MEMBER',
         {
+          id: latestLog?.id || `CHK-${Date.now()}`,
           memberId: result.memberId || memberId,
+          nombre: enrichedMember?.nombre || latestLog?.nombre || 'Socio',
           franjaHoraria: gymState.timeSlot,
-          metodo: method || 'Check-in Manual / Huella',
-          motivo: 'Acceso concedido',
+          metodo: method || latestLog?.metodo || 'Check-in Manual / Huella',
+          motivo: latestLog?.motivo || 'Acceso concedido',
           permitido: true,
+          fecha: latestLog?.fecha || new Date().toISOString().slice(0, 10),
+          hora: latestLog?.hora || '',
+          memberSnapshot: resolvedMember,
+          updated_at: new Date().toISOString(),
         },
         () => backendSync.checkinMember(result.memberId || memberId, gymState.timeSlot)
       );
@@ -1824,19 +2015,18 @@ export default function App() {
       }
       membershipItems.forEach((mItem) => {
         if (!mItem.memberId) return;
+        const updatedM = (ok.members || []).find((m) => m.id === mItem.memberId);
         const renewPayload = {
           memberId: mItem.memberId,
           feeType: mItem.planName || mItem.planId || 'Mensualidad',
           amount: Number(mItem.amount ?? mItem.precioMXN) || 0,
           method: payload.method || mItem.paymentMethod || 'Efectivo',
+          memberSnapshot: updatedM || null,
+          updated_at: new Date().toISOString(),
         };
         syncOrQueueOperation('RENEW_MEMBER', renewPayload, () =>
           backendSync.renewMember(mItem.memberId, renewPayload)
         );
-        const updatedM = (ok.members || []).find((m) => m.id === mItem.memberId);
-        if (updatedM && !isOfflineEffective && isSupabaseConfigured()) {
-          upsertMemberToCloud(updatedM, ok).catch(() => {});
-        }
       });
     }
     return ok;
@@ -2258,21 +2448,17 @@ export default function App() {
               if (ok) {
                 const targetMemberId = payload.id || ok.members?.[0]?.id;
                 const savedMemberRecord = (ok.members || []).find((m) => m.id === targetMemberId);
-                if (savedMemberRecord && !isOfflineEffective && isSupabaseConfigured()) {
-                  upsertMemberToCloud(savedMemberRecord, ok).then((cloudRes) => {
-                    if (cloudRes && !cloudRes.ok) {
-                      showToast(
-                        `Aviso nube [${cloudRes.errorCode || 'SUPABASE'}]: ${cloudRes.message}`
-                      );
-                    }
-                  });
-                }
                 const explicitPin = payload.pinPortal ?? payload.pin;
                 const nowUpdatedAt = payload.updated_at || new Date().toISOString();
                 if (payload.id) {
                   syncOrQueueOperation(
                     'UPDATE_MEMBER',
-                    { ...payload, updated_at: nowUpdatedAt },
+                    {
+                      ...payload,
+                      ...(savedMemberRecord || {}),
+                      member: savedMemberRecord,
+                      updated_at: nowUpdatedAt,
+                    },
                     () =>
                       backendSync.updateMember(payload.id, {
                         nombre: payload.nombre,
@@ -2316,8 +2502,13 @@ export default function App() {
                     cobrarAhora: false,
                     updated_at: createdMember?.updated_at || nowUpdatedAt,
                   };
-                  syncOrQueueOperation('CREATE_MEMBER', createPayload, () =>
-                    backendSync.createMember(createPayload)
+                  syncOrQueueOperation(
+                    'CREATE_MEMBER',
+                    {
+                      ...createPayload,
+                      member: createdMember,
+                    },
+                    () => backendSync.createMember(createPayload)
                   );
                   if (shouldQueueInitialPayment && createdMember) {
                     const ticketPlan =
@@ -2400,6 +2591,8 @@ export default function App() {
               handleSelectTab('cash');
             }}
             onLockOrSwitchOperator={handleLockOrSwitchOperator}
+            onSyncMembersToCloud={handleSyncMembersToCloud}
+            isSyncingMembersCloud={isSyncingMembersCloud}
           />
         )}
 

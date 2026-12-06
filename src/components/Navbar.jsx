@@ -229,12 +229,12 @@ export default function Navbar({
   const syncStatusLabel = isSyncing
     ? `Sincronizando (${pendingSyncCount})...`
     : isOfflineEffective
-    ? `Sin internet - Guardado local${pendingSyncCount > 0 ? ` (${pendingSyncCount})` : ''}`
+    ? `Sin Wi-Fi · Pendiente de subir (${pendingSyncCount})`
     : hardwareNotDetected
-    ? 'Nube activa · Hardware local no detectado'
+    ? 'En línea · Sincronizado'
     : pendingSyncCount > 0
-    ? `En línea · Pendientes (${pendingSyncCount})`
-    : 'En línea';
+    ? `Subiendo (${pendingSyncCount})...`
+    : 'En línea · Sincronizado';
 
   const nextConnectivityMode =
     connectivityMode === 'auto'
@@ -250,10 +250,12 @@ export default function Navbar({
       : 'Automático';
 
   const statusPillLabel = isSyncing
-    ? 'Sincronizando'
+    ? `Sincronizando (${pendingSyncCount})...`
     : isOfflineEffective
-    ? `Offline${pendingSyncCount > 0 ? ` (${pendingSyncCount})` : ''}`
-    : 'Sistema OK';
+    ? `Sin Wi-Fi · Pendiente de subir (${pendingSyncCount})`
+    : pendingSyncCount > 0
+    ? `Pendiente de subir (${pendingSyncCount})`
+    : 'En línea · Sincronizado';
 
   const statusDotClass = isSyncing
     ? 'bg-amber-500 animate-pulse'

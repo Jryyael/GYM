@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  CloudUpload,
   CreditCard,
   Landmark,
   Lock,
@@ -95,6 +96,8 @@ export default function CashAndMembersPage({
   onQuickCheckIn,
   onGoToCash,
   onGoToPos,
+  onSyncMembersToCloud,
+  isSyncingMembersCloud = false,
   initialCashTab = 'movimientos',
 }) {
   const planPrices = gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
@@ -664,6 +667,17 @@ export default function CashAndMembersPage({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {sectionView === 'membresias' && onSyncMembersToCloud && (
+                <button
+                  type="button"
+                  onClick={onSyncMembersToCloud}
+                  disabled={isSyncingMembersCloud}
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-900 hover:border-neutral-950 disabled:opacity-50 cursor-pointer"
+                >
+                  <CloudUpload className="h-3.5 w-3.5 shrink-0" />
+                  {isSyncingMembersCloud ? 'Sincronizando...' : 'Sincronizar socios a la nube'}
+                </button>
+              )}
               {canViewCharts && (
                 <button
                   type="button"

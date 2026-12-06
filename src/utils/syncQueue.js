@@ -1,4 +1,6 @@
-const SYNC_QUEUE_KEY = 'gymflow_sync_queue_v1';
+export const OFFLINE_QUEUE_STORAGE_KEY = 'jso_offline_queue';
+const SYNC_QUEUE_KEY = OFFLINE_QUEUE_STORAGE_KEY;
+const LEGACY_SYNC_QUEUE_KEY = 'gymflow_sync_queue_v1';
 const CONNECTIVITY_MODE_KEY = 'gymflow_connectivity_mode_v1';
 const IDB_NAME = 'gymflow_os_db';
 const IDB_VERSION = 1;
@@ -82,7 +84,18 @@ export function loadSyncQueue() {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return [];
     const raw = window.localStorage.getItem(SYNC_QUEUE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
+    let parsed = raw ? JSON.parse(raw) : [];
+    if ((!Array.isArray(parsed) || parsed.length === 0)) {
+      const legacyRaw = window.localStorage.getItem(LEGACY_SYNC_QUEUE_KEY);
+      if (legacyRaw) {
+        const legacyParsed = JSON.parse(legacyRaw);
+        if (Array.isArray(legacyParsed) && legacyParsed.length > 0) {
+          parsed = legacyParsed;
+          window.localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(parsed));
+        }
+        window.localStorage.removeItem(LEGACY_SYNC_QUEUE_KEY);
+      }
+    }
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
