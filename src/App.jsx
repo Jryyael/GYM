@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Navbar from './components/Navbar';
 import CheckinSplashModal from './components/CheckinSplashModal';
+import MissingPhoneAlertModal from './components/MissingPhoneAlertModal';
 import GlobalBarcodePOSListener from './components/GlobalBarcodePOSListener';
 import MemberPortalPage from './components/MemberPortalPage';
 import OperatorSwitchModal from './components/OperatorSwitchModal';
@@ -108,6 +109,7 @@ import {
   loadPortalSession,
   loadPosCart,
   loadStaffSession,
+  normalizePhone,
   resetGymState,
   resetSystemToZero,
   saveGymState,
@@ -125,6 +127,7 @@ import {
   pushOperationToSupabase,
   subscribeRealtimeGym,
   syncGymStateToCloud,
+  updateMemberPhoneInCloud,
   upsertMemberToCloud,
 } from './services/syncEngine';
 import {
@@ -230,6 +233,8 @@ export default function App() {
     () => loadOperatorLock() || Boolean(gymState?.cashShiftSession?.isOpen === false)
   );
   const [splashDisplay, setSplashDisplay] = useState(null);
+  const [missingPhoneAlertMember, setMissingPhoneAlertMember] = useState(null);
+  const [isSavingMissingPhone, setIsSavingMissingPhone] = useState(false);
   const [preselectedMemberId, setPreselectedMemberId] = useState(null);
   const [initialPosTab, setInitialPosTab] = useState(null);
   const [initialCajaTab, setInitialCajaTab] = useState('inventario');
@@ -1438,6 +1443,168 @@ export default function App() {
     };
   };
 
+  const triggerMissingPhoneAlertIfNeeded = useCallback((memberRecord) => {
+    if (!memberRecord?.id) return;
+    const digits = String(memberRecord.telefono || memberRecord.phone || '').replace(/\D/g, '');
+    if (digits.length < 10) {
+      setMissingPhoneAlertMember(memberRecord);
+    }
+  }, []);
+
+  const handleImportExcelMembers = async (parsedResult) => {
+    const incoming = Array.isArray(parsedResult?.members) ? parsedResult.members : [];
+    if (incoming.length === 0) {
+      showToast('El archivo Excel no contiene socios para importar.');
+      return { ok: false, summary: 'Archivo vacío.', cloudOk: false };
+    }
+
+    const nowIso = new Date().toISOString();
+    const incomingMap = new Map(incoming.map((m) => [m.id, { ...m, updated_at: nowIso }]));
+    let updatedState = null;
+
+    commitGymState((prev) => {
+      const mergedMap = new Map((prev.members || []).map((m) => [m.id, m]));
+      for (const [id, m] of incomingMap.entries()) {
+        const existing = mergedMap.get(id);
+        mergedMap.set(
+          id,
+          existing
+            ? {
+                ...existing,
+                ...m,
+                huellaId: existing.huellaId || m.huellaId || '',
+                huellaTemplate: existing.huellaTemplate || m.huellaTemplate || '',
+                telefono: m.telefono || existing.telefono || '',
+                phone: m.phone || existing.phone || '',
+                pinPortal: m.pinPortal || existing.pinPortal || '1234',
+                pin: m.pin || existing.pin || '1234',
+              }
+            : m
+        );
+      }
+      updatedState = {
+        ...prev,
+        members: Array.from(mergedMap.values()),
+      };
+      return updatedState;
+    });
+
+    const summary =
+      parsedResult.summary ||
+      `Importados ${incoming.length} socios (${parsedResult.withPhoneCount || 0} con teléfono, ${parsedResult.pendingPhoneCount || 0} pendientes de teléfono)`;
+
+    let cloudOk = false;
+    let queued = false;
+    const browserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (!isOfflineEffective && browserOnline && isSupabaseConfigured()) {
+      const cloudRes = await bulkUpsertMembersToCloud(incoming, updatedState || gymStateRef.current, {
+        preferredConflict: 'id',
+      });
+      cloudOk = Boolean(cloudRes?.ok);
+      if (!cloudRes?.ok) {
+        if (cloudRes?.isNetworkError) setCloudReachable(false);
+        const q = enqueueSyncOperation({
+          gym_id: activeGymId,
+          type: 'IMPORT_MEMBERS',
+          payload: { members: incoming, updated_at: nowIso },
+          updated_at: nowIso,
+        });
+        setPendingSyncCount(q.length);
+        queued = true;
+      }
+    } else if (isSupabaseConfigured()) {
+      const q = enqueueSyncOperation({
+        gym_id: activeGymId,
+        type: 'IMPORT_MEMBERS',
+        payload: { members: incoming, updated_at: nowIso },
+        updated_at: nowIso,
+      });
+      setPendingSyncCount(q.length);
+      queued = true;
+    }
+
+    showToast(summary);
+    return { ok: true, summary, cloudOk, queued };
+  };
+
+  const handleQuickSaveMemberPhone = async ({ member, phone, pin = '1234' }) => {
+    if (!member?.id) return { ok: false, message: 'Socio inválido.' };
+    const cleanPhone = normalizePhone(phone);
+    if (cleanPhone.length < 10) {
+      return { ok: false, message: 'El WhatsApp debe tener exactamente 10 dígitos.' };
+    }
+    const cleanPin = /^\d{4}$/.test(String(pin || '').trim()) ? String(pin).trim() : '1234';
+    const nowIso = new Date().toISOString();
+    let updatedMemberRecord = {
+      ...member,
+      telefono: cleanPhone,
+      phone: cleanPhone,
+      pinPortal: cleanPin,
+      pin: cleanPin,
+      updated_at: nowIso,
+    };
+
+    setIsSavingMissingPhone(true);
+    try {
+      commitGymState((prev) => ({
+        ...prev,
+        members: (prev.members || []).map((m) =>
+          m.id === member.id ? (updatedMemberRecord = { ...m, ...updatedMemberRecord }) : m
+        ),
+      }));
+
+      const browserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (!isOfflineEffective && browserOnline && isSupabaseConfigured()) {
+        const cloudRes = await updateMemberPhoneInCloud({
+          memberId: member.id,
+          gymId: member.gym_id || activeGymId,
+          phone: cleanPhone,
+          pin: cleanPin,
+          member: updatedMemberRecord,
+        });
+        if (!cloudRes?.ok) {
+          if (cloudRes?.isNetworkError) setCloudReachable(false);
+          const q = enqueueSyncOperation({
+            gym_id: activeGymId,
+            type: 'UPDATE_MEMBER',
+            payload: {
+              ...updatedMemberRecord,
+              member: updatedMemberRecord,
+              updated_at: nowIso,
+            },
+            updated_at: nowIso,
+          });
+          setPendingSyncCount(q.length);
+          if (!cloudRes?.isNetworkError) {
+            showToast(`Aviso nube [${cloudRes?.errorCode || 'SUPABASE'}]: ${cloudRes?.message}`);
+          }
+        }
+      } else if (isSupabaseConfigured()) {
+        const q = enqueueSyncOperation({
+          gym_id: activeGymId,
+          type: 'UPDATE_MEMBER',
+          payload: {
+            ...updatedMemberRecord,
+            member: updatedMemberRecord,
+            updated_at: nowIso,
+          },
+          updated_at: nowIso,
+        });
+        setPendingSyncCount(q.length);
+      }
+
+      if (missingPhoneAlertMember?.id === member.id) {
+        setMissingPhoneAlertMember(null);
+      }
+      showToast(
+        `WhatsApp ${cleanPhone} guardado para ${updatedMemberRecord.nombre || 'Socio'} (PIN ${cleanPin}).`
+      );
+      return { ok: true, member: updatedMemberRecord };
+    } finally {
+      setIsSavingMissingPhone(false);
+    }
+  };
+
   const handleOpenPortal = () => {
     if (typeof window !== 'undefined' && window.history?.pushState) {
       window.history.pushState({}, '', '/mi-gym');
@@ -1581,6 +1748,7 @@ export default function App() {
       if (nextState.gymConfig?.mostrarPantallazo !== false && result.checkinDisplay) {
         setSplashDisplay(result.checkinDisplay);
       }
+      triggerMissingPhoneAlertIfNeeded(resolvedMember);
     }
 
     return result;
@@ -1656,6 +1824,12 @@ export default function App() {
           result.checkinDisplay
         ) {
           setSplashDisplay(result.checkinDisplay);
+        }
+        if (result.allowed && !result.isExit) {
+          const matchedMember =
+            result.checkinDisplay?.member ||
+            (nextState.members || []).find((m) => m.id === (result.memberId || bridgeVer.memberId));
+          triggerMissingPhoneAlertIfNeeded(matchedMember);
         }
         return { ok: true, ...result, gateOpened: Boolean(bridgeVer.gateOpened) };
       }
@@ -1747,6 +1921,12 @@ export default function App() {
         result.checkinDisplay
       ) {
         setSplashDisplay(result.checkinDisplay);
+      }
+      if (result.allowed && !result.isExit) {
+        const matchedMember =
+          result.checkinDisplay?.member ||
+          (nextState.members || []).find((m) => m.id === (result.memberId || apiRes.member.id));
+        triggerMissingPhoneAlertIfNeeded(matchedMember);
       }
       return { ok: true, ...result };
     }
@@ -2592,6 +2772,8 @@ export default function App() {
             }}
             onLockOrSwitchOperator={handleLockOrSwitchOperator}
             onSyncMembersToCloud={handleSyncMembersToCloud}
+            onImportExcelMembers={handleImportExcelMembers}
+            onQuickSaveMemberPhone={handleQuickSaveMemberPhone}
             isSyncingMembersCloud={isSyncingMembersCloud}
           />
         )}
@@ -2877,6 +3059,15 @@ export default function App() {
           gymConfig={gymState.gymConfig}
           theme={theme}
           onClose={() => setSplashDisplay(null)}
+        />
+      )}
+
+      {missingPhoneAlertMember && (
+        <MissingPhoneAlertModal
+          member={missingPhoneAlertMember}
+          isSaving={isSavingMissingPhone}
+          onSavePhone={handleQuickSaveMemberPhone}
+          onClose={() => setMissingPhoneAlertMember(null)}
         />
       )}
 

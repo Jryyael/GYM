@@ -239,11 +239,15 @@ CREATE TABLE IF NOT EXISTS public.gym_snapshots (
 
 -- Semilla inicial de gimnasio maestro y socios activos (/mi-gym)
 INSERT INTO public.gyms (gym_id, nombre_gym, ciudad, dueno_nombre, telefono, email, plan, activo, suspended)
-VALUES ('gym-centro-01', 'J$O Centro', 'Tehuantepec', 'Jeremy', '9711000001', 'admin@gymflow.mx', 'Master', TRUE, FALSE)
+VALUES
+  ('gym-centro-01', 'J$O Centro', 'Tehuantepec', 'Jeremy', '9711000001', 'admin@gymflow.mx', 'Master', TRUE, FALSE),
+  ('default', 'J$O Sede Principal', 'Tehuantepec', 'Jeremy', '9711000001', 'admin@gymflow.mx', 'Master', TRUE, FALSE)
 ON CONFLICT (gym_id) DO NOTHING;
 
 INSERT INTO public.gym_settings (gym_id, nombre_gym, capacidad_maxima)
-VALUES ('gym-centro-01', 'J$O Centro', 120)
+VALUES
+  ('gym-centro-01', 'J$O Centro', 120),
+  ('default', 'J$O Sede Principal', 120)
 ON CONFLICT (gym_id) DO NOTHING;
 
 INSERT INTO public.members (

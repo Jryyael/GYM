@@ -9,10 +9,13 @@ import {
   Clock,
   CloudUpload,
   CreditCard,
+  FileSpreadsheet,
   Landmark,
   Lock,
   MinusCircle,
   Package,
+  Pencil,
+  Phone,
   Search,
   Unlock,
   UserCheck,
@@ -24,7 +27,8 @@ import { MEMBERSHIP_RATES, PAYMENT_METHODS } from '../data/mockData';
 import { computeCashSummary, isWithinGymHours } from '../services/gymApi';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
 import { enrichMember, normalizeText, sortMembersByUrgency, toISODate } from '../utils/memberEnrich';
-import { formatMXN, formatTimeNow } from '../utils/storage';
+import { formatMXN, formatTimeNow, normalizePhone } from '../utils/storage';
+import { parseMembersExcelBuffer } from '../utils/excelMemberImporter';
 import MembershipCalendar from '../components/MembershipCalendar';
 import MemberFormModal from '../components/MemberFormModal';
 import MemberDetailModal from '../components/MemberDetailModal';
@@ -97,6 +101,8 @@ export default function CashAndMembersPage({
   onGoToCash,
   onGoToPos,
   onSyncMembersToCloud,
+  onImportExcelMembers,
+  onQuickSaveMemberPhone,
   isSyncingMembersCloud = false,
   initialCashTab = 'movimientos',
 }) {
@@ -150,6 +156,83 @@ export default function CashAndMembersPage({
   const [cutNetoDraft, setCutNetoDraft] = useState('');
   const [confirmVoidId, setConfirmVoidId] = useState(null);
   const [confirmBulkNotices, setConfirmBulkNotices] = useState(false);
+
+  const excelInputRef = React.useRef(null);
+  const [isImportingExcel, setIsImportingExcel] = useState(false);
+  const [excelImportFeedback, setExcelImportFeedback] = useState(null);
+  const [inlinePhoneMemberId, setInlinePhoneMemberId] = useState(null);
+  const [inlinePhoneDraft, setInlinePhoneDraft] = useState('');
+  const [inlinePhoneError, setInlinePhoneError] = useState('');
+  const [isSavingInlinePhone, setIsSavingInlinePhone] = useState(false);
+
+  const handleExcelFileSelected = async (e) => {
+    const file = e.target.files?.[0];
+    if (e.target) e.target.value = '';
+    if (!file) return;
+    setIsImportingExcel(true);
+    setExcelImportFeedback(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const parsed = parseMembersExcelBuffer(buffer);
+      if (!parsed.members || parsed.members.length === 0) {
+        setExcelImportFeedback({
+          summary: 'No se encontraron filas de socios válidas en el archivo seleccionado.',
+          isError: true,
+        });
+        return;
+      }
+      if (onImportExcelMembers) {
+        const res = await onImportExcelMembers(parsed);
+        setExcelImportFeedback({
+          summary: res?.summary || parsed.summary,
+          isError: res?.cloudOk === false && !res?.queued,
+        });
+      } else {
+        setExcelImportFeedback({ summary: parsed.summary, isError: false });
+      }
+    } catch (err) {
+      setExcelImportFeedback({
+        summary: err?.message || 'No se pudo leer el archivo Excel (.xlsx).',
+        isError: true,
+      });
+    } finally {
+      setIsImportingExcel(false);
+    }
+  };
+
+  const handleCommitInlinePhone = async (member) => {
+    const cleanPhone = normalizePhone(inlinePhoneDraft);
+    if (cleanPhone.length < 10) {
+      setInlinePhoneError('Ingresa 10 dígitos válidos.');
+      return;
+    }
+    setIsSavingInlinePhone(true);
+    setInlinePhoneError('');
+    try {
+      if (onQuickSaveMemberPhone) {
+        const res = await onQuickSaveMemberPhone({
+          member,
+          phone: cleanPhone,
+          pin: member.pinPortal || member.pin || '1234',
+        });
+        if (res?.ok === false) {
+          setInlinePhoneError(res.message || 'Error al guardar WhatsApp.');
+          return;
+        }
+      } else if (onSaveMember) {
+        onSaveMember({
+          ...member,
+          telefono: cleanPhone,
+          phone: cleanPhone,
+          pinPortal: member.pinPortal || member.pin || '1234',
+        });
+      }
+      setInlinePhoneMemberId(null);
+      setInlinePhoneDraft('');
+    } finally {
+      setIsSavingInlinePhone(false);
+    }
+  };
 
   const todayISO = toISODate();
 
@@ -667,6 +750,26 @@ export default function CashAndMembersPage({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {sectionView === 'membresias' && (
+                <>
+                  <input
+                    ref={excelInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleExcelFileSelected}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => excelInputRef.current?.click()}
+                    disabled={isImportingExcel}
+                    className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-900 hover:border-neutral-950 disabled:opacity-50 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                    {isImportingExcel ? 'Importando...' : 'Importar Excel (.xlsx)'}
+                  </button>
+                </>
+              )}
               {sectionView === 'membresias' && onSyncMembersToCloud && (
                 <button
                   type="button"
@@ -701,6 +804,26 @@ export default function CashAndMembersPage({
               </button>
             </div>
           </div>
+
+          {excelImportFeedback && (
+            <div
+              className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                excelImportFeedback.isError
+                  ? 'border-red-200 bg-red-50 text-red-800'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              }`}
+            >
+              <span>{excelImportFeedback.summary}</span>
+              <button
+                type="button"
+                onClick={() => setExcelImportFeedback(null)}
+                className="rounded p-1 hover:bg-black/5 cursor-pointer"
+                aria-label="Cerrar resumen de importación"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Protagonist Switch: Padrón de Socios vs Avisos de pago por confirmar */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 pb-3">
@@ -784,6 +907,9 @@ export default function CashAndMembersPage({
                 <div className="divide-y divide-neutral-200 border border-neutral-200 rounded-2xl overflow-hidden max-h-[600px] overflow-y-auto">
                   {filteredMembers.map((m) => {
                     const isChargingThis = chargingMemberId === m.id;
+                    const rawDigits = String(m.telefono || m.phone || '').replace(/\D/g, '');
+                    const hasValidPhone = rawDigits.length >= 10;
+                    const isEditingPhoneThis = inlinePhoneMemberId === m.id;
                     const planName = m.tipoPlan || m.plan || 'Mensualidad';
                     const stateTag =
                       m.estadoVencimiento === 'al_dia'
@@ -837,13 +963,49 @@ export default function CashAndMembersPage({
                                 >
                                   {m.huellaId ? 'Huella ✓' : 'Sin huella'}
                                 </span>
+                                {!hasValidPhone && (
+                                  <span className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                                    Sin WhatsApp
+                                  </span>
+                                )}
                               </div>
                               <div className="text-sm text-neutral-600 flex flex-wrap items-center gap-x-3 gap-y-1 font-semibold">
                                 <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-xs font-bold text-neutral-900">
                                   {planName}
                                 </span>
                                 <span className="font-mono text-xs text-neutral-600">{m.id}</span>
-                                {m.telefono ? <span>· {m.telefono}</span> : null}
+                                {hasValidPhone ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    · {m.telefono || m.phone}
+                                    <button
+                                      type="button"
+                                      title="Editar teléfono en línea"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setInlinePhoneMemberId(m.id);
+                                        setInlinePhoneDraft(rawDigits.slice(-10));
+                                        setInlinePhoneError('');
+                                      }}
+                                      className="rounded p-0.5 text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 cursor-pointer"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setInlinePhoneMemberId(m.id);
+                                      setInlinePhoneDraft('');
+                                      setInlinePhoneError('');
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50/70 px-2 py-0.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                    Agregar WhatsApp
+                                  </button>
+                                )}
                                 <span>
                                   · Vence:{' '}
                                   <strong className="font-mono text-neutral-950">
@@ -854,6 +1016,61 @@ export default function CashAndMembersPage({
                                   <span className="text-red-700 font-bold">· Nunca renovó</span>
                                 ) : null}
                               </div>
+                              {isEditingPhoneThis && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50/60 p-2"
+                                >
+                                  <div className="relative flex-1 min-w-[170px]">
+                                    <Phone className="h-3.5 w-3.5 text-neutral-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                    <input
+                                      type="tel"
+                                      inputMode="numeric"
+                                      autoFocus
+                                      maxLength={14}
+                                      value={inlinePhoneDraft}
+                                      onChange={(e) => {
+                                        setInlinePhoneDraft(e.target.value.replace(/[^\d\s+-]/g, ''));
+                                        if (inlinePhoneError) setInlinePhoneError('');
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleCommitInlinePhone(m);
+                                        } else if (e.key === 'Escape') {
+                                          setInlinePhoneMemberId(null);
+                                        }
+                                      }}
+                                      placeholder="WhatsApp 10 dígitos"
+                                      className="w-full rounded-lg border border-neutral-300 bg-white pl-8 pr-2.5 py-1.5 font-mono text-xs font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={isSavingInlinePhone}
+                                    onClick={() => handleCommitInlinePhone(m)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-bold text-white hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    {isSavingInlinePhone ? 'Guardando...' : 'Guardar'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInlinePhoneMemberId(null);
+                                      setInlinePhoneError('');
+                                    }}
+                                    className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-700 hover:border-neutral-950 cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                  {inlinePhoneError && (
+                                    <span className="w-full text-[11px] font-semibold text-red-700">
+                                      {inlinePhoneError}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </div>
 

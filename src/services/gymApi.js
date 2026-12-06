@@ -3047,7 +3047,11 @@ export function getTurnstileBadgeInfo(turnstileUsb = {}) {
 
 export function filterCollectionByGymId(list = [], gymId = DEFAULT_GYM_ID) {
   if (!Array.isArray(list)) return [];
-  return list.filter((item) => (item?.gym_id || DEFAULT_GYM_ID) === gymId);
+  return list.filter((item) => {
+    const itemGym = item?.gym_id || DEFAULT_GYM_ID;
+    if (itemGym === gymId) return true;
+    return gymId === DEFAULT_GYM_ID && itemGym === 'default';
+  });
 }
 
 export function createMemberPaymentNotice(

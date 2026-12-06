@@ -491,12 +491,17 @@ async function ensureCloudGymRow(
 }
 
 function buildMemberCloudRow(member: Record<string, any>, gymId: string, nowIso: string) {
-  const cleanPhone = normalizePhone(member.telefono || '');
-  const cleanPin = resolveMemberPortalPin({ ...member, telefono: cleanPhone });
+  const digits = String(member.telefono ?? member.phone ?? '').replace(/\D/g, '');
+  const cleanPhone = digits.length >= 10 ? normalizePhone(digits) : '';
+  const cleanPin = resolveMemberPortalPin({
+    ...member,
+    pinPortal: member.pinPortal || member.pin || '1234',
+    telefono: cleanPhone,
+  });
   return {
     id: member.id,
     gym_id: gymId,
-    nombre: member.nombre || 'Socio',
+    nombre: member.nombre || member.name || 'Socio',
     telefono: cleanPhone,
     pin_portal: cleanPin,
     huella_id: member.huellaId || '',
@@ -510,7 +515,11 @@ function buildMemberCloudRow(member: Record<string, any>, gymId: string, nowIso:
     payload: {
       ...member,
       gym_id: gymId,
+      name: member.name || member.nombre || 'Socio',
+      nombre: member.nombre || member.name || 'Socio',
+      phone: cleanPhone,
       telefono: cleanPhone,
+      pin: cleanPin,
       pinPortal: cleanPin,
     },
     updated_at: nowIso,
@@ -591,8 +600,9 @@ export async function upsertMemberToCloud(
  */
 export async function bulkUpsertMembersToCloud(
   members: Record<string, any>[] = [],
-  gymStateOrConfig: Record<string, any> = {}
-): Promise<{ ok: boolean; count: number; errorCode?: string; message: string }> {
+  gymStateOrConfig: Record<string, any> = {},
+  options: { preferredConflict?: 'id' | 'gym_id,id' } = {}
+): Promise<{ ok: boolean; count: number; errorCode?: string; isNetworkError?: boolean; message: string }> {
   const client = getSupabaseClient();
   if (!client) {
     return {
@@ -621,10 +631,12 @@ export async function bulkUpsertMembersToCloud(
   for (const m of validMembers) {
     const gid = m.gym_id || defaultGymId;
     gymIds.add(gid);
-    dedupedRowsMap.set(`${gid}::${m.id}`, buildMemberCloudRow(m, gid, nowIso));
+    const conflictKey = options?.preferredConflict === 'id' ? String(m.id) : `${gid}::${m.id}`;
+    dedupedRowsMap.set(conflictKey, buildMemberCloudRow(m, gid, nowIso));
   }
 
   const rows = Array.from(dedupedRowsMap.values());
+  let conflictTarget = options?.preferredConflict === 'id' ? 'id' : 'gym_id,id';
 
   try {
     for (const gid of gymIds) {
@@ -636,6 +648,7 @@ export async function bulkUpsertMembersToCloud(
           ok: false,
           count: 0,
           errorCode: code,
+          isNetworkError: isNetworkFailureError(code, gymUpsert.error.message),
           message:
             code === 'PGRST205'
               ? `[PGRST205] Tabla 'public.gyms' no existe en Supabase. Ejecuta supabase_schema.sql.`
@@ -647,9 +660,16 @@ export async function bulkUpsertMembersToCloud(
     const CHUNK_SIZE = 200;
     for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
       const chunk = rows.slice(i, i + CHUNK_SIZE);
-      const { error } = await client
+      let { error } = await client
         .from('members')
-        .upsert(chunk, { onConflict: 'gym_id,id' });
+        .upsert(chunk, { onConflict: conflictTarget });
+      if (error && error.code === '42P10' && conflictTarget === 'id') {
+        conflictTarget = 'gym_id,id';
+        const retry = await client
+          .from('members')
+          .upsert(chunk, { onConflict: conflictTarget });
+        error = retry.error;
+      }
       if (error) {
         const code = error.code || 'BULK_UPSERT_ERROR';
         lastCloudSyncError = `[${code}] ${error.message}`;
@@ -657,6 +677,7 @@ export async function bulkUpsertMembersToCloud(
           ok: false,
           count: 0,
           errorCode: code,
+          isNetworkError: isNetworkFailureError(code, error.message),
           message:
             code === 'PGRST205'
               ? `[PGRST205] Tabla 'public.members' no existe en Supabase. Ejecuta supabase_schema.sql.`
@@ -679,6 +700,120 @@ export async function bulkUpsertMembersToCloud(
     return {
       ok: false,
       count: 0,
+      errorCode: code,
+      isNetworkError: isNetworkFailureError(code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Actualiza inmediatamente el WhatsApp (10 dígitos) y PIN del portal en `public.members`
+ * para que un socio sin teléfono pueda iniciar sesión al instante en /mi-gym.
+ */
+export async function updateMemberPhoneInCloud({
+  memberId,
+  gymId = DEFAULT_GYM_ID,
+  phone,
+  pin = '1234',
+  member = null,
+}: {
+  memberId: string;
+  gymId?: string;
+  phone: string;
+  pin?: string;
+  member?: Record<string, any> | null;
+}): Promise<{
+  ok: boolean;
+  member?: Record<string, any>;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const cleanPhone = normalizePhone(phone);
+  if (!memberId || !/^\d{10}$/.test(cleanPhone)) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_PHONE',
+      message: 'Ingresa un número de WhatsApp válido de 10 dígitos.',
+    };
+  }
+
+  const cleanPin = /^\d{4}$/.test(String(pin || '').trim()) ? String(pin).trim() : '1234';
+  const resolvedGymId = member?.gym_id || gymId || DEFAULT_GYM_ID;
+  const nowIso = new Date().toISOString();
+  const nextMember = {
+    ...(member || {}),
+    id: memberId,
+    gym_id: resolvedGymId,
+    phone: cleanPhone,
+    telefono: cleanPhone,
+    pin: cleanPin,
+    pinPortal: cleanPin,
+    updated_at: nowIso,
+  };
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      member: nextMember,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Supabase no configurado.',
+    };
+  }
+
+  try {
+    const updateRes = await client
+      .from('members')
+      .update({
+        telefono: cleanPhone,
+        pin_portal: cleanPin,
+        payload: nextMember,
+        updated_at: nowIso,
+      })
+      .eq('id', memberId)
+      .select('id');
+
+    if (updateRes.error) {
+      const code = updateRes.error.code || 'MEMBER_PHONE_UPDATE_ERROR';
+      lastCloudSyncError = `[${code}] ${updateRes.error.message}`;
+      return {
+        ok: false,
+        member: nextMember,
+        errorCode: code,
+        isNetworkError: isNetworkFailureError(code, updateRes.error.message),
+        message: updateRes.error.message,
+      };
+    }
+
+    if (!Array.isArray(updateRes.data) || updateRes.data.length === 0) {
+      const fallbackUpsert = await upsertMemberToCloud(nextMember, {
+        gymConfig: { gym_id: resolvedGymId },
+      });
+      return {
+        ok: fallbackUpsert.ok,
+        member: nextMember,
+        errorCode: fallbackUpsert.errorCode,
+        isNetworkError: fallbackUpsert.isNetworkError,
+        message: fallbackUpsert.message,
+      };
+    }
+
+    lastCloudSyncAt = nowIso;
+    lastCloudSyncError = '';
+    return {
+      ok: true,
+      member: nextMember,
+      message: `WhatsApp ${cleanPhone} guardado y PIN ${cleanPin} activado en Supabase.`,
+    };
+  } catch (err: any) {
+    const code = err?.code || 'NETWORK_ERROR';
+    const msg = err instanceof Error ? err.message : 'Error de red al actualizar teléfono.';
+    lastCloudSyncError = `[${code}] ${msg}`;
+    return {
+      ok: false,
+      member: nextMember,
       errorCode: code,
       isNetworkError: isNetworkFailureError(code, msg),
       message: msg,
@@ -948,7 +1083,7 @@ export async function pushOperationToSupabase(
 
   if (type === 'IMPORT_MEMBERS') {
     const list = Array.isArray(payload?.members) ? payload.members : [];
-    const res = await bulkUpsertMembersToCloud(list, gymState);
+    const res = await bulkUpsertMembersToCloud(list, gymState, { preferredConflict: 'id' });
     return {
       ok: res.ok,
       errorCode: res.errorCode,
@@ -1166,9 +1301,14 @@ export async function pullGymDataFromCloud(gymId: string = DEFAULT_GYM_ID): Prom
   const client = getSupabaseClient();
   if (!client || !gymId) return null;
   try {
+    const membersQuery =
+      gymId === DEFAULT_GYM_ID
+        ? client.from('members').select('*').in('gym_id', [gymId, 'default'])
+        : client.from('members').select('*').eq('gym_id', gymId);
+
     const [membersRes, settingsRes, machinesRes, logsRes, snapRes, checkinsRes, announcementsRes] =
       await Promise.all([
-        client.from('members').select('*').eq('gym_id', gymId),
+        membersQuery,
         client.from('gym_settings').select('*').eq('gym_id', gymId).maybeSingle(),
         client.from('machines').select('*').eq('gym_id', gymId),
         client
@@ -1442,15 +1582,24 @@ export function loadScopedLocalGymData(gymId: string) {
 
 export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
   const payload = row?.payload && typeof row.payload === 'object' ? row.payload : {};
-  const cleanPhone = normalizePhone(row.telefono || payload.telefono || '');
-  const cleanPin = String(row.pin_portal || payload.pinPortal || payload.pin || '').trim();
+  const digits = String(row.telefono || payload.telefono || payload.phone || '').replace(/\D/g, '');
+  const cleanPhone = digits.length >= 10 ? normalizePhone(digits) : '';
+  const rawPin = String(row.pin_portal || payload.pinPortal || payload.pin || '').trim();
+  const cleanPin = /^\d{4}$/.test(rawPin)
+    ? rawPin
+    : cleanPhone
+    ? resolveMemberPortalPin({ telefono: cleanPhone })
+    : '1234';
   return {
     ...payload,
     id: row.id || payload.id,
     gym_id: row.gym_id || payload.gym_id || DEFAULT_GYM_ID,
-    nombre: row.nombre || payload.nombre || '',
+    nombre: row.nombre || payload.nombre || payload.name || '',
+    name: row.nombre || payload.name || payload.nombre || '',
+    phone: cleanPhone,
     telefono: cleanPhone,
-    pinPortal: cleanPin || resolveMemberPortalPin({ telefono: cleanPhone }),
+    pin: cleanPin,
+    pinPortal: cleanPin,
     huellaId: row.huella_id || payload.huellaId || '',
     tarifaHabitual: row.tarifa_habitual || payload.tarifaHabitual || 'Mensualidad',
     montoHabitualMXN:
@@ -1509,7 +1658,10 @@ export async function authenticateMemberPortalInSupabase({
   }
 
   try {
-    const membersRes = await client.from('members').select('*').eq('gym_id', gymId);
+    const membersRes =
+      gymId === DEFAULT_GYM_ID
+        ? await client.from('members').select('*').in('gym_id', [gymId, 'default'])
+        : await client.from('members').select('*').eq('gym_id', gymId);
     if (membersRes.error) {
       return {
         ok: false,
