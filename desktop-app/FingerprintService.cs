@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using DPFP;
 using DPFP.Capture;
 using DPFP.Processing;
@@ -8,23 +10,27 @@ using DPFP.Verification;
 
 namespace JsoRecepcion
 {
-    public class FingerprintIdentifyEventArgs : EventArgs
+    public class FingerprintMatchEventArgs : EventArgs
     {
         public bool Matched { get; set; }
-        public MemberRecord Member { get; set; }
-        public string FeatureSetBase64 { get; set; }
-        public byte[] RawFeatureSetBytes { get; set; }
+        public string MemberId { get; set; } = "";
+        public string MemberName { get; set; } = "";
+        public string TemplateBase64 { get; set; } = "";
+        public string FpHash { get; set; } = "";
+        public string HuellaId { get; set; } = "";
     }
 
-    public class EnrollmentProgressEventArgs : EventArgs
+    public class EnrollmentStepEventArgs : EventArgs
     {
+        public int Step { get; set; }
         public int FeaturesNeeded { get; set; }
-        public int CompletedTouches { get; set; }
-        public int TotalTouches { get; set; }
-        public bool Finished { get; set; }
+        public bool Completed { get; set; }
         public bool Failed { get; set; }
-        public string TemplateBase64 { get; set; }
-        public string Message { get; set; }
+        public string MemberId { get; set; } = "";
+        public string TemplateBase64 { get; set; } = "";
+        public string HuellaId { get; set; } = "";
+        public string FpHash { get; set; } = "";
+        public string Message { get; set; } = "";
     }
 
     public class FingerprintService : DPFP.Capture.EventHandler, IDisposable
@@ -33,29 +39,23 @@ namespace JsoRecepcion
         private Capture capturer;
         private Enrollment enroller;
         private bool isEnrolling;
-        private List<MemberRecord> cachedMembers = new List<MemberRecord>();
+        private string enrollingMemberId = "";
+        private List<MemberCacheEntry> membersPool = new List<MemberCacheEntry>();
 
-        public bool IsSdkAvailable { get; private set; }
         public bool IsReaderConnected { get; private set; }
-        public string ReaderProductName { get; private set; }
-        public string LastStatusMessage { get; private set; }
+        public string ReaderProductName { get; private set; } = "DigitalPersona U.are.U 4500";
+        public string LastStatusMessage { get; private set; } = "Inicializando lector biométrico...";
 
-        public event EventHandler<FingerprintIdentifyEventArgs> MemberIdentified;
-        public event EventHandler<FingerprintIdentifyEventArgs> UnknownFingerprintDetected;
-        public event EventHandler<EnrollmentProgressEventArgs> EnrollmentProgress;
+        public event EventHandler<FingerprintMatchEventArgs> FingerprintVerified;
+        public event EventHandler<EnrollmentStepEventArgs> EnrollmentStep;
         public event EventHandler<string> ReaderStatusChanged;
+        public event EventHandler<string> HardwareError;
 
-        public FingerprintService()
-        {
-            ReaderProductName = "DigitalPersona U.are.U 4500";
-            LastStatusMessage = "Inicializando lector biométrico...";
-        }
-
-        public void SetMembersPool(List<MemberRecord> members)
+        public void SetMembersPool(List<MemberCacheEntry> members)
         {
             lock (lockObj)
             {
-                cachedMembers = members != null ? new List<MemberRecord>(members) : new List<MemberRecord>();
+                membersPool = members != null ? new List<MemberCacheEntry>(members) : new List<MemberCacheEntry>();
             }
         }
 
@@ -65,20 +65,19 @@ namespace JsoRecepcion
             try
             {
                 ReadersCollection readers = new ReadersCollection();
-                IsSdkAvailable = true;
                 if (readers.Count <= 0)
                 {
                     IsReaderConnected = false;
-                    LastStatusMessage = "Lector U.are.U 4500 no conectado.";
-                    RaiseReaderStatus(LastStatusMessage);
+                    LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado.";
+                    ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                     return false;
                 }
 
-                foreach (ReaderDescription desc in readers.Values)
+                foreach (ReaderDescription rd in readers.Values)
                 {
-                    if (!string.IsNullOrEmpty(desc.ProductName))
+                    if (!string.IsNullOrEmpty(rd.ProductName))
                     {
-                        ReaderProductName = desc.ProductName;
+                        ReaderProductName = rd.ProductName;
                     }
                     break;
                 }
@@ -87,15 +86,16 @@ namespace JsoRecepcion
                 capturer.EventHandler = this;
                 capturer.StartCapture();
                 IsReaderConnected = true;
-                LastStatusMessage = "Escucha continua activa (" + ReaderProductName + ")";
-                RaiseReaderStatus(LastStatusMessage);
+                LastStatusMessage = "Lector conectado (" + ReaderProductName + ")";
+                ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                 return true;
             }
             catch (Exception ex)
             {
                 IsReaderConnected = false;
-                LastStatusMessage = "Sensor no disponible: " + ex.Message;
-                RaiseReaderStatus(LastStatusMessage);
+                LastStatusMessage = "Error iniciando U.are.U 4500: " + ex.Message;
+                ReaderStatusChanged?.Invoke(this, LastStatusMessage);
+                HardwareError?.Invoke(this, LastStatusMessage);
                 return false;
             }
         }
@@ -114,21 +114,24 @@ namespace JsoRecepcion
             catch { }
         }
 
-        public void BeginEnrollment()
+        public void BeginEnrollment(string memberId = "")
         {
             lock (lockObj)
             {
+                enrollingMemberId = memberId ?? "";
                 enroller = new Enrollment();
                 isEnrolling = true;
             }
-            RaiseEnrollmentProgress(new EnrollmentProgressEventArgs
+            if (!IsReaderConnected)
             {
+                StartContinuousCapture();
+            }
+            EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
+            {
+                Step = 0,
                 FeaturesNeeded = 4,
-                CompletedTouches = 0,
-                TotalTouches = 4,
-                Finished = false,
-                Failed = false,
-                Message = "Coloca el dedo en el lector U.are.U 4500 (Toque 1 de 4)."
+                MemberId = enrollingMemberId,
+                Message = "Coloca el dedo en el lector U.are.U 4500 (1 de 4)..."
             });
         }
 
@@ -138,42 +141,55 @@ namespace JsoRecepcion
             {
                 isEnrolling = false;
                 enroller = null;
+                enrollingMemberId = "";
             }
         }
 
         public void OnComplete(object CaptureObj, string ReaderSerialNumber, Sample Sample)
         {
-            bool enrollingNow;
-            lock (lockObj)
+            try
             {
-                enrollingNow = isEnrolling && enroller != null;
-            }
+                bool enrollNow;
+                lock (lockObj)
+                {
+                    enrollNow = isEnrolling && enroller != null;
+                }
 
-            if (enrollingNow)
-            {
-                ProcessEnrollmentSample(Sample);
+                if (enrollNow)
+                {
+                    HandleEnrollmentTouch(Sample);
+                }
+                else
+                {
+                    HandleVerificationTouch(Sample);
+                }
             }
-            else
+            catch (Exception ex)
             {
-                ProcessVerificationSample(Sample);
+                HardwareError?.Invoke(this, "Error procesando lectura biométrica: " + ex.Message);
             }
         }
 
-        private void ProcessEnrollmentSample(Sample sample)
+        private void HandleEnrollmentTouch(Sample sample)
         {
             try
             {
                 FeatureSet fs = ExtractFeatureSet(sample, DataPurpose.Enrollment);
                 if (fs == null)
                 {
-                    RaiseEnrollmentProgress(new EnrollmentProgressEventArgs
+                    int rem;
+                    string mid;
+                    lock (lockObj)
                     {
-                        FeaturesNeeded = enroller != null ? (int)enroller.FeaturesNeeded : 4,
-                        CompletedTouches = enroller != null ? 4 - (int)enroller.FeaturesNeeded : 0,
-                        TotalTouches = 4,
-                        Finished = false,
-                        Failed = false,
-                        Message = "Lectura borrosa. Vuelve a colocar el dedo firme en el centro."
+                        rem = enroller != null ? (int)enroller.FeaturesNeeded : 4;
+                        mid = enrollingMemberId;
+                    }
+                    EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
+                    {
+                        Step = Math.Max(0, 4 - rem),
+                        FeaturesNeeded = rem,
+                        MemberId = mid,
+                        Message = "Lectura borrosa. Vuelve a colocar el dedo firme en el sensor."
                     });
                     return;
                 }
@@ -183,207 +199,206 @@ namespace JsoRecepcion
                     if (enroller == null) return;
                     enroller.AddFeatures(fs);
                     int remaining = (int)enroller.FeaturesNeeded;
-                    int done = Math.Max(0, 4 - remaining);
+                    int step = Math.Min(4, Math.Max(1, 4 - remaining));
+                    string mid = enrollingMemberId;
 
                     if (enroller.TemplateStatus == Enrollment.Status.Ready)
                     {
-                        byte[] tplBytes = enroller.Template.Bytes;
-                        string tplBase64 = Convert.ToBase64String(tplBytes);
+                        byte[] bytes = enroller.Template.Bytes;
+                        string tplB64 = Convert.ToBase64String(bytes);
+                        string fpHash = ComputeSha256(bytes);
+                        string huellaId = "FP-" + fpHash.Substring(0, 12).ToUpperInvariant();
                         isEnrolling = false;
                         enroller = null;
-                        RaiseEnrollmentProgress(new EnrollmentProgressEventArgs
+                        enrollingMemberId = "";
+
+                        EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                         {
+                            Step = 4,
                             FeaturesNeeded = 0,
-                            CompletedTouches = 4,
-                            TotalTouches = 4,
-                            Finished = true,
-                            Failed = false,
-                            TemplateBase64 = tplBase64,
-                            Message = "Huella enrolada con éxito (4/4 toques)."
-                        });
-                        return;
-                    }
-                    else if (enroller.TemplateStatus == Enrollment.Status.Failed)
-                    {
-                        enroller.Clear();
-                        RaiseEnrollmentProgress(new EnrollmentProgressEventArgs
-                        {
-                            FeaturesNeeded = 4,
-                            CompletedTouches = 0,
-                            TotalTouches = 4,
-                            Finished = false,
-                            Failed = true,
-                            Message = "Las muestras no coincidieron entre sí. Intenta 4 toques del mismo dedo."
+                            Completed = true,
+                            MemberId = mid,
+                            TemplateBase64 = tplB64,
+                            FpHash = fpHash,
+                            HuellaId = huellaId,
+                            Message = "Huella registrada correctamente (4/4 toques) ✓"
                         });
                         return;
                     }
 
-                    RaiseEnrollmentProgress(new EnrollmentProgressEventArgs
+                    if (enroller.TemplateStatus == Enrollment.Status.Failed)
                     {
+                        enroller.Clear();
+                        EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
+                        {
+                            Step = 0,
+                            FeaturesNeeded = 4,
+                            Failed = true,
+                            MemberId = mid,
+                            Message = "Muestras inconsistentes. Inicia los 4 toques con el mismo dedo."
+                        });
+                        return;
+                    }
+
+                    EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
+                    {
+                        Step = step,
                         FeaturesNeeded = remaining,
-                        CompletedTouches = done,
-                        TotalTouches = 4,
-                        Finished = false,
-                        Failed = false,
-                        Message = "Muestra " + done + " de 4 capturada. Coloca el dedo (" + remaining + " restantes)."
+                        MemberId = mid,
+                        Message = "Lectura " + step + " de 4 capturada ✓ Coloca el dedo nuevamente..."
                     });
                 }
             }
             catch (Exception ex)
             {
+                string mid;
                 lock (lockObj)
                 {
+                    mid = enrollingMemberId;
                     isEnrolling = false;
                     enroller = null;
+                    enrollingMemberId = "";
                 }
-                RaiseEnrollmentProgress(new EnrollmentProgressEventArgs
+                EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                 {
+                    Step = 0,
                     FeaturesNeeded = 4,
-                    CompletedTouches = 0,
-                    TotalTouches = 4,
-                    Finished = false,
                     Failed = true,
-                    Message = "Error durante el enrolamiento: " + ex.Message
+                    MemberId = mid,
+                    Message = "Error de enrolamiento: " + ex.Message
                 });
             }
         }
 
-        private void ProcessVerificationSample(Sample sample)
+        private void HandleVerificationTouch(Sample sample)
+        {
+            FeatureSet fs = ExtractFeatureSet(sample, DataPurpose.Verification);
+            if (fs == null)
+            {
+                ReaderStatusChanged?.Invoke(this, "Coloca el dedo firme en el centro del lector.");
+                return;
+            }
+
+            byte[] fsBytes = fs.Bytes;
+            string fsB64 = Convert.ToBase64String(fsBytes);
+            string fpHash = ComputeSha256(fsBytes);
+            string huellaId = "FP-" + fpHash.Substring(0, 12).ToUpperInvariant();
+
+            List<MemberCacheEntry> snapshot;
+            lock (lockObj)
+            {
+                snapshot = new List<MemberCacheEntry>(membersPool);
+            }
+
+            Verification verifier = new Verification();
+            Verification.Result result = new Verification.Result();
+
+            foreach (MemberCacheEntry member in snapshot)
+            {
+                if (member == null || string.IsNullOrWhiteSpace(member.fingerprint_template)) continue;
+
+                bool matched = false;
+                try
+                {
+                    byte[] tplBytes = Convert.FromBase64String(member.fingerprint_template.Trim());
+                    using MemoryStream ms = new MemoryStream(tplBytes);
+                    Template tpl = new Template(ms);
+                    verifier.Verify(fs, tpl, ref result);
+                    if (result.Verified)
+                    {
+                        matched = true;
+                    }
+                }
+                catch
+                {
+                    if (string.Equals(member.fingerprint_template.Trim(), fsB64, StringComparison.Ordinal))
+                    {
+                        matched = true;
+                    }
+                }
+
+                if (matched)
+                {
+                    FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
+                    {
+                        Matched = true,
+                        MemberId = member.id,
+                        MemberName = member.name,
+                        TemplateBase64 = fsB64,
+                        FpHash = fpHash,
+                        HuellaId = huellaId
+                    });
+                    return;
+                }
+            }
+
+            FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
+            {
+                Matched = false,
+                MemberId = "",
+                MemberName = "",
+                TemplateBase64 = fsB64,
+                FpHash = fpHash,
+                HuellaId = huellaId
+            });
+        }
+
+        private static FeatureSet ExtractFeatureSet(Sample sample, DataPurpose purpose)
         {
             try
             {
-                FeatureSet fs = ExtractFeatureSet(sample, DataPurpose.Verification);
-                if (fs == null)
-                {
-                    RaiseReaderStatus("Calidad insuficiente. Presiona firme el dedo en el sensor.");
-                    return;
-                }
-
-                byte[] rawFs = fs.Bytes;
-                string fsBase64 = Convert.ToBase64String(rawFs);
-
-                List<MemberRecord> snapshot;
-                lock (lockObj)
-                {
-                    snapshot = new List<MemberRecord>(cachedMembers);
-                }
-
-                Verification verifier = new Verification();
-                Verification.Result result = new Verification.Result();
-
-                for (int i = 0; i < snapshot.Count; i++)
-                {
-                    MemberRecord m = snapshot[i];
-                    if (m == null || string.IsNullOrWhiteSpace(m.fingerprint_template)) continue;
-
-                    bool matched = false;
-                    try
-                    {
-                        byte[] tplBytes = Convert.FromBase64String(m.fingerprint_template.Trim());
-                        using (MemoryStream ms = new MemoryStream(tplBytes))
-                        {
-                            Template tpl = new Template(ms);
-                            verifier.Verify(fs, tpl, ref result);
-                            if (result.Verified)
-                            {
-                                matched = true;
-                            }
-                        }
-                    }
-                    catch
-                    {
-                        if (string.Equals(m.fingerprint_template.Trim(), fsBase64, StringComparison.Ordinal))
-                        {
-                            matched = true;
-                        }
-                    }
-
-                    if (matched)
-                    {
-                        if (MemberIdentified != null)
-                        {
-                            MemberIdentified(this, new FingerprintIdentifyEventArgs
-                            {
-                                Matched = true,
-                                Member = m,
-                                FeatureSetBase64 = fsBase64,
-                                RawFeatureSetBytes = rawFs
-                            });
-                        }
-                        return;
-                    }
-                }
-
-                if (UnknownFingerprintDetected != null)
-                {
-                    UnknownFingerprintDetected(this, new FingerprintIdentifyEventArgs
-                    {
-                        Matched = false,
-                        Member = null,
-                        FeatureSetBase64 = fsBase64,
-                        RawFeatureSetBytes = rawFs
-                    });
-                }
+                FeatureExtraction fx = new FeatureExtraction();
+                CaptureFeedback feedback = CaptureFeedback.None;
+                FeatureSet fs = new FeatureSet();
+                fx.CreateFeatureSet(sample, purpose, ref feedback, ref fs);
+                return feedback == CaptureFeedback.Good ? fs : null;
             }
-            catch (Exception ex)
+            catch
             {
-                RaiseReaderStatus("Error verificando huella: " + ex.Message);
+                return null;
             }
         }
 
-        private FeatureSet ExtractFeatureSet(Sample sample, DataPurpose purpose)
+        private static string ComputeSha256(byte[] data)
         {
-            FeatureExtraction extractor = new FeatureExtraction();
-            CaptureFeedback feedback = CaptureFeedback.None;
-            FeatureSet fs = new FeatureSet();
-            extractor.CreateFeatureSet(sample, purpose, ref feedback, ref fs);
-            if (feedback == CaptureFeedback.Good)
-            {
-                return fs;
-            }
-            return null;
+            using SHA256 sha = SHA256.Create();
+            byte[] h = sha.ComputeHash(data);
+            StringBuilder sb = new StringBuilder(h.Length * 2);
+            foreach (byte b in h) sb.Append(b.ToString("x2"));
+            return sb.ToString();
         }
 
         public void OnFingerTouch(object CaptureObj, string ReaderSerialNumber)
         {
-            RaiseReaderStatus("Dedo detectado en el lector...");
+            ReaderStatusChanged?.Invoke(this, "Dedo detectado en el lector...");
         }
 
         public void OnFingerGone(object CaptureObj, string ReaderSerialNumber)
         {
-            RaiseReaderStatus(isEnrolling ? "Enrolando huella..." : "Escucha continua activa (" + ReaderProductName + ")");
+            ReaderStatusChanged?.Invoke(this, isEnrolling ? "Enrolando huella..." : "Lector conectado (" + ReaderProductName + ")");
         }
 
         public void OnReaderConnect(object CaptureObj, string ReaderSerialNumber)
         {
             IsReaderConnected = true;
             LastStatusMessage = "Lector conectado (" + ReaderProductName + ")";
-            RaiseReaderStatus(LastStatusMessage);
+            ReaderStatusChanged?.Invoke(this, LastStatusMessage);
         }
 
         public void OnReaderDisconnect(object CaptureObj, string ReaderSerialNumber)
         {
             IsReaderConnected = false;
-            LastStatusMessage = "Lector U.are.U 4500 desconectado";
-            RaiseReaderStatus(LastStatusMessage);
+            LastStatusMessage = "Lector DigitalPersona desconectado (USB).";
+            ReaderStatusChanged?.Invoke(this, LastStatusMessage);
+            HardwareError?.Invoke(this, LastStatusMessage);
         }
 
         public void OnSampleQuality(object CaptureObj, string ReaderSerialNumber, CaptureFeedback CaptureFeedback)
         {
             if (CaptureFeedback != CaptureFeedback.Good)
             {
-                RaiseReaderStatus("Ajusta el dedo en el centro del sensor.");
+                ReaderStatusChanged?.Invoke(this, "Ajusta el dedo en el centro del sensor.");
             }
-        }
-
-        private void RaiseEnrollmentProgress(EnrollmentProgressEventArgs args)
-        {
-            if (EnrollmentProgress != null) EnrollmentProgress(this, args);
-        }
-
-        private void RaiseReaderStatus(string msg)
-        {
-            if (ReaderStatusChanged != null) ReaderStatusChanged(this, msg);
         }
 
         public void Dispose()

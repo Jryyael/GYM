@@ -45,6 +45,7 @@ import {
   classifyComOpenError,
   getBridgeStatus,
   identifyBridgeFingerprint,
+  isNativeWebView2,
   openBridgeTurnstile,
 } from '../services/hardwareBridge';
 
@@ -298,7 +299,7 @@ export default function TurnstilePage({
 
   // Escucha automática continua en recepción (solo fallback standalone si App.jsx no controla el listener)
   useEffect(() => {
-    if (hasExternalListener) {
+    if (hasExternalListener || isNativeWebView2()) {
       return undefined;
     }
     if (!autoCheckinEnabled || !bridgeLectorOnline || hasOpenModal || isScanning) {
@@ -521,6 +522,23 @@ export default function TurnstilePage({
     setPhysicalScanError('');
     setHardwareNote('');
     setTurnstileMessage('Encendiendo sensor DigitalPersona U.are.U 4500... Coloca el dedo.');
+
+    if (isNativeWebView2()) {
+      try {
+        const nativeSt = await getBridgeStatus();
+        const readerOn = Boolean(nativeSt?.fingerprintConnected ?? nativeSt?.hardware?.lector?.connected);
+        const msg = readerOn
+          ? 'Lector U.are.U 4500 activo en App Nativa Windows · Coloca el dedo en el sensor para check-in o vinculación automática.'
+          : 'Modo Nativo Windows activo · Conecta el lector DigitalPersona U.are.U 4500 por USB.';
+        setPhysicalScanError(readerOn ? '' : msg);
+        setHardwareNote(msg);
+        setTurnstileMessage(msg);
+      } finally {
+        physicalAbortRef.current = null;
+        setIsScanning(false);
+      }
+      return;
+    }
 
     try {
       const capRes = await captureBridgeFingerprint({ signal: controller.signal });

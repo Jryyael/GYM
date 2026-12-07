@@ -11,6 +11,222 @@ const VERIFY_TIMEOUT_MS = 22000;
 
 let activeBridgeBaseUrl = HARDWARE_BRIDGE_BASE_URL;
 
+export function isNativeWebView2() {
+  try {
+    return Boolean(
+      typeof window !== 'undefined' &&
+        window.chrome &&
+        window.chrome.webview &&
+        typeof window.chrome.webview.postMessage === 'function'
+    );
+  } catch {
+    return false;
+  }
+}
+
+const webViewSubscribers = new Set();
+const webViewPendingRequests = new Map();
+let webViewListenerAttached = false;
+let latestNativeStatus = null;
+
+function resolvePendingWebViewRequest(reqId, payload) {
+  if (!reqId || !webViewPendingRequests.has(reqId)) return;
+  const entry = webViewPendingRequests.get(reqId);
+  webViewPendingRequests.delete(reqId);
+  clearTimeout(entry.timer);
+  entry.resolve(payload);
+}
+
+function handleNativeWebViewMessage(evt) {
+  const raw = evt && evt.data;
+  if (!raw || typeof raw !== 'object') return;
+  const msgType = String(raw.type || '').trim();
+  const reqId = String(raw.requestId || '').trim();
+
+  if (msgType === 'HARDWARE_STATUS') {
+    latestNativeStatus = raw;
+    if (reqId) resolvePendingWebViewRequest(reqId, raw);
+    webViewSubscribers.forEach((sub) => {
+      try {
+        sub.onStatus?.(raw);
+      } catch {
+        // ignore subscriber errors
+      }
+    });
+    return;
+  }
+
+  if (msgType === 'TURNSTILE_RESULT' || msgType === 'PRINT_RESULT') {
+    if (reqId) resolvePendingWebViewRequest(reqId, raw);
+    if (msgType === 'TURNSTILE_RESULT' && raw.ok) {
+      webViewSubscribers.forEach((sub) => {
+        try {
+          sub.onGateOpened?.(raw);
+        } catch {}
+      });
+    }
+    return;
+  }
+
+  if (msgType === 'HARDWARE_ERROR') {
+    if (reqId) resolvePendingWebViewRequest(reqId, { ok: false, error: raw.message, ...raw });
+    webViewSubscribers.forEach((sub) => {
+      try {
+        sub.onError?.(raw);
+      } catch {}
+    });
+    return;
+  }
+
+  if (msgType === 'FINGERPRINT_MATCH') {
+    webViewSubscribers.forEach((sub) => {
+      try {
+        sub.onFingerprintMatch?.(raw);
+        sub.onScan?.({
+          mode: 'verify',
+          matched: Boolean(raw.matched),
+          verified: Boolean(raw.matched),
+          memberId: raw.memberId || '',
+          memberName: raw.memberName || '',
+          templateBase64: raw.templateBase64 || '',
+          sample: raw.sampleBase64 || raw.templateBase64 || '',
+          huellaId: raw.huellaId || '',
+          fpHash: raw.fpHash || '',
+          nativeMatch: true,
+        });
+      } catch {}
+    });
+    return;
+  }
+
+  if (msgType === 'ENROLLMENT_PROGRESS') {
+    webViewSubscribers.forEach((sub) => {
+      try {
+        sub.onScan?.({
+          mode: 'enroll',
+          type: raw.failed ? 'retry' : 'progress',
+          progress: Number(raw.step) || 0,
+          step: Number(raw.step) || 0,
+          featuresNeeded: Number(raw.featuresNeeded) || 0,
+          message: raw.message || '',
+        });
+      } catch {}
+    });
+    return;
+  }
+
+  if (msgType === 'ENROLLMENT_COMPLETE' || msgType === 'ENROLLMENT_ERROR') {
+    for (const [pendingId, entry] of webViewPendingRequests.entries()) {
+      if (entry.kind === 'enrollment') {
+        webViewPendingRequests.delete(pendingId);
+        clearTimeout(entry.timer);
+        entry.resolve(raw);
+      }
+    }
+  }
+}
+
+function ensureWebViewListenerAttached() {
+  if (webViewListenerAttached || !isNativeWebView2()) return;
+  try {
+    window.chrome.webview.addEventListener('message', handleNativeWebViewMessage);
+    webViewListenerAttached = true;
+  } catch {
+    // ignore listener error
+  }
+}
+
+function postNativeWebViewRequest(payload, { timeoutMs = 4000, kind = 'rpc', signal } = {}) {
+  if (!isNativeWebView2()) {
+    return Promise.resolve({ ok: false, unreachable: true, error: 'WebView2 no disponible.' });
+  }
+  ensureWebViewListenerAttached();
+  const requestId = `wv-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ ok: false, aborted: true, error: 'Operación cancelada.' });
+      return;
+    }
+    const timer = setTimeout(() => {
+      webViewPendingRequests.delete(requestId);
+      resolve({ ok: false, timeout: true, error: 'Tiempo de espera agotado con host nativo.' });
+    }, timeoutMs);
+
+    const onAbort = () => {
+      webViewPendingRequests.delete(requestId);
+      clearTimeout(timer);
+      if (kind === 'enrollment') {
+        try {
+          window.chrome.webview.postMessage({ type: 'CANCEL_ENROLLMENT', requestId });
+        } catch {}
+      }
+      resolve({ ok: false, aborted: true, error: 'Operación cancelada por el usuario.' });
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    webViewPendingRequests.set(requestId, {
+      kind,
+      timer,
+      resolve: (res) => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve(res);
+      },
+    });
+
+    try {
+      window.chrome.webview.postMessage({ ...payload, requestId });
+    } catch (err) {
+      webViewPendingRequests.delete(requestId);
+      clearTimeout(timer);
+      resolve({ ok: false, error: err instanceof Error ? err.message : 'Error postMessage.' });
+    }
+  });
+}
+
+export function syncNativeMembersCache(gymId = 'default', members = []) {
+  if (!isNativeWebView2()) return false;
+  try {
+    ensureWebViewListenerAttached();
+    const compactMembers = (Array.isArray(members) ? members : []).map((m) => ({
+      id: String(m.id || ''),
+      name: String(m.nombre || m.name || 'Socio'),
+      gym_id: String(m.gym_id || gymId || 'default'),
+      status: String(m.status || m.estado || 'active'),
+      plan: String(m.tarifaHabitual || m.plan || 'Mensualidad'),
+      expiry_date: m.fechaVencimiento || m.expiry_date || '',
+      streak: Number(m.asistenciasTotales ?? m.streak ?? 0) || 0,
+      fingerprint_template: String(m.huellaTemplate || m.fingerprint_template || '').trim(),
+    }));
+    window.chrome.webview.postMessage({
+      type: 'SYNC_MEMBERS_CACHE',
+      gymId: String(gymId || 'default'),
+      members: compactMembers,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function logNativeCheckinCloud({ memberId = '', memberName = '', gymId = 'default', method = 'fingerprint' } = {}) {
+  if (!isNativeWebView2()) return false;
+  try {
+    window.chrome.webview.postMessage({
+      type: 'LOG_CHECKIN_CLOUD',
+      memberId: String(memberId || ''),
+      memberName: String(memberName || 'Socio'),
+      gymId: String(gymId || 'default'),
+      method: String(method || 'fingerprint'),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getHardwareBridgeUrl() {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -148,6 +364,43 @@ async function fetchBridgeWithFallbackRoutes(routes, { method = 'POST', body, ti
  * Consulta GET http://127.0.0.1:5000/status o /health (con respaldo a localhost:5000 y localhost:3000)
  */
 export async function getBridgeStatus() {
+  if (isNativeWebView2()) {
+    const res = await postNativeWebViewRequest({ type: 'GET_HARDWARE_STATUS' }, { timeoutMs: 2500 });
+    const src = res?.ok ? res : latestNativeStatus || {};
+    const lectorOn = Boolean(src?.fingerprintConnected);
+    const readerLabel = src?.readerLabel || 'DigitalPersona U.are.U 4500';
+    const defPort = src?.defaultPort || 'COM5';
+    return {
+      ok: true,
+      online: true,
+      nativeApp: true,
+      fingerprintConnected: lectorOn,
+      defaultPort: defPort,
+      sdkPath: src?.sdkPath || '',
+      hardware: {
+        lector: {
+          connected: lectorOn,
+          label: readerLabel,
+          status: lectorOn ? 'connected' : 'standby',
+        },
+        torniquete: {
+          connected: Array.isArray(src?.comPorts) ? src.comPorts.length > 0 : true,
+          port: defPort,
+          status: 'connected',
+        },
+      },
+      comPorts: Array.isArray(src?.comPorts) ? src.comPorts : [],
+      printers: Array.isArray(src?.printers) ? src.printers : [],
+      biometricReaders: Array.isArray(src?.biometricReaders)
+        ? src.biometricReaders
+        : lectorOn
+        ? [readerLabel]
+        : [],
+      message: 'Modo Nativo Windows activo (WebView2)',
+      error: '',
+    };
+  }
+
   const probeBaseUrl = async (baseUrl, timeoutMs) => {
     let res = await fetchBridgeJson('/status', {
       method: 'GET',
@@ -259,6 +512,18 @@ export async function getBridgeStatus() {
  * Consulta GET http://127.0.0.1:5000/devices para autodetectar puertos COM, lectores e impresoras reales.
  */
 export async function getBridgeDevices() {
+  if (isNativeWebView2()) {
+    const st = await getBridgeStatus();
+    return {
+      ok: true,
+      online: true,
+      nativeApp: true,
+      comPorts: st.comPorts || [],
+      printers: st.printers || [],
+      biometricReaders: st.biometricReaders || [],
+      config: null,
+    };
+  }
   try {
     let data = await fetchBridgeJson('/devices', {
       method: 'GET',
@@ -299,6 +564,29 @@ export async function getBridgeDevices() {
  * Envía POST http://127.0.0.1:5000/open-turnstile (o /open-gate) para abrir el torniquete al instante.
  */
 async function dispatchTurnstileOpen(options = {}, routeOrder = ['/open-turnstile', '/turnstile/open', '/open-gate']) {
+  if (isNativeWebView2()) {
+    const port = options.port || 'COM5';
+    const res = await postNativeWebViewRequest(
+      {
+        type: 'OPEN_TURNSTILE',
+        port,
+        baudRate: Number(options.baudRate) || 9600,
+        command: options.command || 'OPEN',
+        pulseMs: Number(options.pulseMs) || 350,
+      },
+      { timeoutMs: OPEN_GATE_TIMEOUT_MS }
+    );
+    const errText = res?.ok ? '' : classifyComOpenError(res?.error || res?.message, port);
+    return {
+      ok: Boolean(res?.ok),
+      opened: Boolean(res?.opened ?? res?.ok),
+      unreachable: false,
+      nativeApp: true,
+      port: res?.port || port,
+      message: res?.ok ? res?.message || `Torniquete abierto en ${port} ✓` : errText,
+      error: errText,
+    };
+  }
   try {
     const body = {
       port: options.port || 'COM5',
@@ -361,6 +649,35 @@ export async function openBridgeGate(options = {}) {
  * Devuelve `data.template` en Base64 para guardar al registrar o editar un socio.
  */
 export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
+  if (isNativeWebView2()) {
+    const res = await postNativeWebViewRequest(
+      { type: 'START_ENROLLMENT', memberId: String(memberId || '') },
+      { timeoutMs: 45000, kind: 'enrollment', signal }
+    );
+    const tpl = String(res?.templateBase64 || res?.template || '').trim();
+    if (!res?.ok || !tpl) {
+      return {
+        ok: false,
+        aborted: Boolean(res?.aborted),
+        unreachable: false,
+        templateBase64: '',
+        template: '',
+        message: res?.error || res?.message || 'No se capturó la huella.',
+        error: res?.error || 'No se capturó la huella.',
+      };
+    }
+    return {
+      ok: true,
+      templateBase64: tpl,
+      template: tpl,
+      sample: tpl,
+      huellaId: res.huellaId || `FP-${Date.now().toString().slice(-6)}`,
+      fpHash: res.fpHash || '',
+      format: 'DPFP_TEMPLATE',
+      message: res.message || 'Huella registrada correctamente (4/4) ✓',
+      error: '',
+    };
+  }
   try {
     const data = await fetchBridgeWithFallbackRoutes(
       [
@@ -560,9 +877,32 @@ export function subscribeBridgeEvents({
   onMode,
   onGateOpened,
   onCheckinDisplay,
+  onFingerprintMatch,
   onReconnectState,
   onError,
 } = {}) {
+  if (isNativeWebView2()) {
+    ensureWebViewListenerAttached();
+    const entry = {
+      onScan,
+      onStatus,
+      onMode,
+      onGateOpened,
+      onCheckinDisplay,
+      onFingerprintMatch,
+      onError,
+    };
+    webViewSubscribers.add(entry);
+    try {
+      onReconnectState?.(true);
+      if (latestNativeStatus) onStatus?.(latestNativeStatus);
+      window.chrome.webview.postMessage({ type: 'GET_HARDWARE_STATUS' });
+    } catch {}
+    return () => {
+      webViewSubscribers.delete(entry);
+    };
+  }
+
   const RECONNECT_DELAY_MS = 2000;
   let ws = null;
   let es = null;
@@ -733,10 +1073,16 @@ export function subscribeBridgeEvents({
   };
 }
 
-export async function printBridgeTicket({ printerName = '', title = '', lines = [] } = {}) {
+export async function printBridgeTicket({ printerName = '', paperWidth = '58mm', title = '', lines = [] } = {}) {
+  if (isNativeWebView2()) {
+    return postNativeWebViewRequest(
+      { type: 'PRINT_TICKET', printerName, paperWidth, title, lines },
+      { timeoutMs: 12000 }
+    );
+  }
   return fetchBridgeJson('/print-ticket', {
     method: 'POST',
-    body: { printerName, title, lines },
+    body: { printerName, paperWidth, title, lines },
     timeoutMs: 12000,
   });
 }
@@ -782,7 +1128,7 @@ export function broadcastJsoCheckinDisplay({
     // ignore BroadcastChannel errors
   }
   try {
-    if (typeof fetch !== 'undefined' && typeof window !== 'undefined') {
+    if (!isNativeWebView2() && typeof fetch !== 'undefined' && typeof window !== 'undefined') {
       fetch(`${getHardwareBridgeUrl()}/checkin-display`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -799,6 +1145,9 @@ const hardwareBridge = {
   HARDWARE_BRIDGE_BASE_URL,
   CHECKIN_BROADCAST_CHANNEL,
   LAST_CHECKIN_STORAGE_KEY,
+  isNativeWebView2,
+  syncNativeMembersCache,
+  logNativeCheckinCloud,
   getHardwareBridgeUrl,
   getHardwareBridgeWsUrl,
   getBridgeStatus,

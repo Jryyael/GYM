@@ -27,8 +27,12 @@ import {
   broadcastJsoCheckinDisplay,
   getBridgeStatus,
   identifyBridgeFingerprint,
+  isNativeWebView2,
+  logNativeCheckinCloud,
   openBridgeGate,
+  openBridgeTurnstile,
   subscribeBridgeEvents,
+  syncNativeMembersCache,
   verifyBridgeFingerprint,
   waitForBridgeNextScan,
 } from './services/hardwareBridge';
@@ -996,7 +1000,13 @@ export default function App() {
     return () => window.removeEventListener('jso:enrollment-active', onEnrollEvt);
   }, []);
 
-  // Poll local hardware bridge status (http://localhost:5000/status) across Reception tabs
+  // Synchronize member templates directly into native WebView2 C# cache (C:\JSO-Recepcion\data\members_cache.json)
+  useEffect(() => {
+    if (!isNativeWebView2() || monitorMode || jriCommandMode) return;
+    syncNativeMembersCache(activeGymId, scopedMembers);
+  }, [activeGymId, scopedMembers, monitorMode, jriCommandMode]);
+
+  // Poll local hardware bridge status (or read native WebView2 status without HTTP polling)
   useEffect(() => {
     if (!canUseHardwareBridge || monitorMode || jriCommandMode) {
       setBridgeStatus(null);
@@ -1016,6 +1026,11 @@ export default function App() {
       });
     };
     poll();
+    if (isNativeWebView2()) {
+      return () => {
+        mounted = false;
+      };
+    }
     const pollMs = bridgeStatus?.online && bridgeLectorOnline ? 8000 : 2000;
     const timer = setInterval(poll, pollMs);
     return () => {
@@ -1269,32 +1284,160 @@ export default function App() {
     };
 
     const unsubEvents = subscribeBridgeEvents({
-      onStatus: () => {
+      onStatus: (nativeSt) => {
         sseHasDeliveredOrConnected = true;
-        if (!cancelled) setAutoListeningActive(true);
+        if (!cancelled) {
+          setAutoListeningActive(true);
+          if (isNativeWebView2() && nativeSt) {
+            setBridgeStatus((prev) => ({
+              ...(prev || {}),
+              ok: true,
+              online: true,
+              nativeApp: true,
+              fingerprintConnected: Boolean(nativeSt.fingerprintConnected),
+              defaultPort: nativeSt.defaultPort || 'COM5',
+              comPorts: Array.isArray(nativeSt.comPorts) ? nativeSt.comPorts : prev?.comPorts || [],
+              printers: Array.isArray(nativeSt.printers) ? nativeSt.printers : prev?.printers || [],
+              hardware: {
+                lector: {
+                  connected: Boolean(nativeSt.fingerprintConnected),
+                  label: nativeSt.readerLabel || 'DigitalPersona U.are.U 4500',
+                  status: nativeSt.fingerprintConnected ? 'connected' : 'standby',
+                },
+                torniquete: {
+                  connected: true,
+                  port: nativeSt.defaultPort || 'COM5',
+                  status: 'connected',
+                },
+              },
+            }));
+          }
+        }
+      },
+      onFingerprintMatch: async (evt) => {
+        if (cancelled || !evt) return;
+        if (evt.matched && evt.memberId) {
+          setAutoUnrecognizedAlert('');
+          const accessResult = handleSimulateCheckInRef.current?.({
+            memberId: evt.memberId,
+            method: 'DigitalPersona U.are.U 4500 (Nativo)',
+            direction: 'auto',
+          });
+          if (accessResult?.allowed) {
+            const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'COM5';
+            const gateRes = await openBridgeTurnstile({
+              port,
+              baudRate: 9600,
+              pulseMs: 350,
+              reason: 'native-biometric-checkin',
+            });
+            logNativeCheckinCloud({
+              memberId: evt.memberId,
+              memberName: accessResult.member?.nombre || evt.memberName || 'Socio',
+              gymId: activeGymId,
+              method: 'fingerprint',
+            });
+            showToastRef.current?.(
+              gateRes?.ok
+                ? `${accessResult.member?.nombre || 'Socio'}: Acceso concedido · Torniquete abierto`
+                : `${accessResult.member?.nombre || 'Socio'}: Acceso concedido${gateRes?.error ? ` (${gateRes.error})` : ''}`
+            );
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('jso:auto-checkin-result', {
+                  detail: {
+                    ok: true,
+                    allowed: true,
+                    memberId: evt.memberId,
+                    message: accessResult.message || 'Acceso concedido · Torniquete abierto ✓',
+                  },
+                })
+              );
+            }
+          } else {
+            const deniedMsg = accessResult?.message || 'Membresía vencida. Acceso denegado.';
+            showToastRef.current?.(deniedMsg);
+            setAutoUnrecognizedAlert(deniedMsg);
+            setTimeout(() => {
+              if (!cancelled) setAutoUnrecognizedAlert('');
+            }, 2500);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('jso:auto-checkin-result', {
+                  detail: {
+                    ok: true,
+                    allowed: false,
+                    memberId: evt.memberId,
+                    message: deniedMsg,
+                  },
+                })
+              );
+            }
+          }
+          return;
+        }
+
+        broadcastJsoCheckinDisplay({
+          memberId: '',
+          nombre: 'Huella nueva detectada',
+          motivo: 'Torniquete cerrado · Selecciona al socio para vincularla.',
+          status: 'unknown',
+          timestamp: Date.now(),
+        });
+        setAutoUnrecognizedAlert('Huella nueva detectada · Vincular al socio');
+        setPendingUnknownFingerprint({
+          template: '',
+          templateBase64: '',
+          sample: evt.sampleBase64 || evt.templateBase64 || '',
+          huellaId: evt.huellaId || `FP-${Date.now().toString().slice(-6)}`,
+        });
+        setTimeout(() => {
+          if (!cancelled) setAutoUnrecognizedAlert('');
+        }, 3000);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('jso:auto-checkin-result', {
+              detail: {
+                ok: true,
+                allowed: false,
+                unrecognized: true,
+                message: 'Huella nueva detectada · Vincular al socio',
+              },
+            })
+          );
+        }
       },
       onScan: (evt) => {
+        if (evt?.nativeMatch) return;
         sseHasDeliveredOrConnected = true;
         if (!cancelled) setAutoListeningActive(true);
         processVerifiedScan(evt);
       },
-      onError: () => {
+      onError: (err) => {
+        if (isNativeWebView2()) {
+          if (!cancelled && err?.message) {
+            showToastRef.current?.(err.message);
+          }
+          return;
+        }
         if (!cancelled && !sseHasDeliveredOrConnected) {
           startLongPollFallback();
         }
       },
     });
 
-    // If SSE doesn't exist or doesn't emit connected status shortly, start fallback cleanly
-    const fallbackTimer = setTimeout(() => {
-      if (!cancelled && !sseHasDeliveredOrConnected) {
-        startLongPollFallback();
-      }
-    }, 1200);
+    // If SSE doesn't exist or doesn't emit connected status shortly, start fallback cleanly (only outside WebView2)
+    const fallbackTimer = isNativeWebView2()
+      ? null
+      : setTimeout(() => {
+          if (!cancelled && !sseHasDeliveredOrConnected) {
+            startLongPollFallback();
+          }
+        }, 1200);
 
     return () => {
       cancelled = true;
-      clearTimeout(fallbackTimer);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
       pollAbort.abort();
       unsubEvents();
       setAutoListeningActive(false);

@@ -8,6 +8,11 @@ desktop-agent/node_modules/
 # Build outputs
 dist/
 desktop-agent/dist/
+desktop-app/bin/
+desktop-app/obj/
+desktop-app/publish/
+desktop-app/installer_stage/
+desktop-app/dist/
 build/
 !desktop-agent/build/
 !desktop-agent/build/**

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Runtime.Loader;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -9,40 +10,63 @@ namespace JsoRecepcion
 {
     internal static class Program
     {
-        public static string ResolvedDigitalPersonaDir = "";
+        public static string ResolvedDigitalPersonaDir { get; private set; } = "";
+        public static string AppInstallRoot { get; private set; } = ResolveInstallRoot();
 
         [STAThread]
         private static void Main()
         {
             try
             {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
             }
             catch { }
 
-            AppDomain.CurrentDomain.AssemblyResolve += ResolveDigitalPersonaAssembly;
-            PreloadDigitalPersonaAssemblies();
+            AssemblyLoadContext.Default.Resolving += ResolveDigitalPersonaAssembly;
+            PreloadDigitalPersonaDirectory();
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
+            ApplicationConfiguration.Initialize();
+            Application.ThreadException += (_, e) =>
             {
-                MessageBox.Show(
-                    "Ocurrió un error inesperado en J$O Recepción:\n" + e.Exception.Message,
-                    "J$O Recepción",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning
-                );
+                // Resiliente ante excepciones en UI sin cerrar el programa
+                Console.Error.WriteLine("[JSO UI Error] " + e.Exception.Message);
+            };
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            {
+                Console.Error.WriteLine("[JSO Fatal] " + e.ExceptionObject);
             };
 
             Application.Run(new MainForm());
         }
 
+        private static string ResolveInstallRoot()
+        {
+            string preferred = @"C:\JSO-Recepcion";
+            try
+            {
+                Directory.CreateDirectory(preferred);
+                string probe = Path.Combine(preferred, ".write_test");
+                File.WriteAllText(probe, "ok");
+                File.Delete(probe);
+                return preferred;
+            }
+            catch
+            {
+                string fallback = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "JSO-Recepcion"
+                );
+                Directory.CreateDirectory(fallback);
+                return fallback;
+            }
+        }
+
         private static string[] GetCandidateSdkFolders()
         {
-            return new string[]
+            return new[]
             {
-                AppDomain.CurrentDomain.BaseDirectory,
+                AppContext.BaseDirectory,
+                AppInstallRoot,
                 @"C:\Program Files (x86)\DigitalPersona\Bin",
                 @"C:\Program Files\DigitalPersona\Bin",
                 @"C:\Program Files (x86)\DigitalPersona\One Touch SDK\.NET\Bin",
@@ -51,18 +75,16 @@ namespace JsoRecepcion
             };
         }
 
-        private static void PreloadDigitalPersonaAssemblies()
+        private static void PreloadDigitalPersonaDirectory()
         {
-            string[] dlls = new string[] { "DPFPShrNET.dll", "DPFPDevNET.dll", "DPFPEngNET.dll", "DPFPVerNET.dll" };
-            string[] dirs = GetCandidateSdkFolders();
-            for (int d = 0; d < dirs.Length; d++)
+            string[] dlls = { "DPFPShrNET.dll", "DPFPDevNET.dll", "DPFPEngNET.dll", "DPFPVerNET.dll" };
+            foreach (string dir in GetCandidateSdkFolders())
             {
-                string folder = dirs[d];
-                if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) continue;
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
                 bool hasAll = true;
-                for (int i = 0; i < dlls.Length; i++)
+                foreach (string d in dlls)
                 {
-                    if (!File.Exists(Path.Combine(folder, dlls[i])))
+                    if (!File.Exists(Path.Combine(dir, d)))
                     {
                         hasAll = false;
                         break;
@@ -70,31 +92,28 @@ namespace JsoRecepcion
                 }
                 if (hasAll)
                 {
-                    ResolvedDigitalPersonaDir = folder;
+                    ResolvedDigitalPersonaDir = dir;
                     return;
                 }
             }
         }
 
-        private static Assembly ResolveDigitalPersonaAssembly(object sender, ResolveEventArgs args)
+        private static Assembly ResolveDigitalPersonaAssembly(AssemblyLoadContext context, AssemblyName name)
         {
             try
             {
-                AssemblyName requested = new AssemblyName(args.Name);
-                string fileName = requested.Name + ".dll";
-                string[] dirs = GetCandidateSdkFolders();
-                for (int i = 0; i < dirs.Length; i++)
+                string fileName = name.Name + ".dll";
+                foreach (string dir in GetCandidateSdkFolders())
                 {
-                    string folder = dirs[i];
-                    if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) continue;
-                    string candidate = Path.Combine(folder, fileName);
+                    if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+                    string candidate = Path.Combine(dir, fileName);
                     if (File.Exists(candidate))
                     {
                         if (string.IsNullOrEmpty(ResolvedDigitalPersonaDir))
                         {
-                            ResolvedDigitalPersonaDir = folder;
+                            ResolvedDigitalPersonaDir = dir;
                         }
-                        return Assembly.LoadFrom(candidate);
+                        return context.LoadFromAssemblyPath(candidate);
                     }
                 }
             }

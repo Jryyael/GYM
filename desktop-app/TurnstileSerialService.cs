@@ -4,13 +4,6 @@ using System.Threading;
 
 namespace JsoRecepcion
 {
-    public class SerialPulseResult
-    {
-        public bool Ok { get; set; }
-        public string PortName { get; set; }
-        public string Message { get; set; }
-    }
-
     public static class TurnstileSerialService
     {
         public static string[] GetAvailablePorts()
@@ -23,7 +16,7 @@ namespace JsoRecepcion
             }
             catch
             {
-                return new string[0];
+                return Array.Empty<string>();
             }
         }
 
@@ -77,7 +70,7 @@ namespace JsoRecepcion
                 {
                     Ok = false,
                     PortName = targetPort,
-                    Message = "Cierra el programa viejo Gimnasio.exe para liberar " + targetPort
+                    Message = "Puerto ocupado por otra aplicación (" + targetPort + "). Cierra Gimnasio.exe u otro monitor serial."
                 };
             }
             catch (Exception ex)
@@ -90,7 +83,7 @@ namespace JsoRecepcion
                     {
                         Ok = false,
                         PortName = targetPort,
-                        Message = "Cierra el programa viejo Gimnasio.exe para liberar " + targetPort
+                        Message = "Puerto ocupado por otra aplicación (" + targetPort + "). Cierra Gimnasio.exe u otro monitor serial."
                     };
                 }
                 if (lower.Contains("does not exist") || lower.Contains("not found") || lower.Contains("no existe"))
@@ -99,7 +92,7 @@ namespace JsoRecepcion
                     {
                         Ok = false,
                         PortName = targetPort,
-                        Message = "Puerto no encontrado (" + targetPort + ")"
+                        Message = "Puerto no encontrado (" + targetPort + "). Verifica el cable USB CH340."
                     };
                 }
                 return new SerialPulseResult
@@ -118,7 +111,7 @@ namespace JsoRecepcion
                 catch { }
                 try
                 {
-                    if (sp != null) sp.Dispose();
+                    sp?.Dispose();
                 }
                 catch { }
             }
