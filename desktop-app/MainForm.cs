@@ -226,6 +226,12 @@ namespace JsoRecepcion
                             string memberId = root.TryGetProperty("memberId", out JsonElement mEl)
                                 ? (mEl.GetString() ?? "")
                                 : (root.TryGetProperty("id", out JsonElement iEl) ? (iEl.GetString() ?? "") : "");
+                            string memberName = root.TryGetProperty("memberName", out JsonElement mnEl)
+                                ? (mnEl.GetString() ?? "")
+                                : (root.TryGetProperty("name", out JsonElement nEl) ? (nEl.GetString() ?? "") : "");
+                            string status = root.TryGetProperty("status", out JsonElement stEl)
+                                ? (stEl.GetString() ?? "")
+                                : "";
                             string tplB64 = root.TryGetProperty("fingerprint_template", out JsonElement ftEl)
                                 ? (ftEl.GetString() ?? "")
                                 : (root.TryGetProperty("templateBase64", out JsonElement tbEl)
@@ -235,8 +241,9 @@ namespace JsoRecepcion
 
                             if (!string.IsNullOrWhiteSpace(memberId) && !string.IsNullOrWhiteSpace(tplB64))
                             {
-                                syncService.UpdateLocalFingerprint(memberId, tplB64, gymId);
+                                syncService.UpdateLocalFingerprint(memberId, tplB64, memberName, status, gymId);
                                 fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
+                                fingerprint.ActivateCooldown(2.5);
                                 PostHardwareStatus(reqId);
                             }
                         }

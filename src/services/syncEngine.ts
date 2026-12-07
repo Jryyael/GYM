@@ -165,6 +165,7 @@ export function buildMemberCloudRow(
     streak: Number(member.streak ?? member.rachaActual ?? member.asistenciasTotales ?? 0) || 0,
     last_checkin: member.last_checkin || member.ultimoCheckin || null,
     photo_url: member.photo_url || member.fotoUrl || '',
+    fingerprint_id: member.fingerprint_id || member.huellaId || '',
     fingerprint_template: member.fingerprint_template || member.huellaTemplate || '',
     routine: member.routine ?? member.rutinaSemanal ?? null,
     weight_history: Array.isArray(member.weight_history)
@@ -409,6 +410,95 @@ export async function upsertMemberToCloud(
 }
 
 /**
+ * Actualiza explícitamente un socio existente vía `update().eq('id', memberId).select().single()`.
+ * Devuelve el error real si Supabase rechaza el update o no encuentra la fila.
+ */
+export async function updateMemberProfileInCloud(
+  member: Record<string, any>,
+  gymStateOrConfig: Record<string, any> = {}
+): Promise<{
+  ok: boolean;
+  data?: Record<string, any> | null;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  if (!member?.id) {
+    return { ok: false, errorCode: 'INVALID_MEMBER', message: 'Socio sin ID válido.' };
+  }
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const fullRow = buildMemberCloudRow(member, gymStateOrConfig, nowIso);
+  const { id: targetId, created_at: _omitCreated, ...patchFields } = fullRow;
+
+  try {
+    let { data, error } = await client
+      .from('members')
+      .update(patchFields)
+      .eq('id', targetId)
+      .select()
+      .single();
+
+    if (error && (error.code === 'PGRST204' || /fingerprint_id/i.test(error.message || ''))) {
+      const { fingerprint_id: _omitFpId, ...withoutFpId } = patchFields as any;
+      const retry = await client
+        .from('members')
+        .update(withoutFpId)
+        .eq('id', targetId)
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error && error.code === 'PGRST116') {
+      const ins = await upsertMemberToCloud(member, gymStateOrConfig);
+      return {
+        ok: ins.ok,
+        data: ins.ok ? fullRow : null,
+        errorCode: ins.errorCode,
+        isNetworkError: ins.isNetworkError,
+        message: ins.message,
+      };
+    }
+
+    if (error || !data) {
+      const code = error?.code || 'MEMBER_UPDATE_ERROR';
+      const msg = error?.message || `No se encontró al socio (${targetId}) en Supabase.`;
+      lastCloudSyncError = `[${code}] ${msg}`;
+      return {
+        ok: false,
+        errorCode: code,
+        isNetworkError: isNetworkFailureError(code, msg),
+        message: msg,
+      };
+    }
+
+    lastCloudSyncAt = nowIso;
+    lastCloudSyncError = '';
+    return {
+      ok: true,
+      data,
+      message: `Cambios guardados en Supabase (${fullRow.name}).`,
+    };
+  } catch (err: any) {
+    const code = err?.code || 'NETWORK_ERROR';
+    const msg = err instanceof Error ? err.message : 'Error de red actualizando socio.';
+    lastCloudSyncError = `[${code}] ${msg}`;
+    return {
+      ok: false,
+      errorCode: code,
+      isNetworkError: isNetworkFailureError(code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
  * Sube socios por lotes de 100 directo a `public.members` (`onConflict: 'id'`)
  * y confirma el total real mediante `select('id', { count: 'exact', head: true })`.
  */
@@ -559,10 +649,10 @@ export async function updateMemberPhoneInCloud({
         updated_at: nowIso,
       })
       .eq('id', memberId)
-      .eq('gym_id', effectiveGymId)
-      .select('id');
+      .select()
+      .single();
 
-    if (updateRes.error) {
+    if (updateRes.error && updateRes.error.code !== 'PGRST116') {
       const code = updateRes.error.code || 'MEMBER_PHONE_UPDATE_ERROR';
       lastCloudSyncError = `[${code}] ${updateRes.error.message}`;
       return {
@@ -574,7 +664,7 @@ export async function updateMemberPhoneInCloud({
       };
     }
 
-    if (!Array.isArray(updateRes.data) || updateRes.data.length === 0) {
+    if (!updateRes.data) {
       const fallbackUpsert = await upsertMemberToCloud(nextMember);
       return {
         ok: fallbackUpsert.ok,
@@ -1022,14 +1112,14 @@ export async function upsertCheckinToCloud(
     }
 
     if (memberSnapshot?.id) {
-      await upsertMemberToCloud(
-        {
-          ...memberSnapshot,
+      await client
+        .from('members')
+        .update({
           last_checkin: nowIso,
           streak: (Number(memberSnapshot.streak ?? memberSnapshot.asistenciasTotales) || 0) + 1,
-        },
-        gymStateOrConfig
-      );
+          updated_at: nowIso,
+        })
+        .eq('id', memberSnapshot.id);
     }
 
     lastCloudSyncAt = nowIso;
@@ -1142,7 +1232,8 @@ export async function saveMemberFingerprintToCloud({
         updated_at: nowIso,
       })
       .eq('id', memberId)
-      .select('id, gym_id, fingerprint_template');
+      .select()
+      .single();
 
     if (error && (error.code === 'PGRST204' || /fingerprint_id/i.test(error.message || ''))) {
       const retry = await client
@@ -1152,25 +1243,18 @@ export async function saveMemberFingerprintToCloud({
           updated_at: nowIso,
         })
         .eq('id', memberId)
-        .select('id, gym_id, fingerprint_template');
+        .select()
+        .single();
       data = retry.data;
       error = retry.error;
     }
 
-    if (error) {
+    if (error || !data) {
       return {
         ok: false,
-        errorCode: error.code || 'FINGERPRINT_UPDATE_ERROR',
-        isNetworkError: isNetworkFailureError(error.code, error.message),
-        message: error.message,
-      };
-    }
-
-    if (!Array.isArray(data) || data.length === 0) {
-      return {
-        ok: false,
-        errorCode: 'MEMBER_NOT_UPDATED',
-        message: `Supabase no encontró o no actualizó al socio (${memberId}) en public.members.`,
+        errorCode: error?.code || 'MEMBER_NOT_UPDATED',
+        isNetworkError: isNetworkFailureError(error?.code, error?.message || ''),
+        message: error?.message || `No se pudo actualizar la huella del socio (${memberId}) en Supabase.`,
       };
     }
 

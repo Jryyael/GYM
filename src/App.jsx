@@ -144,6 +144,7 @@ import {
   subscribeRealtimeGym,
   syncGymStateToCloud,
   updateMemberPhoneInCloud,
+  updateMemberProfileInCloud,
   upsertGymMasterToCloud,
   verifyCloudMembersCount,
 } from './services/syncEngine';
@@ -3116,7 +3117,7 @@ export default function App() {
                 backendSync.cancelPaymentNotice(noticeId);
               }
             }}
-            onSaveMember={(payload) => {
+            onSaveMember={async (payload) => {
               const shouldQueueInitialPayment = !payload.id && payload.cobrarAhora !== false;
               const savePayload = shouldQueueInitialPayment
                 ? { ...payload, cobrarAhora: false }
@@ -3127,35 +3128,60 @@ export default function App() {
                 const savedMemberRecord = (ok.members || []).find((m) => m.id === targetMemberId);
                 const explicitPin = payload.pinPortal ?? payload.pin;
                 const nowUpdatedAt = payload.updated_at || new Date().toISOString();
+                const mergedTemplate = String(
+                  savedMemberRecord?.fingerprint_template ||
+                    savedMemberRecord?.huellaTemplate ||
+                    payload.huellaTemplate ||
+                    ''
+                ).trim();
+                const mergedFpId = String(
+                  savedMemberRecord?.fingerprint_id ||
+                    savedMemberRecord?.huellaId ||
+                    payload.huellaId ||
+                    ''
+                ).trim();
+                const cloudMemberPayload = {
+                  ...payload,
+                  ...(savedMemberRecord || {}),
+                  id: targetMemberId,
+                  fingerprint_template: mergedTemplate,
+                  huellaTemplate: mergedTemplate,
+                  fingerprint_id: mergedFpId,
+                  huellaId: mergedFpId,
+                  updated_at: nowUpdatedAt,
+                };
+
+                if (mergedTemplate && targetMemberId) {
+                  syncNativeMemberTemplate({
+                    memberId: targetMemberId,
+                    memberName: savedMemberRecord?.nombre || payload.nombre || 'Socio',
+                    status: savedMemberRecord?.status || 'active',
+                    fingerprint_template: mergedTemplate,
+                    fingerprintId: mergedFpId,
+                    gymId: savedMemberRecord?.gym_id || activeGymId,
+                  });
+                }
+
                 if (payload.id) {
-                  syncOrQueueOperation(
-                    'UPDATE_MEMBER',
-                    {
-                      ...payload,
-                      ...(savedMemberRecord || {}),
-                      member: savedMemberRecord,
-                      updated_at: nowUpdatedAt,
-                    },
-                    () =>
-                      backendSync.updateMember(payload.id, {
-                        nombre: payload.nombre,
-                        telefono: payload.telefono,
-                        ...(explicitPin ? { pinPortal: explicitPin, pin: explicitPin } : {}),
-                        fotoUrl: payload.fotoUrl,
-                        huellaId: payload.huellaId,
-                        huellaTemplate: payload.huellaTemplate,
-                        huellaFpHash: payload.huellaFpHash,
-                        huellaFormat: payload.huellaFormat,
-                        sexo: payload.sexo,
-                        rutinaSemanal: payload.rutinaSemanal,
-                        objetivo: payload.objetivo,
-                        notasRecomendacion: payload.notasRecomendacion,
-                        nivel: payload.nivel,
-                        estaturaCm: payload.estaturaCm,
-                        tarifaHabitual: payload.tarifaHabitual?.toLowerCase(),
-                        updated_at: nowUpdatedAt,
-                      })
-                  );
+                  if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+                    const cloudRes = await updateMemberProfileInCloud(cloudMemberPayload, ok);
+                    if (!cloudRes?.ok) {
+                      const errMsg =
+                        cloudRes?.message || 'Supabase rechazó la actualización del socio.';
+                      setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
+                      showToast(`❌ Error Supabase: ${errMsg}`);
+                      return { ok: false, message: errMsg };
+                    }
+                    setCloudSyncBanner({
+                      ok: true,
+                      message: cloudRes.message || `✅ Socio actualizado en Supabase`,
+                    });
+                  } else {
+                    syncOrQueueOperation('UPDATE_MEMBER', {
+                      ...cloudMemberPayload,
+                      member: cloudMemberPayload,
+                    });
+                  }
                 } else {
                   const createdMember = ok.members?.[0];
                   const createPayload = {
@@ -3164,8 +3190,10 @@ export default function App() {
                     telefono: createdMember?.telefono ?? payload.telefono,
                     ...(explicitPin ? { pinPortal: explicitPin, pin: explicitPin } : {}),
                     fotoUrl: payload.fotoUrl,
-                    huellaId: payload.huellaId,
-                    huellaTemplate: payload.huellaTemplate,
+                    huellaId: mergedFpId,
+                    fingerprint_id: mergedFpId,
+                    huellaTemplate: mergedTemplate,
+                    fingerprint_template: mergedTemplate,
                     huellaFpHash: payload.huellaFpHash,
                     huellaFormat: payload.huellaFormat,
                     huellaPuertoUsb: payload.huellaPuertoUsb,
@@ -3183,7 +3211,7 @@ export default function App() {
                     'CREATE_MEMBER',
                     {
                       ...createPayload,
-                      member: createdMember,
+                      member: cloudMemberPayload,
                     },
                     () => backendSync.createMember(createPayload)
                   );
@@ -3211,19 +3239,38 @@ export default function App() {
               }
               return Boolean(ok);
             }}
-            onRegisterFingerprint={(payload) => {
+            onRegisterFingerprint={async (payload) => {
               const ok = applyServiceTransition(registerMemberFingerprint, payload);
               if (ok && payload?.memberId) {
                 const updatedMember = (ok.members || []).find((m) => m.id === payload.memberId);
+                const tpl = String(payload.huellaTemplate || '').trim();
+                const fpId = String(payload.huellaId || '').trim();
+                if (tpl) {
+                  syncNativeMemberTemplate({
+                    memberId: payload.memberId,
+                    memberName: updatedMember?.nombre || updatedMember?.name || 'Socio',
+                    status: updatedMember?.status || 'active',
+                    fingerprint_template: tpl,
+                    fingerprintId: fpId,
+                    gymId: updatedMember?.gym_id || activeGymId,
+                  });
+                }
                 if (!isOfflineEffective && isSupabaseConfigured()) {
-                  saveMemberFingerprintToCloud({
+                  const cloudRes = await saveMemberFingerprintToCloud({
                     memberId: payload.memberId,
                     gymId: updatedMember?.gym_id || activeGymId,
-                    fingerprintTemplate: payload.huellaTemplate || '',
-                    fingerprintId: payload.huellaId || '',
-                  }).catch(() => {});
-                  if (updatedMember) {
-                    upsertMemberToCloud(updatedMember, ok).catch(() => {});
+                    fingerprintTemplate: tpl,
+                    fingerprintId: fpId,
+                  });
+                  if (!cloudRes?.ok) {
+                    const errMsg = cloudRes?.message || 'Error guardando huella en Supabase.';
+                    setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
+                    showToast(`❌ Error Supabase: ${errMsg}`);
+                  } else {
+                    setCloudSyncBanner({
+                      ok: true,
+                      message: `✅ Huella guardada en Supabase (${updatedMember?.nombre || payload.memberId})`,
+                    });
                   }
                 }
                 if (backendOnline && !payload?.savedToDb) {
@@ -3632,6 +3679,8 @@ export default function App() {
             });
             syncNativeMemberTemplate({
               memberId: member.id,
+              memberName: member.nombre || member.name || 'Socio',
+              status: member.status || 'active',
               fingerprint_template: fingerprintTemplate,
               fingerprintId,
               gymId: member.gym_id || activeGymId,

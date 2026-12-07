@@ -97,12 +97,14 @@ CREATE TABLE IF NOT EXISTS public.members (
   estatura_cm INTEGER,
   fingerprint_id TEXT DEFAULT '',
   fingerprint_template TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (gym_id, id)
 );
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS fingerprint_id TEXT DEFAULT '';
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS fingerprint_template TEXT DEFAULT '';
+ALTER TABLE public.members ADD COLUMN IF NOT EXISTS phone TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_members_gym_id ON public.members(gym_id);
 CREATE INDEX IF NOT EXISTS idx_members_gym_vencimiento ON public.members(gym_id, fecha_vencimiento);
 

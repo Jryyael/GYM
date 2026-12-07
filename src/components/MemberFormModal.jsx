@@ -32,8 +32,12 @@ export default function MemberFormModal({
     member ? resolveMemberPortalPin(member) : generateRandomPortalPin()
   );
   const [fotoUrl, setFotoUrl] = useState(member?.fotoUrl || '');
-  const [huellaId, setHuellaId] = useState(member?.huellaId || '');
-  const [huellaTemplate, setHuellaTemplate] = useState(member?.huellaTemplate || '');
+  const [huellaId, setHuellaId] = useState(
+    member?.huellaId || member?.fingerprint_id || ''
+  );
+  const [huellaTemplate, setHuellaTemplate] = useState(
+    member?.huellaTemplate || member?.fingerprint_template || ''
+  );
   const [huellaFpHash, setHuellaFpHash] = useState(member?.huellaFpHash || '');
   const [huellaFormat, setHuellaFormat] = useState(member?.huellaFormat || '');
   const [huellaPuertoUsb, setHuellaPuertoUsb] = useState(
@@ -80,7 +84,7 @@ export default function MemberFormModal({
     }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (isSubmitting) return;
 
@@ -121,7 +125,7 @@ export default function MemberFormModal({
     setError('');
 
     try {
-      const result = onSaveMember({
+      const result = await onSaveMember({
         ...(isEditing ? { id: member.id } : {}),
         nombre: cleanName,
         telefono: cleanPhone || '',
@@ -142,8 +146,11 @@ export default function MemberFormModal({
             : null,
         ...(isEditing ? { fechaVencimiento } : { cobrarAhora, feeType, amount, method }),
       });
-      if (result === false) {
-        setError('No se pudo guardar: verifica que el teléfono o huella no estén duplicados.');
+      if (result === false || result?.ok === false) {
+        setError(
+          result?.message ||
+            'No se pudo guardar: verifica que el teléfono, huella o conexión con Supabase sean válidos.'
+        );
         return;
       }
       setSavedMemberAccess({

@@ -213,6 +213,8 @@ export function syncNativeMembersCache(gymId = 'default', members = []) {
 
 export function syncNativeMemberTemplate({
   memberId = '',
+  memberName = '',
+  status = 'active',
   fingerprint_template = '',
   fingerprintId = '',
   gymId = 'default',
@@ -223,6 +225,8 @@ export function syncNativeMemberTemplate({
     window.chrome.webview.postMessage({
       type: 'SYNC_MEMBER_TEMPLATE',
       memberId: String(memberId),
+      memberName: String(memberName || ''),
+      status: String(status || 'active'),
       fingerprint_template: String(fingerprint_template).trim(),
       fingerprint_id: String(fingerprintId || ''),
       gymId: String(gymId || 'default'),

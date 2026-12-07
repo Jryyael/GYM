@@ -99,7 +99,12 @@ namespace JsoRecepcion
             }
         }
 
-        public void UpdateLocalFingerprint(string memberId, string templateBase64, string gymId = "")
+        public void UpdateLocalFingerprint(
+            string memberId,
+            string templateBase64,
+            string memberName = "",
+            string status = "",
+            string gymId = "")
         {
             if (string.IsNullOrWhiteSpace(memberId)) return;
             lock (syncLock)
@@ -110,6 +115,8 @@ namespace JsoRecepcion
                 if (found != null)
                 {
                     found.fingerprint_template = cleanTpl;
+                    if (!string.IsNullOrWhiteSpace(memberName)) found.name = memberName.Trim();
+                    if (!string.IsNullOrWhiteSpace(status)) found.status = status.Trim();
                     found.updated_at = DateTime.UtcNow.ToString("o");
                 }
                 else
@@ -117,9 +124,9 @@ namespace JsoRecepcion
                     members.Add(new MemberCacheEntry
                     {
                         id = cleanId,
-                        name = "Socio",
+                        name = string.IsNullOrWhiteSpace(memberName) ? "Socio" : memberName.Trim(),
                         gym_id = string.IsNullOrWhiteSpace(gymId) ? config.gymId : gymId.Trim(),
-                        status = "active",
+                        status = string.IsNullOrWhiteSpace(status) ? "active" : status.Trim(),
                         fingerprint_template = cleanTpl,
                         updated_at = DateTime.UtcNow.ToString("o")
                     });
@@ -196,7 +203,7 @@ namespace JsoRecepcion
 
         public async Task<bool> UploadFingerprintTemplateAsync(string memberId, string gymId, string templateBase64)
         {
-            UpdateLocalFingerprint(memberId, templateBase64);
+            UpdateLocalFingerprint(memberId, templateBase64, "", "", gymId);
             string scope = string.IsNullOrWhiteSpace(gymId) ? config.gymId : gymId.Trim();
             bool ok = await TryPatchFingerprintAsync(memberId, scope, templateBase64);
             if (!ok)

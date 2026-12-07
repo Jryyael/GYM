@@ -478,10 +478,12 @@ export function saveMemberProfile(state, payload) {
       updatedMemberRecord = {
         ...m,
         nombre: cleanName,
+        name: cleanName,
         telefono: nextPhoneValue !== undefined ? nextPhoneValue : m.telefono,
+        phone: nextPhoneValue !== undefined ? nextPhoneValue : (m.phone ?? m.telefono),
         updated_at: nowIso,
         fotoUrl: payload.fotoUrl !== undefined ? payload.fotoUrl : m.fotoUrl,
-        ...(cleanIncomingPin ? { pinPortal: cleanIncomingPin } : {}),
+        ...(cleanIncomingPin ? { pinPortal: cleanIncomingPin, pin: cleanIncomingPin } : {}),
         tarifaHabitual: payload.tarifaHabitual || m.tarifaHabitual,
         montoHabitualMXN:
           payload.tarifaHabitual && configuredPrices[payload.tarifaHabitual]
@@ -527,13 +529,19 @@ export function saveMemberProfile(state, payload) {
             ? null
             : m.estaturaCm ?? null,
         huellaId: payload.huellaId !== undefined ? payload.huellaId.trim() : m.huellaId,
+        fingerprint_id: payload.huellaId !== undefined ? payload.huellaId.trim() : (m.fingerprint_id || m.huellaId || ''),
         huellaTemplate:
           payload.huellaTemplate !== undefined ? payload.huellaTemplate : m.huellaTemplate,
+        fingerprint_template:
+          payload.huellaTemplate !== undefined
+            ? payload.huellaTemplate
+            : (m.fingerprint_template || m.huellaTemplate || ''),
         huellaFpHash:
           payload.huellaFpHash !== undefined ? payload.huellaFpHash : m.huellaFpHash,
         huellaFormat:
           payload.huellaFormat !== undefined ? payload.huellaFormat : m.huellaFormat,
         fechaVencimiento: payload.fechaVencimiento || m.fechaVencimiento,
+        expiry_date: payload.fechaVencimiento || m.expiry_date || m.fechaVencimiento,
       };
       return updatedMemberRecord;
     });
@@ -2946,9 +2954,11 @@ export function registerMemberFingerprint(
           ? {
               ...m,
               huellaId: cleanHuella,
-              ...(huellaTemplate ? { huellaTemplate } : {}),
+              fingerprint_id: cleanHuella,
+              ...(huellaTemplate ? { huellaTemplate, fingerprint_template: huellaTemplate } : {}),
               ...(huellaFpHash ? { huellaFpHash } : {}),
               ...(huellaFormat ? { huellaFormat } : {}),
+              updated_at: new Date().toISOString(),
               huellaRegistradaAt: new Date().toISOString(),
               huellaPuertoUsb: portUsed,
             }

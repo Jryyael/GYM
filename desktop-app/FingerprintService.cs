@@ -40,6 +40,7 @@ namespace JsoRecepcion
         private Enrollment enroller;
         private bool isEnrolling;
         private string enrollingMemberId = "";
+        private DateTime verificationCooldownUntilUtc = DateTime.MinValue;
         private List<MemberCacheEntry> membersPool = new List<MemberCacheEntry>();
 
         public bool IsReaderConnected { get; private set; }
@@ -50,6 +51,18 @@ namespace JsoRecepcion
         public event EventHandler<EnrollmentStepEventArgs> EnrollmentStep;
         public event EventHandler<string> ReaderStatusChanged;
         public event EventHandler<string> HardwareError;
+
+        public void ActivateCooldown(double seconds = 2.5)
+        {
+            lock (lockObj)
+            {
+                DateTime next = DateTime.UtcNow.AddSeconds(Math.Max(0.5, seconds));
+                if (next > verificationCooldownUntilUtc)
+                {
+                    verificationCooldownUntilUtc = next;
+                }
+            }
+        }
 
         public void SetMembersPool(List<MemberCacheEntry> members)
         {
@@ -142,6 +155,7 @@ namespace JsoRecepcion
                 isEnrolling = false;
                 enroller = null;
                 enrollingMemberId = "";
+                verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(1.5);
             }
         }
 
@@ -150,9 +164,16 @@ namespace JsoRecepcion
             try
             {
                 bool enrollNow;
+                bool inCooldown;
                 lock (lockObj)
                 {
                     enrollNow = isEnrolling && enroller != null;
+                    inCooldown = !enrollNow && DateTime.UtcNow < verificationCooldownUntilUtc;
+                }
+
+                if (inCooldown)
+                {
+                    return;
                 }
 
                 if (enrollNow)
@@ -211,6 +232,7 @@ namespace JsoRecepcion
                         isEnrolling = false;
                         enroller = null;
                         enrollingMemberId = "";
+                        verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(2.5);
 
                         EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                         {
@@ -318,6 +340,7 @@ namespace JsoRecepcion
 
                 if (matched)
                 {
+                    ActivateCooldown(2.5);
                     FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
                     {
                         Matched = true,
