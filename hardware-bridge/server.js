@@ -684,7 +684,7 @@ const OPEN_GATE_PS1 = String.raw`param(
   [string]$PortName = "COM5",
   [int]$BaudRate = 9600,
   [string]$Command = "OPEN",
-  [int]$PulseMs = 600
+  [int]$PulseMs = 400
 )
 
 $ErrorActionPreference = 'Stop'
@@ -695,7 +695,7 @@ function Emit-Json($obj) {
 
 function Classify-ComError([string]$rawMsg, [string]$pName) {
   if ($rawMsg -match 'access is denied|acceso denegado|in use|en uso|busy|locked|ocupado|unauthorizedaccess') {
-    return ("Puerto ocupado por otra app (" + $pName + ")")
+    return ("Cierra el programa viejo Gimnasio.exe para liberar " + $pName)
   }
   if ($rawMsg -match 'file not found|cannot find|cannot open|does not exist|no existe|not found|no encontrado|filenotfound') {
     return ("Puerto no encontrado (" + $pName + ")")
@@ -713,15 +713,18 @@ try {
   $port.ReadTimeout = 1000
   $port.WriteTimeout = 1000
   $port.Open()
+  $port.DtrEnable = $true
+  $port.RtsEnable = $true
   if ($Command -eq 'RELAY_HEX') {
     [byte[]]$hexCmd = @(0xA0, 0x01, 0x01, 0xA2)
     $port.Write($hexCmd, 0, $hexCmd.Length)
+  } elseif ($Command -eq 'BYTE_01' -or $Command -eq 'HEX_01') {
+    [byte[]]$oneByte = @(0x01)
+    $port.Write($oneByte, 0, $oneByte.Length)
   } else {
-    $port.Write(($Command + [char]10))
+    $port.Write(($Command + [char]13 + [char]10))
   }
-  $port.DtrEnable = $true
-  $port.RtsEnable = $true
-  Start-Sleep -Milliseconds ([Math]::Min(5000, [Math]::Max(200, $PulseMs)))
+  Start-Sleep -Milliseconds ([Math]::Min(5000, [Math]::Max(150, $PulseMs)))
   $port.DtrEnable = $false
   $port.RtsEnable = $false
 
@@ -1650,7 +1653,9 @@ async function captureFingerprint(req, res, mode = 'enroll') {
     if (capRes?.ok && capRes?.template) {
       sendJson(res, 200, {
         ok: true,
+        templateBase64: capRes.template,
         template: capRes.template,
+        sample: capRes.template,
         huellaId: `FP-${Date.now().toString().slice(-6)}`,
         fpHash: capRes.fpHash || '',
         format: capRes.format || (mode === 'sample' ? 'DPFP_FEATURESET' : 'DPFP_TEMPLATE'),
@@ -1698,9 +1703,11 @@ const OPEN_GATE_ROUTE_ALIASES = new Set([
   '/api/open-gate',
 ]);
 const VERIFY_ROUTE_ALIASES = new Set([
+  '/fingerprint/identify',
   '/verify-fingerprint',
   '/fingerprint/verify',
   '/verify',
+  '/api/fingerprint/identify',
   '/api/verify-fingerprint',
   '/api/fingerprint/verify',
   '/api/verify',
@@ -1838,13 +1845,19 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'POST' && VERIFY_ROUTE_ALIASES.has(route)) {
     const body = await readJsonBody(req);
-    const templates = Array.isArray(body.templates) ? body.templates : [];
+    const templates = Array.isArray(body.templates)
+      ? body.templates
+      : Array.isArray(body.members)
+      ? body.members
+      : [];
     const openGate = body.openGate !== false;
     const targetPort =
       typeof body.port === 'string' && body.port.trim() ? body.port.trim() : DEFAULT_COM_PORT;
     let incomingSample =
       typeof body.sample === 'string' && body.sample.trim()
         ? body.sample.trim()
+        : typeof body.templateBase64 === 'string' && body.templateBase64.trim()
+        ? body.templateBase64.trim()
         : typeof body.probeBase64 === 'string' && body.probeBase64.trim()
         ? body.probeBase64.trim()
         : '';
@@ -1940,6 +1953,7 @@ const server = http.createServer(async (req, res) => {
         gateOpened = Boolean(pulse?.ok);
       }
 
+      const resolvedTpl = incomingSample || verRes?.templateBase64 || verRes?.template || verRes?.sample || '';
       sendJson(res, verRes?.ok ? 200 : 400, {
         ok: Boolean(verRes?.ok),
         verified: Boolean(verRes?.verified),
@@ -1952,6 +1966,9 @@ const server = http.createServer(async (req, res) => {
         huellaId: verRes?.huellaId || '',
         matchedIndex: typeof verRes?.matchedIndex === 'number' ? verRes.matchedIndex : -1,
         fpHash: verRes?.fpHash || '',
+        templateBase64: resolvedTpl,
+        template: resolvedTpl,
+        sample: resolvedTpl,
         gateOpened,
         error: verRes?.ok ? undefined : verRes?.error,
       });

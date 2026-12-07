@@ -26,6 +26,7 @@ import { saveHardwareConfig } from './services/hardwareConfigStore';
 import {
   broadcastJsoCheckinDisplay,
   getBridgeStatus,
+  identifyBridgeFingerprint,
   openBridgeGate,
   subscribeBridgeEvents,
   verifyBridgeFingerprint,
@@ -1992,9 +1993,9 @@ export default function App() {
   };
   handleSimulateCheckInRef.current = handleSimulateCheckIn;
 
-  const handlePhysicalFingerprintCheckIn = async ({ signal } = {}) => {
+  const handlePhysicalFingerprintCheckIn = async ({ preCapturedSample = '', signal } = {}) => {
     const activeMembersWithTemplates = (scopedMembers || [])
-      .filter((m) => Boolean(m.huellaTemplate))
+      .filter((m) => Boolean(m.huellaTemplate || m.fingerprint_template))
       .map((m) => {
         const enriched = enrichMember(m);
         const graceLimit = Number(gymStateRef.current?.graceDaysLimit) || 1;
@@ -2002,17 +2003,20 @@ export default function App() {
         const isAllowed =
           enriched.estadoVencimiento !== 'vencido' ||
           (graceEnabled && enriched.diasVencido <= graceLimit);
+        const tpl = m.huellaTemplate || m.fingerprint_template || '';
         return {
           id: m.id,
           memberId: m.id,
           huellaId: m.huellaId || '',
           allowed: isAllowed,
-          template: m.huellaTemplate,
+          fingerprint_template: tpl,
+          template: tpl,
         };
       });
 
-    // 1) Intentar primero contra el Conector PC local (http://localhost:5000/verify-fingerprint)
-    const bridgeVer = await verifyBridgeFingerprint({
+    // 1) Intentar primero contra el Conector PC local (http://127.0.0.1:5000/fingerprint/identify)
+    const bridgeVer = await identifyBridgeFingerprint({
+      sample: preCapturedSample,
       templates: activeMembersWithTemplates,
       openGate: true,
       signal,
@@ -2087,9 +2091,12 @@ export default function App() {
         status: 'unknown',
         timestamp: Date.now(),
       });
+      const capturedTpl =
+        bridgeVer?.templateBase64 || bridgeVer?.template || bridgeVer?.sample || preCapturedSample || '';
       setPendingUnknownFingerprint({
-        template: bridgeVer?.template || bridgeVer?.sample || '',
-        sample: bridgeVer?.sample || '',
+        templateBase64: capturedTpl,
+        template: capturedTpl,
+        sample: bridgeVer?.sample || capturedTpl,
         huellaId: bridgeVer?.huellaId || `FP-${Date.now().toString().slice(-6)}`,
       });
       return {
@@ -3210,11 +3217,13 @@ export default function App() {
             }}
             onSimulateCheckIn={handleSimulateCheckIn}
             onPhysicalFingerprintCheckIn={handlePhysicalFingerprintCheckIn}
-            onSimulateUnmatchedFingerprint={() => {
+            onSimulateUnmatchedFingerprint={(scan = {}) => {
+              const tpl = scan?.templateBase64 || scan?.template || scan?.sample || '';
               setPendingUnknownFingerprint({
-                template: '',
-                sample: '',
-                huellaId: `FP-${Date.now().toString().slice(-6)}`,
+                templateBase64: tpl,
+                template: tpl,
+                sample: scan?.sample || tpl,
+                huellaId: scan?.huellaId || `FP-${Date.now().toString().slice(-6)}`,
               });
             }}
             onAutoFingerprintAccess={({ memberId }) =>
@@ -3225,7 +3234,11 @@ export default function App() {
               })
             }
             hasOpenModal={Boolean(
-              splashDisplay || handoverConfirmIntent || barcodeDraftForNewProduct || operatorLocked
+              splashDisplay ||
+                handoverConfirmIntent ||
+                barcodeDraftForNewProduct ||
+                operatorLocked ||
+                pendingUnknownFingerprint
             )}
             onManualOpenTurnstile={(opts = {}) => {
               const pulseMs = Number(opts.pulseMs) || 600;

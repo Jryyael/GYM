@@ -77,6 +77,397 @@ export function buildHardwareInstallerFiles(gymConfig = {}) {
 
   const initialConfigJson = JSON.stringify(seededConfig, null, 2);
 
+  const dpfpHelperPs1 = String.raw`param(
+  [ValidateSet('capture', 'verify', 'status')]
+  [string]$Mode = 'capture',
+  [ValidateSet('Verification', 'Enrollment')]
+  [string]$Purpose = 'Verification',
+  [string]$InputFile = '',
+  [string]$SdkDir = '',
+  [int]$TimeoutSeconds = 15
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Emit-Json($obj) {
+  [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress -Depth 6))
+  [Console]::Out.Flush()
+}
+
+$requiredDlls = @('DPFPDevNET.dll', 'DPFPEngNET.dll', 'DPFPVerNET.dll', 'DPFPShrNET.dll')
+$candidateDirs = @(
+  $SdkDir,
+  $env:DPFP_SDK_DIR,
+  $PSScriptRoot,
+  'C:\JSO-Hardware',
+  'C:\Program Files (x86)\DigitalPersona\Bin',
+  'C:\Program Files\DigitalPersona\Bin',
+  'C:\Program Files (x86)\DigitalPersona\One Touch SDK\.NET\Bin',
+  'C:\Program Files\DigitalPersona\One Touch SDK\.NET\Bin',
+  'C:\gym 2.0\gym hdeleon 2.0'
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+
+$resolvedSdkDir = ''
+$dllMap = @{}
+foreach ($dir in $candidateDirs) {
+  $foundHere = @{}
+  foreach ($dllName in $requiredDlls) {
+    $full = Join-Path $dir $dllName
+    if (Test-Path $full) { $foundHere[$dllName] = $full }
+  }
+  if ($foundHere.Count -eq $requiredDlls.Count) {
+    $resolvedSdkDir = $dir
+    $dllMap = $foundHere
+    break
+  }
+}
+
+if ($dllMap.Count -lt $requiredDlls.Count) {
+  foreach ($dir in $candidateDirs) {
+    foreach ($dllName in $requiredDlls) {
+      if (-not $dllMap.ContainsKey($dllName)) {
+        $full = Join-Path $dir $dllName
+        if (Test-Path $full) {
+          $dllMap[$dllName] = $full
+          if (-not $resolvedSdkDir) { $resolvedSdkDir = $dir }
+        }
+      }
+    }
+  }
+}
+
+$loadedDllPaths = @()
+if ($dllMap.Count -eq $requiredDlls.Count) {
+  try {
+    foreach ($dllName in @('DPFPShrNET.dll', 'DPFPDevNET.dll', 'DPFPEngNET.dll', 'DPFPVerNET.dll')) {
+      $p = $dllMap[$dllName]
+      Add-Type -Path $p
+      $loadedDllPaths += $p
+    }
+  } catch {
+    Emit-Json @{
+      ok = $false
+      sdkLoaded = $false
+      fingerprintConnected = $false
+      sdkPath = $resolvedSdkDir
+      sdkDlls = $loadedDllPaths
+      error = ('Error cargando SDK DigitalPersona: ' + $_.Exception.Message)
+    }
+    exit 0
+  }
+} else {
+  try {
+    Add-Type -AssemblyName 'DPFPShrNET'
+    Add-Type -AssemblyName 'DPFPDevNET'
+    Add-Type -AssemblyName 'DPFPEngNET'
+    Add-Type -AssemblyName 'DPFPVerNET'
+    $loadedDllPaths = @(
+      [DPFP.Sample].Assembly.Location,
+      [DPFP.Capture.Capture].Assembly.Location,
+      [DPFP.Processing.FeatureExtraction].Assembly.Location,
+      [DPFP.Verification.Verification].Assembly.Location
+    )
+    if ($loadedDllPaths[0]) { $resolvedSdkDir = Split-Path -Parent $loadedDllPaths[0] }
+  } catch {
+    Emit-Json @{
+      ok = $false
+      sdkLoaded = $false
+      fingerprintConnected = $false
+      sdkPath = ''
+      sdkDlls = @()
+      error = 'No se encontraron DPFPDevNET.dll, DPFPEngNET.dll, DPFPVerNET.dll y DPFPShrNET.dll.'
+    }
+    exit 0
+  }
+}
+
+if ($Mode -eq 'status') {
+  try {
+    $readers = New-Object DPFP.Capture.ReadersCollection
+    $connected = ($readers.Count -gt 0)
+    $readerLabel = 'DigitalPersona U.are.U 4500'
+    foreach ($rd in $readers.Values) {
+      if ($rd.ProductName) { $readerLabel = [string]$rd.ProductName; break }
+    }
+    Emit-Json @{
+      ok = $true
+      sdkLoaded = $true
+      sdkPath = $resolvedSdkDir
+      sdkDlls = $loadedDllPaths
+      fingerprintConnected = [bool]$connected
+      readerCount = $readers.Count
+      readerLabel = $readerLabel
+      error = ''
+    }
+  } catch {
+    Emit-Json @{
+      ok = $false
+      sdkLoaded = $true
+      sdkPath = $resolvedSdkDir
+      sdkDlls = $loadedDllPaths
+      fingerprintConnected = $false
+      error = $_.Exception.Message
+    }
+  }
+  exit 0
+}
+
+$csharpSource = @'
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using DPFP;
+using DPFP.Capture;
+using DPFP.Processing;
+using DPFP.Verification;
+
+public class JsoDpfpHelper : DPFP.Capture.EventHandler {
+  private readonly AutoResetEvent waitEvt = new AutoResetEvent(false);
+  private string capturedBase64 = "";
+  private string capturedHash = "";
+  private string captureError = "";
+  private DataPurpose capturePurpose = DataPurpose.Verification;
+
+  public void OnComplete(object CaptureObj, string ReaderSerialNumber, Sample Sample) {
+    try {
+      var fx = new FeatureExtraction();
+      var feedback = CaptureFeedback.None;
+      var fs = new FeatureSet();
+      fx.CreateFeatureSet(Sample, capturePurpose, ref feedback, ref fs);
+      if (feedback != CaptureFeedback.Good) {
+        captureError = "Coloca la huella firme en el centro del lector U.are.U 4500.";
+        waitEvt.Set();
+        return;
+      }
+      byte[] raw = fs.Bytes;
+      capturedBase64 = Convert.ToBase64String(raw);
+      using (var sha = SHA256.Create()) {
+        byte[] hashBytes = sha.ComputeHash(raw);
+        var sb = new StringBuilder();
+        foreach (byte b in hashBytes) sb.Append(b.ToString("x2"));
+        capturedHash = sb.ToString();
+      }
+    } catch (Exception ex) {
+      captureError = ex.Message;
+    }
+    waitEvt.Set();
+  }
+
+  public void OnFingerGone(object C, string R) {}
+  public void OnFingerTouch(object C, string R) {}
+  public void OnReaderConnect(object C, string R) {}
+  public void OnReaderDisconnect(object C, string R) {}
+  public void OnSampleQuality(object C, string R, CaptureFeedback F) {}
+
+  public Dictionary<string, object> CaptureSample(int timeoutSeconds, string purposeName) {
+    capturePurpose = string.Equals(purposeName, "Enrollment", StringComparison.OrdinalIgnoreCase)
+      ? DataPurpose.Enrollment
+      : DataPurpose.Verification;
+    capturedBase64 = "";
+    capturedHash = "";
+    captureError = "";
+
+    var readers = new ReadersCollection();
+    if (readers.Count <= 0) {
+      return new Dictionary<string, object> {
+        { "ok", false },
+        { "fingerprintConnected", false },
+        { "error", "Lector DigitalPersona U.are.U 4500 desconectado." }
+      };
+    }
+
+    Capture cap = null;
+    try {
+      cap = new Capture();
+      cap.EventHandler = this;
+      cap.StartCapture();
+      bool signaled = waitEvt.WaitOne(Math.Max(3, timeoutSeconds) * 1000);
+      if (!signaled) {
+        return new Dictionary<string, object> {
+          { "ok", false },
+          { "timeout", true },
+          { "fingerprintConnected", true },
+          { "error", "Tiempo de espera agotado: no se coloco el dedo en el U.are.U 4500." }
+        };
+      }
+      if (!string.IsNullOrEmpty(captureError) || string.IsNullOrEmpty(capturedBase64)) {
+        return new Dictionary<string, object> {
+          { "ok", false },
+          { "fingerprintConnected", true },
+          { "error", string.IsNullOrEmpty(captureError) ? "No se pudo extraer caracteristicas de la huella." : captureError }
+        };
+      }
+      string fpId = "FP-" + (capturedHash.Length >= 12 ? capturedHash.Substring(0, 12).ToUpperInvariant() : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
+      return new Dictionary<string, object> {
+        { "ok", true },
+        { "fingerprintConnected", true },
+        { "templateBase64", capturedBase64 },
+        { "template", capturedBase64 },
+        { "sample", capturedBase64 },
+        { "fpHash", capturedHash },
+        { "huellaId", fpId },
+        { "format", "DPFP_FEATURESET" }
+      };
+    } finally {
+      try { if (cap != null) cap.StopCapture(); } catch {}
+      try { if (cap != null) cap.Dispose(); } catch {}
+    }
+  }
+
+  public Dictionary<string, object> VerifyFeatureSet(string sampleBase64, object[] candidates) {
+    byte[] fsBytes = Convert.FromBase64String(sampleBase64);
+    FeatureSet fs;
+    using (var ms = new MemoryStream(fsBytes)) {
+      fs = new FeatureSet(ms);
+    }
+    string fpHash;
+    using (var sha = SHA256.Create()) {
+      byte[] hashBytes = sha.ComputeHash(fs.Bytes);
+      var sb = new StringBuilder();
+      foreach (byte b in hashBytes) sb.Append(b.ToString("x2"));
+      fpHash = sb.ToString();
+    }
+    string fpId = "FP-" + (fpHash.Length >= 12 ? fpHash.Substring(0, 12).ToUpperInvariant() : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
+
+    var verifier = new Verification();
+    var result = new Verification.Result();
+
+    if (candidates != null) {
+      for (int i = 0; i < candidates.Length; i++) {
+        var obj = candidates[i] as IDictionary;
+        if (obj == null) continue;
+        string tplB64 = "";
+        if (obj.Contains("fingerprint_template") && obj["fingerprint_template"] != null) tplB64 = Convert.ToString(obj["fingerprint_template"]).Trim();
+        if (string.IsNullOrEmpty(tplB64) && obj.Contains("templateBase64") && obj["templateBase64"] != null) tplB64 = Convert.ToString(obj["templateBase64"]).Trim();
+        if (string.IsNullOrEmpty(tplB64) && obj.Contains("template") && obj["template"] != null) tplB64 = Convert.ToString(obj["template"]).Trim();
+        if (string.IsNullOrEmpty(tplB64) && obj.Contains("huellaTemplate") && obj["huellaTemplate"] != null) tplB64 = Convert.ToString(obj["huellaTemplate"]).Trim();
+        if (string.IsNullOrEmpty(tplB64)) continue;
+
+        bool matchedHere = false;
+        try {
+          using (var tms = new MemoryStream(Convert.FromBase64String(tplB64))) {
+            var tpl = new Template(tms);
+            verifier.Verify(fs, tpl, ref result);
+            if (result.Verified) {
+              matchedHere = true;
+            }
+          }
+        } catch {
+          if (string.Equals(tplB64, sampleBase64, StringComparison.Ordinal)) {
+            matchedHere = true;
+          }
+        }
+
+        if (matchedHere) {
+          bool allowed = true;
+          if (obj.Contains("allowed") && obj["allowed"] != null) {
+            allowed = Convert.ToBoolean(obj["allowed"]);
+          }
+          string memberId = "";
+          if (obj.Contains("memberId") && obj["memberId"] != null) memberId = Convert.ToString(obj["memberId"]);
+          else if (obj.Contains("id") && obj["id"] != null) memberId = Convert.ToString(obj["id"]);
+
+          return new Dictionary<string, object> {
+            { "ok", true },
+            { "matched", true },
+            { "verified", allowed },
+            { "allowed", allowed },
+            { "memberId", memberId },
+            { "matchedId", memberId },
+            { "matchedIndex", i },
+            { "fpHash", fpHash },
+            { "huellaId", fpId },
+            { "templateBase64", sampleBase64 },
+            { "template", sampleBase64 },
+            { "sample", sampleBase64 }
+          };
+        }
+      }
+    }
+
+    return new Dictionary<string, object> {
+      { "ok", true },
+      { "matched", false },
+      { "verified", false },
+      { "allowed", false },
+      { "memberId", "" },
+      { "matchedId", "" },
+      { "fpHash", fpHash },
+      { "huellaId", fpId },
+      { "templateBase64", sampleBase64 },
+      { "template", sampleBase64 },
+      { "sample", sampleBase64 }
+    };
+  }
+}
+'@
+
+if (-not ('JsoDpfpHelper' -as [type])) {
+  Add-Type -TypeDefinition $csharpSource -ReferencedAssemblies $loadedDllPaths
+}
+
+$helper = New-Object JsoDpfpHelper
+
+if ($Mode -eq 'capture') {
+  $res = $helper.CaptureSample($TimeoutSeconds, $Purpose)
+  $res['sdkLoaded'] = $true
+  $res['sdkPath'] = $resolvedSdkDir
+  $res['sdkDlls'] = $loadedDllPaths
+  Emit-Json $res
+  exit 0
+}
+
+if ($Mode -eq 'verify') {
+  $payloadObj = $null
+  if ($InputFile -and (Test-Path $InputFile)) {
+    $rawJson = Get-Content -Raw -Path $InputFile -Encoding UTF8
+    if ($rawJson) { $payloadObj = $rawJson | ConvertFrom-Json }
+  }
+  $sampleB64 = ''
+  if ($payloadObj) {
+    if ($payloadObj.sample) { $sampleB64 = [string]$payloadObj.sample }
+    elseif ($payloadObj.templateBase64) { $sampleB64 = [string]$payloadObj.templateBase64 }
+  }
+  if (-not $sampleB64) {
+    $cap = $helper.CaptureSample($TimeoutSeconds, 'Verification')
+    if (-not $cap['ok']) {
+      $cap['matched'] = $false
+      $cap['verified'] = $false
+      $cap['sdkLoaded'] = $true
+      $cap['sdkPath'] = $resolvedSdkDir
+      Emit-Json $cap
+      exit 0
+    }
+    $sampleB64 = [string]$cap['templateBase64']
+  }
+
+  $candList = New-Object System.Collections.ArrayList
+  if ($payloadObj -and $payloadObj.templates) {
+    foreach ($item in $payloadObj.templates) {
+      $ht = @{
+        memberId = if ($item.memberId) { [string]$item.memberId } elseif ($item.id) { [string]$item.id } else { '' }
+        id = if ($item.id) { [string]$item.id } else { '' }
+        fingerprint_template = if ($item.fingerprint_template) { [string]$item.fingerprint_template } else { '' }
+        templateBase64 = if ($item.templateBase64) { [string]$item.templateBase64 } else { '' }
+        template = if ($item.template) { [string]$item.template } else { '' }
+        huellaTemplate = if ($item.huellaTemplate) { [string]$item.huellaTemplate } else { '' }
+        allowed = if ($null -ne $item.allowed) { [bool]$item.allowed } else { $true }
+      }
+      [void]$candList.Add($ht)
+    }
+  }
+  $res = $helper.VerifyFeatureSet($sampleB64, $candList.ToArray())
+  $res['sdkLoaded'] = $true
+  $res['sdkPath'] = $resolvedSdkDir
+  Emit-Json $res
+  exit 0
+}
+`;
+
   const bridgeJs = `/* J$O / GymFlow OS - Puente Universal de Hardware (127.0.0.1:5000) */
 const fs = require('fs');
 const os = require('os');
@@ -117,18 +508,20 @@ function loadConfig() {
     turnstilePort: 'COM5',
     baudRate: 9600,
     serialCommand: 'OPEN',
-    pulseMs: 600,
+    pulseMs: 400,
+    includeByte01: false,
     paperWidth: '58mm',
     defaultPrinter: '',
     readerBrand: 'DigitalPersona U.are.U 4500',
+    sdkDir: '',
   };
 }
 
 function classifyComError(err, portName) {
   const raw = err && err.message ? String(err.message) : String(err || '');
   const portLabel = portName || 'COM5';
-  if (/access is denied|acceso denegado|in use|en uso|busy|locked|ebusy|eacces|permission|ocupado/i.test(raw)) {
-    return 'Puerto ocupado por otra app (' + portLabel + ')';
+  if (/access is denied|acceso denegado|in use|en uso|busy|locked|ebusy|eacces|permission|ocupado|opening com|unauthorizedaccess/i.test(raw)) {
+    return 'Cierra el programa viejo Gimnasio.exe para liberar ' + portLabel;
   }
   if (/file not found|cannot find|cannot open|does not exist|no existe|enoent|no such file|not found|no encontrado/i.test(raw)) {
     return 'Puerto no encontrado (' + portLabel + ')';
@@ -150,10 +543,10 @@ function runPowerShell(psCommand, timeoutMs = 4500) {
   });
 }
 
-function runPowerShell32File(scriptFile, args = [], timeoutMs = 20000) {
+function execDpfpHelperOnce(psExe, scriptFile, args = [], timeoutMs = 22000) {
   return new Promise((resolve) => {
     execFile(
-      getPowerShell32Exe(),
+      psExe,
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', scriptFile, ...args],
       { timeout: timeoutMs, windowsHide: true },
       (err, stdout, stderr) => {
@@ -168,11 +561,30 @@ function runPowerShell32File(scriptFile, args = [], timeoutMs = 20000) {
         }
         resolve({
           ok: false,
-          error: (err && err.message) || String(stderr || '').trim() || 'Error ejecutando lector PowerShell.',
+          error: (err && err.message) || String(stderr || '').trim() || 'Error ejecutando dpfp-helper.ps1.',
         });
       }
     );
   });
+}
+
+async function runDpfpHelper(args = [], timeoutMs = 22000) {
+  const cfg = loadConfig();
+  const helperPath = path.join(__dirname, 'dpfp-helper.ps1');
+  if (!fs.existsSync(helperPath)) {
+    return { ok: false, sdkLoaded: false, error: 'Falta dpfp-helper.ps1 en C:\\\\JSO-Hardware.' };
+  }
+  const fullArgs = cfg.sdkDir ? [...args, '-SdkDir', cfg.sdkDir] : args;
+  const primaryExe = getPowerShell32Exe();
+  let res = await execDpfpHelperOnce(primaryExe, helperPath, fullArgs, timeoutMs);
+  if (
+    !res.ok &&
+    /BadImageFormatException|incorrect format|formato incorrecto/i.test(String(res.error || '')) &&
+    primaryExe !== 'powershell.exe'
+  ) {
+    res = await execDpfpHelperOnce('powershell.exe', helperPath, fullArgs, timeoutMs);
+  }
+  return res;
 }
 
 async function detectAllDevices() {
@@ -192,6 +604,19 @@ async function detectAllDevices() {
         }
       }
     } catch (_) {}
+  }
+
+  const rawWmiCom = await runPowerShell(
+    'try { (Get-CimInstance Win32_PnPEntity | Where-Object { $_.Name -match "\\\\(COM\\\\d+\\\\)" } | Select-Object -ExpandProperty Name) -join "|" } catch { "" }'
+  );
+  for (const name of rawWmiCom.split('|').map((s) => s.trim()).filter(Boolean)) {
+    const m = name.match(/\\((COM\\d+)\\)/i);
+    if (m) {
+      const key = m[1].toUpperCase();
+      if (!portMap.has(key)) {
+        portMap.set(key, { port: key, path: key, label: name, manufacturer: 'USB-SERIAL' });
+      }
+    }
   }
 
   const rawCom = await runPowerShell('[System.IO.Ports.SerialPort]::GetPortNames() -join ","');
@@ -232,216 +657,41 @@ async function detectAllDevices() {
 
 let captureInProgress = false;
 
-async function capturePhysicalFingerprint(timeoutSec = 15) {
+async function capturePhysicalFingerprint(timeoutSec = 15, purpose = 'Verification') {
   if (captureInProgress) {
     return { ok: false, error: 'Lectura de huella en curso. Espera un segundo e intenta de nuevo.' };
   }
   captureInProgress = true;
-  const tempPs1 = path.join(os.tmpdir(), 'jso-dpfp-cap-' + Date.now() + '.ps1');
-  const scriptBody = [
-    'param([int]$TimeoutSeconds = 15)',
-    '$ErrorActionPreference = "Stop"',
-    '$candidateDirs = @(',
-    '  $env:DPFP_SDK_DIR,',
-    '  "C:\\\\JSO-Hardware",',
-    '  "C:\\\\Program Files\\\\DigitalPersona\\\\One Touch SDK\\\\.NET\\\\Bin",',
-    '  "C:\\\\Program Files (x86)\\\\DigitalPersona\\\\One Touch SDK\\\\.NET\\\\Bin",',
-    '  "C:\\\\gym 2.0\\\\gym hdeleon 2.0"',
-    ') | Where-Object { $_ -and (Test-Path $_) }',
-    '$loaded = $false',
-    'foreach ($dir in $candidateDirs) {',
-    '  $s = Join-Path $dir "DPFPShrNET.dll"',
-    '  $d = Join-Path $dir "DPFPDevNET.dll"',
-    '  $e = Join-Path $dir "DPFPEngNET.dll"',
-    '  if ((Test-Path $s) -and (Test-Path $d) -and (Test-Path $e)) {',
-    '    [void][System.Reflection.Assembly]::LoadFrom($s)',
-    '    [void][System.Reflection.Assembly]::LoadFrom($d)',
-    '    [void][System.Reflection.Assembly]::LoadFrom($e)',
-    '    $loaded = $true; break',
-    '  }',
-    '}',
-    'if (-not $loaded) {',
-    '  try {',
-    '    [void][System.Reflection.Assembly]::LoadWithPartialName("DPFPShrNET")',
-    '    [void][System.Reflection.Assembly]::LoadWithPartialName("DPFPDevNET")',
-    '    [void][System.Reflection.Assembly]::LoadWithPartialName("DPFPEngNET")',
-    '    $null = [DPFP.Capture.ReadersCollection]',
-    '    $loaded = $true',
-    '  } catch {}',
-    '}',
-    'if (-not $loaded) {',
-    '  @{ ok = $false; fingerprintConnected = $false; error = "SDK DigitalPersona U.are.U 4500 no encontrado en Windows." } | ConvertTo-Json -Compress',
-    '  exit 0',
-    '}',
-    '$readers = New-Object DPFP.Capture.ReadersCollection',
-    'if ($readers.Count -le 0) {',
-    '  @{ ok = $false; fingerprintConnected = $false; error = "Lector DigitalPersona U.are.U 4500 desconectado." } | ConvertTo-Json -Compress',
-    '  exit 0',
-    '}',
-    '$sync = @{ done = $false; sample = $null; err = "" }',
-    'Add-Type -TypeDefinition @"',
-    'using System;',
-    'using System.IO;',
-    'using System.Security.Cryptography;',
-    'using System.Text;',
-    'using System.Threading;',
-    'using DPFP;',
-    'using DPFP.Capture;',
-    'using DPFP.Processing;',
-    'public class JsoCapHandler : DPFP.Capture.EventHandler {',
-    '  public AutoResetEvent WaitEvt = new AutoResetEvent(false);',
-    '  public string SampleB64 = "";',
-    '  public string FpHash = "";',
-    '  public string ErrorMsg = "";',
-    '  public void OnComplete(object Capture, string ReaderSerialNumber, Sample Sample) {',
-    '    try {',
-    '      var fx = new FeatureExtraction();',
-    '      var fb = CaptureFeedback.None;',
-    '      var fs = new FeatureSet();',
-    '      fx.CreateFeatureSet(Sample, DataPurpose.Verification, ref fb, ref fs);',
-    '      if (fb != CaptureFeedback.Good) { ErrorMsg = "Coloca la huella firme en el centro del lector."; WaitEvt.Set(); return; }',
-    '      byte[] raw = fs.Bytes;',
-    '      SampleB64 = Convert.ToBase64String(raw);',
-    '      using (var sha = SHA256.Create()) {',
-    '        byte[] h = sha.ComputeHash(raw);',
-    '        var sb = new StringBuilder();',
-    '        foreach (byte b in h) sb.Append(b.ToString("x2"));',
-    '        FpHash = sb.ToString();',
-    '      }',
-    '    } catch (Exception ex) { ErrorMsg = ex.Message; }',
-    '    WaitEvt.Set();',
-    '  }',
-    '  public void OnFingerGone(object C, string R) {}',
-    '  public void OnFingerTouch(object C, string R) {}',
-    '  public void OnReaderConnect(object C, string R) {}',
-    '  public void OnReaderDisconnect(object C, string R) {}',
-    '  public void OnSampleQuality(object C, string R, CaptureFeedback F) {}',
-    '}',
-    '"@ -ReferencedAssemblies @([DPFP.Sample].Assembly.Location, [DPFP.Capture.Capture].Assembly.Location, [DPFP.Processing.FeatureExtraction].Assembly.Location)',
-    '$cap = New-Object DPFP.Capture.Capture',
-    '$handler = New-Object JsoCapHandler',
-    '$cap.EventHandler = $handler',
-    '$cap.StartCapture()',
-    '$signaled = $handler.WaitEvt.WaitOne($TimeoutSeconds * 1000)',
-    'try { $cap.StopCapture() } catch {}',
-    'try { $cap.Dispose() } catch {}',
-    'if (-not $signaled) {',
-    '  @{ ok = $false; timeout = $true; fingerprintConnected = $true; error = "Tiempo agotado: no se coloco el dedo en el U.are.U 4500." } | ConvertTo-Json -Compress',
-    '  exit 0',
-    '}',
-    'if ($handler.ErrorMsg) {',
-    '  @{ ok = $false; fingerprintConnected = $true; error = $handler.ErrorMsg } | ConvertTo-Json -Compress',
-    '  exit 0',
-    '}',
-    '@{ ok = $true; fingerprintConnected = $true; template = $handler.SampleB64; sample = $handler.SampleB64; fpHash = $handler.FpHash; huellaId = ("FP-" + $handler.FpHash.Substring(0, 12).ToUpper()); format = "DPFP_FEATURESET" } | ConvertTo-Json -Compress',
-  ].join('\\r\\n');
-
   try {
-    fs.writeFileSync(tempPs1, scriptBody, 'utf8');
-    const res = await runPowerShell32File(tempPs1, ['-TimeoutSeconds', String(timeoutSec)], (timeoutSec + 5) * 1000);
+    const res = await runDpfpHelper(
+      ['-Mode', 'capture', '-Purpose', purpose === 'Enrollment' ? 'Enrollment' : 'Verification', '-TimeoutSeconds', String(timeoutSec)],
+      (timeoutSec + 5) * 1000
+    );
     return res || { ok: false, error: 'Sin respuesta del lector biométrico.' };
   } finally {
     captureInProgress = false;
-    try { if (fs.existsSync(tempPs1)) fs.unlinkSync(tempPs1); } catch (_) {}
   }
 }
 
-async function verifyPhysicalFingerprint(templates = [], incomingSample = '') {
-  let sample = String(incomingSample || '').trim();
-  let fpHash = '';
-  if (!sample) {
-    const cap = await capturePhysicalFingerprint(15);
-    if (!cap || !cap.ok) return cap || { ok: false, verified: false, error: 'No se capturo la huella.' };
-    sample = cap.sample || cap.template || '';
-    fpHash = cap.fpHash || '';
-  } else {
-    fpHash = crypto.createHash('sha256').update(Buffer.from(sample, 'base64')).digest('hex');
-  }
+async function verifyPhysicalFingerprint(templates = [], incomingSample = '', timeoutSec = 15) {
+  const sample = String(incomingSample || '').trim();
+  const normalizedTemplates = (Array.isArray(templates) ? templates : []).map((t) => ({
+    memberId: String((t && (t.memberId || t.id)) || ''),
+    id: String((t && (t.id || t.memberId)) || ''),
+    fingerprint_template: String((t && (t.fingerprint_template || t.templateBase64 || t.template || t.huellaTemplate)) || '').trim(),
+    allowed: t && t.allowed !== undefined ? Boolean(t.allowed) : true,
+  }));
 
-  const normalizedTemplates = Array.isArray(templates) ? templates : [];
-  const tempInput = path.join(os.tmpdir(), 'jso-dpfp-inp-' + Date.now() + '.json');
-  const tempPs1 = path.join(os.tmpdir(), 'jso-dpfp-ver-' + Date.now() + '.ps1');
-  const scriptBody = [
-    'param([string]$InputFile)',
-    '$ErrorActionPreference = "Stop"',
-    '$data = Get-Content -Raw -Path $InputFile | ConvertFrom-Json',
-    '$candidateDirs = @(',
-    '  $env:DPFP_SDK_DIR,',
-    '  "C:\\\\JSO-Hardware",',
-    '  "C:\\\\Program Files\\\\DigitalPersona\\\\One Touch SDK\\\\.NET\\\\Bin",',
-    '  "C:\\\\Program Files (x86)\\\\DigitalPersona\\\\One Touch SDK\\\\.NET\\\\Bin",',
-    '  "C:\\\\gym 2.0\\\\gym hdeleon 2.0"',
-    ') | Where-Object { $_ -and (Test-Path $_) }',
-    '$loaded = $false',
-    'foreach ($dir in $candidateDirs) {',
-    '  $s = Join-Path $dir "DPFPShrNET.dll"',
-    '  $e = Join-Path $dir "DPFPEngNET.dll"',
-    '  if ((Test-Path $s) -and (Test-Path $e)) {',
-    '    [void][System.Reflection.Assembly]::LoadFrom($s)',
-    '    [void][System.Reflection.Assembly]::LoadFrom($e)',
-    '    $loaded = $true; break',
-    '  }',
-    '}',
-    'if (-not $loaded) {',
-    '  @{ ok = $true; verified = $false; matched = $false; fallbackRequired = $true } | ConvertTo-Json -Compress',
-    '  exit 0',
-    '}',
-    '$fsBytes = [Convert]::FromBase64String($data.sample)',
-    '$ms = New-Object System.IO.MemoryStream(,$fsBytes)',
-    '$fs = New-Object DPFP.FeatureSet($ms)',
-    '$verifier = New-Object DPFP.Verification.Verification',
-    '$vr = New-Object DPFP.Verification.Verification+Result',
-    'for ($i = 0; $i -lt $data.templates.Count; $i++) {',
-    '  $item = $data.templates[$i]',
-    '  $tplStr = if ($item.template) { [string]$item.template } elseif ($item.huellaTemplate) { [string]$item.huellaTemplate } else { "" }',
-    '  if (-not $tplStr) { continue }',
-    '  try {',
-    '    $tb = [Convert]::FromBase64String($tplStr)',
-    '    $tms = New-Object System.IO.MemoryStream(,$tb)',
-    '    $tpl = New-Object DPFP.Template($tms)',
-    '    $verifier.Verify($fs, $tpl, [ref]$vr)',
-    '    if ($vr.Verified) {',
-    '      $id = if ($item.memberId) { [string]$item.memberId } else { [string]$item.id }',
-    '      $allowed = if ($null -ne $item.allowed) { [bool]$item.allowed } else { $true }',
-    '      @{ ok = $true; verified = $allowed; matched = $true; allowed = $allowed; memberId = $id; matchedId = $id; matchedIndex = $i } | ConvertTo-Json -Compress',
-    '      exit 0',
-    '    }',
-    '  } catch {}',
-    '}',
-    '@{ ok = $true; verified = $false; matched = $false; allowed = $false } | ConvertTo-Json -Compress',
-  ].join('\\r\\n');
-
+  const tempInput = path.join(os.tmpdir(), 'jso-dpfp-inp-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6) + '.json');
   try {
-    fs.writeFileSync(tempInput, JSON.stringify({ sample, templates: normalizedTemplates }), 'utf8');
-    fs.writeFileSync(tempPs1, scriptBody, 'utf8');
-    const verRes = await runPowerShell32File(tempPs1, ['-InputFile', tempInput], 12000);
-    if (verRes && verRes.matched) {
-      return { ...verRes, fpHash };
-    }
-    const exactMatch = normalizedTemplates.findIndex((t) => {
-      const tpl = String((t && (t.template || t.huellaTemplate)) || '').trim();
-      const th = String((t && t.fpHash) || '').trim().toLowerCase();
-      return (tpl && tpl === sample) || (th && fpHash && th === fpHash.toLowerCase());
-    });
-    if (exactMatch >= 0) {
-      const item = normalizedTemplates[exactMatch];
-      const allowed = item.allowed !== false;
-      const memberId = String(item.memberId || item.id || '');
-      return {
-        ok: true,
-        verified: allowed,
-        matched: true,
-        allowed,
-        memberId,
-        matchedId: memberId,
-        matchedIndex: exactMatch,
-        fpHash,
-      };
-    }
-    return { ok: true, verified: false, matched: false, allowed: false, fpHash };
+    fs.writeFileSync(tempInput, JSON.stringify({ sample, templateBase64: sample, templates: normalizedTemplates }), 'utf8');
+    const verRes = await runDpfpHelper(
+      ['-Mode', 'verify', '-InputFile', tempInput, '-TimeoutSeconds', String(timeoutSec)],
+      (timeoutSec + 6) * 1000
+    );
+    return verRes || { ok: false, matched: false, verified: false, error: 'Error al identificar huella.' };
   } finally {
     try { if (fs.existsSync(tempInput)) fs.unlinkSync(tempInput); } catch (_) {}
-    try { if (fs.existsSync(tempPs1)) fs.unlinkSync(tempPs1); } catch (_) {}
   }
 }
 
@@ -471,30 +721,58 @@ function broadcastWs(payload) {
   });
 }
 
+let cachedSdkStatus = null;
+let cachedSdkStatusAt = 0;
+
+async function getDpfpSdkStatus(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cachedSdkStatus && now - cachedSdkStatusAt < 4000) {
+    return cachedSdkStatus;
+  }
+  const st = await runDpfpHelper(['-Mode', 'status'], 6000);
+  cachedSdkStatus = {
+    sdkLoaded: Boolean(st && st.sdkLoaded),
+    sdkPath: (st && st.sdkPath) || '',
+    sdkDlls: Array.isArray(st && st.sdkDlls) ? st.sdkDlls : [],
+    fingerprintConnected: Boolean(st && st.fingerprintConnected),
+    readerLabel: (st && st.readerLabel) || '',
+    error: (st && st.error) || '',
+  };
+  cachedSdkStatusAt = now;
+  return cachedSdkStatus;
+}
+
 async function buildStatusPayload() {
   const cfg = loadConfig();
-  const devs = await detectAllDevices();
+  const [devs, sdkSt] = await Promise.all([detectAllDevices(), getDpfpSdkStatus(false)]);
   const preferredPort = cfg.turnstilePort || (devs.comPorts[0] && devs.comPorts[0].port) || 'COM5';
   const hasCom = devs.comPorts.length > 0;
-  const hasReader = devs.biometricReaders.length > 0;
+  const hasReader = Boolean(sdkSt.fingerprintConnected || devs.biometricReaders.length > 0);
+  const readerLabel =
+    sdkSt.readerLabel || devs.biometricReaders[0] || cfg.readerBrand || 'DigitalPersona U.are.U 4500';
 
   return {
     ok: true,
     online: true,
-    version: '2.1.0',
+    version: '2.2.0',
     host: HOST,
     port: PORT,
     fingerprintConnected: hasReader,
+    sdkLoaded: sdkSt.sdkLoaded,
+    sdkPath: sdkSt.sdkPath,
+    sdkDlls: sdkSt.sdkDlls,
     defaultPort: preferredPort,
     availablePorts: devs.comPorts.map((p) => p.port),
     config: cfg,
     comPorts: devs.comPorts,
     printers: devs.printers,
-    biometricReaders: devs.biometricReaders,
+    biometricReaders: devs.biometricReaders.length > 0 ? devs.biometricReaders : (hasReader ? [readerLabel] : []),
     hardware: {
       lector: {
         connected: hasReader,
-        label: devs.biometricReaders[0] || cfg.readerBrand || 'DigitalPersona U.are.U 4500',
+        label: readerLabel,
+        sdkLoaded: sdkSt.sdkLoaded,
+        sdkPath: sdkSt.sdkPath,
         status: hasReader ? 'connected' : 'standby',
       },
       torniquete: {
@@ -518,13 +796,17 @@ app.get('/health', async (_req, res) => {
 
 app.get('/devices', async (_req, res) => {
   const cfg = loadConfig();
-  const devs = await detectAllDevices();
+  const [devs, sdkSt] = await Promise.all([detectAllDevices(), getDpfpSdkStatus(false)]);
   const preferredPort = cfg.turnstilePort || (devs.comPorts[0] && devs.comPorts[0].port) || 'COM5';
   res.json({
     ok: true,
-    fingerprintConnected: devs.biometricReaders.length > 0,
+    fingerprintConnected: Boolean(sdkSt.fingerprintConnected || devs.biometricReaders.length > 0),
+    sdkLoaded: sdkSt.sdkLoaded,
+    sdkPath: sdkSt.sdkPath,
+    sdkDlls: sdkSt.sdkDlls,
     defaultPort: preferredPort,
     comPorts: devs.comPorts,
+    availablePorts: devs.comPorts.map((p) => p.port),
     printers: devs.printers,
     biometricReaders: devs.biometricReaders,
     config: cfg,
@@ -536,7 +818,8 @@ async function executeTurnstilePulse(reqBody = {}) {
   const targetPort = String(reqBody?.port || cfg.turnstilePort || 'COM5').trim() || 'COM5';
   const baudRate = Number(reqBody?.baudRate || cfg.baudRate) || 9600;
   const command = String(reqBody?.command || cfg.serialCommand || 'OPEN').trim() || 'OPEN';
-  const pulseMs = Math.min(5000, Math.max(200, Number(reqBody?.pulseMs || cfg.pulseMs) || 600));
+  const pulseMs = Math.min(5000, Math.max(150, Number(reqBody?.pulseMs || cfg.pulseMs) || 400));
+  const includeByte01 = Boolean(reqBody?.includeByte01 ?? cfg.includeByte01);
 
   if (!SerialPort) {
     return { status: 500, body: { ok: false, opened: false, port: targetPort, error: 'Modulo serialport no instalado en C:\\\\JSO-Hardware.' } };
@@ -549,18 +832,27 @@ async function executeTurnstilePulse(reqBody = {}) {
       portObj.open((err) => (err ? reject(err) : resolve()));
     });
 
-    const payload =
-      command === 'RELAY_HEX'
-        ? Buffer.from([0xa0, 0x01, 0x01, 0xa2])
-        : Buffer.from(command + '\\n', 'utf8');
+    await new Promise((resolve) => {
+      portObj.set({ dtr: true, rts: true }, () => resolve());
+    });
+
+    let payload;
+    if (command === 'RELAY_HEX') {
+      payload = Buffer.from([0xa0, 0x01, 0x01, 0xa2]);
+    } else if (command === 'BYTE_01' || command === 'HEX_01') {
+      payload = Buffer.from([0x01]);
+    } else if (command === 'CHAR_1' || command === '1') {
+      payload = Buffer.from('1\\r\\n', 'utf8');
+    } else {
+      payload = includeByte01
+        ? Buffer.concat([Buffer.from(command + '\\r\\n', 'utf8'), Buffer.from([0x01])])
+        : Buffer.from(command + '\\r\\n', 'utf8');
+    }
 
     await new Promise((resolve, reject) => {
       portObj.write(payload, (err) => (err ? reject(err) : portObj.drain(() => resolve())));
     });
 
-    await new Promise((resolve) => {
-      portObj.set({ dtr: true, rts: true }, () => resolve());
-    });
     await new Promise((resolve) => setTimeout(resolve, pulseMs));
     await new Promise((resolve) => {
       portObj.set({ dtr: false, rts: false }, () => resolve());
@@ -575,6 +867,7 @@ async function executeTurnstilePulse(reqBody = {}) {
         port: targetPort,
         baudRate,
         command,
+        pulseMs,
         message: 'Pulso "' + command + '" enviado a ' + targetPort + ' ✓',
       },
     };
@@ -605,17 +898,26 @@ app.post('/open-turnstile', handleOpenTurnstile);
 app.post('/turnstile/open', handleOpenTurnstile);
 app.post('/open-gate', handleOpenTurnstile);
 
-async function handleCaptureFingerprint(_req, res) {
-  const capRes = await capturePhysicalFingerprint(15);
+async function handleCaptureFingerprint(req, res) {
+  const purpose = (req.body && req.body.purpose) || (req.query && req.query.purpose) || 'Verification';
+  const capRes = await capturePhysicalFingerprint(15, purpose);
   if (capRes && capRes.ok) {
+    const tpl = String(capRes.templateBase64 || capRes.template || '');
+    const out = {
+      ...capRes,
+      templateBase64: tpl,
+      template: tpl,
+      sample: String(capRes.sample || tpl),
+    };
     broadcastWs({
       type: 'FINGERPRINT_CAPTURED',
-      huellaId: capRes.huellaId,
-      fpHash: capRes.fpHash,
-      template: capRes.template,
+      huellaId: out.huellaId,
+      fpHash: out.fpHash,
+      templateBase64: out.templateBase64,
+      template: out.template,
       at: new Date().toISOString(),
     });
-    return res.status(200).json(capRes);
+    return res.status(200).json(out);
   }
   return res.status(400).json({
     ok: false,
@@ -633,27 +935,37 @@ app.get('/capture-fingerprint', handleCaptureFingerprint);
 app.post('/capture-fingerprint', handleCaptureFingerprint);
 app.post('/capture-sample', handleCaptureFingerprint);
 
-async function handleVerifyFingerprint(req, res) {
+async function handleIdentifyFingerprint(req, res) {
   const body = req.body || {};
-  const templates = Array.isArray(body.templates) ? body.templates : [];
-  const incomingSample = String(body.sample || body.probeBase64 || body.template || '').trim();
+  const templates = Array.isArray(body.templates)
+    ? body.templates
+    : Array.isArray(body.members)
+    ? body.members
+    : [];
+  const incomingSample = String(
+    body.sample || body.templateBase64 || body.probeBase64 || body.template || ''
+  ).trim();
   const verRes = await verifyPhysicalFingerprint(templates, incomingSample);
   let gateOpened = false;
   let gateError = '';
-  if (verRes && verRes.ok && verRes.verified && body.openGate !== false) {
+  const isAllowed = verRes && verRes.matched && verRes.allowed !== false;
+  if (verRes && verRes.ok && isAllowed && body.openGate !== false) {
     const gateRes = await executeTurnstilePulse({ port: body.port });
     gateOpened = Boolean(gateRes && gateRes.body && gateRes.body.opened);
     gateError = gateOpened ? '' : (gateRes && gateRes.body && gateRes.body.error) || '';
   }
   return res.status(verRes && verRes.ok ? 200 : 400).json({
     ...verRes,
+    verified: Boolean(isAllowed),
+    matched: Boolean(verRes && verRes.matched),
     gateOpened,
     ...(gateError ? { gateError } : {}),
   });
 }
 
-app.post('/verify-fingerprint', handleVerifyFingerprint);
-app.post('/fingerprint/verify', handleVerifyFingerprint);
+app.post('/fingerprint/identify', handleIdentifyFingerprint);
+app.post('/verify-fingerprint', handleIdentifyFingerprint);
+app.post('/fingerprint/verify', handleIdentifyFingerprint);
 
 server.on('error', (err) => {
   if (err && err.code === 'EADDRINUSE') {
@@ -692,8 +1004,12 @@ if (-not $nodeCmd) {
 $nodeVersion = & $nodeCmd.Source -v
 Write-Host ("Node.js listo: " + $nodeVersion) -ForegroundColor Green
 
-Write-Host '[3/5] Copiando bridge.js y package.json e instalando dependencias...' -ForegroundColor Cyan
+Write-Host '[3/5] Copiando bridge.js, dpfp-helper.ps1 y package.json e instalando dependencias...' -ForegroundColor Cyan
 Copy-Item -Force (Join-Path $ScriptDir 'bridge.js') (Join-Path $TargetDir 'bridge.js')
+$srcHelper = Join-Path $ScriptDir 'dpfp-helper.ps1'
+if (Test-Path $srcHelper) {
+  Copy-Item -Force $srcHelper (Join-Path $TargetDir 'dpfp-helper.ps1')
+}
 $srcPkg = Join-Path $ScriptDir 'package.json'
 $dstPkg = Join-Path $TargetDir 'package.json'
 if (Test-Path $srcPkg) {
@@ -740,16 +1056,34 @@ if (-not $detectedPrinter) {
   } catch {}
 }
 
+$sdkSearchPaths = @(
+  'C:\\Program Files (x86)\\DigitalPersona\\Bin',
+  'C:\\Program Files\\DigitalPersona\\Bin',
+  'C:\\Program Files (x86)\\DigitalPersona\\One Touch SDK\\.NET\\Bin',
+  'C:\\Program Files\\DigitalPersona\\One Touch SDK\\.NET\\Bin',
+  $TargetDir,
+  'C:\\gym 2.0\\gym hdeleon 2.0'
+)
+$detectedSdkDir = ''
+foreach ($candDir in $sdkSearchPaths) {
+  if ((Test-Path (Join-Path $candDir 'DPFPDevNET.dll')) -and (Test-Path (Join-Path $candDir 'DPFPVerNET.dll'))) {
+    $detectedSdkDir = $candDir
+    break
+  }
+}
+
 $cfgObj = @{
   gymId = '${seededConfig.gymId}'
   gymName = '${seededConfig.gymName.replace(/'/g, "''")}'
   turnstilePort = $detectedCom
   baudRate = ${seededConfig.baudRate}
   serialCommand = '${seededConfig.serialCommand.replace(/'/g, "''")}'
-  pulseMs = ${seededConfig.pulseMs}
+  pulseMs = 400
+  includeByte01 = $false
   paperWidth = '${seededConfig.paperWidth}'
   defaultPrinter = $detectedPrinter
   readerBrand = $(if ($bioMatches.Count -gt 0) { $bioMatches[0] } else { '${seededConfig.readerBrand.replace(/'/g, "''")}' })
+  sdkDir = $detectedSdkDir
   detectedComPorts = $ports
   detectedBiometrics = $bioMatches
 }
@@ -798,6 +1132,7 @@ Write-Host ("Servicio activo en: http://127.0.0.1:5000/status") -ForegroundColor
   return {
     'Instalar-JSO-TodoEnUno.bat': installBat,
     'setup.ps1': setupPs1,
+    'dpfp-helper.ps1': dpfpHelperPs1,
     'bridge.js': bridgeJs,
     'package.json': packageJson,
     'config.json': initialConfigJson,

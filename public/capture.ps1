@@ -228,7 +228,7 @@ namespace JsoCleanBridge {
     private string ClassifyComError(string rawMsg, string pName) {
       string lower = (rawMsg ?? "").ToLowerInvariant();
       if (lower.Contains("access is denied") || lower.Contains("acceso denegado") || lower.Contains("in use") || lower.Contains("en uso") || lower.Contains("busy") || lower.Contains("locked") || lower.Contains("ocupado")) {
-        return "Puerto ocupado por otra app (" + pName + ")";
+        return "Cierra el programa viejo Gimnasio.exe para liberar " + pName;
       }
       if (lower.Contains("file not found") || lower.Contains("cannot find") || lower.Contains("cannot open") || lower.Contains("does not exist") || lower.Contains("no existe") || lower.Contains("not found") || lower.Contains("no encontrado")) {
         return "Puerto no encontrado (" + pName + ")";
@@ -247,10 +247,10 @@ namespace JsoCleanBridge {
         sp.ReadTimeout = 1000;
         sp.WriteTimeout = 1000;
         sp.Open();
-        sp.Write("OPEN\n");
         sp.DtrEnable = true;
         sp.RtsEnable = true;
-        Thread.Sleep(450);
+        sp.Write("OPEN\r\n");
+        Thread.Sleep(400);
         sp.DtrEnable = false;
         sp.RtsEnable = false;
         BroadcastSse("gate_opened", new Dictionary<string, object> { { "ok", true }, { "port", pName } });
@@ -454,8 +454,8 @@ namespace JsoCleanBridge {
         return;
       }
 
-      if (req.HttpMethod == "POST" && (route == "/verify-fingerprint" || route == "/fingerprint/verify")) {
-        string sample = bodyObj.ContainsKey("sample") ? Convert.ToString(bodyObj["sample"]) : "";
+      if (req.HttpMethod == "POST" && (route == "/fingerprint/identify" || route == "/verify-fingerprint" || route == "/fingerprint/verify")) {
+        string sample = bodyObj.ContainsKey("sample") ? Convert.ToString(bodyObj["sample"]) : (bodyObj.ContainsKey("templateBase64") ? Convert.ToString(bodyObj["templateBase64"]) : "");
         ArrayList templates = bodyObj.ContainsKey("templates") ? (bodyObj["templates"] as ArrayList) : null;
         if (string.IsNullOrEmpty(sample)) {
           Mode = "verify";

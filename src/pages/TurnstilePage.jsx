@@ -44,8 +44,8 @@ import {
   captureBridgeFingerprint,
   classifyComOpenError,
   getBridgeStatus,
+  identifyBridgeFingerprint,
   openBridgeTurnstile,
-  verifyBridgeFingerprint,
 } from '../services/hardwareBridge';
 
 function formatLiveDateShort(date = new Date()) {
@@ -336,29 +336,26 @@ export default function TurnstilePage({
       while (!cancelled && !loopController.signal.aborted) {
         const { graceRuleEnabled: graceOn, graceDaysLimit: graceDays } = graceRef.current;
         const sociosConHuella = (membersRef.current || []).filter((m) =>
-          Boolean(m?.huellaTemplate)
+          Boolean(m?.huellaTemplate || m?.fingerprint_template)
         );
-
-        if (sociosConHuella.length === 0) {
-          await sleepAbortable(2500);
-          continue;
-        }
 
         const templatesPayload = sociosConHuella.map((s) => {
           const enriched = enrichMember(s);
           const allowed =
             enriched.estadoVencimiento !== 'vencido' ||
             (graceOn && enriched.diasVencido <= (Number(graceDays) || 1));
+          const tpl = s.huellaTemplate || s.fingerprint_template || '';
           return {
             id: s.id,
             memberId: s.id,
             huellaId: s.huellaId || '',
             allowed,
-            template: s.huellaTemplate,
+            fingerprint_template: tpl,
+            template: tpl,
           };
         });
 
-        const res = await verifyBridgeFingerprint({
+        const res = await identifyBridgeFingerprint({
           templates: templatesPayload,
           openGate: true,
           signal: loopController.signal,
@@ -406,12 +403,21 @@ export default function TurnstilePage({
           continue;
         }
 
-        if (res?.ok && res?.verified === false && !res?.matched) {
+        if (res?.ok && res?.verified === false && !res?.matched && !res?.timeout) {
           notifyAccessDeniedTone();
+          const newTpl = res.templateBase64 || res.template || res.sample || '';
           setTurnstileState('Acceso Denegado');
-          setTurnstileMessage('Huella no reconocida');
-          setAutoUnrecognizedAlert('Huella no reconocida');
-          setTimeout(() => setAutoUnrecognizedAlert(''), 2200);
+          setTurnstileMessage('Huella nueva detectada · Selecciona al socio para vincularla.');
+          setAutoUnrecognizedAlert('Huella nueva detectada · Vincula a un socio');
+          if (newTpl && onSimulateUnmatchedFingerprint) {
+            onSimulateUnmatchedFingerprint({
+              templateBase64: newTpl,
+              template: newTpl,
+              sample: newTpl,
+              huellaId: res.huellaId || `FP-${Date.now().toString().slice(-6)}`,
+            });
+          }
+          setTimeout(() => setAutoUnrecognizedAlert(''), 2500);
           await sleepAbortable(1500);
           continue;
         }
@@ -523,8 +529,36 @@ export default function TurnstilePage({
         return;
       }
 
-      if (capRes?.ok && capRes?.template) {
+      const capturedTpl = capRes?.templateBase64 || capRes?.template || '';
+      if (capRes?.ok && capturedTpl) {
         setPhysicalScanError('');
+        if (onPhysicalFingerprintCheckIn) {
+          const checkRes = await onPhysicalFingerprintCheckIn({
+            preCapturedSample: capturedTpl,
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted || checkRes?.aborted) {
+            setTurnstileMessage('Lectura de huella cancelada.');
+            return;
+          }
+          if (checkRes?.allowed) {
+            startTurnstileOpen(checkRes.message || 'Acceso concedido · Torniquete abierto ✓');
+            setHardwareNote(checkRes.message || `Huella reconocida ✓ (${capRes.huellaId || 'U.are.U 4500'})`);
+            return;
+          }
+          if (checkRes?.unrecognized) {
+            setHardwareNote('Huella nueva detectada · Selecciona un socio para vincularla.');
+            setTurnstileMessage('Huella nueva detectada · Selecciona un socio para vincularla.');
+            return;
+          }
+          notifyAccessDeniedTone();
+          const deniedMsg = checkRes?.message || 'Acceso denegado en lector U.are.U 4500.';
+          setHardwareNote(deniedMsg);
+          setTurnstileState('Acceso Denegado');
+          setTurnstileMessage(deniedMsg);
+          if (checkRes?.memberId) setDeniedMemberId(checkRes.memberId);
+          return;
+        }
         setHardwareNote(`Huella leída correctamente ✓ (${capRes.huellaId || 'U.are.U 4500'})`);
         setTurnstileState('Huella leída ✓');
         setTurnstileMessage(

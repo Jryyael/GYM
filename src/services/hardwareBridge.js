@@ -108,13 +108,17 @@ async function fetchBridgeJson(
  */
 export function classifyComOpenError(rawMsg = '', portName = 'COM5') {
   const raw = String(rawMsg || '').trim();
-  if (/access is denied|acceso denegado|in use|en uso|busy|locked|ebusy|eacces|permission|ocupado/i.test(raw)) {
-    return 'Puerto ocupado por otra app';
+  const portLabel = String(portName || 'COM5').trim() || 'COM5';
+  if (/gimnasio\.exe/i.test(raw)) {
+    return raw;
+  }
+  if (/access is denied|acceso denegado|in use|en uso|busy|locked|ebusy|eacces|permission|ocupado|opening com|unauthorizedaccess/i.test(raw)) {
+    return `Cierra el programa viejo Gimnasio.exe para liberar ${portLabel}`;
   }
   if (/file not found|cannot find|cannot open|does not exist|no existe|enoent|no such file|not found|no encontrado/i.test(raw)) {
     return 'Puerto no encontrado';
   }
-  return raw || `Error en puerto ${portName}`;
+  return raw || `Error en puerto ${portLabel}`;
 }
 
 async function fetchBridgeWithFallbackRoutes(routes, { method = 'POST', body, timeoutMs, signal } = {}) {
@@ -371,13 +375,14 @@ export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
         signal,
       }
     );
-    const tpl = String(data?.template || data?.sample || '').trim();
+    const tpl = String(data?.templateBase64 || data?.template || data?.sample || '').trim();
     if (!data?.ok || !tpl) {
       return {
         ok: false,
         aborted: Boolean(data?.aborted),
         unreachable: Boolean(data?.unreachable),
         status: data?.status || 0,
+        templateBase64: '',
         template: '',
         message: data?.error || data?.message || 'No se capturó ninguna huella.',
         error: data?.error || 'No se capturó ninguna huella.',
@@ -385,18 +390,20 @@ export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
     }
     return {
       ok: true,
+      templateBase64: tpl,
       template: tpl,
       sample: String(data?.sample || tpl),
       huellaId: data.huellaId || `FP-${Date.now().toString().slice(-6)}`,
       fpHash: data.fpHash || '',
-      format: data.format || 'DPFP_TEMPLATE',
+      format: data.format || 'DPFP_FEATURESET',
+      sdkPath: data.sdkPath || '',
       hardware: data.hardware || null,
       message: data.message || 'Huella capturada correctamente ✓',
       error: '',
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Error al capturar huella.';
-    return { ok: false, template: '', message: msg, error: msg };
+    return { ok: false, templateBase64: '', template: '', message: msg, error: msg };
   }
 }
 
@@ -414,12 +421,13 @@ export async function captureBridgeSample({ signal } = {}) {
         signal,
       }
     );
-    const tpl = String(data?.template || data?.sample || '').trim();
+    const tpl = String(data?.templateBase64 || data?.template || data?.sample || '').trim();
     if (!data?.ok || !tpl) {
       return {
         ok: false,
         aborted: Boolean(data?.aborted),
         unreachable: Boolean(data?.unreachable),
+        templateBase64: '',
         template: '',
         message: data?.error || data?.message || 'No se capturó ninguna muestra.',
         error: data?.error || 'No se capturó ninguna muestra.',
@@ -427,6 +435,7 @@ export async function captureBridgeSample({ signal } = {}) {
     }
     return {
       ok: true,
+      templateBase64: tpl,
       template: tpl,
       fpHash: data.fpHash || '',
       format: data.format || 'DPFP_FEATURESET',
@@ -435,31 +444,33 @@ export async function captureBridgeSample({ signal } = {}) {
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Error al capturar muestra.';
-    return { ok: false, template: '', message: msg, error: msg };
+    return { ok: false, templateBase64: '', template: '', message: msg, error: msg };
   }
 }
 
 /**
- * Envía POST http://127.0.0.1:5000/verify-fingerprint (respaldo /fingerprint/verify)
- * Valida la muestra contra todos los DPFP.Template y abre el torniquete si `openGate` y `verified === true`.
+ * Envía POST http://127.0.0.1:5000/fingerprint/identify (respaldo /verify-fingerprint y /fingerprint/verify)
+ * Ejecuta identificación 1:N contra los socios y abre el torniquete COM5 si `openGate` y `allowed === true`.
  */
-export async function verifyBridgeFingerprint({
+export async function identifyBridgeFingerprint({
   sample = '',
+  templateBase64 = '',
   templates = [],
   openGate = true,
   port = '',
   signal,
 } = {}) {
   try {
+    const cleanSample = String(sample || templateBase64 || '').trim();
     const cleanTemplates = Array.isArray(templates) ? templates.filter(Boolean) : [];
     const payload = {
-      ...(sample ? { sample } : {}),
+      ...(cleanSample ? { sample: cleanSample, templateBase64: cleanSample } : {}),
       templates: cleanTemplates,
       openGate: Boolean(openGate),
       ...(port ? { port } : {}),
     };
     const data = await fetchBridgeWithFallbackRoutes(
-      ['/verify-fingerprint', '/fingerprint/verify'],
+      ['/fingerprint/identify', '/verify-fingerprint', '/fingerprint/verify'],
       {
         method: 'POST',
         body: payload,
@@ -467,6 +478,9 @@ export async function verifyBridgeFingerprint({
         signal,
       }
     );
+    const resolvedSample = String(
+      data?.templateBase64 || data?.template || data?.sample || cleanSample || ''
+    ).trim();
     return {
       ok: Boolean(data?.ok),
       aborted: Boolean(data?.aborted),
@@ -480,7 +494,11 @@ export async function verifyBridgeFingerprint({
       matchedIndex: typeof data?.matchedIndex === 'number' ? data.matchedIndex : -1,
       allowed: data?.allowed !== false,
       gateOpened: Boolean(data?.gateOpened),
+      gateError: data?.gateError || '',
       fpHash: data?.fpHash || '',
+      templateBase64: resolvedSample,
+      template: resolvedSample,
+      sample: resolvedSample,
       message:
         data?.message ||
         (data?.verified
@@ -496,10 +514,17 @@ export async function verifyBridgeFingerprint({
       verified: false,
       matched: false,
       gateOpened: false,
+      templateBase64: '',
+      template: '',
+      sample: '',
       message: msg,
       error: msg,
     };
   }
+}
+
+export async function verifyBridgeFingerprint(options = {}) {
+  return identifyBridgeFingerprint(options);
 }
 
 /**
