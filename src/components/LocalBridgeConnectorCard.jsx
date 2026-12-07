@@ -1,144 +1,63 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   CheckCircle2,
   DoorOpen,
   Download,
+  FileCode2,
   Fingerprint,
+  Monitor,
   Printer,
-  RefreshCw,
-  WifiOff,
 } from 'lucide-react';
-import {
-  getBridgeDevices,
-  getBridgeStatus,
-  openBridgeTurnstile,
-} from '../services/hardwareBridge';
-import { printThermalTicket } from '../services/thermalPrinterService';
-import { downloadHardwareInstallerZip } from '../utils/hardwareInstallerGenerator';
+
+export const DESKTOP_APP_ZIP_URL = '/downloads/JSO-Recepcion-Windows.zip';
+export const DESKTOP_APP_ZIP_FILENAME = 'JSO-Recepcion-Windows.zip';
 
 export default function LocalBridgeConnectorCard({ gymConfig, theme, compact = false }) {
-  const [status, setStatus] = useState(null);
-  const [devices, setDevices] = useState({ comPorts: [], printers: [], biometricReaders: [] });
-  const [isChecking, setIsChecking] = useState(false);
-  const [isDownloading, setIsDownloading] = useState(false);
-  const [isOpeningGate, setIsOpeningGate] = useState(false);
-  const [isPrintingTest, setIsPrintingTest] = useState(false);
-  const [actionFeedback, setActionFeedback] = useState('');
+  const [downloadNote, setDownloadNote] = useState('');
 
-  const refreshBridgeStatus = useCallback(async () => {
-    setIsChecking(true);
-    try {
-      const res = await getBridgeStatus();
-      setStatus(res);
-      if (res?.online) {
-        const devRes = await getBridgeDevices().catch(() => null);
-        setDevices({
-          comPorts: devRes?.comPorts?.length ? devRes.comPorts : res.comPorts || [],
-          printers: devRes?.printers?.length ? devRes.printers : res.printers || [],
-          biometricReaders: devRes?.biometricReaders?.length
-            ? devRes.biometricReaders
-            : res.biometricReaders || [],
-        });
-      }
-      return res;
-    } finally {
-      setIsChecking(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    refreshBridgeStatus();
-    const intervalMs =
-      status?.online && status?.hardware?.lector?.connected ? 8000 : 2000;
-    const timer = setInterval(refreshBridgeStatus, intervalMs);
-    return () => clearInterval(timer);
-  }, [refreshBridgeStatus, status?.online, status?.hardware?.lector?.connected]);
-
+  const gymId = String(gymConfig?.gym_id || 'default').trim() || 'default';
+  const gymName = String(gymConfig?.nombreGym || 'J$O GYM').trim() || 'J$O GYM';
   const gatePort =
     gymConfig?.hardwareConfig?.accessHardware?.portOrEndpoint ||
-    status?.hardware?.torniquete?.port ||
-    devices.comPorts[0]?.port ||
+    gymConfig?.turnstileUsb?.puerto ||
     'COM5';
-  const baudRate =
-    Number(gymConfig?.hardwareConfig?.accessHardware?.baudRate) || 9600;
-  const serialCommand =
-    gymConfig?.hardwareConfig?.accessHardware?.serialCommand || 'OPEN';
+  const baudRate = Number(gymConfig?.hardwareConfig?.accessHardware?.baudRate) || 9600;
+  const paperWidth = gymConfig?.hardwareConfig?.printer?.paperWidth === '80mm' ? '80mm' : '58mm';
 
-  const handleDownloadInstaller = async () => {
-    if (isDownloading) return;
-    setIsDownloading(true);
-    setActionFeedback('');
+  const handleDownloadCustomizedConfig = () => {
     try {
-      const res = await downloadHardwareInstallerZip(gymConfig || {});
-      setActionFeedback(
-        res.ok
-          ? 'Instalador JSO-Hardware-Setup.zip descargado. Descomprímelo y ejecuta Instalar-JSO-TodoEnUno.bat como Administrador.'
-          : 'No se pudo iniciar la descarga.'
+      const cfg = {
+        supabaseUrl: import.meta.env.VITE_SUPABASE_URL || 'https://nfuaycfauiozemhqbnhp.supabase.co',
+        supabaseAnonKey:
+          import.meta.env.VITE_SUPABASE_ANON_KEY ||
+          'sb_publishable_Pq2IMmkKtizi2PTqLveGEg_Jp6F9hTF',
+        gymId,
+        gymSlug: gymId === 'default' ? '' : gymId,
+        gymName,
+        comPort: gatePort,
+        baudRate,
+        pulseMs: 350,
+        serialCommand: 'OPEN',
+        paperWidth,
+        defaultPrinter: gymConfig?.hardwareConfig?.printer?.usbDeviceLabel || '',
+        syncIntervalSeconds: 10,
+      };
+      const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'appsettings.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setDownloadNote(
+        `Archivo appsettings.json descargado para "${gymName}" (gym_id: ${gymId}). Colócalo junto a JSO-Recepcion.exe.`
       );
     } catch (err) {
-      setActionFeedback(err?.message || 'Error generando JSO-Hardware-Setup.zip.');
-    } finally {
-      setIsDownloading(false);
+      setDownloadNote(err?.message || 'No se pudo generar appsettings.json.');
     }
   };
-
-  const handleOpenGateTest = async () => {
-    if (isOpeningGate) return;
-    setIsOpeningGate(true);
-    setActionFeedback('');
-    try {
-      const res = await openBridgeTurnstile({
-        port: gatePort,
-        baudRate,
-        command: serialCommand,
-        pulseMs: Number(gymConfig?.hardwareConfig?.accessHardware?.pulseMs) || 600,
-        reason: 'Probar Torniquete Ahora',
-      });
-      setActionFeedback(res.message || res.error || '');
-      refreshBridgeStatus();
-    } finally {
-      setIsOpeningGate(false);
-    }
-  };
-
-  const handlePrintTestTicket = async () => {
-    if (isPrintingTest) return;
-    setIsPrintingTest(true);
-    setActionFeedback('');
-    try {
-      const res = await printThermalTicket(
-        {
-          type: 'prueba',
-          gymName: gymConfig?.nombreGym || 'J$O',
-          subtitle: 'Ticket de Prueba Hardware',
-          turno: 'Recepción',
-          operador: 'Admin',
-          metodo: 'Efectivo',
-          items: [
-            { nombre: 'Prueba Impresora Térmica', qty: 1, precioMXN: 0, subtotal: 0 },
-          ],
-          totalMXN: 0,
-        },
-        gymConfig?.hardwareConfig?.printer
-      );
-      setActionFeedback(res.message || 'Ticket de prueba enviado.');
-    } finally {
-      setIsPrintingTest(false);
-    }
-  };
-
-  const bridgeOnline = Boolean(status?.online);
-  const lectorConnected = Boolean(status?.hardware?.lector?.connected);
-  const lectorLabel =
-    devices.biometricReaders[0] ||
-    status?.hardware?.lector?.label ||
-    'DigitalPersona U.are.U 4500';
-  const gateConnected = Boolean(status?.hardware?.torniquete?.connected);
-  const defaultPrinterName =
-    gymConfig?.hardwareConfig?.printer?.usbDeviceLabel ||
-    devices.printers.find((p) => p.isDefault)?.name ||
-    devices.printers[0]?.name ||
-    '';
 
   return (
     <section
@@ -149,37 +68,22 @@ export default function LocalBridgeConnectorCard({ gymConfig, theme, compact = f
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-extrabold text-neutral-950">
-            Instalador Todo-en-Uno y Puente PC Recepción
+            App Nativa de Escritorio J$O Recepción (Windows .NET)
           </h2>
           <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
-            Conecta automáticamente lectores biométricos, puertos COM de torniquete e impresoras térmicas en <span className="font-mono font-semibold">http://127.0.0.1:5000</span> con auto-instalación de Node.js, exclusión de Windows Defender e inicio oculto.
+            Ejecutable nativo <span className="font-mono font-semibold">JSO-Recepcion.exe</span> sin navegador ni puentes locales: habla directo con el lector{' '}
+            <span className="font-semibold">DigitalPersona U.are.U 4500</span>, torniquete serial{' '}
+            <span className="font-mono font-semibold">{gatePort}</span>, impresora térmica y Supabase HTTPS.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
-              bridgeOnline
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                : 'border-neutral-300 bg-neutral-100 text-neutral-700'
-            }`}
-          >
-            {bridgeOnline ? (
-              <>
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                Puente PC Activo ({devices.comPorts.length} COM · {devices.printers.length} Impr.)
-              </>
-            ) : (
-              <>
-                <WifiOff className="h-3.5 w-3.5 text-neutral-500" />
-                Sin conector en PC
-              </>
-            )}
-          </span>
-        </div>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-900 shrink-0">
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+          App Nativa Windows · Sin localhost:5000
+        </span>
       </div>
 
-      {/* Estado en vivo de Lector, Torniquete e Impresora */}
+      {/* Capacidades nativas integradas */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -188,19 +92,15 @@ export default function LocalBridgeConnectorCard({ gymConfig, theme, compact = f
             </div>
             <div className="min-w-0">
               <div className="text-xs font-extrabold text-neutral-950 truncate">
-                Lector Biométrico
+                DigitalPersona One Touch SDK
               </div>
-              <div className="text-[11px] text-neutral-600 truncate">{lectorLabel}</div>
+              <div className="text-[11px] text-neutral-600 truncate">
+                Enrolamiento 4 toques + 1:N en vivo
+              </div>
             </div>
           </div>
-          <span
-            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold border ${
-              lectorConnected
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                : 'border-red-200 bg-red-50 text-red-700'
-            }`}
-          >
-            {lectorConnected ? 'Conectado' : 'En espera'}
+          <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold border border-emerald-300 bg-emerald-50 text-emerald-800">
+            Nativo .NET
           </span>
         </div>
 
@@ -211,21 +111,15 @@ export default function LocalBridgeConnectorCard({ gymConfig, theme, compact = f
             </div>
             <div className="min-w-0">
               <div className="text-xs font-extrabold text-neutral-950 truncate">
-                Torniquete Serial
+                Torniquete CH340 ({gatePort})
               </div>
               <div className="text-[11px] font-mono text-neutral-600 truncate">
-                {gatePort} · {baudRate} baud · {serialCommand}
+                {baudRate} baud · DTR/RTS + OPEN (350ms)
               </div>
             </div>
           </div>
-          <span
-            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold border ${
-              gateConnected
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                : 'border-neutral-300 bg-white text-neutral-700'
-            }`}
-          >
-            {gateConnected ? 'Detectado' : 'Sin COM'}
+          <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold border border-neutral-300 bg-white text-neutral-800">
+            SerialPort
           </span>
         </div>
 
@@ -236,94 +130,72 @@ export default function LocalBridgeConnectorCard({ gymConfig, theme, compact = f
             </div>
             <div className="min-w-0">
               <div className="text-xs font-extrabold text-neutral-950 truncate">
-                Impresora Térmica
+                Tickets + 2.º Monitor
               </div>
               <div className="text-[11px] text-neutral-600 truncate">
-                {defaultPrinterName || 'Driver USB Windows / Sistema'}
+                Impresión térmica {paperWidth} y pantalla socio
               </div>
             </div>
           </div>
-          <span
-            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold border ${
-              devices.printers.length > 0
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                : 'border-neutral-300 bg-white text-neutral-700'
-            }`}
-          >
-            {devices.printers.length > 0 ? `${devices.printers.length} detect.` : 'Sistema'}
+          <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold border border-neutral-300 bg-white text-neutral-800">
+            Incluido
           </span>
         </div>
       </div>
 
-      {actionFeedback && (
+      {downloadNote && (
         <div
           role="status"
           className="rounded-xl border border-neutral-300 bg-neutral-50 px-3.5 py-2 text-xs font-semibold text-neutral-900"
         >
-          {actionFeedback}
+          {downloadNote}
         </div>
       )}
 
-      {/* Descarga Todo-en-Uno (JSO-Hardware-Setup.zip) + Pruebas directas */}
+      {/* Descarga directa de JSO-Recepcion-Windows.zip */}
       <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1 text-xs text-neutral-700">
-          <div className="font-extrabold text-neutral-950">
-            Instalador Automático Windows (<span className="font-mono">JSO-Hardware-Setup.zip</span>)
+          <div className="font-extrabold text-neutral-950 flex items-center gap-1.5">
+            <Monitor className="h-3.5 w-3.5 text-neutral-700" />
+            <span>
+              Paquete Windows listo para ejecutar (<span className="font-mono">{DESKTOP_APP_ZIP_FILENAME}</span>)
+            </span>
           </div>
           <div>
-            1. Descarga y extrae <span className="font-mono font-semibold">JSO-Hardware-Setup.zip</span> (incluye{' '}
-            <span className="font-mono">Instalar-JSO-TodoEnUno.bat</span>,{' '}
-            <span className="font-mono">setup.ps1</span>, <span className="font-mono">bridge.js</span> y{' '}
-            <span className="font-mono">LEEME.txt</span>).
+            1. Descarga y extrae <span className="font-mono font-semibold">{DESKTOP_APP_ZIP_FILENAME}</span> (incluye{' '}
+            <span className="font-mono">JSO-Recepcion.exe</span>, las 4 DLLs{' '}
+            <span className="font-mono">DPFP*.dll</span> y <span className="font-mono">appsettings.json</span>).
           </div>
           <div>
-            2. Haz doble clic en <span className="font-mono font-semibold">Instalar-JSO-TodoEnUno.bat</span> y acepta permisos de Administrador (UAC).
+            2. Cierra el programa viejo (<span className="font-mono">Gimnasio.exe</span>) para liberar{' '}
+            <span className="font-mono">{gatePort}</span> y abre <span className="font-mono font-semibold">JSO-Recepcion.exe</span>.
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={isChecking}
-            onClick={refreshBridgeStatus}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 disabled:opacity-50 cursor-pointer"
+            onClick={handleDownloadCustomizedConfig}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 transition cursor-pointer"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isChecking ? 'animate-spin' : ''}`} />
-            Verificar estado
+            <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+            Configurar appsettings.json ({gymId})
           </button>
 
-          <button
-            type="button"
-            disabled={isOpeningGate}
-            onClick={handleOpenGateTest}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-950 bg-white px-3 py-2 text-xs font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 transition cursor-pointer"
-          >
-            <DoorOpen className="h-3.5 w-3.5" />
-            {isOpeningGate ? 'Abriendo...' : 'Probar Torniquete Ahora'}
-          </button>
-
-          <button
-            type="button"
-            disabled={isPrintingTest}
-            onClick={handlePrintTestTicket}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 disabled:opacity-50 transition cursor-pointer"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            Imprimir Ticket de Prueba
-          </button>
-
-          <button
-            type="button"
-            disabled={isDownloading}
-            onClick={handleDownloadInstaller}
+          <a
+            href={DESKTOP_APP_ZIP_URL}
+            download={DESKTOP_APP_ZIP_FILENAME}
+            onClick={() =>
+              setDownloadNote(
+                'Descargando JSO-Recepcion-Windows.zip... Descomprímelo y abre JSO-Recepcion.exe en la PC de recepción.'
+              )
+            }
             style={theme?.buttonStyle}
-            className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold hover:opacity-90 disabled:opacity-50 transition cursor-pointer shadow-xs"
+            className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold hover:opacity-90 transition cursor-pointer shadow-xs no-underline"
           >
             <Download className="h-3.5 w-3.5 shrink-0" />
-            {isDownloading
-              ? 'Generando .zip...'
-              : 'Descargar Instalador Completo de Hardware (.zip)'}
-          </button>
+            Descargar App de Escritorio J$O Recepción (.zip)
+          </a>
         </div>
       </div>
     </section>
