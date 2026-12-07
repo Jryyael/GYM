@@ -82,6 +82,7 @@ export default function TurnstilePage({
   onToggleSplash,
   onSimulateCheckIn,
   onPhysicalFingerprintCheckIn,
+  onSimulateUnmatchedFingerprint,
   onAutoFingerprintAccess,
   hasOpenModal = false,
   onManualOpenTurnstile,
@@ -580,15 +581,13 @@ export default function TurnstilePage({
     }
   };
 
-  const triggerSimulatedFingerprintRead = () => {
-    const target = members?.[0];
-    if (!target?.id) {
-      setPhysicalScanError('No hay socios en este gimnasio para simular lectura de huella.');
-      return;
-    }
+  const triggerSimulatedFingerprintRead = async () => {
     setPhysicalScanError('');
-    setHardwareNote(`Simulación de huella OK (${target.nombre || target.id})`);
-    triggerCheckInForMember(target.id, 'Simulación Huella Biométrica');
+    setHardwareNote('Verificando lectura en el padrón de huellas...');
+    const res = await onPhysicalFingerprintCheckIn?.();
+    if (!res?.allowed && onSimulateUnmatchedFingerprint) {
+      onSimulateUnmatchedFingerprint();
+    }
   };
 
   const cancelPhysicalFingerprintScan = () => {

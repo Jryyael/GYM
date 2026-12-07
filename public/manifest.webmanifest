@@ -1,10 +1,11 @@
 {
-  "name": "J$O · Sistema Multi-Gimnasio",
-  "short_name": "J$O",
-  "description": "Sistema operativo para gimnasios, control de acceso, caja y portal móvil de socios.",
-  "start_url": "/",
+  "name": "J$O · Portal Móvil de Socios",
+  "short_name": "J$O Socios",
+  "description": "Portal móvil para socios: racha, rutina personalizada, pase QR y aforo en vivo.",
+  "start_url": "/mi-gym",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#FFFFFF",
+  "background_color": "#09090B",
   "theme_color": "#0A0A0A",
   "icons": [
     {

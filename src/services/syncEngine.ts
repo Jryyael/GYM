@@ -202,6 +202,7 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
       : '';
   const weightHist = Array.isArray(row.weight_history) ? row.weight_history : [];
   const fpTpl = typeof row.fingerprint_template === 'string' ? row.fingerprint_template : '';
+  const fpId = String(row.fingerprint_id || row.huella_id || (fpTpl ? String(row.id) : '')).trim();
 
   return {
     id: String(row.id),
@@ -236,8 +237,9 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     photo_url: row.photo_url || '',
     fotoUrl: row.photo_url || '',
     fingerprint_template: fpTpl,
+    fingerprint_id: fpId,
     huellaTemplate: fpTpl,
-    huellaId: fpTpl ? String(row.id) : '',
+    huellaId: fpId,
     routine: row.routine ?? undefined,
     rutinaSemanal: row.routine ?? undefined,
     weight_history: weightHist,
@@ -247,6 +249,29 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     created_at: row.created_at || '',
     updated_at: row.updated_at || '',
   };
+}
+
+const UUID_V4_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function generateUuidV4(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // Fallback to Math.random RFC-4122 UUID v4
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+    const r = (Math.random() * 16) | 0;
+    const v = ch === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export function ensureValidUuid(raw?: unknown): string {
+  const s = String(raw || '').trim();
+  return UUID_V4_RE.test(s) ? s : generateUuidV4();
 }
 
 export function resolveCloudGymFilterId(gymId?: string | null): string {
@@ -847,7 +872,7 @@ export async function registerMemberQrCheckinInCloud({
     }
 
     const row = {
-      id: `CHK-QR-${effectiveGymId}-${memberId}-${todayStr}`,
+      id: ensureValidUuid(),
       gym_id: effectiveGymId,
       member_id: memberId,
       member_name: memberName || 'Socio',
@@ -971,12 +996,14 @@ export async function upsertCheckinToCloud(
     return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
   const nowIso = checkin?.created_at || checkin?.updated_at || new Date().toISOString();
-  const effectiveGymId = resolveCloudGymFilterId(checkin?.gym_id || memberSnapshot?.gym_id || gymStateOrConfig?.gymConfig?.gym_id || 'default');
+  const effectiveGymId = resolveCloudGymFilterId(
+    checkin?.gym_id || memberSnapshot?.gym_id || gymStateOrConfig?.gymConfig?.gym_id || 'default'
+  );
   const row = {
-    id: String(checkin?.id || `CHK-${Date.now()}`),
-    gym_id: effectiveGymId,
+    id: ensureValidUuid(checkin?.id),
     member_id: checkin?.memberId || checkin?.member_id || memberSnapshot?.id || null,
     member_name: checkin?.nombre || checkin?.member_name || memberSnapshot?.name || memberSnapshot?.nombre || 'Socio',
+    gym_id: effectiveGymId,
     method: checkin?.metodo || checkin?.method || 'Huella',
     created_at: nowIso,
   };
@@ -1081,6 +1108,78 @@ export async function upsertPaymentToCloud(
     ok: true,
     message: payment?.feeType ? `Movimiento (${payment.feeType}) guardado.` : 'Movimiento registrado.',
   };
+}
+
+/**
+ * Guarda `fingerprint_template` y `fingerprint_id` directo en `public.members` para un socio.
+ */
+export async function saveMemberFingerprintToCloud({
+  memberId,
+  gymId = 'default',
+  fingerprintTemplate = '',
+  fingerprintId = '',
+}: {
+  memberId: string;
+  gymId?: string;
+  fingerprintTemplate?: string;
+  fingerprintId?: string;
+}): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string }> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const nowIso = new Date().toISOString();
+  const cleanTpl = String(fingerprintTemplate || '').trim();
+  const cleanId = String(fingerprintId || `FP-${memberId}`).trim();
+
+  try {
+    let { error } = await client
+      .from('members')
+      .update({
+        fingerprint_template: cleanTpl,
+        fingerprint_id: cleanId,
+        updated_at: nowIso,
+      })
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId);
+
+    if (error && (error.code === 'PGRST204' || /fingerprint_id/i.test(error.message || ''))) {
+      const retry = await client
+        .from('members')
+        .update({
+          fingerprint_template: cleanTpl,
+          updated_at: nowIso,
+        })
+        .eq('id', memberId)
+        .eq('gym_id', effectiveGymId);
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        ok: false,
+        errorCode: error.code || 'FINGERPRINT_UPDATE_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+
+    lastCloudSyncAt = nowIso;
+    lastCloudSyncError = '';
+    return {
+      ok: true,
+      message: 'Huella vinculada y guardada en Supabase.',
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error guardando huella en Supabase.';
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
 }
 
 /**

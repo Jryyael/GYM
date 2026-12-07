@@ -95,10 +95,14 @@ CREATE TABLE IF NOT EXISTS public.members (
   en_piso BOOLEAN NOT NULL DEFAULT FALSE,
   objetivo TEXT DEFAULT '',
   estatura_cm INTEGER,
+  fingerprint_id TEXT DEFAULT '',
+  fingerprint_template TEXT DEFAULT '',
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (gym_id, id)
 );
+ALTER TABLE public.members ADD COLUMN IF NOT EXISTS fingerprint_id TEXT DEFAULT '';
+ALTER TABLE public.members ADD COLUMN IF NOT EXISTS fingerprint_template TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_members_gym_id ON public.members(gym_id);
 CREATE INDEX IF NOT EXISTS idx_members_gym_vencimiento ON public.members(gym_id, fecha_vencimiento);
 

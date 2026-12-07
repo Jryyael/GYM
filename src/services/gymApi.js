@@ -1445,6 +1445,21 @@ export function restockCatalogProduct(state, productId, addUnits = 10) {
   };
 }
 
+function generateAccessLogUuid() {
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto?.randomUUID) {
+      return globalThis.crypto.randomUUID();
+    }
+  } catch {
+    // ignore crypto fallback
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 export function validateTurnstileAccess(
   state,
   { memberId, huellaId, method = 'Huella Biométrica', direction = 'auto' }
@@ -1522,7 +1537,7 @@ export function validateTurnstileAccess(
   }
 
   const logEntry = {
-    id: `LOG-${Date.now().toString().slice(-5)}`,
+    id: generateAccessLogUuid(),
     gym_id: state.gymConfig?.gym_id || DEFAULT_GYM_ID,
     fecha: toISODate(),
     timestamp: new Date().toISOString(),
@@ -1663,7 +1678,7 @@ export function recordTurnstileExit(
       : '';
 
     const logEntry = {
-      id: `LOG-${Date.now().toString().slice(-5)}`,
+      id: generateAccessLogUuid(),
       gym_id: gymId,
       fecha: toISODate(),
       timestamp: new Date().toISOString(),
@@ -1714,7 +1729,7 @@ export function recordTurnstileExit(
   const nextBase = Math.max(0, (Number(state.baseOccupancy) || 0) - 1);
 
   const anonExitLog = {
-    id: `LOG-${Date.now().toString().slice(-5)}`,
+    id: generateAccessLogUuid(),
     gym_id: gymId,
     fecha: toISODate(),
     timestamp: new Date().toISOString(),

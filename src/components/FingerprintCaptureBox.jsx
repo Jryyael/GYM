@@ -308,7 +308,7 @@ export default function FingerprintCaptureBox({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs font-bold uppercase tracking-wider text-neutral-950">
-          Huella Digital (Opcional)
+          Capturar / Vincular Huella en Lector
         </div>
         <span
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-mono font-bold ${
