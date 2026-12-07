@@ -1018,6 +1018,13 @@ class JsoBridgeEngine extends EventEmitter {
     });
 
     this.wss = new WebSocketServer({ server: this.httpServer });
+    this.wss.on('error', (err) => {
+      if (err?.code === 'EADDRINUSE') {
+        this.state.lastError = `Puerto ${this.port} ya está siendo atendido por otra instancia.`;
+        return;
+      }
+      this.state.lastError = err?.message || 'Error WebSocket';
+    });
     this.wss.on('connection', (ws) => {
       this.wsClients.add(ws);
       ws.send(JSON.stringify({ event: 'hello', type: 'hello', status: this.getStatusPayload() }));
@@ -1044,15 +1051,34 @@ class JsoBridgeEngine extends EventEmitter {
       ws.on('close', () => this.wsClients.delete(ws));
     });
 
-    await new Promise((resolve, reject) => {
-      this.httpServer.once('error', reject);
+    this.httpServer.on('error', (err) => {
+      if (err?.code === 'EADDRINUSE') {
+        this.state.lastError = `Puerto ${this.port} en uso por otra instancia de J$O Hardware Agent.`;
+        return;
+      }
+      this.state.lastError = err?.message || 'Error del servidor HTTP local';
+    });
+
+    const listenOk = await new Promise((resolve) => {
+      const onBootError = (err) => {
+        if (err?.code === 'EADDRINUSE') {
+          this.state.lastError = `Puerto ${this.port} ocupado (EADDRINUSE). Usando instancia activa.`;
+          resolve(false);
+          return;
+        }
+        this.state.lastError = err?.message || 'Error al iniciar servidor HTTP';
+        resolve(false);
+      };
+      this.httpServer.once('error', onBootError);
       this.httpServer.listen(this.port, this.host, () => {
-        this.httpServer.removeListener('error', reject);
-        resolve();
+        this.httpServer.removeListener('error', onBootError);
+        resolve(true);
       });
     });
 
-    this.startResidentWorker();
+    if (listenOk) {
+      this.startResidentWorker();
+    }
     return this.getStatusPayload();
   }
 

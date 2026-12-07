@@ -96,10 +96,22 @@ function createTray() {
   });
 }
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-  app.quit();
-} else {
+function bootstrapElectronAgent() {
+  const gotLock = app.requestSingleInstanceLock();
+  if (!gotLock) {
+    app.quit();
+    app.exit(0);
+    return;
+  }
+
+  process.on('uncaughtException', (err) => {
+    if (err && err.code === 'EADDRINUSE') {
+      console.warn('[JSO Hardware Agent] Puerto en uso; omitiendo apertura duplicada:', err.message);
+      return;
+    }
+    console.error('[JSO Hardware Agent] uncaughtException:', err);
+  });
+
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
@@ -191,3 +203,5 @@ if (!gotLock) {
     }
   });
 }
+
+bootstrapElectronAgent();

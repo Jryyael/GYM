@@ -2,6 +2,8 @@ import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 import { resetGymState } from '../utils/storage';
 
+import { clearSyncQueue } from '../utils/syncQueue';
+
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -20,7 +22,16 @@ export default class ErrorBoundary extends React.Component {
   }
 
   handleRecover = () => {
-    resetGymState();
+    try {
+      clearSyncQueue();
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem('jso_offline_queue');
+        window.localStorage.removeItem('gymflow_sync_queue_v1');
+      }
+      resetGymState();
+    } catch {
+      // ignore storage cleanup failure
+    }
     this.setState({ hasError: false, errorMessage: '' });
     if (typeof window !== 'undefined') {
       window.location.reload();
@@ -39,8 +50,8 @@ export default class ErrorBoundary extends React.Component {
               </h1>
             </div>
             <p className="text-sm text-neutral-600 mb-4 leading-relaxed">
-              Ocurrió un problema inesperado en esta pantalla. Puedes restaurar los datos iniciales
-              para continuar operando con normalidad.
+              Ocurrió un problema inesperado en esta pantalla. Puedes limpiar la caché local para
+              continuar operando con normalidad.
             </p>
             <div className="rounded-lg bg-neutral-100 border border-neutral-200 p-3 mb-5 font-mono text-xs text-neutral-700 break-words">
               {this.state.errorMessage}
@@ -51,7 +62,7 @@ export default class ErrorBoundary extends React.Component {
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 transition cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
-              Restaurar datos y recargar
+              Reiniciar y limpiar caché local
             </button>
           </div>
         </div>

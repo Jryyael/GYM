@@ -80,26 +80,94 @@ export function saveConnectivityMode(mode) {
   return clean;
 }
 
+function safeParseJson(raw, fallback) {
+  try {
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function resolveQueueDedupeKey({ table, type, payload = {}, operationId = '' }) {
+  const resolvedTable =
+    table ||
+    (type === 'CHECKIN_MEMBER'
+      ? 'checkins'
+      : type === 'CREATE_ANNOUNCEMENT' || type === 'SYNC_ANNOUNCEMENT'
+      ? 'announcements'
+      : 'members');
+  const entityId =
+    payload?.id ||
+    payload?.memberId ||
+    payload?.member?.id ||
+    payload?.memberSnapshot?.id ||
+    '';
+  if (entityId) {
+    return `${resolvedTable}:${entityId}`;
+  }
+  return `${resolvedTable}:${operationId || type || 'op'}`;
+}
+
+export function deduplicateQueueItems(items = []) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const map = new Map();
+  for (const rawItem of items) {
+    if (!rawItem || typeof rawItem !== 'object' || !rawItem.type) continue;
+    const key = resolveQueueDedupeKey(rawItem);
+    const prev = map.get(key);
+    const prevTs = prev ? Date.parse(prev.updated_at || prev.createdAt || 0) || 0 : -1;
+    const currTs = Date.parse(rawItem.updated_at || rawItem.payload?.updated_at || rawItem.createdAt || 0) || 0;
+    if (!prev || currTs >= prevTs) {
+      map.set(key, {
+        ...rawItem,
+        dedupeKey: key,
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
 export function loadSyncQueue() {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return [];
     const raw = window.localStorage.getItem(SYNC_QUEUE_KEY);
-    let parsed = raw ? JSON.parse(raw) : [];
-    if ((!Array.isArray(parsed) || parsed.length === 0)) {
+    let parsed = safeParseJson(raw, []);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
       const legacyRaw = window.localStorage.getItem(LEGACY_SYNC_QUEUE_KEY);
       if (legacyRaw) {
-        const legacyParsed = JSON.parse(legacyRaw);
-        if (Array.isArray(legacyParsed) && legacyParsed.length > 0) {
-          parsed = legacyParsed;
-          window.localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(parsed));
-        }
         window.localStorage.removeItem(LEGACY_SYNC_QUEUE_KEY);
       }
     }
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? deduplicateQueueItems(parsed) : [];
   } catch {
     return [];
   }
+}
+
+export function cleanupOfflineQueueOnBoot(maxItems = 50) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    window.localStorage.removeItem(LEGACY_SYNC_QUEUE_KEY);
+    const raw = window.localStorage.getItem(SYNC_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = safeParseJson(raw, null);
+    if (!Array.isArray(parsed) || parsed.length > maxItems) {
+      saveSyncQueue([]);
+      return [];
+    }
+    const deduped = deduplicateQueueItems(parsed);
+    if (deduped.length !== parsed.length) {
+      saveSyncQueue(deduped);
+    }
+    return deduped;
+  } catch {
+    saveSyncQueue([]);
+    return [];
+  }
+}
+
+export function clearSyncQueue() {
+  return saveSyncQueue([]);
 }
 
 export function saveSyncQueue(queue) {
@@ -137,7 +205,8 @@ export function createOperationId() {
 export function enqueueSyncOperation({
   uuid,
   operationId,
-  gym_id = 'gym-centro-01',
+  gym_id = 'default',
+  table,
   type,
   payload = {},
   updated_at,
@@ -145,26 +214,26 @@ export function enqueueSyncOperation({
   if (!type) return loadSyncQueue();
   const id = String(uuid || operationId || generateSyncUuid());
   const nowIso = updated_at || payload?.updated_at || new Date().toISOString();
-  const queue = loadSyncQueue();
-  if (queue.some((op) => op.operationId === id || op.uuid === id)) {
-    return queue;
-  }
-  const next = [
-    ...queue,
-    {
-      uuid: id,
-      operationId: id,
-      gym_id,
-      type,
-      payload: {
-        ...(payload || {}),
-        updated_at: payload?.updated_at || nowIso,
-      },
-      status: 'pending',
-      createdAt: nowIso,
-      updated_at: nowIso,
+  const dedupeKey = resolveQueueDedupeKey({ table, type, payload, operationId: id });
+  const queue = loadSyncQueue().filter(
+    (op) => op.operationId !== id && op.uuid !== id && op.dedupeKey !== dedupeKey
+  );
+  const entry = {
+    uuid: id,
+    operationId: id,
+    dedupeKey,
+    table: table || (type === 'CHECKIN_MEMBER' ? 'checkins' : 'members'),
+    gym_id,
+    type,
+    payload: {
+      ...(payload || {}),
+      updated_at: payload?.updated_at || nowIso,
     },
-  ];
+    status: 'pending',
+    createdAt: nowIso,
+    updated_at: nowIso,
+  };
+  const next = [...queue, entry];
   return saveSyncQueue(next);
 }
 

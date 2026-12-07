@@ -1892,6 +1892,14 @@ const server = http.createServer(async (req, res) => {
   sendJson(res, 404, { ok: false, error: `Ruta no encontrada: ${route}` });
 });
 
+server.on('error', (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    console.warn(`[JSO-Hardware-Bridge] El puerto ${PORT} ya está en uso (otra instancia activa).`);
+    return;
+  }
+  console.error('[JSO-Hardware-Bridge] Error de servidor:', err?.message || err);
+});
+
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`[JSO-Hardware-Bridge v${VERSION}] Escuchando en http://localhost:${PORT}`);
   console.log(`[JSO-Hardware-Bridge] Scripts en ${BRIDGE_DIR} | Torniquete ${DEFAULT_COM_PORT} @ 9600`);
