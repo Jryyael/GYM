@@ -104,32 +104,73 @@ async function fetchBridgeJson(
 }
 
 /**
- * Consulta GET http://127.0.0.1:5000/status (con respaldo a localhost:5000 y localhost:3000)
+ * Clasifica errores comunes de apertura de puerto serial COM en Windows.
+ */
+export function classifyComOpenError(rawMsg = '', portName = 'COM5') {
+  const raw = String(rawMsg || '').trim();
+  if (/access is denied|acceso denegado|in use|en uso|busy|locked|ebusy|eacces|permission|ocupado/i.test(raw)) {
+    return 'Puerto ocupado por otra app';
+  }
+  if (/file not found|cannot find|cannot open|does not exist|no existe|enoent|no such file|not found|no encontrado/i.test(raw)) {
+    return 'Puerto no encontrado';
+  }
+  return raw || `Error en puerto ${portName}`;
+}
+
+async function fetchBridgeWithFallbackRoutes(routes, { method = 'POST', body, timeoutMs, signal } = {}) {
+  let lastRes = null;
+  for (let i = 0; i < routes.length; i++) {
+    const route = routes[i];
+    const reqMethod = typeof route === 'object' ? route.method : method;
+    const reqPath = typeof route === 'object' ? route.path : route;
+    const res = await fetchBridgeJson(reqPath, {
+      method: reqMethod,
+      body: reqMethod === 'GET' ? undefined : body,
+      timeoutMs,
+      signal,
+    });
+    lastRes = res;
+    if (res?.ok || res?.aborted || res?.unreachable) {
+      return res;
+    }
+    if (res?.status !== 404) {
+      return res;
+    }
+  }
+  return lastRes || { ok: false, error: 'Ruta no disponible en el conector PC.' };
+}
+
+/**
+ * Consulta GET http://127.0.0.1:5000/status o /health (con respaldo a localhost:5000 y localhost:3000)
  */
 export async function getBridgeStatus() {
-  try {
-    let data = await fetchBridgeJson('/status', {
+  const probeBaseUrl = async (baseUrl, timeoutMs) => {
+    let res = await fetchBridgeJson('/status', {
       method: 'GET',
-      timeoutMs: STATUS_TIMEOUT_MS,
-      baseUrlOverride: HARDWARE_BRIDGE_BASE_URL,
+      timeoutMs,
+      baseUrlOverride: baseUrl,
     });
+    if (!res?.ok && !res?.unreachable && res?.status === 404) {
+      res = await fetchBridgeJson('/health', {
+        method: 'GET',
+        timeoutMs,
+        baseUrlOverride: baseUrl,
+      });
+    }
+    return res;
+  };
+
+  try {
+    let data = await probeBaseUrl(HARDWARE_BRIDGE_BASE_URL, STATUS_TIMEOUT_MS);
     if (data?.ok) {
       activeBridgeBaseUrl = HARDWARE_BRIDGE_BASE_URL;
     } else if (data?.unreachable) {
-      const localhostData = await fetchBridgeJson('/status', {
-        method: 'GET',
-        timeoutMs: 1400,
-        baseUrlOverride: HARDWARE_BRIDGE_LOCALHOST_URL,
-      });
+      const localhostData = await probeBaseUrl(HARDWARE_BRIDGE_LOCALHOST_URL, 1400);
       if (localhostData?.ok) {
         activeBridgeBaseUrl = HARDWARE_BRIDGE_LOCALHOST_URL;
         data = localhostData;
       } else {
-        const fallbackData = await fetchBridgeJson('/status', {
-          method: 'GET',
-          timeoutMs: 1200,
-          baseUrlOverride: HARDWARE_BRIDGE_FALLBACK_URL,
-        });
+        const fallbackData = await probeBaseUrl(HARDWARE_BRIDGE_FALLBACK_URL, 1200);
         if (fallbackData?.ok) {
           activeBridgeBaseUrl = HARDWARE_BRIDGE_FALLBACK_URL;
           data = fallbackData;
@@ -138,35 +179,49 @@ export async function getBridgeStatus() {
     }
 
     const rawLector = data?.hardware?.lector;
+    const lectorConnected = Boolean(
+      data?.fingerprintConnected ?? (typeof rawLector === 'boolean' ? rawLector : rawLector?.connected)
+    );
     const lector =
       typeof rawLector === 'boolean'
         ? {
-            connected: rawLector,
+            connected: lectorConnected,
             label: 'DigitalPersona U.are.U 4500',
-            status: rawLector ? 'connected' : 'disconnected',
+            status: lectorConnected ? 'connected' : 'disconnected',
           }
-        : rawLector || {
-            connected: false,
+        : rawLector
+        ? { ...rawLector, connected: lectorConnected }
+        : {
+            connected: lectorConnected,
             label: 'U.are.U 4500',
-            status: 'offline',
+            status: lectorConnected ? 'connected' : 'offline',
           };
     const rawTorniquete = data?.hardware?.torniquete;
+    const resolvedDefaultPort =
+      data?.defaultPort ||
+      (typeof rawTorniquete === 'object' ? rawTorniquete?.port : '') ||
+      data?.config?.turnstilePort ||
+      'COM5';
     const torniquete =
       typeof rawTorniquete === 'boolean'
         ? {
             connected: rawTorniquete,
-            port: 'COM5',
+            port: resolvedDefaultPort,
             status: rawTorniquete ? 'connected' : 'disconnected',
           }
-        : rawTorniquete || {
-            connected: false,
-            port: 'COM5',
+        : rawTorniquete
+        ? { ...rawTorniquete, port: rawTorniquete.port || resolvedDefaultPort }
+        : {
+            connected: Array.isArray(data?.comPorts) && data.comPorts.length > 0,
+            port: resolvedDefaultPort,
             status: 'offline',
           };
 
     return {
       ok: Boolean(data?.ok),
       online: Boolean(data?.ok),
+      fingerprintConnected: lectorConnected,
+      defaultPort: resolvedDefaultPort,
       hardware: { lector, torniquete },
       comPorts: Array.isArray(data?.comPorts) ? data.comPorts : [],
       printers: Array.isArray(data?.printers) ? data.printers : [],
@@ -180,6 +235,8 @@ export async function getBridgeStatus() {
     return {
       ok: false,
       online: false,
+      fingerprintConnected: false,
+      defaultPort: 'COM5',
       comPorts: [],
       printers: [],
       biometricReaders: [],
@@ -237,101 +294,90 @@ export async function getBridgeDevices() {
 /**
  * Envía POST http://127.0.0.1:5000/open-turnstile (o /open-gate) para abrir el torniquete al instante.
  */
-export async function openBridgeTurnstile(options = {}) {
+async function dispatchTurnstileOpen(options = {}, routeOrder = ['/open-turnstile', '/turnstile/open', '/open-gate']) {
   try {
     const body = {
       port: options.port || 'COM5',
       baudRate: Number(options.baudRate) || 9600,
       command: options.command || 'OPEN',
       pulseMs: Number(options.pulseMs) || 600,
-      reason: options.reason || 'Prueba directa desde J$O',
+      reason: options.reason || 'Apertura desde J$O',
     };
-    let data = await fetchBridgeJson('/open-turnstile', {
+    const data = await fetchBridgeWithFallbackRoutes(routeOrder, {
       method: 'POST',
       body,
       timeoutMs: OPEN_GATE_TIMEOUT_MS,
     });
-    if (!data?.ok && data?.status === 404) {
-      data = await fetchBridgeJson('/open-gate', {
-        method: 'POST',
-        body,
-        timeoutMs: OPEN_GATE_TIMEOUT_MS,
-      });
-    }
+    const rawError = data?.error || data?.message || '';
+    const cleanError = data?.ok
+      ? ''
+      : data?.unreachable
+      ? rawError || 'Conector PC fuera de línea.'
+      : classifyComOpenError(rawError, body.port);
     return {
       ok: Boolean(data?.ok),
       opened: Boolean(data?.opened ?? data?.ok),
+      unreachable: Boolean(data?.unreachable),
+      status: data?.status || 0,
       port: data?.port || body.port,
-      message:
-        data?.message ||
-        (data?.ok
-          ? `Pulso enviado a ${body.port} ✓`
-          : data?.error || 'No se pudo abrir el torniquete.'),
-      error: data?.ok ? '' : data?.error || 'No se pudo abrir el torniquete.',
+      hardware: data?.hardware || null,
+      message: data?.ok
+        ? data?.message || `Pulso enviado a ${body.port} ✓`
+        : cleanError,
+      error: cleanError,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Error al abrir torniquete.';
-    return { ok: false, opened: false, message: msg, error: msg };
+    return { ok: false, opened: false, unreachable: false, port: options.port || 'COM5', message: msg, error: msg };
   }
 }
 
 /**
- * Envía POST http://localhost:5000/open-gate para abrir el torniquete manualmente.
+ * Envía POST http://127.0.0.1:5000/open-turnstile (con respaldo /turnstile/open y /open-gate).
+ */
+export async function openBridgeTurnstile(options = {}) {
+  return dispatchTurnstileOpen(
+    { reason: 'Prueba directa desde J$O', ...options },
+    ['/open-turnstile', '/turnstile/open', '/open-gate']
+  );
+}
+
+/**
+ * Envía POST http://127.0.0.1:5000/open-turnstile (o /turnstile/open, /open-gate) para abrir el torniquete manualmente.
  */
 export async function openBridgeGate(options = {}) {
-  try {
-    const body = {
-      port: options.port || 'COM5',
-      baudRate: Number(options.baudRate) || 9600,
-      command: options.command || 'OPEN',
-      reason: options.reason || 'Apertura manual desde J$O',
-    };
-    let data = await fetchBridgeJson('/open-gate', {
-      method: 'POST',
-      body,
-      timeoutMs: OPEN_GATE_TIMEOUT_MS,
-    });
-    if (!data?.ok && data?.status === 404) {
-      data = await fetchBridgeJson('/open-turnstile', {
-        method: 'POST',
-        body,
-        timeoutMs: OPEN_GATE_TIMEOUT_MS,
-      });
-    }
-    return {
-      ok: Boolean(data?.ok),
-      opened: Boolean(data?.opened ?? data?.ok),
-      hardware: data?.hardware || null,
-      message:
-        data?.message ||
-        (data?.ok
-          ? 'Pulso enviado al torniquete (COM5) ✓'
-          : data?.error || 'No se pudo abrir el torniquete.'),
-      error: data?.ok ? '' : data?.error || 'No se pudo abrir el torniquete.',
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Error al abrir torniquete.';
-    return { ok: false, opened: false, message: msg, error: msg };
-  }
+  return dispatchTurnstileOpen(
+    { reason: 'Apertura manual desde J$O', ...options },
+    ['/open-turnstile', '/turnstile/open', '/open-gate']
+  );
 }
 
 /**
- * Envía POST http://localhost:5000/capture-fingerprint (timeout 20s)
+ * Envía POST http://127.0.0.1:5000/fingerprint/capture (respaldo /capture-fingerprint y /capture)
  * Devuelve `data.template` en Base64 para guardar al registrar o editar un socio.
  */
 export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
   try {
-    const data = await fetchBridgeJson('/capture-fingerprint', {
-      method: 'POST',
-      body: { memberId },
-      timeoutMs: CAPTURE_TIMEOUT_MS,
-      signal,
-    });
-    if (!data?.ok || !data?.template) {
+    const data = await fetchBridgeWithFallbackRoutes(
+      [
+        { method: 'POST', path: '/fingerprint/capture' },
+        { method: 'POST', path: '/capture-fingerprint' },
+        { method: 'GET', path: '/fingerprint/capture' },
+        { method: 'POST', path: '/capture' },
+      ],
+      {
+        body: { memberId },
+        timeoutMs: CAPTURE_TIMEOUT_MS,
+        signal,
+      }
+    );
+    const tpl = String(data?.template || data?.sample || '').trim();
+    if (!data?.ok || !tpl) {
       return {
         ok: false,
         aborted: Boolean(data?.aborted),
         unreachable: Boolean(data?.unreachable),
+        status: data?.status || 0,
         template: '',
         message: data?.error || data?.message || 'No se capturó ninguna huella.',
         error: data?.error || 'No se capturó ninguna huella.',
@@ -339,7 +385,8 @@ export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
     }
     return {
       ok: true,
-      template: String(data.template),
+      template: tpl,
+      sample: String(data?.sample || tpl),
       huellaId: data.huellaId || `FP-${Date.now().toString().slice(-6)}`,
       fpHash: data.fpHash || '',
       format: data.format || 'DPFP_TEMPLATE',
@@ -355,13 +402,20 @@ export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
 
 export async function captureBridgeSample({ signal } = {}) {
   try {
-    const data = await fetchBridgeJson('/capture-sample', {
-      method: 'POST',
-      body: {},
-      timeoutMs: CAPTURE_TIMEOUT_MS,
-      signal,
-    });
-    if (!data?.ok || !data?.template) {
+    const data = await fetchBridgeWithFallbackRoutes(
+      [
+        { method: 'POST', path: '/capture-sample' },
+        { method: 'POST', path: '/fingerprint/capture' },
+        { method: 'POST', path: '/capture' },
+      ],
+      {
+        body: { mode: 'sample' },
+        timeoutMs: CAPTURE_TIMEOUT_MS,
+        signal,
+      }
+    );
+    const tpl = String(data?.template || data?.sample || '').trim();
+    if (!data?.ok || !tpl) {
       return {
         ok: false,
         aborted: Boolean(data?.aborted),
@@ -373,7 +427,7 @@ export async function captureBridgeSample({ signal } = {}) {
     }
     return {
       ok: true,
-      template: String(data.template),
+      template: tpl,
       fpHash: data.fpHash || '',
       format: data.format || 'DPFP_FEATURESET',
       message: data.message || 'Muestra capturada correctamente ✓',
@@ -386,13 +440,14 @@ export async function captureBridgeSample({ signal } = {}) {
 }
 
 /**
- * Envía POST http://localhost:5000/verify-fingerprint con `{ sample?, templates: [...], openGate }`
+ * Envía POST http://127.0.0.1:5000/verify-fingerprint (respaldo /fingerprint/verify)
  * Valida la muestra contra todos los DPFP.Template y abre el torniquete si `openGate` y `verified === true`.
  */
 export async function verifyBridgeFingerprint({
   sample = '',
   templates = [],
   openGate = true,
+  port = '',
   signal,
 } = {}) {
   try {
@@ -401,13 +456,17 @@ export async function verifyBridgeFingerprint({
       ...(sample ? { sample } : {}),
       templates: cleanTemplates,
       openGate: Boolean(openGate),
+      ...(port ? { port } : {}),
     };
-    const data = await fetchBridgeJson('/verify-fingerprint', {
-      method: 'POST',
-      body: payload,
-      timeoutMs: VERIFY_TIMEOUT_MS,
-      signal,
-    });
+    const data = await fetchBridgeWithFallbackRoutes(
+      ['/verify-fingerprint', '/fingerprint/verify'],
+      {
+        method: 'POST',
+        body: payload,
+        timeoutMs: VERIFY_TIMEOUT_MS,
+        signal,
+      }
+    );
     return {
       ok: Boolean(data?.ok),
       aborted: Boolean(data?.aborted),

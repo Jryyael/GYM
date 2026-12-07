@@ -682,7 +682,9 @@ exit 1
 
 const OPEN_GATE_PS1 = String.raw`param(
   [string]$PortName = "COM5",
-  [int]$BaudRate = 9600
+  [int]$BaudRate = 9600,
+  [string]$Command = "OPEN",
+  [int]$PulseMs = 600
 )
 
 $ErrorActionPreference = 'Stop'
@@ -691,6 +693,17 @@ function Emit-Json($obj) {
   $obj | ConvertTo-Json -Compress
 }
 
+function Classify-ComError([string]$rawMsg, [string]$pName) {
+  if ($rawMsg -match 'access is denied|acceso denegado|in use|en uso|busy|locked|ocupado|unauthorizedaccess') {
+    return ("Puerto ocupado por otra app (" + $pName + ")")
+  }
+  if ($rawMsg -match 'file not found|cannot find|cannot open|does not exist|no existe|not found|no encontrado|filenotfound') {
+    return ("Puerto no encontrado (" + $pName + ")")
+  }
+  return ("No se pudo abrir " + $pName + ": " + $rawMsg)
+}
+
+$port = $null
 try {
   $port = New-Object System.IO.Ports.SerialPort
   $port.PortName = $PortName
@@ -700,29 +713,37 @@ try {
   $port.ReadTimeout = 1000
   $port.WriteTimeout = 1000
   $port.Open()
-  Start-Sleep -Milliseconds 250
-  $port.WriteLine('@')
-  Start-Sleep -Milliseconds 100
-  $port.Close()
-  $port.Dispose()
+  if ($Command -eq 'RELAY_HEX') {
+    [byte[]]$hexCmd = @(0xA0, 0x01, 0x01, 0xA2)
+    $port.Write($hexCmd, 0, $hexCmd.Length)
+  } else {
+    $port.Write(($Command + [char]10))
+  }
+  $port.DtrEnable = $true
+  $port.RtsEnable = $true
+  Start-Sleep -Milliseconds ([Math]::Min(5000, [Math]::Max(200, $PulseMs)))
+  $port.DtrEnable = $false
+  $port.RtsEnable = $false
 
   Emit-Json @{
     ok = $true
     opened = $true
     port = $PortName
-    message = "Pulso '@' enviado correctamente a $PortName ($BaudRate baudios)."
+    message = "Pulso '$Command' enviado correctamente a $PortName ($BaudRate baudios)."
   }
   exit 0
 } catch {
-  try { if ($port -and $port.IsOpen) { $port.Close() } } catch {}
-  try { if ($port) { $port.Dispose() } } catch {}
+  $cleanErr = Classify-ComError ([string]$_.Exception.Message) $PortName
   Emit-Json @{
     ok = $false
     opened = $false
     port = $PortName
-    error = ("No se pudo abrir " + $PortName + ": " + $_.Exception.Message)
+    error = $cleanErr
   }
   exit 1
+} finally {
+  try { if ($port -and $port.IsOpen) { $port.Close() } } catch {}
+  try { if ($port) { $port.Dispose() } } catch {}
 }
 `;
 
@@ -1227,12 +1248,29 @@ function runPowerShell(psExe, args, timeoutMs = 25000, abortSignal = null) {
   });
 }
 
-async function triggerGatePulse(portName = DEFAULT_COM_PORT) {
+async function triggerGatePulse(portName = DEFAULT_COM_PORT, options = {}) {
   const scriptPath = path.join(BRIDGE_DIR, 'open-gate.ps1');
+  const baudRate = Number(options.baudRate) || 9600;
+  const command = String(options.command || 'OPEN').trim() || 'OPEN';
+  const pulseMs = Math.min(5000, Math.max(200, Number(options.pulseMs) || 600));
   return runPowerShell(
     getPowerShell32Exe(),
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-PortName', portName],
-    6000
+    [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      scriptPath,
+      '-PortName',
+      portName,
+      '-BaudRate',
+      String(baudRate),
+      '-Command',
+      command,
+      '-PulseMs',
+      String(pulseMs),
+    ],
+    8000
   );
 }
 const triggerSerialGatePulse = triggerGatePulse;
@@ -1473,10 +1511,17 @@ async function queryHardwareStatus() {
     ? listenerState.label
     : res?.lectorLabel || 'DigitalPersona U.are.U 4500';
 
+  const availablePorts = Array.isArray(res?.availablePorts) ? res.availablePorts : [];
+  const defaultPort = res?.port || DEFAULT_COM_PORT;
+
   const payload = {
     ok: true,
     version: VERSION,
     mode: listenerState.mode,
+    fingerprintConnected: lectorConnected,
+    defaultPort,
+    comPorts: availablePorts.map((p) => ({ port: p, path: p, label: p })),
+    biometricReaders: lectorConnected ? [lectorLabel] : [],
     hardware: {
       lector: {
         connected: lectorConnected,
@@ -1485,12 +1530,12 @@ async function queryHardwareStatus() {
       },
       torniquete: {
         connected: Boolean(res?.torniqueteConnected),
-        port: res?.port || DEFAULT_COM_PORT,
+        port: defaultPort,
         baudRate: 9600,
         status: res?.torniqueteConnected ? 'connected' : 'disconnected',
       },
     },
-    availablePorts: Array.isArray(res?.availablePorts) ? res.availablePorts : [],
+    availablePorts,
   };
   cachedStatus = payload;
   cachedStatusAt = now;
@@ -1626,10 +1671,14 @@ async function captureFingerprint(req, res, mode = 'enroll') {
 }
 
 const CAPTURE_ROUTE_ALIASES = new Set([
+  '/fingerprint/capture',
+  '/capture',
   '/capture-fingerprint',
   '/fingerprint',
   '/scan',
   '/read-fingerprint',
+  '/api/fingerprint/capture',
+  '/api/capture',
   '/api/capture-fingerprint',
   '/api/fingerprint',
   '/api/scan',
@@ -1638,12 +1687,22 @@ const CAPTURE_ROUTE_ALIASES = new Set([
 
 const SAMPLE_ROUTE_ALIASES = new Set(['/capture-sample', '/api/capture-sample']);
 
-const STATUS_ROUTE_ALIASES = new Set(['/status', '/api/status', '/health']);
-const OPEN_GATE_ROUTE_ALIASES = new Set(['/open-gate', '/api/open-gate']);
+const STATUS_ROUTE_ALIASES = new Set(['/status', '/api/status', '/health', '/api/health']);
+const DEVICES_ROUTE_ALIASES = new Set(['/devices', '/api/devices']);
+const OPEN_GATE_ROUTE_ALIASES = new Set([
+  '/open-turnstile',
+  '/turnstile/open',
+  '/open-gate',
+  '/api/open-turnstile',
+  '/api/turnstile/open',
+  '/api/open-gate',
+]);
 const VERIFY_ROUTE_ALIASES = new Set([
   '/verify-fingerprint',
+  '/fingerprint/verify',
   '/verify',
   '/api/verify-fingerprint',
+  '/api/fingerprint/verify',
   '/api/verify',
 ]);
 
@@ -1665,6 +1724,20 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && STATUS_ROUTE_ALIASES.has(route)) {
     const statusData = await queryHardwareStatus();
     sendJson(res, 200, statusData);
+    return;
+  }
+
+  if (req.method === 'GET' && DEVICES_ROUTE_ALIASES.has(route)) {
+    const statusData = await queryHardwareStatus();
+    sendJson(res, 200, {
+      ok: true,
+      fingerprintConnected: statusData.fingerprintConnected,
+      defaultPort: statusData.defaultPort,
+      comPorts: statusData.comPorts,
+      availablePorts: statusData.availablePorts,
+      printers: [],
+      biometricReaders: statusData.biometricReaders,
+    });
     return;
   }
 
@@ -1732,10 +1805,15 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && OPEN_GATE_ROUTE_ALIASES.has(route)) {
     const body = await readJsonBody(req);
     const targetPort = typeof body.port === 'string' && body.port.trim() ? body.port.trim() : DEFAULT_COM_PORT;
-    const gateRes = await triggerGatePulse(targetPort);
+    const gateRes = await triggerGatePulse(targetPort, {
+      baudRate: body.baudRate,
+      command: body.command,
+      pulseMs: body.pulseMs,
+    });
     sendJson(res, gateRes?.ok ? 200 : 500, {
       ok: Boolean(gateRes?.ok),
       opened: Boolean(gateRes?.opened ?? gateRes?.ok),
+      port: targetPort,
       hardware: {
         torniquete: {
           port: targetPort,

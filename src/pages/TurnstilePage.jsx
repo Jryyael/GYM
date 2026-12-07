@@ -42,8 +42,9 @@ import TurnstileUsbPanel from '../components/TurnstileUsbPanel';
 import UsbReaderPanel from '../components/UsbReaderPanel';
 import {
   captureBridgeFingerprint,
+  classifyComOpenError,
   getBridgeStatus,
-  openBridgeGate,
+  openBridgeTurnstile,
   verifyBridgeFingerprint,
 } from '../services/hardwareBridge';
 
@@ -535,7 +536,7 @@ export default function TurnstilePage({
       const errMsg =
         capRes?.error || capRes?.message || 'No se pudo capturar huella en U.are.U 4500.';
       setPhysicalScanError(errMsg);
-      setTurnstileState('Error Lector');
+      setHardwareNote(errMsg);
       setTurnstileMessage(errMsg);
     } finally {
       physicalAbortRef.current = null;
@@ -608,23 +609,30 @@ export default function TurnstilePage({
       pulseMs: 600,
       puertoUsb: targetPort,
     });
-    const bridgeRes = await openBridgeGate({
+    const bridgeRes = await openBridgeTurnstile({
       port: targetPort,
       reason: 'Apertura manual desde Acceso',
     });
     if (bridgeRes?.ok) {
-      startTurnstileOpen(bridgeRes.message || `Pulso '@' enviado a ${targetPort} ✓`);
+      startTurnstileOpen(bridgeRes.message || `Pulso 'OPEN' enviado a ${targetPort} ✓`);
       return;
     }
-    triggerTurnstileOpen(
+    if (!bridgeRes?.unreachable) {
+      const cleanComError = classifyComOpenError(bridgeRes?.error || bridgeRes?.message, targetPort);
+      setTurnstileState(cleanComError);
+      setTurnstileMessage(bridgeRes?.error || `${cleanComError} (${targetPort}).`);
+      return;
+    }
+    const webRes = await triggerTurnstileOpen(
       'Pulso manual desde Acceso',
       gymConfig?.hardwareConfig?.accessHardware
-    ).catch(() => {});
-    startTurnstileOpen(
-      bridgeRes?.unreachable
-        ? `Pulso local enviado (${targetPort}) · Conector PC no detectado en localhost:5000.`
-        : bridgeRes?.error || `Pulso rápido (600ms) enviado en ${targetPort}.`
-    );
+    ).catch(() => null);
+    if (webRes?.ok) {
+      startTurnstileOpen(`Pulso serial enviado (${targetPort}) ✓`);
+      return;
+    }
+    setTurnstileState('Puente sin conexión');
+    setTurnstileMessage(`Conector PC no detectado en http://127.0.0.1:5000 (${targetPort}).`);
   };
 
   const handleDetectUsbSerialPorts = async (target = 'turnstile') => {
@@ -846,7 +854,7 @@ export default function TurnstilePage({
           className={`rounded-2xl border p-4 flex flex-col justify-between gap-2.5 transition ${
             countdown > 0
               ? 'border-neutral-950 bg-neutral-950 text-white'
-              : turnstileState === 'Acceso Denegado'
+              : /Acceso Denegado|ocupado|no encontrado|Error|sin conexión/i.test(turnstileState)
               ? 'border-red-300 bg-red-50 text-red-950'
               : 'border-neutral-200 bg-white text-neutral-950'
           }`}
@@ -1375,7 +1383,9 @@ export default function TurnstilePage({
                   if (res?.conectado) {
                     startTurnstileOpen(res.mensaje);
                   } else if (res?.mensaje) {
-                    setTurnstileState('Error de puerto COM');
+                    setTurnstileState(
+                      classifyComOpenError(res.mensaje, payload?.puerto || turnstilePort)
+                    );
                     setTurnstileMessage(res.mensaje);
                   }
                   return res;

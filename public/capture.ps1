@@ -182,6 +182,10 @@ namespace JsoCleanBridge {
         { "ok", true },
         { "online", true },
         { "mode", Mode },
+        { "fingerprintConnected", ReaderConnected },
+        { "defaultPort", defaultComPort },
+        { "comPorts", ports },
+        { "availablePorts", ports },
         { "hardware", new Dictionary<string, object> {
             { "lector", new Dictionary<string, object> {
                 { "connected", ReaderConnected },
@@ -200,6 +204,38 @@ namespace JsoCleanBridge {
       };
     }
 
+    private Dictionary<string, object> BuildDevicesPayload() {
+      string[] ports = SerialPort.GetPortNames();
+      var portObjs = new ArrayList();
+      foreach (string p in ports) {
+        portObjs.Add(new Dictionary<string, object> {
+          { "port", p },
+          { "path", p },
+          { "label", p + " - Windows COM" }
+        });
+      }
+      return new Dictionary<string, object> {
+        { "ok", true },
+        { "fingerprintConnected", ReaderConnected },
+        { "defaultPort", defaultComPort },
+        { "comPorts", portObjs },
+        { "availablePorts", ports },
+        { "printers", new ArrayList() },
+        { "biometricReaders", ReaderConnected ? new ArrayList { ReaderLabel } : new ArrayList() }
+      };
+    }
+
+    private string ClassifyComError(string rawMsg, string pName) {
+      string lower = (rawMsg ?? "").ToLowerInvariant();
+      if (lower.Contains("access is denied") || lower.Contains("acceso denegado") || lower.Contains("in use") || lower.Contains("en uso") || lower.Contains("busy") || lower.Contains("locked") || lower.Contains("ocupado")) {
+        return "Puerto ocupado por otra app (" + pName + ")";
+      }
+      if (lower.Contains("file not found") || lower.Contains("cannot find") || lower.Contains("cannot open") || lower.Contains("does not exist") || lower.Contains("no existe") || lower.Contains("not found") || lower.Contains("no encontrado")) {
+        return "Puerto no encontrado (" + pName + ")";
+      }
+      return "No se pudo abrir " + pName + ": " + rawMsg;
+    }
+
     private Dictionary<string, object> OpenGate(string targetPort, int baud) {
       string pName = string.IsNullOrEmpty(targetPort) || targetPort == "AUTO" ? defaultComPort : targetPort;
       int bRate = baud > 0 ? baud : baudRate;
@@ -211,11 +247,12 @@ namespace JsoCleanBridge {
         sp.ReadTimeout = 1000;
         sp.WriteTimeout = 1000;
         sp.Open();
-        Thread.Sleep(250);
-        sp.WriteLine("@");
-        Thread.Sleep(100);
-        sp.Close();
-        sp.Dispose();
+        sp.Write("OPEN\n");
+        sp.DtrEnable = true;
+        sp.RtsEnable = true;
+        Thread.Sleep(450);
+        sp.DtrEnable = false;
+        sp.RtsEnable = false;
         BroadcastSse("gate_opened", new Dictionary<string, object> { { "ok", true }, { "port", pName } });
         return new Dictionary<string, object> {
           { "ok", true },
@@ -224,14 +261,16 @@ namespace JsoCleanBridge {
           { "message", "Torniquete abierto en " + pName + " (" + bRate + " baudios)." }
         };
       } catch (Exception ex) {
-        try { if (sp != null && sp.IsOpen) sp.Close(); } catch {}
-        try { if (sp != null) sp.Dispose(); } catch {}
+        string cleanErr = ClassifyComError(ex.Message, pName);
         return new Dictionary<string, object> {
           { "ok", false },
           { "opened", false },
           { "port", pName },
-          { "error", "No se pudo abrir " + pName + ": " + ex.Message }
+          { "error", cleanErr }
         };
+      } finally {
+        try { if (sp != null && sp.IsOpen) sp.Close(); } catch {}
+        try { if (sp != null) sp.Dispose(); } catch {}
       }
     }
 
@@ -330,8 +369,13 @@ namespace JsoCleanBridge {
         return;
       }
 
-      if (req.HttpMethod == "GET" && route == "/status") {
+      if (req.HttpMethod == "GET" && (route == "/status" || route == "/health")) {
         SendJson(res, 200, BuildStatusPayload());
+        return;
+      }
+
+      if (req.HttpMethod == "GET" && route == "/devices") {
+        SendJson(res, 200, BuildDevicesPayload());
         return;
       }
 
@@ -379,7 +423,7 @@ namespace JsoCleanBridge {
         return;
       }
 
-      if (req.HttpMethod == "POST" && route == "/open-gate") {
+      if (req.HttpMethod == "POST" && (route == "/open-turnstile" || route == "/turnstile/open" || route == "/open-gate")) {
         string p = bodyObj.ContainsKey("port") ? Convert.ToString(bodyObj["port"]) : defaultComPort;
         int b = bodyObj.ContainsKey("baudRate") ? Convert.ToInt32(bodyObj["baudRate"]) : baudRate;
         var outGate = OpenGate(p, b);
@@ -387,7 +431,7 @@ namespace JsoCleanBridge {
         return;
       }
 
-      if (req.HttpMethod == "POST" && (route == "/capture-fingerprint" || route == "/fingerprint" || route == "/scan" || route == "/read-fingerprint" || route == "/capture-sample")) {
+      if ((req.HttpMethod == "POST" || req.HttpMethod == "GET") && (route == "/fingerprint/capture" || route == "/capture" || route == "/capture-fingerprint" || route == "/fingerprint" || route == "/scan" || route == "/read-fingerprint" || route == "/capture-sample")) {
         bool isSample = route == "/capture-sample" || (bodyObj.ContainsKey("mode") && Convert.ToString(bodyObj["mode"]) == "sample");
         Mode = isSample ? "verify" : "enroll";
         if (!isSample) enroller = new Enrollment();
@@ -410,7 +454,7 @@ namespace JsoCleanBridge {
         return;
       }
 
-      if (req.HttpMethod == "POST" && route == "/verify-fingerprint") {
+      if (req.HttpMethod == "POST" && (route == "/verify-fingerprint" || route == "/fingerprint/verify")) {
         string sample = bodyObj.ContainsKey("sample") ? Convert.ToString(bodyObj["sample"]) : "";
         ArrayList templates = bodyObj.ContainsKey("templates") ? (bodyObj["templates"] as ArrayList) : null;
         if (string.IsNullOrEmpty(sample)) {
