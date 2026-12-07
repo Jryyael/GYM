@@ -221,6 +221,27 @@ namespace JsoRecepcion
                         fingerprint.CancelEnrollment();
                         break;
 
+                    case "SYNC_MEMBER_TEMPLATE":
+                        {
+                            string memberId = root.TryGetProperty("memberId", out JsonElement mEl)
+                                ? (mEl.GetString() ?? "")
+                                : (root.TryGetProperty("id", out JsonElement iEl) ? (iEl.GetString() ?? "") : "");
+                            string tplB64 = root.TryGetProperty("fingerprint_template", out JsonElement ftEl)
+                                ? (ftEl.GetString() ?? "")
+                                : (root.TryGetProperty("templateBase64", out JsonElement tbEl)
+                                    ? (tbEl.GetString() ?? "")
+                                    : (root.TryGetProperty("template", out JsonElement t2El) ? (t2El.GetString() ?? "") : ""));
+                            string gymId = root.TryGetProperty("gymId", out JsonElement gEl) ? (gEl.GetString() ?? config.gymId) : config.gymId;
+
+                            if (!string.IsNullOrWhiteSpace(memberId) && !string.IsNullOrWhiteSpace(tplB64))
+                            {
+                                syncService.UpdateLocalFingerprint(memberId, tplB64, gymId);
+                                fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
+                                PostHardwareStatus(reqId);
+                            }
+                        }
+                        break;
+
                     case "SYNC_MEMBERS_CACHE":
                         {
                             string gymId = root.TryGetProperty("gymId", out JsonElement gEl) ? (gEl.GetString() ?? config.gymId) : config.gymId;

@@ -99,18 +99,32 @@ namespace JsoRecepcion
             }
         }
 
-        public void UpdateLocalFingerprint(string memberId, string templateBase64)
+        public void UpdateLocalFingerprint(string memberId, string templateBase64, string gymId = "")
         {
             if (string.IsNullOrWhiteSpace(memberId)) return;
             lock (syncLock)
             {
-                MemberCacheEntry found = members.Find(m => string.Equals(m.id, memberId, StringComparison.OrdinalIgnoreCase));
+                string cleanId = memberId.Trim();
+                string cleanTpl = (templateBase64 ?? "").Trim();
+                MemberCacheEntry found = members.Find(m => string.Equals(m.id, cleanId, StringComparison.OrdinalIgnoreCase));
                 if (found != null)
                 {
-                    found.fingerprint_template = templateBase64 ?? "";
+                    found.fingerprint_template = cleanTpl;
                     found.updated_at = DateTime.UtcNow.ToString("o");
-                    SaveMembersCacheUnsafe(members);
                 }
+                else
+                {
+                    members.Add(new MemberCacheEntry
+                    {
+                        id = cleanId,
+                        name = "Socio",
+                        gym_id = string.IsNullOrWhiteSpace(gymId) ? config.gymId : gymId.Trim(),
+                        status = "active",
+                        fingerprint_template = cleanTpl,
+                        updated_at = DateTime.UtcNow.ToString("o")
+                    });
+                }
+                SaveMembersCacheUnsafe(members);
             }
         }
 
@@ -151,8 +165,26 @@ namespace JsoRecepcion
 
                 lock (syncLock)
                 {
-                    members = pulled;
-                    SaveMembersCacheUnsafe(members);
+                    if (pulled.Count > 0)
+                    {
+                        foreach (MemberCacheEntry incoming in pulled)
+                        {
+                            if (incoming == null || string.IsNullOrWhiteSpace(incoming.fingerprint_template))
+                            {
+                                MemberCacheEntry localExisting = members.Find(m =>
+                                    incoming != null && string.Equals(m.id, incoming.id, StringComparison.OrdinalIgnoreCase)
+                                );
+                                if (localExisting != null && !string.IsNullOrWhiteSpace(localExisting.fingerprint_template) &&
+                                    DateTime.TryParse(localExisting.updated_at, out DateTime locDt) &&
+                                    (DateTime.UtcNow - locDt.ToUniversalTime()).TotalSeconds < 120)
+                                {
+                                    if (incoming != null) incoming.fingerprint_template = localExisting.fingerprint_template;
+                                }
+                            }
+                        }
+                        members = pulled;
+                        SaveMembersCacheUnsafe(members);
+                    }
                 }
                 return true;
             }

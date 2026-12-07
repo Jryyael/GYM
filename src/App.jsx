@@ -33,6 +33,7 @@ import {
   openBridgeTurnstile,
   subscribeBridgeEvents,
   syncNativeMembersCache,
+  syncNativeMemberTemplate,
   verifyBridgeFingerprint,
   waitForBridgeNextScan,
 } from './services/hardwareBridge';
@@ -3629,6 +3630,12 @@ export default function App() {
               huellaTemplate: fingerprintTemplate,
               puertoUsb: gymStateRef.current?.gymConfig?.usbReader?.puerto || 'U.are.U 4500',
             });
+            syncNativeMemberTemplate({
+              memberId: member.id,
+              fingerprint_template: fingerprintTemplate,
+              fingerprintId,
+              gymId: member.gym_id || activeGymId,
+            });
             const cloudRes = await saveMemberFingerprintToCloud({
               memberId: member.id,
               gymId: member.gym_id || activeGymId,
@@ -3640,8 +3647,15 @@ export default function App() {
                 ok: true,
                 message: `✅ Huella vinculada a ${member.nombre || member.name} en Supabase`,
               });
+              showToast(`✅ Huella vinculada a ${member.nombre || member.name} (${fingerprintId})`);
+            } else {
+              const errMsg = cloudRes?.message || 'Supabase rechazó la actualización de huella.';
+              setCloudSyncBanner({
+                ok: false,
+                message: `Error guardando huella en Supabase: ${errMsg}`,
+              });
+              showToast(`⚠️ Error Supabase: ${errMsg}`);
             }
-            showToast(`✅ Huella vinculada a ${member.nombre || member.name} (${fingerprintId})`);
             setAutoUnrecognizedAlert('');
             return cloudRes;
           }}

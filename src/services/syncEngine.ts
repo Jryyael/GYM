@@ -1134,7 +1134,7 @@ export async function saveMemberFingerprintToCloud({
   const cleanId = String(fingerprintId || `FP-${memberId}`).trim();
 
   try {
-    let { error } = await client
+    let { data, error } = await client
       .from('members')
       .update({
         fingerprint_template: cleanTpl,
@@ -1142,7 +1142,7 @@ export async function saveMemberFingerprintToCloud({
         updated_at: nowIso,
       })
       .eq('id', memberId)
-      .eq('gym_id', effectiveGymId);
+      .select('id, gym_id, fingerprint_template');
 
     if (error && (error.code === 'PGRST204' || /fingerprint_id/i.test(error.message || ''))) {
       const retry = await client
@@ -1152,7 +1152,8 @@ export async function saveMemberFingerprintToCloud({
           updated_at: nowIso,
         })
         .eq('id', memberId)
-        .eq('gym_id', effectiveGymId);
+        .select('id, gym_id, fingerprint_template');
+      data = retry.data;
       error = retry.error;
     }
 
@@ -1162,6 +1163,14 @@ export async function saveMemberFingerprintToCloud({
         errorCode: error.code || 'FINGERPRINT_UPDATE_ERROR',
         isNetworkError: isNetworkFailureError(error.code, error.message),
         message: error.message,
+      };
+    }
+
+    if (!Array.isArray(data) || data.length === 0) {
+      return {
+        ok: false,
+        errorCode: 'MEMBER_NOT_UPDATED',
+        message: `Supabase no encontró o no actualizó al socio (${memberId}) en public.members.`,
       };
     }
 

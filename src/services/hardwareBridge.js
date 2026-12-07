@@ -211,6 +211,28 @@ export function syncNativeMembersCache(gymId = 'default', members = []) {
   }
 }
 
+export function syncNativeMemberTemplate({
+  memberId = '',
+  fingerprint_template = '',
+  fingerprintId = '',
+  gymId = 'default',
+} = {}) {
+  if (!isNativeWebView2() || !memberId || !fingerprint_template) return false;
+  try {
+    ensureWebViewListenerAttached();
+    window.chrome.webview.postMessage({
+      type: 'SYNC_MEMBER_TEMPLATE',
+      memberId: String(memberId),
+      fingerprint_template: String(fingerprint_template).trim(),
+      fingerprint_id: String(fingerprintId || ''),
+      gymId: String(gymId || 'default'),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function logNativeCheckinCloud({ memberId = '', memberName = '', gymId = 'default', method = 'fingerprint' } = {}) {
   if (!isNativeWebView2()) return false;
   try {
@@ -1147,6 +1169,7 @@ const hardwareBridge = {
   LAST_CHECKIN_STORAGE_KEY,
   isNativeWebView2,
   syncNativeMembersCache,
+  syncNativeMemberTemplate,
   logNativeCheckinCloud,
   getHardwareBridgeUrl,
   getHardwareBridgeWsUrl,

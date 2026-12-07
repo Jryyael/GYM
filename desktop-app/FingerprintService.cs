@@ -297,10 +297,11 @@ namespace JsoRecepcion
             {
                 if (member == null || string.IsNullOrWhiteSpace(member.fingerprint_template)) continue;
 
+                string savedTemplateBase64 = member.fingerprint_template.Trim();
                 bool matched = false;
                 try
                 {
-                    byte[] tplBytes = Convert.FromBase64String(member.fingerprint_template.Trim());
+                    byte[] tplBytes = Convert.FromBase64String(savedTemplateBase64);
                     using MemoryStream ms = new MemoryStream(tplBytes);
                     Template tpl = new Template(ms);
                     verifier.Verify(fs, tpl, ref result);
@@ -311,10 +312,8 @@ namespace JsoRecepcion
                 }
                 catch
                 {
-                    if (string.Equals(member.fingerprint_template.Trim(), fsB64, StringComparison.Ordinal))
-                    {
-                        matched = true;
-                    }
+                    // La plantilla almacenada no es un DPFP.Template válido (p. ej. FeatureSet antiguo de 1 toque): ignorar sin comparar texto.
+                    matched = false;
                 }
 
                 if (matched)

@@ -1,8 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, Fingerprint, Search, UserCheck, X } from 'lucide-react';
 import { normalizeText } from '../utils/memberEnrich';
-import { captureBridgeFingerprint } from '../services/hardwareBridge';
+import {
+  captureBridgeFingerprint,
+  subscribeBridgeEvents,
+} from '../services/hardwareBridge';
 import SafeImage from './SafeImage';
+
+function isValidEnrolledTemplate(tpl) {
+  const clean = String(tpl || '').trim();
+  // FeatureSet de 1 lectura mide ~424 chars; un DPFP.Template real (4 toques) supera 800 chars.
+  return clean.length >= 800 && !clean.startsWith('FP-');
+}
+
+function dispatchEnrollmentPause(active) {
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('jso:enrollment-active', { detail: { active } }));
+    }
+  } catch {
+    // ignore
+  }
+}
 
 export default function UnknownFingerprintEnrollModal({
   isOpen,
@@ -13,25 +32,60 @@ export default function UnknownFingerprintEnrollModal({
 }) {
   const [search, setSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState('');
-  const [capturedTemplate, setCapturedTemplate] = useState(
-    () => pendingScan?.template || pendingScan?.sample || ''
+  const [capturedTemplate, setCapturedTemplate] = useState(() =>
+    isValidEnrolledTemplate(pendingScan?.template) ? pendingScan.template : ''
   );
   const [capturedId, setCapturedId] = useState(
     () => pendingScan?.huellaId || `FP-${Date.now().toString().slice(-6)}`
   );
+  const [enrollStep, setEnrollStep] = useState(0);
+  const [enrollPrompt, setEnrollPrompt] = useState('');
   const [isCapturingReader, setIsCapturingReader] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const captureAbortRef = useRef(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (isOpen) {
-      setCapturedTemplate(pendingScan?.template || pendingScan?.sample || '');
+      const validInit = isValidEnrolledTemplate(pendingScan?.template)
+        ? pendingScan.template
+        : '';
+      setCapturedTemplate(validInit);
       setCapturedId(pendingScan?.huellaId || `FP-${Date.now().toString().slice(-6)}`);
+      setEnrollStep(validInit ? 4 : 0);
+      setEnrollPrompt(
+        validInit
+          ? 'Plantilla DPFP válida (4/4 toques) lista para vincular.'
+          : 'Presiona "Capturar Huella (4 toques)" y coloca el dedo 4 veces en el lector U.are.U 4500.'
+      );
       setSelectedMemberId('');
       setSearch('');
       setErrorMsg('');
+    } else if (captureAbortRef.current) {
+      captureAbortRef.current.abort();
+      captureAbortRef.current = null;
     }
   }, [isOpen, pendingScan]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const unsub = subscribeBridgeEvents({
+      onScan: (evt) => {
+        if (!evt || evt.mode !== 'enroll') return;
+        if (evt.type === 'retry') {
+          setEnrollStep(0);
+          setEnrollPrompt(evt.message || 'Muestras inconsistentes. Coloca el dedo 4 veces iguales.');
+          return;
+        }
+        const prog = Math.min(4, Math.max(0, Number(evt.step ?? evt.progress) || 0));
+        setEnrollStep(prog);
+        if (evt.message) {
+          setEnrollPrompt(evt.message);
+        }
+      },
+    });
+    return () => unsub();
+  }, [isOpen]);
 
   const filteredMembers = useMemo(() => {
     const q = normalizeText(search);
@@ -55,21 +109,44 @@ export default function UnknownFingerprintEnrollModal({
 
   if (!isOpen) return null;
 
-  const handleCaptureFromReader = async () => {
-    if (isCapturingReader) return;
+  const runFourTouchCapture = async () => {
+    if (isCapturingReader) return { ok: false, error: 'Captura en progreso.' };
+    if (captureAbortRef.current) captureAbortRef.current.abort();
+    const controller = new AbortController();
+    captureAbortRef.current = controller;
+
     setIsCapturingReader(true);
     setErrorMsg('');
+    setEnrollStep(0);
+    setEnrollPrompt('Coloca el dedo en el lector U.are.U 4500 (1 de 4)...');
+    dispatchEnrollmentPause(true);
+
     try {
-      const cap = await captureBridgeFingerprint({ memberId: selectedMemberId || '' });
-      if (cap?.ok && cap.template) {
-        setCapturedTemplate(cap.template);
-        setCapturedId(cap.huellaId || `FP-${Date.now().toString().slice(-6)}`);
-      } else {
-        setErrorMsg(
-          cap?.error || cap?.message || 'Coloca el dedo 4 veces en el lector U.are.U 4500 e intenta nuevamente.'
-        );
+      const cap = await captureBridgeFingerprint({
+        memberId: selectedMemberId || '',
+        signal: controller.signal,
+      });
+      if (cap?.aborted) {
+        return { ok: false, aborted: true };
       }
+      const nextTpl = String(cap?.templateBase64 || cap?.template || '').trim();
+      if (cap?.ok && isValidEnrolledTemplate(nextTpl)) {
+        const nextId = cap.huellaId || `FP-${Date.now().toString().slice(-6)}`;
+        setCapturedTemplate(nextTpl);
+        setCapturedId(nextId);
+        setEnrollStep(4);
+        setEnrollPrompt('Plantilla DPFP de 4 toques generada correctamente ✓');
+        return { ok: true, template: nextTpl, huellaId: nextId };
+      }
+      const msg =
+        cap?.error ||
+        cap?.message ||
+        'No se completaron los 4 toques en el lector U.are.U 4500.';
+      setErrorMsg(msg);
+      return { ok: false, error: msg };
     } finally {
+      captureAbortRef.current = null;
+      dispatchEnrollmentPause(false);
       setIsCapturingReader(false);
     }
   };
@@ -79,10 +156,24 @@ export default function UnknownFingerprintEnrollModal({
       setErrorMsg('Selecciona un socio de la lista para vincular esta huella.');
       return;
     }
-    const finalTemplate = String(
-      capturedTemplate || `FP-BOUND-${selectedMember.id}-${Date.now().toString(36)}`
-    ).trim();
-    const finalHuellaId = String(capturedId || `FP-${selectedMember.id}`).trim();
+
+    let finalTemplate = String(capturedTemplate || '').trim();
+    let finalHuellaId = String(capturedId || `FP-${selectedMember.id}`).trim();
+
+    if (!isValidEnrolledTemplate(finalTemplate)) {
+      const capRes = await runFourTouchCapture();
+      if (!capRes?.ok || !capRes.template) {
+        if (!capRes?.aborted) {
+          setErrorMsg(
+            capRes?.error ||
+              'Captura los 4 toques del dedo en U.are.U 4500 para generar un DPFP.Template válido.'
+          );
+        }
+        return;
+      }
+      finalTemplate = capRes.template;
+      finalHuellaId = capRes.huellaId || finalHuellaId;
+    }
 
     setIsSaving(true);
     setErrorMsg('');
@@ -93,7 +184,7 @@ export default function UnknownFingerprintEnrollModal({
         fingerprintId: finalHuellaId,
       });
       if (res && res.ok === false) {
-        setErrorMsg(res.message || 'No se pudo guardar la huella en la nube.');
+        setErrorMsg(res.message || 'No se pudo guardar la huella en Supabase.');
         return;
       }
       onClose?.();
@@ -103,6 +194,8 @@ export default function UnknownFingerprintEnrollModal({
       setIsSaving(false);
     }
   };
+
+  const hasValidTemplate = isValidEnrolledTemplate(capturedTemplate);
 
   return (
     <div
@@ -151,26 +244,51 @@ export default function UnknownFingerprintEnrollModal({
             </div>
           )}
 
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="font-bold text-neutral-900">
-                ID Biométrico capturado: <span className="font-mono">{capturedId}</span>
+          <div
+            className={`rounded-xl border p-3.5 space-y-2.5 ${
+              hasValidTemplate
+                ? 'border-emerald-300 bg-emerald-50/70'
+                : 'border-amber-300 bg-amber-50/70'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-bold text-neutral-950">
+                  {hasValidTemplate
+                    ? `Plantilla DPFP lista ✓ (${capturedTemplate.length} chars Base64)`
+                    : 'Requiere enrolamiento de 4 toques (DPFP.Template)'}
+                </div>
+                <div className="text-[11px] text-neutral-700 mt-0.5">{enrollPrompt}</div>
               </div>
-              <div className="text-[11px] text-neutral-600">
-                {capturedTemplate
-                  ? `Plantilla lista (${capturedTemplate.length} caracteres Base64)`
-                  : 'Captura directa o vinculación inmediata al seleccionar socio.'}
-              </div>
+              <button
+                type="button"
+                disabled={isCapturingReader}
+                onClick={runFourTouchCapture}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-950 bg-white px-3 py-1.5 text-[11px] font-extrabold text-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 transition cursor-pointer"
+              >
+                <Fingerprint className={`h-3.5 w-3.5 ${isCapturingReader ? 'animate-pulse' : ''}`} />
+                {isCapturingReader
+                  ? `Leyendo (${enrollStep}/4)...`
+                  : hasValidTemplate
+                  ? 'Re-capturar 4 toques'
+                  : 'Capturar Huella (4 toques)'}
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={isCapturingReader}
-              onClick={handleCaptureFromReader}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-[11px] font-bold text-neutral-900 hover:border-neutral-950 disabled:opacity-50 cursor-pointer"
-            >
-              <Fingerprint className={`h-3.5 w-3.5 ${isCapturingReader ? 'animate-pulse' : ''}`} />
-              {isCapturingReader ? 'Leyendo 4 toques...' : 'Re-capturar en Lector'}
-            </button>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              {[1, 2, 3, 4].map((n) => (
+                <div
+                  key={n}
+                  className={`h-2 rounded-full transition-colors ${
+                    enrollStep >= n
+                      ? 'bg-emerald-600'
+                      : isCapturingReader && enrollStep + 1 === n
+                      ? 'bg-amber-500 animate-pulse'
+                      : 'bg-neutral-300'
+                  }`}
+                />
+              ))}
+            </div>
           </div>
 
           <div className="relative">
@@ -193,14 +311,18 @@ export default function UnknownFingerprintEnrollModal({
             ) : (
               filteredMembers.map((m) => {
                 const isSelected = selectedMemberId === m.id;
-                const hasExistingFp = Boolean(m.huellaTemplate || m.fingerprint_template || m.huellaId || m.fingerprint_id);
+                const hasExistingFp = Boolean(
+                  m.huellaTemplate || m.fingerprint_template || m.huellaId || m.fingerprint_id
+                );
                 return (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => setSelectedMemberId(m.id)}
                     className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-3 transition cursor-pointer ${
-                      isSelected ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-50 text-neutral-950'
+                      isSelected
+                        ? 'bg-neutral-950 text-white'
+                        : 'bg-white hover:bg-neutral-50 text-neutral-950'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -211,7 +333,11 @@ export default function UnknownFingerprintEnrollModal({
                       />
                       <div className="min-w-0">
                         <div className="text-sm font-bold truncate">{m.nombre || m.name}</div>
-                        <div className={`text-[11px] font-mono ${isSelected ? 'text-neutral-300' : 'text-neutral-500'}`}>
+                        <div
+                          className={`text-[11px] font-mono ${
+                            isSelected ? 'text-neutral-300' : 'text-neutral-500'
+                          }`}
+                        >
                           {m.id} · Tel: {m.telefono || m.phone || 'Sin WhatsApp'}
                         </div>
                       </div>
@@ -247,15 +373,19 @@ export default function UnknownFingerprintEnrollModal({
             </button>
             <button
               type="button"
-              disabled={!selectedMember || isSaving}
+              disabled={!selectedMember || isSaving || isCapturingReader}
               onClick={handleConfirmLink}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-45 cursor-pointer"
             >
               <UserCheck className="h-4 w-4" />
               {isSaving
                 ? 'Guardando en Supabase...'
+                : isCapturingReader
+                ? `Enrolando (${enrollStep}/4)...`
                 : selectedMember
-                ? `Vincular a ${selectedMember.nombre || selectedMember.name}`
+                ? hasValidTemplate
+                  ? `Vincular a ${selectedMember.nombre || selectedMember.name}`
+                  : `Capturar (4 toques) y Vincular a ${selectedMember.nombre || selectedMember.name}`
                 : 'Selecciona un socio'}
             </button>
           </div>
