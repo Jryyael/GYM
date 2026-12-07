@@ -156,7 +156,7 @@ export function buildMemberCloudRow(
     pin: cleanPin,
     plan: member.plan || member.tarifaHabitual || 'Mensualidad',
     status,
-    gym_id: member.gym_id || 'default',
+    gym_id: resolveCloudGymFilterId(member.gym_id || gymConfig?.gym_id || 'default'),
     branch: member.branch || gymConfig?.nombreGym || 'J$O Centro',
     email: member.email || member.correo || '',
     emergency_contact: member.emergency_contact || member.contactoEmergencia || '',
@@ -249,10 +249,16 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
   };
 }
 
+export function resolveCloudGymFilterId(gymId?: string | null): string {
+  const clean = String(gymId || '').trim();
+  if (!clean || clean === DEFAULT_GYM_ID || clean === 'default') return 'default';
+  return clean;
+}
+
 /**
- * Verifica el conteo exacto de socios reales guardados en `public.members`.
+ * Verifica el conteo exacto de socios reales guardados en `public.members` para un `gym_id`.
  */
-export async function verifyCloudMembersCount(): Promise<{
+export async function verifyCloudMembersCount(gymId?: string): Promise<{
   ok: boolean;
   count: number;
   errorCode?: string;
@@ -268,10 +274,21 @@ export async function verifyCloudMembersCount(): Promise<{
       message: 'Cliente Supabase no configurado.',
     };
   }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
   try {
-    const { count, error } = await client
+    let { count, error } = await client
       .from('members')
-      .select('id', { count: 'exact', head: true });
+      .select('id', { count: 'exact', head: true })
+      .eq('gym_id', effectiveGymId);
+    if (!error && Number(count) === 0 && effectiveGymId === 'default') {
+      const legacy = await client
+        .from('members')
+        .select('id', { count: 'exact', head: true })
+        .eq('gym_id', DEFAULT_GYM_ID);
+      if (!legacy.error && Number(legacy.count) > 0) {
+        count = legacy.count;
+      }
+    }
     if (error) {
       const code = error.code || 'SUPABASE_COUNT_ERROR';
       lastCloudSyncError = `[${code}] ${error.message}`;
@@ -328,6 +345,7 @@ export async function upsertMemberToCloud(
 
   const nowIso = new Date().toISOString();
   const row = buildMemberCloudRow(member, gymStateOrConfig, nowIso);
+  const gymScope = row.gym_id;
 
   try {
     const { error } = await client.from('members').upsert(row, { onConflict: 'id' });
@@ -342,7 +360,7 @@ export async function upsertMemberToCloud(
       };
     }
 
-    const cntRes = await verifyCloudMembersCount();
+    const cntRes = await verifyCloudMembersCount(gymScope);
     lastCloudSyncAt = nowIso;
     lastCloudSyncError = '';
     return {
@@ -427,7 +445,7 @@ export async function bulkUpsertMembersToCloud(
       }
     }
 
-    const cntRes = await verifyCloudMembersCount();
+    const cntRes = await verifyCloudMembersCount(rows[0]?.gym_id);
     const totalCount = cntRes.ok ? cntRes.count : rows.length;
     lastCloudSyncAt = nowIso;
     lastCloudSyncError = '';
@@ -457,6 +475,7 @@ export async function bulkUpsertMembersToCloud(
  */
 export async function updateMemberPhoneInCloud({
   memberId,
+  gymId = 'default',
   phone,
   pin = '1234',
   member = null,
@@ -482,11 +501,13 @@ export async function updateMemberPhoneInCloud({
     };
   }
 
+  const effectiveGymId = resolveCloudGymFilterId(member?.gym_id || gymId);
   const cleanPin = /^\d{4}$/.test(String(pin || '').trim()) ? String(pin).trim() : '1234';
   const nowIso = new Date().toISOString();
   const nextMember = {
     ...(member || {}),
     id: memberId,
+    gym_id: effectiveGymId,
     phone: cleanPhone,
     telefono: cleanPhone,
     pin: cleanPin,
@@ -513,6 +534,7 @@ export async function updateMemberPhoneInCloud({
         updated_at: nowIso,
       })
       .eq('id', memberId)
+      .eq('gym_id', effectiveGymId)
       .select('id');
 
     if (updateRes.error) {
@@ -564,12 +586,14 @@ export async function updateMemberPhoneInCloud({
  */
 export async function saveMemberBiometricsToCloud({
   memberId,
+  gymId = 'default',
   pesoKg,
   estaturaCm,
   fecha,
   existingHistory = [],
 }: {
   memberId: string;
+  gymId?: string;
   pesoKg: number | string;
   estaturaCm: number | string;
   fecha?: string;
@@ -633,13 +657,15 @@ export async function saveMemberBiometricsToCloud({
   }
 
   try {
+    const effectiveGymId = resolveCloudGymFilterId(gymId);
     const { error } = await client
       .from('members')
       .update({
         weight_history,
         updated_at: nowIso,
       })
-      .eq('id', memberId);
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId);
 
     if (error) {
       return {
@@ -681,12 +707,14 @@ export async function saveMemberBiometricsToCloud({
  */
 export async function completeMemberDailyRoutineInCloud({
   memberId,
+  gymId = 'default',
   routine = null,
   dayKey,
   dateISO,
   completedExercises = {},
 }: {
   memberId: string;
+  gymId?: string;
   routine?: Record<string, any> | null;
   dayKey: string;
   dateISO: string;
@@ -728,13 +756,15 @@ export async function completeMemberDailyRoutineInCloud({
   }
 
   try {
+    const effectiveGymId = resolveCloudGymFilterId(gymId);
     const { error } = await client
       .from('members')
       .update({
         routine: nextRoutine,
         updated_at: nowIso,
       })
-      .eq('id', memberId);
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId);
 
     if (error) {
       return {
@@ -796,11 +826,13 @@ export async function registerMemberQrCheckinInCloud({
   }
   const todayStr = dateISO || new Date().toISOString().slice(0, 10);
   const nowIso = new Date().toISOString();
+  const effectiveGymId = resolveCloudGymFilterId(memberSnapshot?.gym_id || gymId);
 
   try {
     const existingRes = await client
       .from('checkins')
       .select('id, created_at')
+      .eq('gym_id', effectiveGymId)
       .eq('member_id', memberId)
       .gte('created_at', `${todayStr}T00:00:00.000Z`)
       .limit(1);
@@ -815,8 +847,8 @@ export async function registerMemberQrCheckinInCloud({
     }
 
     const row = {
-      id: `CHK-QR-${memberId}-${todayStr}`,
-      gym_id: gymId || 'default',
+      id: `CHK-QR-${effectiveGymId}-${memberId}-${todayStr}`,
+      gym_id: effectiveGymId,
       member_id: memberId,
       member_name: memberName || 'Socio',
       method: 'QR Monitor Recepción',
@@ -840,7 +872,8 @@ export async function registerMemberQrCheckinInCloud({
           streak: (Number(memberSnapshot.streak ?? memberSnapshot.asistenciasTotales) || 0) + 1,
           updated_at: nowIso,
         })
-        .eq('id', memberId);
+        .eq('id', memberId)
+        .eq('gym_id', effectiveGymId);
     }
 
     return {
@@ -865,12 +898,14 @@ export async function registerMemberQrCheckinInCloud({
  * y limpia sesiones activas de piso para dejar el aforo en 0.
  */
 export async function closeShiftResetCloudOccupancyAndRoutines(
-  membersList: Record<string, any>[] = []
+  membersList: Record<string, any>[] = [],
+  gymId?: string
 ): Promise<{ ok: boolean; updatedCount: number; errorCode?: string; message?: string }> {
   const client = getSupabaseClient();
   if (!client) return { ok: false, updatedCount: 0, errorCode: 'NO_SUPABASE_CLIENT' };
   const nowIso = new Date().toISOString();
   const todayStr = nowIso.slice(0, 10);
+  const scopeGymId = resolveCloudGymFilterId(gymId);
 
   const openMembers = (Array.isArray(membersList) ? membersList : []).filter(
     (m) => m?.id && (m.enPiso || m.routine?.activeSessionDate === todayStr)
@@ -893,6 +928,7 @@ export async function closeShiftResetCloudOccupancyAndRoutines(
             completedAt: nowIso,
           };
         }
+        const memberGymId = resolveCloudGymFilterId(m.gym_id || scopeGymId);
         return client
           .from('members')
           .update({
@@ -903,7 +939,8 @@ export async function closeShiftResetCloudOccupancyAndRoutines(
             },
             updated_at: nowIso,
           })
-          .eq('id', m.id);
+          .eq('id', m.id)
+          .eq('gym_id', memberGymId);
       })
     );
     return {
@@ -934,9 +971,10 @@ export async function upsertCheckinToCloud(
     return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
   const nowIso = checkin?.created_at || checkin?.updated_at || new Date().toISOString();
+  const effectiveGymId = resolveCloudGymFilterId(checkin?.gym_id || memberSnapshot?.gym_id || gymStateOrConfig?.gymConfig?.gym_id || 'default');
   const row = {
     id: String(checkin?.id || `CHK-${Date.now()}`),
-    gym_id: checkin?.gym_id || memberSnapshot?.gym_id || 'default',
+    gym_id: effectiveGymId,
     member_id: checkin?.memberId || checkin?.member_id || memberSnapshot?.id || null,
     member_name: checkin?.nombre || checkin?.member_name || memberSnapshot?.name || memberSnapshot?.nombre || 'Socio',
     method: checkin?.metodo || checkin?.method || 'Huella',
@@ -996,7 +1034,7 @@ export async function upsertAnnouncementToCloud(
   const nowIso = announcement?.created_at || new Date().toISOString();
   const row = {
     id: String(announcement?.id || `ANN-${Date.now()}`),
-    gym_id: announcement?.gym_id || 'default',
+    gym_id: resolveCloudGymFilterId(announcement?.gym_id || 'default'),
     title: announcement?.title || announcement?.titulo || 'Aviso del gimnasio',
     description: announcement?.description || announcement?.mensaje || announcement?.body || '',
     active: announcement?.active !== false && announcement?.activo !== false,
@@ -1110,6 +1148,24 @@ export async function pushOperationToSupabase(
 
   if (type === 'CREATE_ANNOUNCEMENT' || type === 'SYNC_ANNOUNCEMENT') {
     return upsertAnnouncementToCloud(payload);
+  }
+
+  if (type === 'CREATE_SUPPORT_TICKET') {
+    return createSupportTicketInCloud({
+      gymId: payload?.gymId || payload?.gym_id || gymState?.gymConfig?.gym_id || 'default',
+      gymName: payload?.gymName || payload?.gym_name || gymState?.gymConfig?.nombreGym || 'J$O',
+      route: payload?.route || '/admin',
+      category: payload?.category || 'falla',
+      title: payload?.title || '',
+      message: payload?.message || '',
+    });
+  }
+
+  if (type === 'UPDATE_GYM_HARDWARE') {
+    return saveGymHardwareConfigToCloud(
+      payload?.gymId || payload?.gym_id || gymState?.gymConfig?.gym_id || 'default',
+      payload?.hardwareConfig || payload
+    );
   }
 
   return { ok: true, message: 'Operación local procesada.' };
@@ -1285,26 +1341,141 @@ export async function flushOfflineQueueToSupabase({
   };
 }
 
+export function hydrateGymFromSupabaseRow(row: Record<string, any> = {}) {
+  const rawStatus = String(row.status || '').trim().toLowerCase();
+  const isSuspended =
+    rawStatus === 'suspended' || Boolean(row.suspended) || row.activo === false;
+  const status: 'active' | 'trial' | 'suspended' = isSuspended
+    ? 'suspended'
+    : rawStatus === 'trial'
+    ? 'trial'
+    : 'active';
+  const gymId = String(row.gym_id || row.id || 'default').trim();
+  const slug = String(row.slug || gymId || 'default').trim().toLowerCase();
+  return {
+    gym_id: gymId,
+    id: gymId,
+    slug,
+    nombreGym: row.nombre_gym || row.nombreGym || slug,
+    nombre_gym: row.nombre_gym || row.nombreGym || slug,
+    ciudad: row.ciudad || '',
+    estadoRep: row.estado_rep || '',
+    duenoNombre: row.dueno_nombre || '',
+    telefono: row.telefono || '',
+    whatsappNumero: row.telefono || '',
+    email: row.email || '',
+    plan: row.plan || 'Pro Mensual',
+    vigenciaISO: typeof row.vigencia_iso === 'string' ? row.vigencia_iso.slice(0, 10) : '',
+    status,
+    activo: status !== 'suspended',
+    suspended: status === 'suspended',
+    hardwareConfig:
+      row.hardware_config && typeof row.hardware_config === 'object' ? row.hardware_config : null,
+    hardware_config:
+      row.hardware_config && typeof row.hardware_config === 'object' ? row.hardware_config : null,
+    createdAt: typeof row.created_at === 'string' ? row.created_at.slice(0, 10) : '',
+    updated_at: row.updated_at || '',
+  };
+}
+
 /**
- * Descarga las tablas reales de Supabase (`public.members`, `public.checkins`, `public.announcements`).
+ * Resuelve un gimnasio en `public.gyms` por `slug` o `gym_id`.
  */
-export async function pullGymDataFromCloud(): Promise<{
+export async function resolveGymBySlugOrIdFromCloud(slugOrId = 'default'): Promise<{
+  ok: boolean;
+  found: boolean;
+  gym: Record<string, any> | null;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  const clean = String(slugOrId || 'default').trim().toLowerCase() || 'default';
+  if (!client) {
+    return { ok: false, found: false, gym: null, errorCode: 'NO_SUPABASE_CLIENT' };
+  }
+  try {
+    const safeToken = clean.replace(/[^a-z0-9-_]/gi, '');
+    const res = await client
+      .from('gyms')
+      .select('*')
+      .or(`slug.eq.${safeToken},gym_id.eq.${safeToken}`)
+      .limit(1);
+
+    if (res.error) {
+      return {
+        ok: false,
+        found: false,
+        gym: null,
+        errorCode: res.error.code || 'GYM_RESOLVE_ERROR',
+        isNetworkError: isNetworkFailureError(res.error.code, res.error.message),
+        message: res.error.message,
+      };
+    }
+
+    const row = Array.isArray(res.data) && res.data.length > 0 ? res.data[0] : null;
+    return {
+      ok: true,
+      found: Boolean(row),
+      gym: row ? hydrateGymFromSupabaseRow(row) : null,
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error al consultar gimnasio.';
+    return {
+      ok: false,
+      found: false,
+      gym: null,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Descarga las tablas reales de Supabase aisladas estrictamente por `gym_id`:
+ * `public.members`, `public.checkins`, `public.announcements` y `public.gyms`.
+ */
+export async function pullGymDataFromCloud(
+  gymId = 'default',
+  options: { slug?: string } = {}
+): Promise<{
   ok: boolean;
   errorCode?: string;
   isNetworkError?: boolean;
   message?: string;
   count?: number;
+  gymRecord?: Record<string, any> | null;
   members?: Record<string, any>[];
   accessLogs?: Record<string, any>[];
   announcements?: Record<string, any>[];
 } | null> {
   const client = getSupabaseClient();
   if (!client) return null;
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+
   try {
-    const [membersRes, checkinsRes, announcementsRes] = await Promise.all([
-      client.from('members').select('*').order('updated_at', { ascending: false }).limit(2000),
-      client.from('checkins').select('*').order('created_at', { ascending: false }).limit(250),
-      client.from('announcements').select('*').order('created_at', { ascending: false }).limit(50),
+    const gymLookupKey = options.slug || effectiveGymId;
+    const [membersRes, checkinsRes, announcementsRes, gymLookupRes] = await Promise.all([
+      client
+        .from('members')
+        .select('*')
+        .eq('gym_id', effectiveGymId)
+        .order('updated_at', { ascending: false })
+        .limit(2000),
+      client
+        .from('checkins')
+        .select('*')
+        .eq('gym_id', effectiveGymId)
+        .order('created_at', { ascending: false })
+        .limit(250),
+      client
+        .from('announcements')
+        .select('*')
+        .eq('gym_id', effectiveGymId)
+        .order('created_at', { ascending: false })
+        .limit(50),
+      resolveGymBySlugOrIdFromCloud(gymLookupKey),
     ]);
 
     if (membersRes.error) {
@@ -1318,15 +1489,27 @@ export async function pullGymDataFromCloud(): Promise<{
       };
     }
 
-    const hydratedMembers = Array.isArray(membersRes.data)
-      ? membersRes.data.map(hydrateMemberFromSupabaseRow)
-      : [];
+    let rawMembers = Array.isArray(membersRes.data) ? membersRes.data : [];
+    // Compatibilidad exclusiva de sede raíz ('default') con registros semilla legacy 'gym-centro-01'
+    if (rawMembers.length === 0 && effectiveGymId === 'default') {
+      const legacyMembersRes = await client
+        .from('members')
+        .select('*')
+        .eq('gym_id', DEFAULT_GYM_ID)
+        .order('updated_at', { ascending: false })
+        .limit(2000);
+      if (!legacyMembersRes.error && Array.isArray(legacyMembersRes.data)) {
+        rawMembers = legacyMembersRes.data;
+      }
+    }
+
+    const hydratedMembers = rawMembers.map(hydrateMemberFromSupabaseRow);
 
     const accessLogs =
       !checkinsRes.error && Array.isArray(checkinsRes.data)
         ? checkinsRes.data.map((c: any) => ({
             id: c.id,
-            gym_id: c.gym_id || 'default',
+            gym_id: c.gym_id || effectiveGymId,
             memberId: c.member_id || '',
             nombre: c.member_name || '',
             tipo: 'entrada',
@@ -1344,7 +1527,7 @@ export async function pullGymDataFromCloud(): Promise<{
             .filter((a: any) => a?.active !== false)
             .map((a: any) => ({
               id: a.id,
-              gym_id: a.gym_id || 'default',
+              gym_id: a.gym_id || effectiveGymId,
               title: a.title || '',
               titulo: a.title || '',
               description: a.description || '',
@@ -1360,6 +1543,7 @@ export async function pullGymDataFromCloud(): Promise<{
     return {
       ok: true,
       count: hydratedMembers.length,
+      gymRecord: gymLookupRes?.gym || null,
       members: hydratedMembers,
       accessLogs,
       announcements,
@@ -1383,11 +1567,12 @@ export async function pullGymSnapshotFromCloud() {
 }
 
 export async function pullMasterRegistryFromCloud() {
-  return null;
+  return fetchAllGymsForSuperAdminFromCloud();
 }
 
 /**
- * Suscripción Realtime de Supabase únicamente sobre `members`, `checkins` y `announcements`.
+ * Suscripción Realtime de Supabase estrictamente aislada por `gym_id`
+ * sobre `members`, `checkins`, `announcements` y `gyms`.
  */
 export function subscribeRealtimeGym(
   gymId: string,
@@ -1395,6 +1580,8 @@ export function subscribeRealtimeGym(
 ): () => void {
   const client = getSupabaseClient();
   if (!client) return () => {};
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const gymFilter = `gym_id=eq.${effectiveGymId}`;
   try {
     const notifyTableChange = (table: string, payload: any) => {
       lastCloudSyncAt = new Date().toISOString();
@@ -1408,21 +1595,26 @@ export function subscribeRealtimeGym(
     };
 
     const channel = client
-      .channel(`jso-cloud-${gymId || 'default'}`)
+      .channel(`jso-cloud-${effectiveGymId}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'members' },
+        { event: '*', schema: 'public', table: 'members', filter: gymFilter },
         (payload: any) => notifyTableChange('members', payload)
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'checkins' },
+        { event: '*', schema: 'public', table: 'checkins', filter: gymFilter },
         (payload: any) => notifyTableChange('checkins', payload)
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'announcements' },
+        { event: '*', schema: 'public', table: 'announcements', filter: gymFilter },
         (payload: any) => notifyTableChange('announcements', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'gyms', filter: gymFilter },
+        (payload: any) => notifyTableChange('gyms', payload)
       )
       .subscribe();
 
@@ -1454,20 +1646,24 @@ export function loadScopedLocalGymData(gymId: string) {
 }
 
 /**
- * Autentica a un socio en /mi-gym consultando directo `public.members` por teléfono normalizado
- * (últimos 10 dígitos) y PIN de 4 dígitos, sin bloquear por `gym_id` (`'default'`, `null`, etc.).
+ * Autentica a un socio en /mi-gym o /gym/:slug/mi-gym filtrando estrictamente por `.eq('gym_id', effectiveGymId)`
+ * y validando si la suscripción del gimnasio está suspendida.
  */
 export async function authenticateMemberPortalInSupabase({
+  gymId = 'default',
+  slug = '',
   phone = '',
   pin = '',
 }: {
   gymId?: string;
+  slug?: string;
   phone: string;
   pin: string;
 }): Promise<{
   ok: boolean;
   unreachable?: boolean;
   cloudError?: boolean;
+  gymSuspended?: boolean;
   errorCode?: string;
   wrongPin?: boolean;
   notFound?: boolean;
@@ -1492,7 +1688,24 @@ export async function authenticateMemberPortalInSupabase({
   }
 
   try {
-    const membersRes = await client.from('members').select('*').limit(2000);
+    const gymRes = await resolveGymBySlugOrIdFromCloud(slug || gymId);
+    const resolvedGym = gymRes?.gym || null;
+    if (resolvedGym && (resolvedGym.status === 'suspended' || resolvedGym.suspended)) {
+      return {
+        ok: false,
+        gymSuspended: true,
+        errorCode: 'GYM_SUSPENDED',
+        message: 'Suscripción suspendida · Contacta a soporte J$O',
+      };
+    }
+
+    const effectiveGymId = resolveCloudGymFilterId(resolvedGym?.gym_id || gymId || slug || 'default');
+    let membersRes = await client
+      .from('members')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .limit(2000);
+
     if (membersRes.error) {
       return {
         ok: false,
@@ -1500,6 +1713,22 @@ export async function authenticateMemberPortalInSupabase({
         errorCode: membersRes.error.code || 'SUPABASE_QUERY_ERROR',
         message: membersRes.error.message,
       };
+    }
+
+    if (
+      Array.isArray(membersRes.data) &&
+      membersRes.data.length === 0 &&
+      effectiveGymId === 'default' &&
+      (!slug || slug === 'default')
+    ) {
+      const legacyRes = await client
+        .from('members')
+        .select('*')
+        .eq('gym_id', DEFAULT_GYM_ID)
+        .limit(2000);
+      if (!legacyRes.error && Array.isArray(legacyRes.data) && legacyRes.data.length > 0) {
+        membersRes = legacyRes;
+      }
     }
 
     const pool: Record<string, any>[] = Array.isArray(membersRes.data)
@@ -1511,7 +1740,7 @@ export async function authenticateMemberPortalInSupabase({
       return {
         ok: false,
         notFound: true,
-        message: `Número ${cleanPhone} no encontrado en Supabase.`,
+        message: `Número ${cleanPhone} no encontrado en este gimnasio.`,
       };
     }
 
@@ -1525,15 +1754,25 @@ export async function authenticateMemberPortalInSupabase({
     }
 
     const [checkinsRes, announcementsRes] = await Promise.all([
-      client.from('checkins').select('*').order('created_at', { ascending: false }).limit(250),
-      client.from('announcements').select('*').order('created_at', { ascending: false }).limit(50),
+      client
+        .from('checkins')
+        .select('*')
+        .eq('gym_id', effectiveGymId)
+        .order('created_at', { ascending: false })
+        .limit(250),
+      client
+        .from('announcements')
+        .select('*')
+        .eq('gym_id', effectiveGymId)
+        .order('created_at', { ascending: false })
+        .limit(50),
     ]);
 
     const logsList =
       !checkinsRes.error && Array.isArray(checkinsRes.data)
         ? checkinsRes.data.map((c: any) => ({
             id: c.id,
-            gym_id: c.gym_id || 'default',
+            gym_id: c.gym_id || effectiveGymId,
             memberId: c.member_id || '',
             nombre: c.member_name || '',
             tipo: 'entrada',
@@ -1564,8 +1803,11 @@ export async function authenticateMemberPortalInSupabase({
       ok: true,
       member: phoneMatch,
       gym: {
-        gym_id: phoneMatch.gym_id || DEFAULT_GYM_ID,
-        nombreGym: phoneMatch.branch || 'J$O Centro',
+        gym_id: effectiveGymId,
+        slug: resolvedGym?.slug || slug || 'default',
+        nombreGym: resolvedGym?.nombreGym || phoneMatch.branch || 'J$O Centro',
+        status: resolvedGym?.status || 'active',
+        suspended: Boolean(resolvedGym?.suspended),
         capacidadMaxima: 120,
         enPisoCount: pool.filter((m) => Boolean(m.enPiso)).length,
         avisosComunidad: avisos,
@@ -1580,6 +1822,348 @@ export async function authenticateMemberPortalInSupabase({
       cloudError: true,
       errorCode: err?.code || 'SUPABASE_NETWORK_ERROR',
       message: err instanceof Error ? err.message : 'Error al consultar Supabase.',
+    };
+  }
+}
+
+/**
+ * Descarga todos los gimnasios, conteo de socios por gimnasio y tickets de soporte para el Admin Supremo.
+ */
+export async function fetchAllGymsForSuperAdminFromCloud(): Promise<{
+  ok: boolean;
+  gyms: Record<string, any>[];
+  memberCountsByGym: Record<string, number>;
+  totalMembersCount: number;
+  tickets: Record<string, any>[];
+  errorCode?: string;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      gyms: [],
+      memberCountsByGym: {},
+      totalMembersCount: 0,
+      tickets: [],
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Supabase no configurado.',
+    };
+  }
+  try {
+    const [gymsRes, membersIdRes, ticketsRes] = await Promise.all([
+      client.from('gyms').select('*').order('created_at', { ascending: false }).limit(500),
+      client.from('members').select('id, gym_id').limit(10000),
+      client.from('support_tickets').select('*').order('created_at', { ascending: false }).limit(500),
+    ]);
+
+    const memberCountsByGym: Record<string, number> = {};
+    let totalMembersCount = 0;
+    if (!membersIdRes.error && Array.isArray(membersIdRes.data)) {
+      membersIdRes.data.forEach((m: any) => {
+        const gid = resolveCloudGymFilterId(m?.gym_id || 'default');
+        memberCountsByGym[gid] = (memberCountsByGym[gid] || 0) + 1;
+        totalMembersCount += 1;
+      });
+    }
+
+    const gyms =
+      !gymsRes.error && Array.isArray(gymsRes.data)
+        ? gymsRes.data.map(hydrateGymFromSupabaseRow)
+        : [];
+
+    const tickets =
+      !ticketsRes.error && Array.isArray(ticketsRes.data)
+        ? ticketsRes.data.map((t: any) => ({
+            id: t.id,
+            gym_id: t.gym_id || 'default',
+            gym_name: t.gym_name || t.gym_id || 'Gimnasio J$O',
+            route: t.route || '',
+            category: t.category || 'falla',
+            title: t.title || '',
+            message: t.message || '',
+            status: t.status || 'Abierto',
+            admin_reply: t.admin_reply || '',
+            created_at: t.created_at || '',
+            updated_at: t.updated_at || '',
+          }))
+        : [];
+
+    return {
+      ok: !gymsRes.error,
+      gyms,
+      memberCountsByGym,
+      totalMembersCount,
+      tickets,
+      errorCode: gymsRes.error?.code || ticketsRes.error?.code,
+      message: gymsRes.error?.message || ticketsRes.error?.message || 'Red J$O cargada desde la nube.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      gyms: [],
+      memberCountsByGym: {},
+      totalMembersCount: 0,
+      tickets: [],
+      errorCode: err?.code || 'SUPERADMIN_CLOUD_ERROR',
+      message: err instanceof Error ? err.message : 'Error cargando consola suprema.',
+    };
+  }
+}
+
+/**
+ * Crea o actualiza un gimnasio en `public.gyms` con su `slug`, estado y fecha de corte.
+ */
+export async function upsertGymMasterToCloud(gymRecord: Record<string, any>): Promise<{
+  ok: boolean;
+  gym?: Record<string, any>;
+  errorCode?: string;
+  message: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client || !gymRecord?.gym_id) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const nowIso = new Date().toISOString();
+  const statusVal: 'active' | 'trial' | 'suspended' =
+    gymRecord.status === 'suspended' || gymRecord.suspended || gymRecord.activo === false
+      ? 'suspended'
+      : gymRecord.status === 'trial'
+      ? 'trial'
+      : 'active';
+  const row = {
+    gym_id: String(gymRecord.gym_id),
+    slug: String(gymRecord.slug || gymRecord.gym_id).toLowerCase(),
+    nombre_gym: String(gymRecord.nombreGym || gymRecord.nombre_gym || 'Gimnasio J$O'),
+    ciudad: String(gymRecord.ciudad || ''),
+    estado_rep: String(gymRecord.estadoRep || gymRecord.estado_rep || ''),
+    dueno_nombre: String(gymRecord.duenoNombre || gymRecord.dueno_nombre || ''),
+    telefono: String(gymRecord.telefono || gymRecord.whatsappNumero || ''),
+    email: String(gymRecord.email || ''),
+    plan: String(gymRecord.plan || 'Pro Mensual'),
+    vigencia_iso: gymRecord.vigenciaISO || gymRecord.vigencia_iso || null,
+    status: statusVal,
+    activo: statusVal !== 'suspended',
+    suspended: statusVal === 'suspended',
+    hardware_config: gymRecord.hardwareConfig || gymRecord.hardware_config || {},
+    updated_at: nowIso,
+  };
+
+  try {
+    const { data, error } = await client
+      .from('gyms')
+      .upsert(row, { onConflict: 'gym_id' })
+      .select()
+      .limit(1);
+    if (error) {
+      return {
+        ok: false,
+        errorCode: error.code || 'GYM_UPSERT_ERROR',
+        message: error.message,
+      };
+    }
+    const hydrated = Array.isArray(data) && data[0] ? hydrateGymFromSupabaseRow(data[0]) : hydrateGymFromSupabaseRow(row);
+    return {
+      ok: true,
+      gym: hydrated,
+      message: `Gimnasio ${hydrated.nombreGym} guardado en Supabase.`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error de red guardando gimnasio.',
+    };
+  }
+}
+
+/**
+ * Actualiza el estado (`active` | `trial` | `suspended`) y/o fecha de corte de un gimnasio en `public.gyms`.
+ */
+export async function updateGymStatusAndExpiryInCloud({
+  gymId,
+  status,
+  vigenciaISO,
+}: {
+  gymId: string;
+  status?: 'active' | 'trial' | 'suspended';
+  vigenciaISO?: string;
+}): Promise<{ ok: boolean; errorCode?: string; message: string }> {
+  const client = getSupabaseClient();
+  if (!client || !gymId) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const nowIso = new Date().toISOString();
+  const patch: Record<string, any> = { updated_at: nowIso };
+  if (status) {
+    patch.status = status;
+    patch.activo = status !== 'suspended';
+    patch.suspended = status === 'suspended';
+  }
+  if (vigenciaISO !== undefined) {
+    patch.vigencia_iso = vigenciaISO || null;
+  }
+  try {
+    const { error } = await client.from('gyms').update(patch).eq('gym_id', gymId);
+    if (error) {
+      return { ok: false, errorCode: error.code || 'GYM_STATUS_UPDATE_ERROR', message: error.message };
+    }
+    return { ok: true, message: 'Estado y vigencia actualizados en Supabase.' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error actualizando gimnasio.',
+    };
+  }
+}
+
+/**
+ * Guarda la configuración universal de hardware en `public.gyms.hardware_config` para el gimnasio activo.
+ */
+export async function saveGymHardwareConfigToCloud(
+  gymId: string,
+  hardwareConfig: Record<string, any>
+): Promise<{ ok: boolean; errorCode?: string; message: string }> {
+  const client = getSupabaseClient();
+  if (!client || !gymId) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    const { error } = await client
+      .from('gyms')
+      .update({
+        hardware_config: hardwareConfig || {},
+        updated_at: new Date().toISOString(),
+      })
+      .eq('gym_id', effectiveGymId);
+    if (error) {
+      return { ok: false, errorCode: error.code || 'HW_CONFIG_ERROR', message: error.message };
+    }
+    return { ok: true, message: 'Configuración de hardware guardada en Supabase.' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error guardando hardware en la nube.',
+    };
+  }
+}
+
+/**
+ * Envía un reporte de falla o sugerencia directo a `public.support_tickets`.
+ */
+export async function createSupportTicketInCloud({
+  gymId,
+  gymName,
+  route,
+  category = 'falla',
+  title,
+  message,
+}: {
+  gymId: string;
+  gymName: string;
+  route: string;
+  category?: 'falla' | 'sugerencia';
+  title: string;
+  message: string;
+}): Promise<{ ok: boolean; ticket?: Record<string, any>; errorCode?: string; message: string }> {
+  const cleanTitle = String(title || '').trim();
+  const cleanMsg = String(message || '').trim();
+  if (!cleanTitle || !cleanMsg) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_TICKET',
+      message: 'Escribe un asunto y descripción para el ticket.',
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const row = {
+    id: `TCK-${Date.now().toString(36).toUpperCase()}`,
+    gym_id: resolveCloudGymFilterId(gymId),
+    gym_name: String(gymName || 'Gimnasio J$O').trim(),
+    route: String(route || '/admin'),
+    category: category === 'sugerencia' ? 'sugerencia' : 'falla',
+    title: cleanTitle,
+    message: cleanMsg,
+    status: 'Abierto',
+    admin_reply: '',
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      ticket: row,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Supabase no configurado.',
+    };
+  }
+
+  try {
+    const { error } = await client.from('support_tickets').upsert(row, { onConflict: 'id' });
+    if (error) {
+      return {
+        ok: false,
+        ticket: row,
+        errorCode: error.code || 'SUPPORT_TICKET_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+    return {
+      ok: true,
+      ticket: row,
+      message: '✅ Reporte enviado a soporte J$O',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      ticket: row,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error enviando ticket.',
+    };
+  }
+}
+
+/**
+ * Responde y actualiza el estado de un ticket en `public.support_tickets` desde el Admin Supremo.
+ */
+export async function updateSupportTicketReplyInCloud({
+  ticketId,
+  status,
+  adminReply,
+}: {
+  ticketId: string;
+  status: 'Abierto' | 'En proceso' | 'Resuelto';
+  adminReply: string;
+}): Promise<{ ok: boolean; errorCode?: string; message: string }> {
+  const client = getSupabaseClient();
+  if (!client || !ticketId) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  try {
+    const { error } = await client
+      .from('support_tickets')
+      .update({
+        status,
+        admin_reply: String(adminReply || '').trim(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', ticketId);
+    if (error) {
+      return { ok: false, errorCode: error.code || 'TICKET_UPDATE_ERROR', message: error.message };
+    }
+    return { ok: true, message: 'Respuesta guardada en el ticket.' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error actualizando ticket.',
     };
   }
 }

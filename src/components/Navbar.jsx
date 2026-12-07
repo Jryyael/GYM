@@ -8,6 +8,7 @@ import {
   DoorOpen,
   Dumbbell,
   Fingerprint,
+  LifeBuoy,
   LogOut,
   Monitor,
   Printer,
@@ -78,6 +79,7 @@ export default function Navbar({
   onLockOrSwitchOperator,
   onOpenSecondMonitor,
   onQuickOpenDoor,
+  onOpenSupportTicket,
   onResetDemo,
   onLogout,
   isResetting,
@@ -700,6 +702,20 @@ export default function Navbar({
                   >
                     <RotateCcw className={`h-4 w-4 shrink-0 ${isResetting ? 'animate-spin' : ''}`} />
                     <span>Restaurar datos demo</span>
+                  </button>
+                )}
+
+                {onOpenSupportTicket && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowUserMenu(false);
+                      onOpenSupportTicket();
+                    }}
+                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition cursor-pointer"
+                  >
+                    <LifeBuoy className="h-4 w-4 shrink-0" />
+                    <span>Reportar falla / Sugerencia</span>
                   </button>
                 )}
 

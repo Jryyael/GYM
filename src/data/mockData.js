@@ -17,6 +17,7 @@ export const DEFAULT_HARDWARE_CONFIG = {
     connected: false,
     deviceLabel: '',
     autoOpenPosOnScan: true,
+    checkinOnMemberScan: true,
     playBeepOnScan: true,
     minLength: 4,
     maxIntervalMs: 50,
@@ -31,13 +32,19 @@ export const DEFAULT_HARDWARE_CONFIG = {
   },
   accessHardware: {
     protocol: 'bridge_sdk', // 'usb_serial_relay' | 'bridge_sdk' | 'ip_webhook' | 'simulator'
-    modelLabel: 'DigitalPersona U.are.U 4500 / Relevador COM',
-    portOrEndpoint: 'AUTO',
+    modelLabel: 'Universal COM / Arduino / ZKTeco / AccessPRO',
+    portOrEndpoint: 'COM5',
     baudRate: 9600,
-    ipWebhookUrl: '',
+    serialCommand: 'OPEN',
+    ipWebhookUrl: 'http://localhost:5000/open-turnstile',
     pulseMs: 600,
     openSeconds: 5,
     connected: false,
+  },
+  fingerprint: {
+    readerBrand: 'DigitalPersona U.are.U 4500',
+    bridgePorts: [5000, 3000],
+    reconnectIntervalMs: 2000,
   },
 };
 

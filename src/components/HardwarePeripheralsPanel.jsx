@@ -29,6 +29,7 @@ export default function HardwarePeripheralsPanel({
   products = [],
   theme,
   onSaveHardwareConfig,
+  onSimulateFingerprint,
 }) {
   const [hwConfig, setHwConfig] = useState(() =>
     loadHardwareConfig(gymConfig?.hardwareConfig)
@@ -161,6 +162,18 @@ export default function HardwarePeripheralsPanel({
                 </p>
               </div>
             </div>
+
+            <label className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white p-2.5 text-xs font-semibold text-neutral-800 cursor-pointer">
+              <span>Check-in instantáneo con QR/ID de socio</span>
+              <input
+                type="checkbox"
+                checked={hwConfig.barcode.checkinOnMemberScan !== false}
+                onChange={(e) =>
+                  updateAndPersist('barcode', { checkinOnMemberScan: e.target.checked })
+                }
+                className="h-4 w-4 accent-neutral-950 cursor-pointer"
+              />
+            </label>
 
             <label className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white p-2.5 text-xs font-semibold text-neutral-800 cursor-pointer">
               <span>Abrir ventana de cobro al escanear</span>
@@ -359,40 +372,91 @@ export default function HardwarePeripheralsPanel({
                 }
                 className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-950"
               >
-                <option value="bridge_sdk">Puente Local SDK Huella (ZKTeco / DigitalPersona)</option>
-                <option value="usb_serial_relay">USB Serial / Relevador COM</option>
-                <option value="ip_webhook">Controlador Red / IP (Webhook)</option>
+                <option value="bridge_sdk">Puente Local SDK Huella (localhost:5000 / 3000)</option>
+                <option value="usb_serial_relay">USB Serial / Arduino / Relé COM (COM1-COM20)</option>
+                <option value="ip_webhook">Webhook HTTP / ZKTeco / AccessPRO</option>
                 <option value="simulator">Modo Simulador</option>
               </select>
             </div>
 
             {hwConfig.accessHardware.protocol === 'ip_webhook' ? (
-              <div>
-                <label className="block text-[11px] font-bold text-neutral-600 mb-1">
-                  Endpoint IP / Webhook
-                </label>
-                <input
-                  type="text"
-                  value={hwConfig.accessHardware.ipWebhookUrl || ''}
-                  onChange={(e) =>
-                    updateAndPersist('accessHardware', { ipWebhookUrl: e.target.value })
-                  }
-                  placeholder="http://192.168.1.201/open"
-                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-mono text-neutral-950"
-                />
+              <div className="space-y-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                    Webhook HTTP Local / IP
+                  </label>
+                  <input
+                    type="text"
+                    value={hwConfig.accessHardware.ipWebhookUrl || 'http://localhost:5000/open-turnstile'}
+                    onChange={(e) =>
+                      updateAndPersist('accessHardware', { ipWebhookUrl: e.target.value })
+                    }
+                    placeholder="http://localhost:5000/open-turnstile"
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-mono text-neutral-950"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                    Comando serial / payload
+                  </label>
+                  <input
+                    type="text"
+                    value={hwConfig.accessHardware.serialCommand || 'OPEN'}
+                    onChange={(e) =>
+                      updateAndPersist('accessHardware', { serialCommand: e.target.value })
+                    }
+                    placeholder="OPEN / 1"
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-mono text-neutral-950"
+                  />
+                </div>
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11px] font-bold text-neutral-600 mb-1">
-                    Puerto / Dispositivo
+                    Puerto COM1–COM20
                   </label>
-                  <input
-                    type="text"
-                    value={hwConfig.accessHardware.portOrEndpoint || 'AUTO'}
+                  <select
+                    value={hwConfig.accessHardware.portOrEndpoint || 'COM5'}
                     onChange={(e) =>
                       updateAndPersist('accessHardware', { portOrEndpoint: e.target.value })
                     }
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono text-neutral-950"
+                  >
+                    <option value="AUTO">AUTO</option>
+                    {Array.from({ length: 20 }, (_, i) => `COM${i + 1}`).map((com) => (
+                      <option key={com} value={com}>
+                        {com}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                    Baudios
+                  </label>
+                  <select
+                    value={Number(hwConfig.accessHardware.baudRate) || 9600}
+                    onChange={(e) =>
+                      updateAndPersist('accessHardware', { baudRate: Number(e.target.value) || 9600 })
+                    }
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono text-neutral-950"
+                  >
+                    <option value={9600}>9600</option>
+                    <option value={115200}>115200</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-neutral-600 mb-1">
+                    Comando serial
+                  </label>
+                  <input
+                    type="text"
+                    value={hwConfig.accessHardware.serialCommand || 'OPEN'}
+                    onChange={(e) =>
+                      updateAndPersist('accessHardware', { serialCommand: e.target.value })
+                    }
+                    placeholder="OPEN / 1"
                     className="w-full rounded-xl border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono text-neutral-950"
                   />
                 </div>
@@ -441,6 +505,16 @@ export default function HardwarePeripheralsPanel({
             >
               Probar Apertura de Torniquete
             </button>
+            {onSimulateFingerprint && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={onSimulateFingerprint}
+                className="w-full rounded-xl border border-neutral-300 bg-white py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+              >
+                Simular / Probar lectura de huella
+              </button>
+            )}
           </div>
         </article>
       </div>

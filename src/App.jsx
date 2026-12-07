@@ -7,6 +7,7 @@ import MemberPortalPage from './components/MemberPortalPage';
 import OperatorSwitchModal from './components/OperatorSwitchModal';
 import ProductFormModal from './components/ProductFormModal';
 import ShiftHandoverConfirmModal from './components/ShiftHandoverConfirmModal';
+import SupportTicketModal from './components/SupportTicketModal';
 import JriCommandPage from './components/JriCommandPage';
 import JsoLogo from './components/JsoLogo';
 import SecondMonitorView from './components/SecondMonitorView';
@@ -20,6 +21,7 @@ import ReportsAndCutsPage from './pages/ReportsAndCutsPage';
 import SettingsPage from './pages/SettingsPage';
 import { GYM_CAPACITY } from './data/mockData';
 import { triggerTurnstileOpen } from './services/accessHardwareService';
+import { saveHardwareConfig } from './services/hardwareConfigStore';
 import {
   broadcastJsoCheckinDisplay,
   getBridgeStatus,
@@ -99,6 +101,7 @@ import {
   updateGymConfig,
   updateGymRoutineTemplate,
   updateMachineBaseOccupancy,
+  updateMasterGymStatusAndExpiry,
   validateTurnstileAccess,
 } from './services/gymApi';
 import {
@@ -118,6 +121,7 @@ import {
   saveScopedGymDatabase,
   saveStaffSession,
 } from './utils/storage';
+import { resolveTenantRoute } from './utils/tenantRouting';
 import {
   bulkUpsertMembersToCloud,
   closeShiftResetCloudOccupancyAndRoutines,
@@ -126,9 +130,12 @@ import {
   isSupabaseConfigured,
   pullGymDataFromCloud,
   pushOperationToSupabase,
+  resolveGymBySlugOrIdFromCloud,
+  saveGymHardwareConfigToCloud,
   subscribeRealtimeGym,
   syncGymStateToCloud,
   updateMemberPhoneInCloud,
+  upsertGymMasterToCloud,
   verifyCloudMembersCount,
 } from './services/syncEngine';
 import {
@@ -153,40 +160,32 @@ function broadcastMonitorUpdate() {
   }
 }
 
-function isPortalPathOrQuery() {
-  if (typeof window === 'undefined') return false;
-  return (
-    /^\/(portal|mi-gym)\/?$/i.test(window.location.pathname) ||
-    new URLSearchParams(window.location.search).get('view') === 'portal'
-  );
-}
-
-function isLoginPath() {
-  if (typeof window === 'undefined') return false;
-  return /^\/login\/?$/i.test(window.location.pathname);
-}
-
-function isAdminMasterPath() {
-  if (typeof window === 'undefined') return false;
-  return /^\/admin-master\/?$/i.test(window.location.pathname);
-}
-
-function isJriCommandPath() {
-  if (typeof window === 'undefined') return false;
-  return /^\/jri-command\/?$/i.test(window.location.pathname);
+function resolveCurrentRoute() {
+  if (typeof window === 'undefined') {
+    return { mode: 'admin', gymSlug: 'default', loginOnly: false, isSuperAdmin: false, redirectTo: null };
+  }
+  const resolved = resolveTenantRoute({
+    hostname: window.location.hostname,
+    pathname: window.location.pathname,
+    search: window.location.search,
+  });
+  if (resolved.redirectTo && window.history?.replaceState) {
+    window.history.replaceState({}, '', resolved.redirectTo);
+  }
+  return resolved;
 }
 
 export default function App() {
+  const initialRoute = resolveCurrentRoute();
   const isMonitorQuery =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('view') === 'monitor';
-  const isPortalRoute = isPortalPathOrQuery();
 
   const [staffSession, setStaffSession] = useState(() => loadStaffSession());
   const [gymState, setGymState] = useState(() => {
     const loaded = loadGymState();
     const sess = loadStaffSession();
-    if (sess?.userId) {
+    if (sess?.userId && (initialRoute.gymSlug || 'default') === 'default') {
       const needsSync =
         loaded.activeUserId !== sess.userId ||
         (sess.gym_id && loaded.gymConfig?.gym_id !== sess.gym_id);
@@ -226,10 +225,16 @@ export default function App() {
   const [portalSession, setPortalSession] = useState(() => loadPortalSession());
   const [activeTab, setActiveTab] = useState('membresias');
   const [monitorMode, setMonitorMode] = useState(isMonitorQuery);
-  const [portalMode, setPortalMode] = useState(isPortalRoute);
-  const [loginRouteMode, setLoginRouteMode] = useState(() => isLoginPath());
-  const [adminMasterRouteMode, setAdminMasterRouteMode] = useState(() => isAdminMasterPath());
-  const [jriCommandMode, setJriCommandMode] = useState(() => isJriCommandPath());
+  const [portalMode, setPortalMode] = useState(initialRoute.mode === 'portal');
+  const [loginRouteMode, setLoginRouteMode] = useState(Boolean(initialRoute.loginOnly));
+  const [adminMasterRouteMode, setAdminMasterRouteMode] = useState(false);
+  const [jriCommandMode, setJriCommandMode] = useState(initialRoute.mode === 'superadmin');
+  const [activeTenantSlug, setActiveTenantSlug] = useState(initialRoute.gymSlug || 'default');
+  const [tenantLookupDone, setTenantLookupDone] = useState(
+    () => (initialRoute.gymSlug || 'default') === 'default'
+  );
+  const [tenantNotFound, setTenantNotFound] = useState(false);
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [operatorLocked, setOperatorLocked] = useState(
     () => loadOperatorLock() || Boolean(gymState?.cashShiftSession?.isOpen === false)
   );
@@ -429,40 +434,107 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const enforceRoutes = () => {
-      if (isJriCommandPath()) {
+      const nextRoute = resolveCurrentRoute();
+      if (nextRoute.mode === 'superadmin') {
         setJriCommandMode(true);
         setPortalMode(false);
         setLoginRouteMode(false);
         setAdminMasterRouteMode(false);
-      } else if (isPortalPathOrQuery()) {
+        setActiveTenantSlug('default');
+        setTenantLookupDone(true);
+        setTenantNotFound(false);
+      } else if (nextRoute.mode === 'portal') {
         setJriCommandMode(false);
         setPortalMode(true);
         setMonitorMode(false);
         setLoginRouteMode(false);
         setAdminMasterRouteMode(false);
+        setActiveTenantSlug(nextRoute.gymSlug || 'default');
         setPortalSession(loadPortalSession());
-      } else if (isAdminMasterPath()) {
-        setJriCommandMode(false);
-        setPortalMode(false);
-        setLoginRouteMode(true);
-        setAdminMasterRouteMode(true);
-      } else if (isLoginPath()) {
-        setJriCommandMode(false);
-        setPortalMode(false);
-        setLoginRouteMode(true);
-        setAdminMasterRouteMode(false);
       } else {
-        // Strictly / and /admin remain Staff/Admin/Reception only (never mix with /mi-gym)
         setJriCommandMode(false);
         setPortalMode(false);
-        setLoginRouteMode(false);
+        setLoginRouteMode(Boolean(nextRoute.loginOnly));
         setAdminMasterRouteMode(false);
+        setActiveTenantSlug(nextRoute.gymSlug || 'default');
       }
     };
     enforceRoutes();
     window.addEventListener('popstate', enforceRoutes);
     return () => window.removeEventListener('popstate', enforceRoutes);
   }, []);
+
+  // Resolución Multi-Tenant por slug (/gym/:slug/admin y /gym/:slug/mi-gym)
+  useEffect(() => {
+    if (jriCommandMode) return undefined;
+    const slugClean = String(activeTenantSlug || 'default').trim().toLowerCase() || 'default';
+    if (slugClean === 'default') {
+      setTenantLookupDone(true);
+      setTenantNotFound(false);
+      return undefined;
+    }
+
+    let active = true;
+    const applyResolvedGym = (gymObj) => {
+      if (!gymObj || !active) return;
+      const targetId = gymObj.gym_id || gymObj.id || slugClean;
+      commitGymState((prev) => {
+        const switched =
+          prev.gymConfig?.gym_id !== targetId
+            ? switchActiveGymWorkspace(prev, targetId).state
+            : prev;
+        return {
+          ...switched,
+          gyms: [
+            gymObj,
+            ...(switched.gyms || []).filter((g) => g.gym_id !== targetId && g.slug !== slugClean),
+          ],
+          gymConfig: {
+            ...switched.gymConfig,
+            gym_id: targetId,
+            slug: gymObj.slug || slugClean,
+            nombreGym: gymObj.nombreGym || switched.gymConfig?.nombreGym || slugClean,
+            status: gymObj.status || 'active',
+            suspended: Boolean(gymObj.suspended),
+            ...(gymObj.hardwareConfig ? { hardwareConfig: gymObj.hardwareConfig } : {}),
+          },
+        };
+      });
+      if (gymObj.hardwareConfig) {
+        saveHardwareConfig(gymObj.hardwareConfig);
+      }
+      setTenantNotFound(false);
+      setTenantLookupDone(true);
+    };
+
+    const localMatch = (gymStateRef.current?.gyms || []).find(
+      (g) => (g.slug || '').toLowerCase() === slugClean || g.gym_id === slugClean
+    );
+    if (localMatch) {
+      applyResolvedGym(localMatch);
+    } else {
+      setTenantLookupDone(false);
+    }
+
+    if (isSupabaseConfigured() && navigatorOnline) {
+      resolveGymBySlugOrIdFromCloud(slugClean).then((res) => {
+        if (!active) return;
+        if (res?.found && res.gym) {
+          applyResolvedGym(res.gym);
+        } else if (!localMatch) {
+          setTenantNotFound(Boolean(res?.ok && !res.found));
+          setTenantLookupDone(true);
+        }
+      });
+    } else if (!localMatch) {
+      setTenantNotFound(true);
+      setTenantLookupDone(true);
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [activeTenantSlug, jriCommandMode, navigatorOnline, commitGymState]);
 
   // Real-time connectivity detector + role-gated local hardware bridge + SSE stream
   useEffect(() => {
@@ -674,10 +746,38 @@ export default function App() {
               return Array.from(logMap.values()).slice(0, 250);
             })()
           : prev.accessLogs;
+      const cloudGym = cloudData.gymRecord;
+      if (cloudGym?.hardwareConfig) {
+        saveHardwareConfig(cloudGym.hardwareConfig);
+      }
       return {
         ...prev,
         members: nextMembers,
-        ...(cloudData.gymConfig ? { gymConfig: { ...prev.gymConfig, ...cloudData.gymConfig } } : {}),
+        ...(cloudGym
+          ? {
+              gyms: [
+                cloudGym,
+                ...(prev.gyms || []).filter((g) => g.gym_id !== cloudGym.gym_id),
+              ],
+            }
+          : {}),
+        ...(cloudData.gymConfig || cloudGym
+          ? {
+              gymConfig: {
+                ...prev.gymConfig,
+                ...(cloudData.gymConfig || {}),
+                ...(cloudGym
+                  ? {
+                      slug: cloudGym.slug || prev.gymConfig?.slug,
+                      nombreGym: cloudGym.nombreGym || prev.gymConfig?.nombreGym,
+                      status: cloudGym.status || 'active',
+                      suspended: Boolean(cloudGym.suspended),
+                      ...(cloudGym.hardwareConfig ? { hardwareConfig: cloudGym.hardwareConfig } : {}),
+                    }
+                  : {}),
+              },
+            }
+          : {}),
         ...(Array.isArray(cloudData.machines) && cloudData.machines.length > 0
           ? { machines: cloudData.machines }
           : {}),
@@ -695,7 +795,7 @@ export default function App() {
     const currentQueue = loadSyncQueue();
     if (currentQueue.length === 0) {
       if (reason === 'online') {
-        const refreshed = await pullGymDataFromCloud();
+        const refreshed = await pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug });
         if (refreshed?.ok) {
           mergeCloudDataIntoState(refreshed);
           setCloudSyncBanner({ ok: true, message: refreshed.message });
@@ -756,11 +856,13 @@ export default function App() {
     return () => clearInterval(timer);
   }, [isOfflineEffective, pendingSyncCount, runCloudQueueWorker]);
 
-  // Real-time cloud pull on boot + Supabase Realtime subscription (members, checkins, announcements)
+  // Real-time cloud pull on boot + Supabase Realtime subscription (members, checkins, announcements, gyms)
   useEffect(() => {
-    if (isOfflineEffective || !isSupabaseConfigured()) return undefined;
+    if (jriCommandMode || isOfflineEffective || !isSupabaseConfigured() || !tenantLookupDone || tenantNotFound) {
+      return undefined;
+    }
     let active = true;
-    pullGymDataFromCloud().then((cloudData) => {
+    pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug }).then((cloudData) => {
       if (!active || !cloudData) return;
       if (!cloudData.ok) {
         if (cloudData.isNetworkError) {
@@ -776,7 +878,7 @@ export default function App() {
       }
       setCloudReachable(true);
       mergeCloudDataIntoState(cloudData);
-      verifyCloudMembersCount().then((cntRes) => {
+      verifyCloudMembersCount(activeGymId).then((cntRes) => {
         if (!active) return;
         if (cntRes.ok) {
           setCloudSyncBanner({ ok: true, message: cntRes.message });
@@ -822,8 +924,8 @@ export default function App() {
               ...(prev.accessLogs || []).filter((l) => l.id !== logItem.id),
             ].slice(0, 250),
           }));
-        } else if (table === 'announcements' && newRow?.id) {
-          pullGymDataFromCloud().then((fresh) => {
+        } else if ((table === 'announcements' || table === 'gyms') && newRow) {
+          pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug }).then((fresh) => {
             if (active && fresh?.ok) mergeCloudDataIntoState(fresh);
           });
         }
@@ -833,7 +935,7 @@ export default function App() {
       active = false;
       unsubRealtime();
     };
-  }, [activeGymId, isOfflineEffective, commitGymState, mergeCloudDataIntoState]);
+  }, [activeGymId, activeTenantSlug, jriCommandMode, tenantLookupDone, tenantNotFound, isOfflineEffective, commitGymState, mergeCloudDataIntoState]);
 
   // Listen to enrollment-active event so verification pauses cleanly during 4-touch enrollment
   useEffect(() => {
@@ -1286,11 +1388,11 @@ export default function App() {
       }
 
       if (anyCloudOk) {
-        const refreshed = await pullGymDataFromCloud();
+        const refreshed = await pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug });
         if (refreshed?.ok) {
           mergeCloudDataIntoState(refreshed);
         }
-        const cnt = await verifyCloudMembersCount();
+        const cnt = await verifyCloudMembersCount(activeGymId);
         if (cnt.ok) {
           setCloudSyncBanner({ ok: true, message: cnt.message });
           showToast(cnt.message);
@@ -2048,15 +2150,52 @@ export default function App() {
     return res.usbReader;
   };
 
-  const handleSaveTurnstileUsbConfig = async ({ puerto, baudRate, ventanaSegundos }) => {
+  const handleSaveTurnstileUsbConfig = async ({
+    puerto,
+    baudRate,
+    ventanaSegundos,
+    comandoSerial,
+    webhookUrl,
+  }) => {
     try {
       const res = saveTurnstileUsbConfig(gymStateRef.current, { puerto, baudRate, ventanaSegundos });
-      commitGymState(res.state);
+      const prevHw = res.state.gymConfig?.hardwareConfig || {};
+      const nextHw = {
+        ...prevHw,
+        accessHardware: {
+          ...(prevHw.accessHardware || {}),
+          portOrEndpoint: puerto || prevHw.accessHardware?.portOrEndpoint || 'COM5',
+          baudRate: Number(baudRate) || prevHw.accessHardware?.baudRate || 9600,
+          serialCommand: comandoSerial || prevHw.accessHardware?.serialCommand || 'OPEN',
+          ipWebhookUrl:
+            webhookUrl !== undefined
+              ? webhookUrl
+              : prevHw.accessHardware?.ipWebhookUrl || 'http://localhost:5000/open-turnstile',
+          openSeconds: Number(ventanaSegundos) || prevHw.accessHardware?.openSeconds || 5,
+        },
+      };
+      const mergedState = {
+        ...res.state,
+        gymConfig: {
+          ...res.state.gymConfig,
+          turnstileUsb: {
+            ...(res.state.gymConfig?.turnstileUsb || {}),
+            ...(comandoSerial ? { comandoSerial } : {}),
+            ...(webhookUrl !== undefined ? { webhookUrl } : {}),
+          },
+          hardwareConfig: nextHw,
+        },
+      };
+      saveHardwareConfig(nextHw);
+      commitGymState(mergedState);
       showToast(res.message);
-      if (backendOnline) {
-        await backendSync.updateGym({ turnstileUsb: res.turnstileUsb });
+      if (!isOfflineEffective && isSupabaseConfigured()) {
+        saveGymHardwareConfigToCloud(activeGymId, nextHw).catch(() => {});
       }
-      return res.turnstileUsb;
+      if (backendOnline) {
+        await backendSync.updateGym({ turnstileUsb: mergedState.gymConfig.turnstileUsb });
+      }
+      return mergedState.gymConfig.turnstileUsb;
     } catch (err) {
       showToast(err?.message || 'No se pudo guardar configuración del torniquete.');
       return null;
@@ -2365,7 +2504,7 @@ export default function App() {
     const ok = applyServiceTransition(closeShiftCut, options);
     if (ok) {
       if (!isOfflineEffective && isSupabaseConfigured()) {
-        closeShiftResetCloudOccupancyAndRoutines(membersBeforeClose).catch(() => {});
+        closeShiftResetCloudOccupancyAndRoutines(membersBeforeClose, activeGymId).catch(() => {});
       }
       if (backendOnline) backendSync.closeShift();
     }
@@ -2408,13 +2547,21 @@ export default function App() {
             shifts: { currentShift: 'Matutino', cashShiftSession: null, shiftHistory: [] },
             access_logs: [],
           });
-          await syncGymStateToCloud(res.state).catch(() => {});
+          await upsertGymMasterToCloud(res.gym).catch(() => {});
           return res;
         }}
         onToggleGymStatus={(targetGymId) => {
           const res = toggleGymAccessStatus(gymStateRef.current, targetGymId);
           commitGymState(res.state);
-          syncGymStateToCloud(res.state).catch(() => {});
+          return res;
+        }}
+        onUpdateGymStatusAndExpiry={({ gymId: targetGymId, status, vigenciaISO }) => {
+          const res = updateMasterGymStatusAndExpiry(gymStateRef.current, {
+            gymId: targetGymId,
+            status,
+            vigenciaISO,
+          });
+          commitGymState(res.state);
           return res;
         }}
         onResolveRequest={({ requestId, action }) => {
@@ -2431,8 +2578,8 @@ export default function App() {
               shifts: { currentShift: 'Matutino', cashShiftSession: null, shiftHistory: [] },
               access_logs: [],
             });
+            upsertGymMasterToCloud(res.gym).catch(() => {});
           }
-          syncGymStateToCloud(res.state).catch(() => {});
           return res;
         }}
         onAddIncomingRequest={(newReq) => {
@@ -2445,10 +2592,76 @@ export default function App() {
         onExitToPublicLogin={() => {
           setJriCommandMode(false);
           if (typeof window !== 'undefined' && window.history?.pushState) {
-            window.history.pushState({}, '', '/');
+            window.history.pushState({}, '', '/admin');
           }
         }}
       />
+    );
+  }
+
+  if (!tenantLookupDone) {
+    return (
+      <div className="min-h-screen w-full bg-[#09090B] text-white flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <JsoLogo size="lg" showWordmark lightText />
+          <p className="text-xs text-zinc-400">Cargando gimnasio ({activeTenantSlug})...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (tenantNotFound) {
+    return (
+      <div className="min-h-screen w-full bg-[#09090B] text-white flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-6 text-center space-y-4">
+          <JsoLogo size="lg" />
+          <h1 className="text-xl font-black">Gimnasio no encontrado</h1>
+          <p className="text-xs text-zinc-400">
+            No se encontró el gimnasio <strong className="font-mono text-white">{activeTenantSlug}</strong>. Verifica el enlace enviado por el administrador.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const activeGymRecord = (gymState.gyms || []).find(
+    (g) => g.gym_id === activeGymId || (g.slug && g.slug === activeTenantSlug)
+  );
+  const isActiveGymSuspended = Boolean(
+    gymState.gymConfig?.status === 'suspended' ||
+      gymState.gymConfig?.suspended === true ||
+      (activeGymRecord &&
+        (activeGymRecord.status === 'suspended' ||
+          activeGymRecord.activo === false ||
+          activeGymRecord.suspended))
+  );
+
+  if (isActiveGymSuspended) {
+    return (
+      <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl border border-red-300 bg-white p-6 sm:p-8 text-center space-y-4 shadow-lg">
+          <div className="flex justify-center">
+            <JsoLogo size="lg" />
+          </div>
+          <h1 className="text-xl font-extrabold text-red-700">
+            Suscripción suspendida · Contacta a soporte J$O
+          </h1>
+          <p className="text-xs text-neutral-600 leading-relaxed">
+            El acceso operativo y portal de socios para{' '}
+            <strong>{activeGymRecord?.nombreGym || gymState.gymConfig?.nombreGym || activeGymId}</strong> se
+            encuentra suspendido temporalmente.
+          </p>
+          {isStaffAuthenticated && (
+            <button
+              type="button"
+              onClick={performStaffLogout}
+              className="w-full rounded-xl bg-zinc-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-zinc-700 cursor-pointer"
+            >
+              Cerrar sesión
+            </button>
+          )}
+        </div>
+      </div>
     );
   }
 
@@ -2473,37 +2686,6 @@ export default function App() {
         }}
         onPortalSessionChange={(sess) => setPortalSession(sess)}
       />
-    );
-  }
-
-  const activeGymRecord = (gymState.gyms || []).find((g) => g.gym_id === activeGymId);
-  const isActiveGymSuspended = Boolean(
-    activeGymRecord && (activeGymRecord.activo === false || activeGymRecord.suspended)
-  );
-
-  if (isStaffAuthenticated && isActiveGymSuspended && !loginRouteMode && !adminMasterRouteMode) {
-    return (
-      <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-2xl border border-red-300 bg-white p-6 text-center space-y-4 shadow-lg">
-          <div className="flex justify-center">
-            <JsoLogo size="lg" />
-          </div>
-          <h1 className="text-xl font-extrabold text-red-700">
-            Terminal Suspendida
-          </h1>
-          <p className="text-xs text-neutral-600 leading-relaxed">
-            El acceso para <strong>{activeGymRecord?.nombreGym || activeGymId}</strong> ha sido
-            suspendido temporalmente. Contacta al administrador de <strong>J$O</strong> para reactivarlo.
-          </p>
-          <button
-            type="button"
-            onClick={performStaffLogout}
-            className="w-full rounded-xl bg-zinc-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-zinc-700 cursor-pointer"
-          >
-            Cambiar de gimnasio / Cerrar sesión
-          </button>
-        </div>
-      </div>
     );
   }
 
@@ -2571,6 +2753,7 @@ export default function App() {
         onSwitchUser={handleSwitchStaffUser}
         onLockOrSwitchOperator={handleLockOrSwitchOperator}
         onOpenSecondMonitor={handleOpenSecondMonitor}
+        onOpenSupportTicket={() => setSupportModalOpen(true)}
         onQuickOpenDoor={() => {
           const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
           const rawPort = gymState.gymConfig?.turnstileUsb?.puerto || 'COM5';
@@ -2898,11 +3081,18 @@ export default function App() {
           />
         )}
 
-        {(activeTab === 'access' || activeTab === 'turnstile') && (
+                {(activeTab === 'access' || activeTab === 'turnstile') && (
           <TurnstilePage
             members={gymState.members}
+            products={gymState.products}
             accessLogs={gymState.accessLogs}
             gymConfig={gymState.gymConfig}
+            onSaveHardwareConfig={(hwCfg) => {
+              applyServiceTransition(updateGymConfig, { hardwareConfig: hwCfg });
+              if (!isOfflineEffective && isSupabaseConfigured()) {
+                saveGymHardwareConfigToCloud(activeGymId, hwCfg).catch(() => {});
+              }
+            }}
             theme={theme}
             liveOccupancy={liveOccupancy}
             lastCheckinDisplay={gymState.lastCheckinDisplay}
@@ -3094,8 +3284,28 @@ export default function App() {
             }}
             onSaveHardwareConfig={(hwCfg) => {
               applyServiceTransition(updateGymConfig, { hardwareConfig: hwCfg });
+              if (!isOfflineEffective && isSupabaseConfigured()) {
+                saveGymHardwareConfigToCloud(activeGymId, hwCfg).catch(() => {});
+              }
             }}
             onOpenSecondMonitor={handleOpenSecondMonitor}
+            onOpenSupportTicket={() => setSupportModalOpen(true)}
+            onSimulateFingerprint={() => {
+              const target = scopedMembers[0];
+              if (!target) {
+                showToast('No hay socios registrados para simular lectura de huella.');
+                return;
+              }
+              const res = handleSimulateCheckIn({
+                memberId: target.id,
+                method: 'Simulación Lector Huella (Ajustes)',
+              });
+              showToast(
+                res?.allowed
+                  ? `Simulación huella OK: ${res.member?.nombre || target.nombre}`
+                  : `Simulación denegada: ${res?.motivo || 'Membresía vencida'}`
+              );
+            }}
             onSwitchUser={handleSwitchStaffUser}
             onSaveUser={(payload) => {
               const exists = (gymState.users || []).some((u) => u.id === payload.id);
@@ -3130,9 +3340,18 @@ export default function App() {
             {gymState.gymConfig.nombreGym} · J$O (
             {backendOnline || isSupabaseConfigured() ? 'Híbrido Nube/Local' : 'Respaldo Local'})
           </span>
-          <span className="font-mono font-semibold text-neutral-700 tracking-wide">
-            Powered by J$O
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSupportModalOpen(true)}
+              className="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-1 text-xs font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+            >
+              Reportar falla / Sugerencia
+            </button>
+            <span className="font-mono font-semibold text-neutral-700 tracking-wide">
+              Powered by J$O
+            </span>
+          </div>
         </div>
       </footer>
 
@@ -3231,6 +3450,7 @@ export default function App() {
       {canReception && (
         <GlobalBarcodePOSListener
           products={gymState.products}
+          members={scopedMembers}
           gymConfig={gymState.gymConfig}
           theme={theme}
           activeUser={activeUser}
@@ -3242,6 +3462,17 @@ export default function App() {
           isCashOpen={gymState.cashShiftSession?.isOpen !== false}
           isAdmin={isAdmin}
           disabled={operatorLocked || monitorMode || Boolean(barcodeDraftForNewProduct)}
+          onMemberQrOrBarcodeCheckin={(matchedMember) => {
+            const res = handleSimulateCheckIn({
+              memberId: matchedMember.id,
+              method: 'Escáner HID QR / Código',
+            });
+            showToast(
+              res?.allowed
+                ? `Check-in QR/HID OK: ${matchedMember.nombre || matchedMember.name}`
+                : `Acceso denegado: ${res?.motivo || 'Membresía vencida'}`
+            );
+          }}
           onBarcodeMatchedProduct={handleBarcodeMatchedProduct}
           onCompleteSale={handleCompletePosSale}
           onOpenCashShift={handleOpenCashShift}
@@ -3249,6 +3480,24 @@ export default function App() {
           onNotify={showToast}
         />
       )}
+
+      <SupportTicketModal
+        isOpen={supportModalOpen}
+        gymId={activeGymId}
+        gymName={gymState.gymConfig?.nombreGym || 'J$O Gimnasio'}
+        currentRoute={typeof window !== 'undefined' ? window.location.pathname : '/admin'}
+        onTicketCreated={(ticket) => {
+          commitGymState((prev) => ({
+            ...prev,
+            supportTickets: [ticket, ...(prev.supportTickets || []).filter((t) => t.id !== ticket.id)],
+          }));
+        }}
+        onQueueOfflineTicket={(ticketPayload) => {
+          enqueueSyncOperation('CREATE_SUPPORT_TICKET', ticketPayload);
+          setPendingSyncCount(loadSyncQueue().length);
+        }}
+        onClose={() => setSupportModalOpen(false)}
+      />
 
       {barcodeDraftForNewProduct && (
         <ProductFormModal

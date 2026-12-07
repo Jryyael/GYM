@@ -37,6 +37,7 @@ import {
   formatTimeNow,
   normalizePhone,
 } from '../utils/storage';
+import { buildGymTenantLinks } from '../utils/tenantRouting';
 import { parseMembersExcelBuffer } from '../utils/excelMemberImporter';
 import MembershipCalendar from '../components/MembershipCalendar';
 import MemberFormModal from '../components/MemberFormModal';
@@ -176,11 +177,18 @@ export default function CashAndMembersPage({
   const [showGymQrModal, setShowGymQrModal] = useState(false);
   const [gymPortalQrSvg, setGymPortalQrSvg] = useState('');
   const [copiedGymQrUrl, setCopiedGymQrUrl] = useState(false);
+  const memberPortalQrUrl = useMemo(() => {
+    const slug = gymConfig?.slug;
+    if (slug && slug !== 'default' && slug !== 'jso-centro') {
+      return buildGymTenantLinks(slug, typeof window !== 'undefined' ? window.location.origin : '').portalUrl;
+    }
+    return PUBLIC_MEMBER_PORTAL_URL;
+  }, [gymConfig?.slug]);
 
   useEffect(() => {
     if (!showGymQrModal) return;
     let active = true;
-    QRCode.toString(PUBLIC_MEMBER_PORTAL_URL, {
+    QRCode.toString(memberPortalQrUrl, {
       type: 'svg',
       width: 240,
       margin: 2,
@@ -1949,7 +1957,7 @@ export default function CashAndMembersPage({
             </div>
 
             <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-[11px] font-bold text-neutral-800 break-all">
-              {PUBLIC_MEMBER_PORTAL_URL}
+              {memberPortalQrUrl}
             </div>
 
             <div className="flex items-center gap-2">
@@ -1957,7 +1965,7 @@ export default function CashAndMembersPage({
                 type="button"
                 onClick={async () => {
                   try {
-                    await navigator.clipboard.writeText(PUBLIC_MEMBER_PORTAL_URL);
+                    await navigator.clipboard.writeText(memberPortalQrUrl);
                     setCopiedGymQrUrl(true);
                     setTimeout(() => setCopiedGymQrUrl(false), 1800);
                   } catch {

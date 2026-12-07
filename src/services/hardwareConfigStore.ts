@@ -7,6 +7,7 @@ export interface BarcodeHardwareConfig {
   connected?: boolean;
   deviceLabel?: string;
   autoOpenPosOnScan: boolean;
+  checkinOnMemberScan?: boolean;
   playBeepOnScan: boolean;
   minLength: number;
   maxIntervalMs: number;
@@ -26,16 +27,24 @@ export interface AccessHardwareConfig {
   modelLabel: string;
   portOrEndpoint: string;
   baudRate: number;
+  serialCommand?: string;
   ipWebhookUrl: string;
   pulseMs: number;
   openSeconds: number;
   connected: boolean;
 }
 
+export interface FingerprintHardwareConfig {
+  readerBrand?: string;
+  bridgePorts?: number[];
+  reconnectIntervalMs?: number;
+}
+
 export interface HardwareConfig {
   barcode: BarcodeHardwareConfig;
   printer: PrinterHardwareConfig;
   accessHardware: AccessHardwareConfig;
+  fingerprint?: FingerprintHardwareConfig;
 }
 
 /** Combina la configuración de hardware con valores por defecto seguros. */
@@ -55,7 +64,12 @@ export function mergeHardwareConfig(raw?: Partial<HardwareConfig> | null): Hardw
     accessHardware: {
       ...DEFAULT_HARDWARE_CONFIG.accessHardware,
       ...(src.accessHardware || {}),
+      serialCommand: src.accessHardware?.serialCommand ?? DEFAULT_HARDWARE_CONFIG.accessHardware.serialCommand ?? 'OPEN',
     } as AccessHardwareConfig,
+    fingerprint: {
+      ...DEFAULT_HARDWARE_CONFIG.fingerprint,
+      ...(src.fingerprint || {}),
+    } as FingerprintHardwareConfig,
   };
 }
 

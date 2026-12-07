@@ -35,6 +35,7 @@ import {
 import { enrichMember, normalizeText } from '../utils/memberEnrich';
 import { formatMXN, formatTimeNow } from '../utils/storage';
 import HardwareGuidePanel from '../components/HardwareGuidePanel';
+import HardwarePeripheralsPanel from '../components/HardwarePeripheralsPanel';
 import LocalBridgeConnectorCard from '../components/LocalBridgeConnectorCard';
 import SafeImage from '../components/SafeImage';
 import TurnstileUsbPanel from '../components/TurnstileUsbPanel';
@@ -92,6 +93,8 @@ export default function TurnstilePage({
   onTestUsbReader,
   onSaveTurnstileUsbConfig,
   onTestTurnstileUsb,
+  products = [],
+  onSaveHardwareConfig,
 }) {
   const configuredSeconds = Math.min(
     30,
@@ -577,6 +580,17 @@ export default function TurnstilePage({
     }
   };
 
+  const triggerSimulatedFingerprintRead = () => {
+    const target = members?.[0];
+    if (!target?.id) {
+      setPhysicalScanError('No hay socios en este gimnasio para simular lectura de huella.');
+      return;
+    }
+    setPhysicalScanError('');
+    setHardwareNote(`Simulación de huella OK (${target.nombre || target.id})`);
+    triggerCheckInForMember(target.id, 'Simulación Huella Biométrica');
+  };
+
   const cancelPhysicalFingerprintScan = () => {
     if (physicalAbortRef.current) {
       physicalAbortRef.current.abort();
@@ -817,6 +831,14 @@ export default function TurnstilePage({
                 </button>
               )}
             </div>
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={triggerSimulatedFingerprintRead}
+              className="w-full rounded-xl border border-neutral-300 bg-white py-1.5 px-2.5 text-[11px] font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+            >
+              Simular / Probar lectura de huella
+            </button>
           </div>
         </article>
 
@@ -1328,6 +1350,13 @@ export default function TurnstilePage({
 
           {showUsbPanel && (
             <div className="space-y-3">
+              <HardwarePeripheralsPanel
+                gymConfig={gymConfig}
+                products={products}
+                theme={theme}
+                onSaveHardwareConfig={onSaveHardwareConfig}
+                onSimulateFingerprint={triggerSimulatedFingerprintRead}
+              />
               <UsbReaderPanel
                 compact
                 usbReader={gymConfig?.usbReader}

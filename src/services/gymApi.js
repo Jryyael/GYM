@@ -3720,10 +3720,12 @@ export function createMasterGymDatabase(
   {
     nombreGym,
     ciudad = '',
+    estadoRep = '',
     duenoNombre = '',
     telefono = '',
     email = '',
     plan = 'Pro Mensual',
+    status = 'active',
     vigenciaISO = '',
   } = {}
 ) {
@@ -3736,17 +3738,21 @@ export function createMasterGymDatabase(
   const cleanEmail =
     normalizeEmail(email || '') ||
     `${cleanName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'gym'}@jso.mx`;
-  const slug = cleanName
+  const baseSlug = cleanName
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 18);
+    .slice(0, 22);
   const existingGyms = Array.isArray(state?.gyms) ? state.gyms : [];
-  let candidateId = `gym-${slug || 'nuevo'}-${Math.floor(10 + Math.random() * 89)}`;
+  let candidateSlug = baseSlug || 'nuevo-gym';
+  while (existingGyms.some((g) => (g.slug || '').toLowerCase() === candidateSlug)) {
+    candidateSlug = `${baseSlug || 'gym'}-${Math.floor(10 + Math.random() * 89)}`;
+  }
+  let candidateId = `gym-${baseSlug || 'nuevo'}-${Math.floor(10 + Math.random() * 89)}`;
   while (existingGyms.some((g) => g.gym_id === candidateId)) {
-    candidateId = `gym-${slug || 'nuevo'}-${Math.floor(100 + Math.random() * 899)}`;
+    candidateId = `gym-${baseSlug || 'nuevo'}-${Math.floor(100 + Math.random() * 899)}`;
   }
 
   const today = toISODate();
@@ -3755,18 +3761,26 @@ export function createMasterGymDatabase(
       ? vigenciaISO
       : addDaysISO(today, 30);
 
+  const normalizedStatus =
+    status === 'suspended' ? 'suspended' : status === 'trial' ? 'trial' : 'active';
+
   const newGym = {
     gym_id: candidateId,
+    id: candidateId,
+    slug: candidateSlug,
     nombreGym: cleanName,
     ciudad: String(ciudad || '').trim(),
+    estadoRep: String(estadoRep || '').trim(),
     duenoNombre: String(duenoNombre || cleanName).trim(),
     telefono: cleanPhone,
     email: cleanEmail,
     whatsappNumero: cleanPhone,
     plan: String(plan || 'Pro Mensual').trim(),
     vigenciaISO: cleanVigencia,
-    activo: true,
-    suspended: false,
+    status: normalizedStatus,
+    activo: normalizedStatus !== 'suspended',
+    suspended: normalizedStatus === 'suspended',
+    hardwareConfig: createDefaultGymConfig().hardwareConfig,
     createdAt: today,
   };
 
@@ -3774,6 +3788,7 @@ export function createMasterGymDatabase(
   const scopedConfig = {
     ...baseCfg,
     gym_id: candidateId,
+    slug: candidateSlug,
     nombreGym: cleanName,
     whatsappNumero: cleanPhone,
   };
@@ -3823,9 +3838,11 @@ export function toggleGymAccessStatus(state, gymId) {
   if (!target) {
     throw new Error('Gimnasio no encontrado.');
   }
-  const nextActive = target.activo === false || Boolean(target.suspended);
+  const nextActive = target.activo === false || Boolean(target.suspended) || target.status === 'suspended';
+  const nextStatus = nextActive ? 'active' : 'suspended';
   const updatedGym = {
     ...target,
+    status: nextStatus,
     activo: nextActive,
     suspended: !nextActive,
   };
@@ -3834,13 +3851,44 @@ export function toggleGymAccessStatus(state, gymId) {
       ...state,
       gyms: existingGyms.map((g) => (g.gym_id === gymId ? updatedGym : g)),
       auditTrail: appendAudit(state.auditTrail, {
-        actor: 'JRI Command',
+        actor: 'Admin Supremo',
         accion: nextActive ? 'ACTIVAR_GIMNASIO' : 'SUSPENDER_GIMNASIO',
         detalle: `${target.nombreGym} (${gymId}): ${nextActive ? 'ACTIVO' : 'SUSPENDIDO'}`,
       }),
     },
     gym: updatedGym,
     message: `${target.nombreGym} ahora está ${nextActive ? 'ACTIVO' : 'SUSPENDIDO'}.`,
+  };
+}
+
+/** Actualiza estado (Activo / Prueba / Suspendido) y fecha de corte de un gimnasio. */
+export function updateMasterGymStatusAndExpiry(state, { gymId, status, vigenciaISO } = {}) {
+  const existingGyms = Array.isArray(state?.gyms) ? state.gyms : [];
+  const target = existingGyms.find((g) => g.gym_id === gymId);
+  const nextStatus =
+    status === 'suspended' ? 'suspended' : status === 'trial' ? 'trial' : 'active';
+  if (!target) {
+    return { state, gym: null, message: 'Gimnasio no encontrado.' };
+  }
+  const updatedGym = {
+    ...target,
+    status: nextStatus,
+    activo: nextStatus !== 'suspended',
+    suspended: nextStatus === 'suspended',
+    ...(vigenciaISO !== undefined ? { vigenciaISO } : {}),
+  };
+  return {
+    state: {
+      ...state,
+      gyms: existingGyms.map((g) => (g.gym_id === gymId ? updatedGym : g)),
+      auditTrail: appendAudit(state.auditTrail, {
+        actor: 'Admin Supremo',
+        accion: 'ACTUALIZAR_GIMNASIO_SAAS',
+        detalle: `${target.nombreGym} (${gymId}) -> estado: ${nextStatus}${vigenciaISO ? `, corte: ${vigenciaISO}` : ''}`,
+      }),
+    },
+    gym: updatedGym,
+    message: `${target.nombreGym} actualizado (${nextStatus === 'trial' ? 'Prueba' : nextStatus === 'suspended' ? 'Suspendido' : 'Activo'}).`,
   };
 }
 

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -8,28 +8,47 @@ import {
   CheckCircle2,
   Cloud,
   CloudOff,
+  Copy,
   CreditCard,
+  ExternalLink,
   Eye,
   Inbox,
   KeyRound,
   Lock,
+  MessageSquare,
   Package,
   Plus,
   RefreshCw,
   Scissors,
+  Send,
   ShieldCheck,
   Unlock,
   Users,
   X,
 } from 'lucide-react';
 import { auditGymScopedMetrics } from '../services/gymApi';
-import { getSyncEngineStatus } from '../services/syncEngine';
+import {
+  fetchAllGymsForSuperAdminFromCloud,
+  getSyncEngineStatus,
+  updateGymStatusAndExpiryInCloud,
+  updateSupportTicketReplyInCloud,
+  upsertGymMasterToCloud,
+} from '../services/syncEngine';
 import { toISODate } from '../utils/memberEnrich';
 import { formatMXN } from '../utils/storage';
+import { buildGymTenantLinks, getSuperAdminPin } from '../utils/tenantRouting';
 import JsoLogo from './JsoLogo';
 
-const JRI_MASTER_PIN = '1010';
-const JRI_SESSION_KEY = 'jso_jri_command_unlocked_v1';
+const JRI_SESSION_KEY = 'jso_jri_command_unlocked_v2';
+
+const MEXICAN_STATES = [
+  'Aguascalientes', 'Baja California', 'Baja California Sur', 'Campeche', 'Chiapas',
+  'Chihuahua', 'CDMX', 'Coahuila', 'Colima', 'Durango', 'Estado de México',
+  'Guanajuato', 'Guerrero', 'Hidalgo', 'Jalisco', 'Michoacán', 'Morelos',
+  'Nayarit', 'Nuevo León', 'Oaxaca', 'Puebla', 'Querétaro', 'Quintana Roo',
+  'San Luis Potosí', 'Sinaloa', 'Sonora', 'Tabasco', 'Tamaulipas', 'Tlaxcala',
+  'Veracruz', 'Yucatán', 'Zacatecas',
+];
 
 function loadInitialMasterUnlock(forceUnlocked = false) {
   if (forceUnlocked) return true;
@@ -47,6 +66,7 @@ export default function JriCommandPage({
   gymState,
   onCreateMasterGym,
   onToggleGymStatus,
+  onUpdateGymStatusAndExpiry,
   onResolveRequest,
   onAddIncomingRequest,
   onSyncAllCloud,
@@ -54,11 +74,11 @@ export default function JriCommandPage({
   initialUnlocked = false,
 }) {
   const [unlocked, setUnlocked] = useState(() => loadInitialMasterUnlock(initialUnlocked));
-  const [masterIdInput, setMasterIdInput] = useState('Jeremy · Fundador J$O');
+  const [masterIdInput, setMasterIdInput] = useState('Jeremy · Admin Supremo J$O');
   const [pinInput, setPinInput] = useState('');
   const [lockError, setLockError] = useState('');
 
-  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'requests' | 'audit'
+  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'tickets' | 'requests' | 'audit'
   const [selectedAuditGymId, setSelectedAuditGymId] = useState(
     () => gymState?.gyms?.[0]?.gym_id || gymState?.gymConfig?.gym_id || 'gym-centro-01'
   );
@@ -66,16 +86,38 @@ export default function JriCommandPage({
   const [errorMsg, setErrorMsg] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
 
-  // Form Alta Privada de Gimnasio
+  // Nube SaaS Multi-Tenant live state
+  const [cloudGyms, setCloudGyms] = useState([]);
+  const [cloudMemberCounts, setCloudMemberCounts] = useState({});
+  const [cloudTotalMembers, setCloudTotalMembers] = useState(null);
+  const [supportTickets, setSupportTickets] = useState(() =>
+    Array.isArray(gymState?.supportTickets) ? gymState.supportTickets : []
+  );
+  const [ticketFilter, setTicketFilter] = useState('Todos'); // 'Todos' | 'Abierto' | 'En proceso' | 'Resuelto'
+  const [ticketReplies, setTicketReplies] = useState({});
+  const [ticketStatuses, setTicketStatuses] = useState({});
+  const [savingTicketId, setSavingTicketId] = useState('');
+
+  // Form Alta Privada de Gimnasio (1 clic)
   const [nombreGym, setNombreGym] = useState('');
   const [ciudad, setCiudad] = useState('');
+  const [estadoRep, setEstadoRep] = useState('Oaxaca');
   const [duenoNombre, setDuenoNombre] = useState('');
   const [telefono, setTelefono] = useState('');
   const [email, setEmail] = useState('');
   const [plan, setPlan] = useState('Pro Mensual');
-  const [vigenciaISO, setVigenciaISO] = useState('');
+  const [initialStatus, setInitialStatus] = useState('active');
+  const [vigenciaISO, setVigenciaISO] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 30);
+    return toISODate(d);
+  });
+  const [lastCreatedLinks, setLastCreatedLinks] = useState(null);
+  const [copiedLinkKey, setCopiedLinkKey] = useState('');
+  const [expiryDrafts, setExpiryDrafts] = useState({});
+  const [statusDrafts, setStatusDrafts] = useState({});
 
-  // Form Solicitud Entrante (Prueba/Manual)
+  // Form Solicitud Entrante
   const [showNewReqForm, setShowNewReqForm] = useState(false);
   const [reqGymName, setReqGymName] = useState('');
   const [reqCiudad, setReqCiudad] = useState('');
@@ -83,12 +125,67 @@ export default function JriCommandPage({
   const [reqTel, setReqTel] = useState('');
   const [reqPlan, setReqPlan] = useState('Pro Mensual');
 
-  const gyms = Array.isArray(gymState?.gyms) ? gymState.gyms : [];
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+
+  const loadCloudRegistry = useCallback(async () => {
+    setIsSyncing(true);
+    try {
+      const res = await fetchAllGymsForSuperAdminFromCloud();
+      if (res?.gyms?.length) {
+        setCloudGyms(res.gyms);
+      }
+      if (res?.memberCountsByGym) {
+        setCloudMemberCounts(res.memberCountsByGym);
+      }
+      if (typeof res?.totalMembersCount === 'number' && res.totalMembersCount > 0) {
+        setCloudTotalMembers(res.totalMembersCount);
+      }
+      if (Array.isArray(res?.tickets)) {
+        setSupportTickets(res.tickets);
+      }
+      return res;
+    } finally {
+      setIsSyncing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (unlocked) {
+      loadCloudRegistry().catch(() => {});
+    }
+  }, [unlocked, loadCloudRegistry]);
+
+  // Fusionar gimnasios locales + Supabase sin duplicados
+  const gyms = useMemo(() => {
+    const map = new Map();
+    const localList = Array.isArray(gymState?.gyms) ? gymState.gyms : [];
+    localList.forEach((g) => {
+      if (g?.gym_id) map.set(g.gym_id, g);
+    });
+    cloudGyms.forEach((cg) => {
+      if (cg?.gym_id) {
+        const prev = map.get(cg.gym_id) || {};
+        map.set(cg.gym_id, { ...prev, ...cg });
+      }
+    });
+    return Array.from(map.values());
+  }, [gymState?.gyms, cloudGyms]);
+
   const gymRequests = Array.isArray(gymState?.gymRequests) ? gymState.gymRequests : [];
   const pendingRequests = useMemo(
     () => gymRequests.filter((r) => r.estado === 'pendiente'),
     [gymRequests]
   );
+
+  const pendingTicketsCount = useMemo(
+    () => supportTickets.filter((t) => t.status !== 'Resuelto').length,
+    [supportTickets]
+  );
+
+  const filteredTickets = useMemo(() => {
+    if (ticketFilter === 'Todos') return supportTickets;
+    return supportTickets.filter((t) => t.status === ticketFilter);
+  }, [supportTickets, ticketFilter]);
 
   const gymAuditsMap = useMemo(() => {
     const map = new Map();
@@ -99,26 +196,49 @@ export default function JriCommandPage({
   }, [gymState, gyms]);
 
   const globalKpis = useMemo(() => {
-    const activeGymsCount = gyms.filter((g) => g.activo !== false && !g.suspended).length;
-    let totalMembers = 0;
+    let activeGymsCount = 0;
+    let trialGymsCount = 0;
+    let suspendedGymsCount = 0;
+    gyms.forEach((g) => {
+      const isSusp = g.status === 'suspended' || g.activo === false || Boolean(g.suspended);
+      if (isSusp) suspendedGymsCount += 1;
+      else if (g.status === 'trial') trialGymsCount += 1;
+      else activeGymsCount += 1;
+    });
+    let localMembers = 0;
     let totalRevenue = 0;
     gymAuditsMap.forEach((audit) => {
-      totalMembers += audit.members.length;
+      localMembers += audit.members.length;
       totalRevenue += audit.totalRevenueMXN;
     });
     return {
       totalGyms: gyms.length,
       activeGymsCount,
+      trialGymsCount,
+      suspendedGymsCount,
       pendingRequestsCount: pendingRequests.length,
-      totalMembers,
+      pendingTicketsCount,
+      totalMembers: cloudTotalMembers !== null ? Math.max(cloudTotalMembers, localMembers) : localMembers,
       totalRevenue,
     };
-  }, [gyms, gymAuditsMap, pendingRequests.length]);
+  }, [gyms, gymAuditsMap, pendingRequests.length, pendingTicketsCount, cloudTotalMembers]);
 
   const syncStatus = getSyncEngineStatus();
   const activeAudit =
     gymAuditsMap.get(selectedAuditGymId) ||
     auditGymScopedMetrics(gymState, selectedAuditGymId);
+
+  const copyText = async (text, key) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+      setCopiedLinkKey(key);
+      setTimeout(() => setCopiedLinkKey(''), 1800);
+    } catch {
+      setFeedback(`Enlace listo: ${text}`);
+    }
+  };
 
   const handleUnlockMaster = (e) => {
     e.preventDefault();
@@ -129,7 +249,7 @@ export default function JriCommandPage({
       setLockError('Ingresa tu credencial maestra.');
       return;
     }
-    if (cleanPin !== JRI_MASTER_PIN) {
+    if (cleanPin !== getSuperAdminPin()) {
       setLockError('PIN Maestro incorrecto.');
       return;
     }
@@ -164,24 +284,102 @@ export default function JriCommandPage({
       const res = await onCreateMasterGym?.({
         nombreGym,
         ciudad,
+        estadoRep,
         duenoNombre,
         telefono,
         email,
         plan,
+        status: initialStatus,
         vigenciaISO,
       });
-      if (res?.gym?.gym_id) {
+      if (res?.gym) {
+        await upsertGymMasterToCloud(res.gym).catch(() => {});
+        setCloudGyms((prev) => [res.gym, ...prev.filter((x) => x.gym_id !== res.gym.gym_id)]);
         setSelectedAuditGymId(res.gym.gym_id);
+        const links = buildGymTenantLinks(res.gym.slug || res.gym.gym_id, currentOrigin);
+        setLastCreatedLinks({
+          nombreGym: res.gym.nombreGym,
+          slug: res.gym.slug || res.gym.gym_id,
+          telefono: res.gym.telefono,
+          ...links,
+        });
       }
       setNombreGym('');
       setCiudad('');
       setDuenoNombre('');
       setTelefono('');
       setEmail('');
-      setVigenciaISO('');
-      setFeedback(res?.message || 'Gimnasio creado con base de datos aislada.');
+      setFeedback(res?.message || 'Gimnasio creado en public.gyms y listo para operar.');
     } catch (err) {
       setErrorMsg(err?.message || 'No se pudo dar de alta el gimnasio.');
+    }
+  };
+
+  const handleSaveGymStatusAndExpiry = async (gym) => {
+    setErrorMsg('');
+    setFeedback('');
+    const nextStatus =
+      statusDrafts[gym.gym_id] ||
+      (gym.status === 'suspended' || gym.suspended || gym.activo === false
+        ? 'suspended'
+        : gym.status === 'trial'
+        ? 'trial'
+        : 'active');
+    const nextExpiry = expiryDrafts[gym.gym_id] ?? gym.vigenciaISO ?? '';
+
+    if (onUpdateGymStatusAndExpiry) {
+      onUpdateGymStatusAndExpiry({ gymId: gym.gym_id, status: nextStatus, vigenciaISO: nextExpiry });
+    } else if (nextStatus === 'suspended' !== Boolean(gym.suspended || gym.activo === false)) {
+      onToggleGymStatus?.(gym.gym_id);
+    }
+
+    setCloudGyms((prev) =>
+      prev.map((x) =>
+        x.gym_id === gym.gym_id
+          ? {
+              ...x,
+              status: nextStatus,
+              activo: nextStatus !== 'suspended',
+              suspended: nextStatus === 'suspended',
+              vigenciaISO: nextExpiry,
+            }
+          : x
+      )
+    );
+    const cloudRes = await updateGymStatusAndExpiryInCloud({
+      gymId: gym.gym_id,
+      status: nextStatus,
+      vigenciaISO: nextExpiry,
+    });
+    setFeedback(
+      cloudRes.ok
+        ? `Estado de ${gym.nombreGym} guardado (${nextStatus === 'trial' ? 'Prueba' : nextStatus === 'suspended' ? 'Suspendido' : 'Activo'}).`
+        : `${gym.nombreGym} actualizado localmente (${cloudRes.message}).`
+    );
+  };
+
+  const handleReplyTicket = async (ticket) => {
+    setSavingTicketId(ticket.id);
+    setErrorMsg('');
+    setFeedback('');
+    try {
+      const nextStatus = ticketStatuses[ticket.id] || ticket.status || 'Resuelto';
+      const replyText = ticketReplies[ticket.id] ?? ticket.admin_reply ?? '';
+      const res = await updateSupportTicketReplyInCloud({
+        ticketId: ticket.id,
+        status: nextStatus,
+        adminReply: replyText,
+      });
+      setSupportTickets((prev) =>
+        prev.map((t) =>
+          t.id === ticket.id
+            ? { ...t, status: nextStatus, admin_reply: replyText, updated_at: new Date().toISOString() }
+            : t
+        )
+      );
+      setFeedback(res.ok ? `Ticket ${ticket.id} actualizado.` : res.message);
+    } finally {
+      setSavingTicketId('');
     }
   };
 
@@ -211,10 +409,10 @@ export default function JriCommandPage({
       <div className="min-h-screen w-full bg-[#09090B] text-white flex items-center justify-center p-4">
         <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-6 sm:p-8 shadow-2xl space-y-6">
           <div className="flex flex-col items-center text-center space-y-3">
-            <JsoLogo size="lg" showWordmark subtitle="JRI Command · Acceso Maestro" lightText />
+            <JsoLogo size="lg" showWordmark subtitle="Admin Supremo J$O · Dominio Dedicado" lightText />
             <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-bold text-emerald-400">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Consola Privada del Fundador
+              Consola Privada del Fundador · SaaS Multi-Tenant
             </div>
             <h1 className="text-xl font-black tracking-tight">Desbloquear JRI Command</h1>
           </div>
@@ -244,18 +442,18 @@ export default function JriCommandPage({
 
             <div>
               <label className="block text-xs font-semibold text-zinc-400 mb-1.5">
-                PIN Maestro (4 dígitos)
+                PIN Maestro (Admin Supremo)
               </label>
               <div className="relative">
                 <KeyRound className="h-4 w-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="password"
                   inputMode="numeric"
-                  maxLength={4}
+                  maxLength={8}
                   autoFocus
                   value={pinInput}
-                  onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  placeholder="••••"
+                  onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                  placeholder="••••••"
                   className="w-full rounded-xl border border-zinc-800 bg-zinc-900 pl-10 pr-3.5 py-2.5 text-lg font-mono tracking-widest text-white focus:border-emerald-500 focus:outline-none"
                 />
               </div>
@@ -266,7 +464,7 @@ export default function JriCommandPage({
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white hover:bg-emerald-700 transition cursor-pointer"
             >
               <Unlock className="h-4 w-4" />
-              Entrar a JRI Command
+              Entrar a Admin Supremo
             </button>
           </form>
 
@@ -292,7 +490,7 @@ export default function JriCommandPage({
       <header className="bg-neutral-950 text-white border-b border-zinc-800 px-4 sm:px-6 py-3.5">
         <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <JsoLogo size="sm" showWordmark subtitle="JRI Command · Consola Fundador" lightText />
+            <JsoLogo size="sm" showWordmark subtitle="Admin Supremo J$O · Control SaaS México" lightText />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -311,7 +509,7 @@ export default function JriCommandPage({
               <span>
                 {syncStatus.cloudConfigured
                   ? syncStatus.cloudConnected
-                    ? 'Supabase Nube Activa'
+                    ? 'Supabase Multi-Tenant Activo'
                     : 'Local + Cola Sync'
                   : `Local Híbrido (${syncStatus.pendingCount} cola)`}
               </span>
@@ -323,8 +521,9 @@ export default function JriCommandPage({
               onClick={async () => {
                 setIsSyncing(true);
                 try {
-                  const res = await onSyncAllCloud?.();
-                  setFeedback(res?.message || 'Sincronización híbrida ejecutada.');
+                  await onSyncAllCloud?.();
+                  const cloudRes = await loadCloudRegistry();
+                  setFeedback(cloudRes?.message || 'Red Multi-Tenant sincronizada.');
                 } finally {
                   setIsSyncing(false);
                 }
@@ -332,7 +531,7 @@ export default function JriCommandPage({
               className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              Sincronizar Red
+              Actualizar Red
             </button>
 
             <button
@@ -343,23 +542,13 @@ export default function JriCommandPage({
               <Lock className="h-3.5 w-3.5" />
               Bloquear
             </button>
-
-            {onExitToPublicLogin && (
-              <button
-                type="button"
-                onClick={onExitToPublicLogin}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-800 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-700 cursor-pointer"
-              >
-                Ir a Terminal
-              </button>
-            )}
           </div>
         </div>
       </header>
 
       <main className="flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 py-6 space-y-6">
         {/* 1. KPIs Globales en Tiempo Real */}
-        <section aria-label="KPIs Globales de la Red J$O" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <section aria-label="KPIs Globales de la Red J$O" className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
           <div className="rounded-2xl border border-neutral-200 bg-white p-4">
             <div className="flex items-center justify-between text-xs font-bold uppercase text-neutral-500">
               <span>Gimnasios Activos</span>
@@ -369,15 +558,8 @@ export default function JriCommandPage({
               {globalKpis.activeGymsCount}{' '}
               <span className="text-sm font-bold text-neutral-400">/ {globalKpis.totalGyms}</span>
             </div>
-          </div>
-
-          <div className="rounded-2xl border border-neutral-200 bg-white p-4">
-            <div className="flex items-center justify-between text-xs font-bold uppercase text-neutral-500">
-              <span>Solicitudes Pendientes</span>
-              <Inbox className="h-4 w-4 text-indigo-600" />
-            </div>
-            <div className="mt-2 font-mono text-2xl font-black text-indigo-700">
-              {globalKpis.pendingRequestsCount}
+            <div className="text-[11px] font-semibold text-neutral-600 mt-1">
+              Prueba: {globalKpis.trialGymsCount} · Suspendidos: {globalKpis.suspendedGymsCount}
             </div>
           </div>
 
@@ -389,9 +571,32 @@ export default function JriCommandPage({
             <div className="mt-2 font-mono text-2xl font-black text-neutral-950">
               {globalKpis.totalMembers}
             </div>
+            <div className="text-[11px] text-neutral-500 mt-1">Total plataforma</div>
           </div>
 
-          <div className="rounded-2xl border border-neutral-950 bg-neutral-950 text-white p-4">
+          <div className="rounded-2xl border border-neutral-200 bg-white p-4">
+            <div className="flex items-center justify-between text-xs font-bold uppercase text-neutral-500">
+              <span>Tickets Pendientes</span>
+              <MessageSquare className="h-4 w-4 text-amber-600" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-black text-amber-700">
+              {globalKpis.pendingTicketsCount}
+            </div>
+            <div className="text-[11px] text-neutral-500 mt-1">Reportes / Sugerencias</div>
+          </div>
+
+          <div className="rounded-2xl border border-neutral-200 bg-white p-4">
+            <div className="flex items-center justify-between text-xs font-bold uppercase text-neutral-500">
+              <span>Solicitudes Pendientes</span>
+              <Inbox className="h-4 w-4 text-indigo-600" />
+            </div>
+            <div className="mt-2 font-mono text-2xl font-black text-indigo-700">
+              {globalKpis.pendingRequestsCount}
+            </div>
+            <div className="text-[11px] text-neutral-500 mt-1">Por aprobar</div>
+          </div>
+
+          <div className="rounded-2xl border border-neutral-950 bg-neutral-950 text-white p-4 col-span-2 lg:col-span-1">
             <div className="flex items-center justify-between text-xs font-bold uppercase text-neutral-400">
               <span>Ingresos Acumulados Red</span>
               <CreditCard className="h-4 w-4 text-emerald-400" />
@@ -419,10 +624,11 @@ export default function JriCommandPage({
         )}
 
         {/* Sub-navegación */}
-        <nav className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-2xl border border-neutral-200 bg-white p-2">
+        <nav className="grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-2xl border border-neutral-200 bg-white p-2">
           {[
-            { id: 'gyms', label: `Alta y Gestión de Gimnasios (${gyms.length})`, icon: Building2 },
-            { id: 'requests', label: `Bandeja de Solicitudes (${pendingRequests.length})`, icon: Inbox },
+            { id: 'gyms', label: `Alta y Gimnasios (${gyms.length})`, icon: Building2 },
+            { id: 'tickets', label: `Reportes y Sugerencias (${supportTickets.length})`, icon: MessageSquare },
+            { id: 'requests', label: `Solicitudes (${pendingRequests.length})`, icon: Inbox },
             { id: 'audit', label: 'Auditoría por Gimnasio', icon: Eye },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -432,7 +638,7 @@ export default function JriCommandPage({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition cursor-pointer ${
+                className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold transition cursor-pointer ${
                   isActive
                     ? 'bg-neutral-950 text-white shadow-xs'
                     : 'bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
@@ -445,16 +651,16 @@ export default function JriCommandPage({
           })}
         </nav>
 
-        {/* TAB 1: ALTA Y GESTIÓN DE GIMNASIOS */}
+        {/* TAB 1: ALTA RÁPIDA EN 1 CLIC Y CONTROL DE GIMNASIOS */}
         {activeTab === 'gyms' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <section className="lg:col-span-5 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">
               <div>
                 <h2 className="text-base font-extrabold text-neutral-950">
-                  Alta Privada de Nuevo Gimnasio
+                  Alta Rápida de Nuevo Gimnasio (1 Clic)
                 </h2>
                 <p className="text-xs text-neutral-500">
-                  Genera `gym_id` único y base de datos aislada `jso_[gym_id]_*`.
+                  Crea el gimnasio en <span className="font-mono">public.gyms</span> con `slug` único y genera al instante sus 2 enlaces listos para WhatsApp.
                 </p>
               </div>
 
@@ -468,64 +674,69 @@ export default function JriCommandPage({
                     required
                     value={nombreGym}
                     onChange={(e) => setNombreGym(e.target.value)}
-                    placeholder="Ej. Black Horse Gym Norte"
+                    placeholder="Ej. Iron House Oaxaca"
                     className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-sm text-neutral-950"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block font-bold text-neutral-700 mb-1">Ciudad / Zona</label>
+                    <label className="block font-bold text-neutral-700 mb-1">Ciudad</label>
                     <input
                       type="text"
                       value={ciudad}
                       onChange={(e) => setCiudad(e.target.value)}
-                      placeholder="Ej. Oaxaca"
+                      placeholder="Ej. Guadalajara"
                       className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-sm text-neutral-950"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-neutral-700 mb-1">Dueño / Titular</label>
-                    <input
-                      type="text"
-                      value={duenoNombre}
-                      onChange={(e) => setDuenoNombre(e.target.value)}
-                      placeholder="Nombre dueño"
-                      className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-sm text-neutral-950"
-                    />
+                    <label className="block font-bold text-neutral-700 mb-1">Estado (México)</label>
+                    <select
+                      value={estadoRep}
+                      onChange={(e) => setEstadoRep(e.target.value)}
+                      className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950"
+                    >
+                      {MEXICAN_STATES.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block font-bold text-neutral-700 mb-1">Teléfono</label>
+                    <label className="block font-bold text-neutral-700 mb-1">Nombre del Dueño *</label>
+                    <input
+                      type="text"
+                      required
+                      value={duenoNombre}
+                      onChange={(e) => setDuenoNombre(e.target.value)}
+                      placeholder="Nombre completo"
+                      className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-sm text-neutral-950"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-neutral-700 mb-1">WhatsApp</label>
                     <input
                       type="tel"
                       value={telefono}
                       onChange={(e) => setTelefono(e.target.value)}
-                      placeholder="9711234567"
+                      placeholder="5512345678"
                       className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-sm font-mono text-neutral-950"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-neutral-700 mb-1">Correo Admin</label>
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="dueno@gym.mx"
-                      className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-sm text-neutral-950"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-3 gap-2">
                   <div>
-                    <label className="block font-bold text-neutral-700 mb-1">Plan SaaS</label>
+                    <label className="block font-bold text-neutral-700 mb-1">Plan</label>
                     <select
                       value={plan}
                       onChange={(e) => setPlan(e.target.value)}
-                      className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-semibold text-neutral-950"
+                      className="w-full rounded-xl border border-neutral-300 bg-white px-2.5 py-2 text-xs font-semibold text-neutral-950"
                     >
                       <option value="Básico">Básico</option>
                       <option value="Pro Mensual">Pro Mensual</option>
@@ -534,12 +745,23 @@ export default function JriCommandPage({
                     </select>
                   </div>
                   <div>
-                    <label className="block font-bold text-neutral-700 mb-1">Vigencia</label>
+                    <label className="block font-bold text-neutral-700 mb-1">Estado inicial</label>
+                    <select
+                      value={initialStatus}
+                      onChange={(e) => setInitialStatus(e.target.value)}
+                      className="w-full rounded-xl border border-neutral-300 bg-white px-2.5 py-2 text-xs font-semibold text-neutral-950"
+                    >
+                      <option value="active">Activo</option>
+                      <option value="trial">Prueba</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-neutral-700 mb-1">Fecha de corte</label>
                     <input
                       type="date"
                       value={vigenciaISO}
                       onChange={(e) => setVigenciaISO(e.target.value)}
-                      className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-sm font-mono text-neutral-950"
+                      className="w-full rounded-xl border border-neutral-300 px-2 py-2 text-xs font-mono text-neutral-950"
                     />
                   </div>
                 </div>
@@ -549,89 +771,202 @@ export default function JriCommandPage({
                   className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-emerald-700 cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
-                  Crear Gimnasio y Base Aislada
+                  Crear Gimnasio y Generar Enlaces
                 </button>
               </form>
+
+              {lastCreatedLinks && (
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 space-y-2.5">
+                  <div className="text-xs font-extrabold text-emerald-950">
+                    ✅ Enlaces listos para {lastCreatedLinks.nombreGym}
+                  </div>
+                  <div className="space-y-1.5 text-[11px]">
+                    <div className="rounded-lg bg-white border border-emerald-200 p-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-neutral-600">Admin / Recepción:</div>
+                        <div className="font-mono font-bold text-neutral-950 truncate">
+                          {lastCreatedLinks.adminUrl}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyText(lastCreatedLinks.adminUrl, 'new-admin')}
+                        className="shrink-0 rounded-lg bg-neutral-950 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                      >
+                        {copiedLinkKey === 'new-admin' ? '¡Copiado!' : 'Copiar'}
+                      </button>
+                    </div>
+                    <div className="rounded-lg bg-white border border-emerald-200 p-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-neutral-600">Portal Móvil Socios:</div>
+                        <div className="font-mono font-bold text-neutral-950 truncate">
+                          {lastCreatedLinks.portalUrl}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyText(lastCreatedLinks.portalUrl, 'new-portal')}
+                        className="shrink-0 rounded-lg bg-neutral-950 px-2.5 py-1.5 text-[11px] font-bold text-white cursor-pointer"
+                      >
+                        {copiedLinkKey === 'new-portal' ? '¡Copiado!' : 'Copiar'}
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const msg = `¡Bienvenido a J$O, ${lastCreatedLinks.nombreGym}!\n\nPanel Admin / Recepción:\n${lastCreatedLinks.adminUrl}\n\nPortal Móvil Socios:\n${lastCreatedLinks.portalUrl}`;
+                      copyText(msg, 'new-wa');
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 py-2 text-xs font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    {copiedLinkKey === 'new-wa' ? 'Mensaje WhatsApp copiado ✓' : 'Copiar mensaje completo para WhatsApp'}
+                  </button>
+                </div>
+              )}
             </section>
 
             <section className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-extrabold text-neutral-950">
-                  Red de Gimnasios ({gyms.length})
+                  Red de Gimnasios Multi-Tenant ({gyms.length})
                 </h2>
                 <span className="text-[11px] font-semibold text-neutral-500">
-                  Control en vivo de acceso por sucursal
+                  Control en vivo de estado, vigencia y enlaces
                 </span>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {gyms.map((g) => {
-                  const isSuspended = g.activo === false || Boolean(g.suspended);
+                  const currentStatus =
+                    statusDrafts[g.gym_id] ||
+                    (g.status === 'suspended' || g.activo === false || Boolean(g.suspended)
+                      ? 'suspended'
+                      : g.status === 'trial'
+                      ? 'trial'
+                      : 'active');
+                  const isSuspended = currentStatus === 'suspended';
+                  const isTrial = currentStatus === 'trial';
                   const audit = gymAuditsMap.get(g.gym_id);
+                  const slug = g.slug || g.gym_id;
+                  const links = buildGymTenantLinks(slug, currentOrigin);
+                  const memberCount =
+                    cloudMemberCounts[g.gym_id] ??
+                    (g.gym_id === 'gym-centro-01' ? cloudMemberCounts.default : undefined) ??
+                    audit?.members.length ??
+                    0;
+
                   return (
                     <div
                       key={g.gym_id}
-                      className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      className={`rounded-xl border p-4 space-y-3 ${
                         isSuspended
                           ? 'border-red-200 bg-red-50/50'
+                          : isTrial
+                          ? 'border-amber-200 bg-amber-50/40'
                           : 'border-neutral-200 bg-neutral-50'
                       }`}
                     >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-extrabold text-neutral-950">
-                            {g.nombreGym}
-                          </span>
-                          <span className="rounded-md bg-white border border-neutral-200 px-2 py-0.5 text-[10px] font-mono font-bold text-neutral-600">
-                            {g.gym_id}
-                          </span>
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
-                              isSuspended
-                                ? 'bg-red-600 text-white'
-                                : 'bg-emerald-600 text-white'
-                            }`}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-extrabold text-neutral-950">
+                              {g.nombreGym}
+                            </span>
+                            <span className="rounded-md bg-white border border-neutral-200 px-2 py-0.5 text-[10px] font-mono font-bold text-neutral-600">
+                              slug: {slug}
+                            </span>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                                isSuspended
+                                  ? 'bg-red-600 text-white'
+                                  : isTrial
+                                  ? 'bg-amber-500 text-neutral-950'
+                                  : 'bg-emerald-600 text-white'
+                              }`}
+                            >
+                              {isSuspended ? 'Suspendido' : isTrial ? 'Prueba' : 'Activo'}
+                            </span>
+                          </div>
+                          <div className="text-xs text-neutral-600">
+                            {g.ciudad || 'Sin ciudad'}{g.estadoRep ? `, ${g.estadoRep}` : ''} · Dueño:{' '}
+                            {g.duenoNombre || 'Admin'} · WhatsApp: {g.telefono || g.whatsappNumero || '—'} · Plan: {g.plan || 'Pro'}
+                          </div>
+                          <div className="text-[11px] font-mono font-bold text-neutral-700">
+                            Socios: {memberCount} · Ventas: {formatMXN(audit?.totalRevenueMXN ?? 0)}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <select
+                            aria-label={`Estado de ${g.nombreGym}`}
+                            value={currentStatus}
+                            onChange={(e) =>
+                              setStatusDrafts((prev) => ({ ...prev, [g.gym_id]: e.target.value }))
+                            }
+                            className="rounded-xl border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-bold text-neutral-950"
                           >
-                            {isSuspended ? 'Suspendido' : 'Activo'}
-                          </span>
-                        </div>
-                        <div className="text-xs text-neutral-600">
-                          {g.ciudad || 'Sin ciudad'} · Dueño: {g.duenoNombre || 'Admin'} · Tel:{' '}
-                          {g.telefono || g.whatsappNumero || '—'} · Plan: {g.plan || 'Pro'}
-                        </div>
-                        <div className="text-[11px] font-mono font-bold text-neutral-700">
-                          Socios: {audit?.members.length ?? 0} · Ventas acumuladas:{' '}
-                          {formatMXN(audit?.totalRevenueMXN ?? 0)}
-                          {g.vigenciaISO ? ` · Vigencia: ${g.vigenciaISO}` : ''}
+                            <option value="active">Activo</option>
+                            <option value="trial">Prueba</option>
+                            <option value="suspended">Suspendido</option>
+                          </select>
+                          <input
+                            type="date"
+                            aria-label={`Fecha de corte de ${g.nombreGym}`}
+                            value={expiryDrafts[g.gym_id] ?? g.vigenciaISO ?? ''}
+                            onChange={(e) =>
+                              setExpiryDrafts((prev) => ({ ...prev, [g.gym_id]: e.target.value }))
+                            }
+                            className="rounded-xl border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono text-neutral-950"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveGymStatusAndExpiry(g)}
+                            className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                          >
+                            Guardar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAuditGymId(g.gym_id);
+                              setActiveTab('audit');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            Auditar
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedAuditGymId(g.gym_id);
-                            setActiveTab('audit');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          Auditar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const res = onToggleGymStatus?.(g.gym_id);
-                            if (res?.message) setFeedback(res.message);
-                          }}
-                          className={`rounded-xl px-3 py-2 text-xs font-bold text-white cursor-pointer ${
-                            isSuspended
-                              ? 'bg-emerald-600 hover:bg-emerald-700'
-                              : 'bg-red-600 hover:bg-red-700'
-                          }`}
-                        >
-                          {isSuspended ? 'Activar acceso' : 'Suspender acceso'}
-                        </button>
+                      {/* 2 enlaces listos para copiar */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-1 border-t border-neutral-200/70">
+                        <div className="rounded-lg bg-white border border-neutral-200 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                          <span className="truncate font-mono text-neutral-700">
+                            <strong className="font-sans text-neutral-950">Admin:</strong> {links.adminUrl}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => copyText(links.adminUrl, `adm-${g.gym_id}`)}
+                            className="shrink-0 text-indigo-700 font-bold hover:underline cursor-pointer"
+                          >
+                            {copiedLinkKey === `adm-${g.gym_id}` ? '✓' : 'Copiar'}
+                          </button>
+                        </div>
+                        <div className="rounded-lg bg-white border border-neutral-200 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                          <span className="truncate font-mono text-neutral-700">
+                            <strong className="font-sans text-neutral-950">Socios:</strong> {links.portalUrl}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => copyText(links.portalUrl, `mem-${g.gym_id}`)}
+                            className="shrink-0 text-emerald-700 font-bold hover:underline cursor-pointer"
+                          >
+                            {copiedLinkKey === `mem-${g.gym_id}` ? '✓' : 'Copiar'}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -641,7 +976,120 @@ export default function JriCommandPage({
           </div>
         )}
 
-        {/* TAB 2: BANDEJA DE SOLICITUDES */}
+        {/* TAB 2: BANDEJA DE REPORTES Y SUGERENCIAS (public.support_tickets) */}
+        {activeTab === 'tickets' && (
+          <section className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold text-neutral-950">
+                  Bandeja de Reportes y Sugerencias ({filteredTickets.length})
+                </h2>
+                <p className="text-xs text-neutral-500">
+                  Tickets enviados en tiempo real desde cualquier gimnasio a <span className="font-mono">public.support_tickets</span>.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {['Todos', 'Abierto', 'En proceso', 'Resuelto'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setTicketFilter(st)}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold border transition cursor-pointer ${
+                      ticketFilter === st
+                        ? 'border-neutral-950 bg-neutral-950 text-white'
+                        : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredTickets.length === 0 ? (
+              <div className="py-10 text-center text-xs text-neutral-500">
+                No hay tickets en estado «{ticketFilter}».
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredTickets.map((ticket) => {
+                  const statusVal = ticketStatuses[ticket.id] || ticket.status || 'Abierto';
+                  const replyVal = ticketReplies[ticket.id] ?? ticket.admin_reply ?? '';
+                  return (
+                    <div
+                      key={ticket.id}
+                      className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-extrabold text-neutral-950">
+                              {ticket.title}
+                            </span>
+                            <span className="rounded-md bg-white border border-neutral-200 px-2 py-0.5 text-[10px] font-mono font-bold text-neutral-600">
+                              {ticket.gym_name} ({ticket.gym_id})
+                            </span>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                                ticket.status === 'Resuelto'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : ticket.status === 'En proceso'
+                                  ? 'bg-indigo-100 text-indigo-800'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {ticket.status}
+                            </span>
+                          </div>
+                          <div className="text-xs text-neutral-700">{ticket.message}</div>
+                          <div className="text-[11px] font-mono text-neutral-500">
+                            Tipo: {ticket.category} · Ruta: {ticket.route || '/admin'} ·{' '}
+                            {ticket.created_at ? ticket.created_at.slice(0, 16).replace('T', ' ') : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-neutral-200">
+                        <select
+                          aria-label={`Estado ticket ${ticket.id}`}
+                          value={statusVal}
+                          onChange={(e) =>
+                            setTicketStatuses((prev) => ({ ...prev, [ticket.id]: e.target.value }))
+                          }
+                          className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-950"
+                        >
+                          <option value="Abierto">Abierto</option>
+                          <option value="En proceso">En proceso</option>
+                          <option value="Resuelto">Resuelto</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={replyVal}
+                          onChange={(e) =>
+                            setTicketReplies((prev) => ({ ...prev, [ticket.id]: e.target.value }))
+                          }
+                          placeholder="Escribe una respuesta directa para el dueño del gimnasio..."
+                          className="flex-1 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-950"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingTicketId === ticket.id}
+                          onClick={() => handleReplyTicket(ticket)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-neutral-950 px-4 py-2 text-xs font-bold text-white hover:bg-neutral-800 disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          {savingTicketId === ticket.id ? 'Guardando...' : 'Responder'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB 3: BANDEJA DE SOLICITUDES */}
         {activeTab === 'requests' && (
           <section className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -650,7 +1098,7 @@ export default function JriCommandPage({
                   Bandeja de Solicitudes Entrantes ({gymRequests.length})
                 </h2>
                 <p className="text-xs text-neutral-500">
-                  Aprueba para crear automáticamente su `gym_id`, administrador y base local/nube aislada.
+                  Aprueba para crear automáticamente su `gym_id`, slug, administrador y base aislada.
                 </p>
               </div>
               <button
@@ -768,9 +1216,10 @@ export default function JriCommandPage({
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
-                          onClick={() => {
-                            const res = onResolveRequest?.({ requestId: req.id, action: 'approve' });
-                            if (res?.gym?.gym_id) {
+                          onClick={async () => {
+                            const res = await onResolveRequest?.({ requestId: req.id, action: 'approve' });
+                            if (res?.gym) {
+                              await upsertGymMasterToCloud(res.gym).catch(() => {});
                               setSelectedAuditGymId(res.gym.gym_id);
                             }
                             if (res?.message) setFeedback(res.message);
@@ -800,7 +1249,7 @@ export default function JriCommandPage({
           </section>
         )}
 
-        {/* TAB 3: AUDITORÍA AISLADA POR GIMNASIO */}
+        {/* TAB 4: AUDITORÍA AISLADA POR GIMNASIO */}
         {activeTab === 'audit' && (
           <section className="space-y-4">
             <div className="rounded-2xl border border-neutral-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
@@ -830,7 +1279,7 @@ export default function JriCommandPage({
               <div className="rounded-2xl border border-neutral-200 bg-white p-4">
                 <div className="text-[11px] font-bold uppercase text-neutral-500">Socios</div>
                 <div className="font-mono text-xl font-black text-neutral-950 mt-1">
-                  {activeAudit.members.length}
+                  {cloudMemberCounts[activeAudit.gym.gym_id] ?? activeAudit.members.length}
                 </div>
                 <div className="text-[11px] text-emerald-700 font-semibold">
                   {activeAudit.activeMembersCount} activos · {activeAudit.expiredMembersCount} vencidos
@@ -857,15 +1306,14 @@ export default function JriCommandPage({
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Socios del gimnasio */}
               <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-2.5">
                 <div className="flex items-center gap-2 text-sm font-extrabold text-neutral-950">
                   <Users className="h-4 w-4 text-indigo-600" />
-                  Socios ({activeAudit.members.length})
+                  Socios locales en caché ({activeAudit.members.length})
                 </div>
                 <div className="max-h-64 overflow-y-auto divide-y divide-neutral-100 text-xs">
                   {activeAudit.members.length === 0 ? (
-                    <p className="py-6 text-center text-neutral-400">Sin socios en esta sucursal.</p>
+                    <p className="py-6 text-center text-neutral-400">Sin socios locales en esta sesión.</p>
                   ) : (
                     activeAudit.members.map((m) => (
                       <div key={m.id} className="py-2 flex items-center justify-between gap-2">
@@ -884,7 +1332,6 @@ export default function JriCommandPage({
                 </div>
               </div>
 
-              {/* Productos que vende */}
               <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-2.5">
                 <div className="flex items-center gap-2 text-sm font-extrabold text-neutral-950">
                   <Package className="h-4 w-4 text-emerald-600" />
@@ -910,83 +1357,13 @@ export default function JriCommandPage({
                   )}
                 </div>
               </div>
-
-              {/* Cortes de Caja */}
-              <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-2.5">
-                <div className="flex items-center gap-2 text-sm font-extrabold text-neutral-950">
-                  <Scissors className="h-4 w-4 text-neutral-700" />
-                  Cortes de Caja ({activeAudit.shiftHistory.length})
-                </div>
-                <div className="max-h-64 overflow-y-auto divide-y divide-neutral-100 text-xs">
-                  {activeAudit.shiftHistory.length === 0 ? (
-                    <p className="py-6 text-center text-neutral-400">Aún sin cortes cerrados.</p>
-                  ) : (
-                    activeAudit.shiftHistory.map((c) => (
-                      <div key={c.id} className="py-2 flex items-center justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-neutral-950">{c.fecha}</div>
-                          <div className="text-[11px] text-neutral-500">
-                            {c.trabajadorNombre} · Memb. {formatMXN(c.membresiasMXN)} · Prod.{' '}
-                            {formatMXN(c.mostradorMXN)}
-                          </div>
-                        </div>
-                        <span className="font-mono font-extrabold text-emerald-700">
-                          {formatMXN(c.netoMXN)}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {/* Movimientos */}
-              <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-2.5">
-                <div className="flex items-center gap-2 text-sm font-extrabold text-neutral-950">
-                  <ArrowUpDown className="h-4 w-4 text-indigo-600" />
-                  Movimientos en Turno ({activeAudit.transactions.length + activeAudit.expenses.length})
-                </div>
-                <div className="max-h-64 overflow-y-auto divide-y divide-neutral-100 text-xs">
-                  {activeAudit.transactions.length === 0 && activeAudit.expenses.length === 0 ? (
-                    <p className="py-6 text-center text-neutral-400">Sin movimientos abiertos.</p>
-                  ) : (
-                    <>
-                      {activeAudit.transactions.map((t) => (
-                        <div key={t.id} className="py-2 flex items-center justify-between gap-2">
-                          <div>
-                            <div className="font-bold text-neutral-950">{t.concepto}</div>
-                            <div className="text-[11px] text-neutral-500">
-                              {t.hora} · {t.metodo} · {t.origen}
-                            </div>
-                          </div>
-                          <span className="font-mono font-extrabold text-emerald-700">
-                            +{formatMXN(t.montoMXN)}
-                          </span>
-                        </div>
-                      ))}
-                      {activeAudit.expenses.map((e) => (
-                        <div key={e.id} className="py-2 flex items-center justify-between gap-2">
-                          <div>
-                            <div className="font-bold text-neutral-950">{e.concepto}</div>
-                            <div className="text-[11px] text-neutral-500">
-                              {e.hora} · {e.metodo} · Egreso
-                            </div>
-                          </div>
-                          <span className="font-mono font-extrabold text-red-700">
-                            -{formatMXN(e.montoMXN)}
-                          </span>
-                        </div>
-                      ))}
-                    </>
-                  )}
-                </div>
-              </div>
             </div>
           </section>
         )}
       </main>
 
       <footer className="border-t border-neutral-200 bg-white py-3.5 px-4 text-center text-xs font-mono font-semibold text-neutral-500">
-        Powered by J$O · Consola Maestra
+        Powered by J$O · Admin Supremo Multi-Tenant
       </footer>
     </div>
   );

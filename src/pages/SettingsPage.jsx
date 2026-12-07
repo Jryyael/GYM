@@ -303,7 +303,10 @@ export default function SettingsPage({
   activeUser,
   isAdmin = true,
   onSaveGymConfig,
+  onSaveHardwareConfig,
   onOpenSecondMonitor,
+  onOpenSupportTicket,
+  onSimulateFingerprint,
   onSwitchUser,
   onSaveUser,
   onDeleteUser,
@@ -964,8 +967,28 @@ export default function SettingsPage({
         </div>
       </form>
 
-      {/* CONECTOR PC RECEPCIÓN (HARDWARE LOCAL) */}
+      {/* CONECTOR PC RECEPCIÓN Y SOPORTE */}
       <LocalBridgeConnectorCard theme={theme} />
+
+      {onOpenSupportTicket && (
+        <section className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-extrabold text-neutral-950">
+              ¿Necesitas soporte técnico o quieres proponer una mejora?
+            </h3>
+            <p className="text-xs text-neutral-600">
+              Envía un ticket directo al equipo central J$O adjuntando tu gimnasio y ruta actual.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSupportTicket}
+            className="rounded-xl bg-neutral-950 px-4 py-2 text-xs font-extrabold text-white hover:bg-neutral-800 cursor-pointer"
+          >
+            Reportar falla / Sugerencia
+          </button>
+        </section>
+      )}
 
       {/* PRIORIDAD #2: PERSONALIZACIÓN DEL SEGUNDO MONITOR / PANTALLA CLIENTE */}
       <section

@@ -3,17 +3,7 @@ import { CheckCircle2, DoorOpen, RefreshCw, Save, Usb, XCircle } from 'lucide-re
 
 const TURNSTILE_PORT_PRESETS = [
   'AUTO',
-  'COM1',
-  'COM2',
-  'COM3',
-  'COM4',
-  'COM5',
-  'COM6',
-  'COM7',
-  'COM8',
-  'COM9',
-  'COM10',
-  'COM18',
+  ...Array.from({ length: 20 }, (_, idx) => `COM${idx + 1}`),
   '/dev/ttyUSB0',
 ];
 
@@ -27,13 +17,17 @@ export default function TurnstileUsbPanel({
   onTestTurnstile,
   compact = false,
 }) {
-  const savedPort = turnstileUsb?.puerto || 'AUTO';
+  const savedPort = turnstileUsb?.puerto || 'COM5';
   const savedBaud = Number(turnstileUsb?.baudRate) || 9600;
   const savedSeconds = Number(turnstileUsb?.ventanaSegundos) || 5;
+  const savedCommand = turnstileUsb?.comandoSerial || 'OPEN';
+  const savedWebhook = turnstileUsb?.webhookUrl || 'http://localhost:5000/open-turnstile';
 
   const [portInput, setPortInput] = useState(savedPort);
   const [baudInput, setBaudInput] = useState(savedBaud);
   const [secondsInput, setSecondsInput] = useState(savedSeconds);
+  const [commandInput, setCommandInput] = useState(savedCommand);
+  const [webhookInput, setWebhookInput] = useState(savedWebhook);
   const [realPorts, setRealPorts] = useState([]);
   const [isDetecting, setIsDetecting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -41,9 +35,11 @@ export default function TurnstileUsbPanel({
   const [lastResult, setLastResult] = useState(() => turnstileUsb || null);
 
   useEffect(() => {
-    setPortInput(turnstileUsb?.puerto || 'AUTO');
+    setPortInput(turnstileUsb?.puerto || 'COM5');
     setBaudInput(Number(turnstileUsb?.baudRate) || 9600);
     setSecondsInput(Number(turnstileUsb?.ventanaSegundos) || 5);
+    setCommandInput(turnstileUsb?.comandoSerial || 'OPEN');
+    setWebhookInput(turnstileUsb?.webhookUrl || 'http://localhost:5000/open-turnstile');
     if (turnstileUsb) setLastResult(turnstileUsb);
   }, [turnstileUsb]);
 
@@ -80,6 +76,8 @@ export default function TurnstileUsbPanel({
         puerto: portInput,
         baudRate: effectiveBaud,
         ventanaSegundos: effectiveSeconds,
+        comandoSerial: String(commandInput || 'OPEN').trim() || 'OPEN',
+        webhookUrl: String(webhookInput || '').trim(),
       });
       if (res) setLastResult(res);
     } finally {
@@ -95,6 +93,8 @@ export default function TurnstileUsbPanel({
         puerto: portInput,
         baudRate: effectiveBaud,
         ventanaSegundos: effectiveSeconds,
+        comandoSerial: String(commandInput || 'OPEN').trim() || 'OPEN',
+        webhookUrl: String(webhookInput || '').trim(),
       });
       if (res) setLastResult(res);
     } finally {
@@ -152,7 +152,7 @@ export default function TurnstileUsbPanel({
             className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm font-semibold text-neutral-950 focus:border-neutral-950 focus:outline-none"
           >
             <option value="AUTO">AUTO (1er COM real)</option>
-            {Array.from({ length: 10 }, (_, idx) => `COM${idx + 1}`).map((c) => (
+            {Array.from({ length: 20 }, (_, idx) => `COM${idx + 1}`).map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>
@@ -203,6 +203,33 @@ export default function TurnstileUsbPanel({
             value={secondsInput}
             onChange={(e) => setSecondsInput(e.target.value)}
             className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+            Comando serial personalizable (OPEN / 1 / pulso relé)
+          </label>
+          <input
+            type="text"
+            value={commandInput}
+            onChange={(e) => setCommandInput(e.target.value)}
+            placeholder="Ej. OPEN, 1 o RELAY_HEX"
+            className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+            Webhook HTTP local / IP (Arduino, ZKTeco, AccessPRO)
+          </label>
+          <input
+            type="text"
+            value={webhookInput}
+            onChange={(e) => setWebhookInput(e.target.value)}
+            placeholder="http://localhost:5000/open-turnstile"
+            className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
           />
         </div>
       </div>

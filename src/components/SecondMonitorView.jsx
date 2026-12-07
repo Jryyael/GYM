@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { PUBLIC_MEMBER_PORTAL_URL, loadGymState } from '../utils/storage.js';
+import { buildGymTenantLinks } from '../utils/tenantRouting';
 import { getLocalDateString } from '../utils/memberEnrich.js';
 import { DEFAULT_MONITOR2_CONFIG } from '../utils/theme.js';
 import { backendSync, subscribeAccessStream } from '../services/apiClient.js';
@@ -139,11 +140,15 @@ function MemberSilhouetteSvg() {
   );
 }
 
-function MonitorCheckinQrBadge() {
+function MonitorCheckinQrBadge({ slug = 'default' }) {
   const [svgMarkup, setSvgMarkup] = useState('');
+  const qrTargetUrl =
+    slug && slug !== 'default' && slug !== 'jso-centro'
+      ? buildGymTenantLinks(slug, typeof window !== 'undefined' ? window.location.origin : '').portalUrl
+      : PUBLIC_MEMBER_PORTAL_URL;
   useEffect(() => {
     let active = true;
-    QRCode.toString(PUBLIC_MEMBER_PORTAL_URL, {
+    QRCode.toString(qrTargetUrl, {
       type: 'svg',
       width: 92,
       margin: 1,
@@ -156,7 +161,7 @@ function MonitorCheckinQrBadge() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [qrTargetUrl]);
 
   if (!svgMarkup) return null;
   return (
@@ -994,7 +999,7 @@ export default function SecondMonitorView({
       )}
 
       {/* Código QR fijo visible en esquina para check-in desde /mi-gym */}
-      <MonitorCheckinQrBadge />
+      <MonitorCheckinQrBadge slug={state?.gymConfig?.slug} />
 
       {/* 5. Barra inferior negra fija a lo ancho (Kiosko recepción) */}
       <footer className="relative z-10 w-full shrink-0 bg-black text-white px-5 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">

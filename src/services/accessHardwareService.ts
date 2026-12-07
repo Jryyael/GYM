@@ -210,13 +210,18 @@ export class UsbSerialRelayAdapter implements AccessHardwareAdapter {
 
   async testPulseOpen(durationMs = 600, reason = 'Apertura torniquete'): Promise<AccessPulseResult> {
     const cleanMs = Math.min(5000, Math.max(200, Math.round(durationMs)));
+    const customCmd = String(this.config.serialCommand || 'OPEN').trim() || 'OPEN';
     try {
       if (activeSerialPort?.writable) {
         const writer = activeSerialPort.writable.getWriter();
         try {
-          // Standard CH340/LCUS / Arduino relay open command bytes + newline fallback
-          const payload = new Uint8Array([0xa0, 0x01, 0x01, 0xa2]);
-          await writer.write(payload);
+          // Envía comando serial personalizable (OPEN, 1, pulso relé) + bytes CH340/LCUS si aplica
+          if (customCmd === 'RELAY_HEX') {
+            await writer.write(new Uint8Array([0xa0, 0x01, 0x01, 0xa2]));
+          } else {
+            const encoder = new TextEncoder();
+            await writer.write(encoder.encode(`${customCmd}\n`));
+          }
         } finally {
           writer.releaseLock();
         }
@@ -224,11 +229,42 @@ export class UsbSerialRelayAdapter implements AccessHardwareAdapter {
           ok: true,
           protocol: this.protocol,
           pulseMs: cleanMs,
-          message: `Pulso directo Web Serial (${cleanMs}ms) enviado al relevador.`,
+          message: `Comando "${customCmd}" enviado por Web Serial (${cleanMs}ms · ${this.config.baudRate || 9600} baud).`,
         };
       }
 
-      const seconds = Math.max(1, Math.round((this.config.openSeconds || 5)));
+      const webhookUrl = String(this.config.ipWebhookUrl || 'http://localhost:5000/open-turnstile').trim();
+      const seconds = Math.max(1, Math.round(this.config.openSeconds || 5));
+      if (webhookUrl && /^https?:\/\/localhost/i.test(webhookUrl)) {
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 1800);
+          const localRes = await fetch(webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              port: this.config.portOrEndpoint || 'COM5',
+              baudRate: Number(this.config.baudRate) || 9600,
+              command: customCmd,
+              pulseMs: cleanMs,
+              reason,
+            }),
+            signal: ctrl.signal,
+          });
+          clearTimeout(t);
+          if (localRes.ok) {
+            return {
+              ok: true,
+              protocol: this.protocol,
+              pulseMs: cleanMs,
+              message: `Comando "${customCmd}" enviado a ${this.config.portOrEndpoint || 'COM5'} (${this.config.baudRate || 9600} baud).`,
+            };
+          }
+        } catch {
+          // Fallback al backendSync
+        }
+      }
+
       const res = await backendSync.openTurnstile(
         'hardware_adapter',
         reason,
@@ -239,7 +275,7 @@ export class UsbSerialRelayAdapter implements AccessHardwareAdapter {
         ok: Boolean(res?.ok !== false),
         protocol: this.protocol,
         pulseMs: cleanMs,
-        message: res?.message || `Pulso enviado al puerto ${this.config.portOrEndpoint || 'AUTO'}.`,
+        message: res?.message || `Pulso "${customCmd}" enviado a ${this.config.portOrEndpoint || 'AUTO'}.`,
       };
     } catch (err) {
       return {

@@ -1,11 +1,14 @@
 export const HARDWARE_BRIDGE_BASE_URL = 'http://localhost:5000';
+export const HARDWARE_BRIDGE_FALLBACK_URL = 'http://localhost:3000';
 export const CHECKIN_BROADCAST_CHANNEL = 'jso_checkin_display';
 export const LAST_CHECKIN_STORAGE_KEY = 'jso_last_checkin';
 
-const STATUS_TIMEOUT_MS = 3000;
+const STATUS_TIMEOUT_MS = 2200;
 const OPEN_GATE_TIMEOUT_MS = 7000;
 const CAPTURE_TIMEOUT_MS = 25000;
 const VERIFY_TIMEOUT_MS = 22000;
+
+let activeBridgeBaseUrl = HARDWARE_BRIDGE_BASE_URL;
 
 export function getHardwareBridgeUrl() {
   try {
@@ -18,7 +21,7 @@ export function getHardwareBridgeUrl() {
   } catch {
     // Ignore storage access errors
   }
-  return HARDWARE_BRIDGE_BASE_URL;
+  return activeBridgeBaseUrl || HARDWARE_BRIDGE_BASE_URL;
 }
 
 export function getHardwareBridgeWsUrl() {
@@ -29,7 +32,10 @@ export function getHardwareBridgeWsUrl() {
   return httpUrl.replace(/^http:\/\//i, 'ws://');
 }
 
-async function fetchBridgeJson(path, { method = 'GET', body, timeoutMs = STATUS_TIMEOUT_MS, signal } = {}) {
+async function fetchBridgeJson(
+  path,
+  { method = 'GET', body, timeoutMs = STATUS_TIMEOUT_MS, signal, baseUrlOverride } = {}
+) {
   const controller = new AbortController();
   let timedOut = false;
   let onExternalAbort = null;
@@ -49,7 +55,8 @@ async function fetchBridgeJson(path, { method = 'GET', body, timeoutMs = STATUS_
   }
 
   try {
-    const res = await fetch(`${getHardwareBridgeUrl()}${path}`, {
+    const baseUrl = baseUrlOverride || getHardwareBridgeUrl();
+    const res = await fetch(`${baseUrl}${path}`, {
       method,
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -76,7 +83,7 @@ async function fetchBridgeJson(path, { method = 'GET', body, timeoutMs = STATUS_
         ok: false,
         timeout: true,
         unreachable: true,
-        error: 'Tiempo de espera agotado al comunicar con el Conector PC (localhost:5000).',
+        error: 'Tiempo de espera agotado al comunicar con el Conector PC.',
       };
     }
     return {
@@ -85,7 +92,7 @@ async function fetchBridgeJson(path, { method = 'GET', body, timeoutMs = STATUS_
       error:
         err instanceof Error && err.message
           ? `Conector PC sin conexión (${err.message})`
-          : 'Conector PC no detectado en http://localhost:5000.',
+          : 'Conector PC no detectado en http://localhost:5000 / 3000.',
     };
   } finally {
     clearTimeout(timer);
@@ -96,15 +103,28 @@ async function fetchBridgeJson(path, { method = 'GET', body, timeoutMs = STATUS_
 }
 
 /**
- * Consulta GET http://localhost:5000/status (timeout 3s)
- * Devuelve estado en vivo de `hardware.lector` (U.are.U 4500) y `hardware.torniquete` (COM5).
+ * Consulta GET http://localhost:5000/status (con respaldo silencioso a http://localhost:3000/status)
  */
 export async function getBridgeStatus() {
   try {
-    const data = await fetchBridgeJson('/status', {
+    let data = await fetchBridgeJson('/status', {
       method: 'GET',
       timeoutMs: STATUS_TIMEOUT_MS,
+      baseUrlOverride: HARDWARE_BRIDGE_BASE_URL,
     });
+    if (data?.ok) {
+      activeBridgeBaseUrl = HARDWARE_BRIDGE_BASE_URL;
+    } else if (data?.unreachable) {
+      const fallbackData = await fetchBridgeJson('/status', {
+        method: 'GET',
+        timeoutMs: 1400,
+        baseUrlOverride: HARDWARE_BRIDGE_FALLBACK_URL,
+      });
+      if (fallbackData?.ok) {
+        activeBridgeBaseUrl = HARDWARE_BRIDGE_FALLBACK_URL;
+        data = fallbackData;
+      }
+    }
 
     const rawLector = data?.hardware?.lector;
     const lector =
@@ -160,14 +180,24 @@ export async function getBridgeStatus() {
  */
 export async function openBridgeGate(options = {}) {
   try {
-    const data = await fetchBridgeJson('/open-gate', {
+    const body = {
+      port: options.port || 'COM5',
+      baudRate: Number(options.baudRate) || 9600,
+      command: options.command || 'OPEN',
+      reason: options.reason || 'Apertura manual desde J$O',
+    };
+    let data = await fetchBridgeJson('/open-gate', {
       method: 'POST',
-      body: {
-        port: options.port || 'COM5',
-        reason: options.reason || 'Apertura manual desde J$O',
-      },
+      body,
       timeoutMs: OPEN_GATE_TIMEOUT_MS,
     });
+    if (!data?.ok && data?.status === 404) {
+      data = await fetchBridgeJson('/open-turnstile', {
+        method: 'POST',
+        body,
+        timeoutMs: OPEN_GATE_TIMEOUT_MS,
+      });
+    }
     return {
       ok: Boolean(data?.ok),
       opened: Boolean(data?.opened ?? data?.ok),

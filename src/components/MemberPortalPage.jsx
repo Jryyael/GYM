@@ -694,9 +694,15 @@ export default function MemberPortalPage({
       if (!isOfflineEffective && isSupabaseConfigured()) {
         const supaRes = await authenticateMemberPortalInSupabase({
           gymId,
+          slug: gymConfig?.slug,
           phone: cleanPhone,
           pin: cleanPin,
         });
+        if (supaRes?.gymSuspended) {
+          setRemoteGym((prev) => ({ ...(prev || {}), status: 'suspended', suspended: true }));
+          setAuthError('Suscripción suspendida · Contacta a soporte J$O');
+          return;
+        }
         if (supaRes?.ok && supaRes.member?.id) {
           matchedId = supaRes.member.id;
           matchedGymId = supaRes.member.gym_id || gymId;
@@ -1293,6 +1299,7 @@ export default function MemberPortalPage({
       const cloudRes = isSupabaseConfigured()
         ? await saveMemberBiometricsToCloud({
             memberId: member.id,
+            gymId,
             pesoKg: roundedKg,
             estaturaCm: roundedCm,
             fecha: todayISO,
@@ -1358,6 +1365,7 @@ export default function MemberPortalPage({
       const cloudRes = isSupabaseConfigured()
         ? await completeMemberDailyRoutineInCloud({
             memberId: member.id,
+            gymId,
             routine: baseRoutine,
             dayKey: dayPlan?.dayKey || todayKey,
             dateISO: todayISO,
@@ -1466,6 +1474,31 @@ export default function MemberPortalPage({
     )
   );
   const occupancyPct = Math.min(100, Math.round((currentOccupancyCount / maxGymCapacity) * 100));
+  const isPortalGymSuspended = Boolean(
+    remoteGym?.status === 'suspended' ||
+      remoteGym?.suspended === true ||
+      gymConfig?.status === 'suspended' ||
+      gymConfig?.suspended === true
+  );
+
+  if (isPortalGymSuspended) {
+    return (
+      <div className="min-h-screen bg-[#09090B] text-zinc-100 flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-3xl border border-red-500/50 bg-[#121215] p-6 sm:p-8 text-center space-y-4 shadow-2xl">
+          <div className="flex justify-center">
+            <JsoLogo size="lg" />
+          </div>
+          <h1 className="text-xl font-black text-red-400">
+            Suscripción suspendida · Contacta a soporte J$O
+          </h1>
+          <p className="text-xs text-zinc-400 leading-relaxed">
+            El portal para socios de <strong className="text-white">{effectiveGymName}</strong> se
+            encuentra temporalmente suspendido. Comunícate con la administración del gimnasio o soporte J$O.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   // Unauthenticated login gate (/mi-gym) — cleanly separated from staff Panel de Recepción (/)
   if (!member) {

@@ -6,21 +6,48 @@
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- 1. Catálogo Maestro de Gimnasios (Controlado por /jri-command)
+-- 1. Catálogo Maestro de Gimnasios (Controlado por Admin Supremo en dominio dedicado)
 CREATE TABLE IF NOT EXISTS public.gyms (
   gym_id TEXT PRIMARY KEY,
+  slug TEXT UNIQUE,
   nombre_gym TEXT NOT NULL,
   ciudad TEXT DEFAULT '',
+  estado_rep TEXT DEFAULT '',
   dueno_nombre TEXT DEFAULT '',
   telefono TEXT DEFAULT '',
   email TEXT DEFAULT '',
   plan TEXT DEFAULT 'Pro Mensual',
   vigencia_iso DATE,
+  status TEXT NOT NULL DEFAULT 'active', -- 'active' | 'trial' | 'suspended'
   activo BOOLEAN NOT NULL DEFAULT TRUE,
   suspended BOOLEAN NOT NULL DEFAULT FALSE,
+  hardware_config JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.gyms ADD COLUMN IF NOT EXISTS slug TEXT;
+ALTER TABLE public.gyms ADD COLUMN IF NOT EXISTS estado_rep TEXT DEFAULT '';
+ALTER TABLE public.gyms ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE public.gyms ADD COLUMN IF NOT EXISTS hardware_config JSONB NOT NULL DEFAULT '{}'::jsonb;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_gyms_slug_unique ON public.gyms(slug);
+
+-- 1b. Bandeja Global de Reportes y Sugerencias Multi-Tenant
+CREATE TABLE IF NOT EXISTS public.support_tickets (
+  id TEXT PRIMARY KEY,
+  gym_id TEXT NOT NULL,
+  gym_name TEXT DEFAULT '',
+  route TEXT DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'falla', -- 'falla' | 'sugerencia'
+  title TEXT NOT NULL,
+  message TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Abierto', -- 'Abierto' | 'En proceso' | 'Resuelto'
+  admin_reply TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_gym_id ON public.support_tickets(gym_id);
+CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON public.support_tickets(status);
 
 -- 2. Bandeja de Solicitudes de Alta de Gimnasios
 CREATE TABLE IF NOT EXISTS public.gym_requests (
@@ -238,11 +265,13 @@ CREATE TABLE IF NOT EXISTS public.gym_snapshots (
 );
 
 -- Semilla inicial de gimnasio maestro y socios activos (/mi-gym)
-INSERT INTO public.gyms (gym_id, nombre_gym, ciudad, dueno_nombre, telefono, email, plan, activo, suspended)
+INSERT INTO public.gyms (gym_id, slug, nombre_gym, ciudad, estado_rep, dueno_nombre, telefono, email, plan, status, activo, suspended)
 VALUES
-  ('gym-centro-01', 'J$O Centro', 'Tehuantepec', 'Jeremy', '9711000001', 'admin@gymflow.mx', 'Master', TRUE, FALSE),
-  ('default', 'J$O Sede Principal', 'Tehuantepec', 'Jeremy', '9711000001', 'admin@gymflow.mx', 'Master', TRUE, FALSE)
-ON CONFLICT (gym_id) DO NOTHING;
+  ('gym-centro-01', 'jso-centro', 'J$O Centro', 'Tehuantepec', 'Oaxaca', 'Jeremy', '9711000001', 'admin@gymflow.mx', 'Master', 'active', TRUE, FALSE),
+  ('default', 'default', 'J$O Sede Principal', 'Tehuantepec', 'Oaxaca', 'Jeremy', '9711000001', 'admin@gymflow.mx', 'Master', 'active', TRUE, FALSE)
+ON CONFLICT (gym_id) DO UPDATE SET
+  slug = COALESCE(public.gyms.slug, EXCLUDED.slug),
+  status = COALESCE(public.gyms.status, 'active');
 
 INSERT INTO public.gym_settings (gym_id, nombre_gym, capacidad_maxima)
 VALUES
@@ -364,7 +393,7 @@ DECLARE
 BEGIN
   FOR tbl IN
     SELECT unnest(ARRAY[
-      'gyms', 'gym_requests', 'gym_settings', 'members', 'staff',
+      'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'staff',
       'inventory', 'movements', 'shifts', 'machines', 'routines',
       'access_logs', 'checkins', 'announcements', 'gym_snapshots'
     ])
@@ -379,7 +408,7 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.access_logs, public.checkins, public.announcements, public.gym_snapshots';
+    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.access_logs, public.checkins, public.announcements, public.gym_snapshots';
   END IF;
 EXCEPTION WHEN OTHERS THEN
   NULL;

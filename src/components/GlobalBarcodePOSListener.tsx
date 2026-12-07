@@ -28,8 +28,18 @@ export interface BarcodeProduct {
   imagenUrl?: string;
 }
 
+export interface HidMemberRecord {
+  id: string;
+  nombre?: string;
+  name?: string;
+  telefono?: string;
+  phone?: string;
+  huellaId?: string;
+}
+
 interface GlobalBarcodePOSListenerProps {
   products: BarcodeProduct[];
+  members?: HidMemberRecord[];
   gymConfig?: {
     nombreGym?: string;
     hardwareConfig?: ReturnType<typeof loadHardwareConfig>;
@@ -45,6 +55,7 @@ interface GlobalBarcodePOSListenerProps {
     method: string;
   }) => boolean | void;
   onBarcodeMatchedProduct?: (product: BarcodeProduct) => void;
+  onMemberQrOrBarcodeCheckin?: (member: HidMemberRecord, rawCode: string) => void;
   onOpenCashShift?: (payload: { turno?: string; fondoInicialMXN?: number }) => void;
   onRegisterProductWithBarcode?: (barcode: string) => void;
   onNotify?: (msg: string) => void;
@@ -58,6 +69,50 @@ export function isEditableElementForBarcode(el: Element | null): boolean {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (el.isContentEditable) return true;
   return false;
+}
+
+/** Busca un socio a partir de un token leído por pistola HID láser o escáner QR USB (sin enfocar input). */
+export function findMemberByBarcodeOrQr(
+  members: HidMemberRecord[],
+  rawCode: string
+): HidMemberRecord | null {
+  const code = String(rawCode || '').trim();
+  if (!code || !Array.isArray(members) || members.length === 0) return null;
+
+  let extractedId = '';
+  // Formato credencial /mi-gym: JSO|<gymId>|<memberId>|<phoneOrHuella>
+  if (/^JSO\|/i.test(code)) {
+    const parts = code.split('|');
+    if (parts[2]) extractedId = String(parts[2]).trim();
+  } else if (code.startsWith('{') && code.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(code);
+      if (parsed?.memberId || parsed?.id) {
+        extractedId = String(parsed.memberId || parsed.id).trim();
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  } else if (/memberId=([^&\s]+)/i.test(code)) {
+    const m = code.match(/memberId=([^&\s]+)/i);
+    if (m?.[1]) extractedId = decodeURIComponent(m[1]).trim();
+  }
+
+  const candidateLower = (extractedId || code).toLowerCase();
+  const digits = code.replace(/\D/g, '');
+  const cleanPhone = digits.length >= 10 ? digits.slice(-10) : '';
+
+  return (
+    members.find((m) => {
+      const mid = String(m.id || '').trim().toLowerCase();
+      const mHuella = String(m.huellaId || '').trim().toLowerCase();
+      const mPhoneDigits = String(m.telefono || m.phone || '').replace(/\D/g, '').slice(-10);
+      if (mid && mid === candidateLower) return true;
+      if (mHuella && mHuella === candidateLower) return true;
+      if (cleanPhone && mPhoneDigits && cleanPhone === mPhoneDigits) return true;
+      return false;
+    }) || null
+  );
 }
 
 /** Busca un producto por código de barras (coincidencia exacta normalizada). */
@@ -79,6 +134,7 @@ export function findProductByBarcode(
  */
 export default function GlobalBarcodePOSListener({
   products = [],
+  members = [],
   gymConfig,
   theme,
   activeUser,
@@ -88,6 +144,7 @@ export default function GlobalBarcodePOSListener({
   disabled = false,
   onCompleteSale,
   onBarcodeMatchedProduct,
+  onMemberQrOrBarcodeCheckin,
   onOpenCashShift,
   onRegisterProductWithBarcode,
   onNotify,
@@ -116,6 +173,21 @@ export default function GlobalBarcodePOSListener({
 
       const minLength = Math.max(2, Number(hardwareCfg.barcode.minLength) || 4);
       if (code.length < minLength) return;
+
+      // 1. Prioridad Check-in instantáneo si el escáner HID leyó una credencial / QR / clave de socio
+      if (hardwareCfg.barcode.checkinOnMemberScan !== false && onMemberQrOrBarcodeCheckin) {
+        const matchedMember = findMemberByBarcodeOrQr(members, code);
+        if (matchedMember) {
+          if (hardwareCfg.barcode.playBeepOnScan) {
+            playHardwareTone('access_ok');
+          }
+          setUnknownBarcode(null);
+          setModalError('');
+          setExpressOpen(false);
+          onMemberQrOrBarcodeCheckin(matchedMember, code);
+          return;
+        }
+      }
 
       const found = findProductByBarcode(products, code);
       if (!found) {
@@ -172,9 +244,12 @@ export default function GlobalBarcodePOSListener({
     },
     [
       disabled,
+      hardwareCfg.barcode.checkinOnMemberScan,
       hardwareCfg.barcode.minLength,
       hardwareCfg.barcode.playBeepOnScan,
+      members,
       onBarcodeMatchedProduct,
+      onMemberQrOrBarcodeCheckin,
       products,
     ]
   );
@@ -183,7 +258,9 @@ export default function GlobalBarcodePOSListener({
     if (disabled || typeof window === 'undefined') return undefined;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!hardwareCfg.barcode.autoOpenPosOnScan) return;
+      if (!hardwareCfg.barcode.autoOpenPosOnScan && hardwareCfg.barcode.checkinOnMemberScan === false) {
+        return;
+      }
       if (e.ctrlKey || e.altKey || e.metaKey) return;
 
       const activeEl = (document.activeElement as Element | null) || (e.target as Element | null);
