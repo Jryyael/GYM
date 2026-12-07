@@ -99,7 +99,7 @@ function handleNativeWebViewMessage(evt) {
     return;
   }
 
-  if (msgType === 'ENROLLMENT_PROGRESS') {
+  if (msgType === 'ENROLLMENT_PROGRESS' || msgType === 'FINGERPRINT_ENROLL_PROGRESS') {
     webViewSubscribers.forEach((sub) => {
       try {
         sub.onScan?.({
@@ -108,6 +108,7 @@ function handleNativeWebViewMessage(evt) {
           progress: Number(raw.step) || 0,
           step: Number(raw.step) || 0,
           featuresNeeded: Number(raw.featuresNeeded) || 0,
+          memberId: raw.memberId || '',
           message: raw.message || '',
         });
       } catch {}
@@ -246,6 +247,33 @@ export function logNativeCheckinCloud({ memberId = '', memberName = '', gymId = 
       memberName: String(memberName || 'Socio'),
       gymId: String(gymId || 'default'),
       method: String(method || 'fingerprint'),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function deleteNativeMemberFingerprint(memberId = '') {
+  if (!isNativeWebView2() || !memberId) return false;
+  try {
+    ensureWebViewListenerAttached();
+    window.chrome.webview.postMessage({
+      type: 'DELETE_MEMBER_FINGERPRINT',
+      memberId: String(memberId),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function activateNativeCheckinCooldown() {
+  if (!isNativeWebView2()) return false;
+  try {
+    ensureWebViewListenerAttached();
+    window.chrome.webview.postMessage({
+      type: 'ACTIVATE_CHECKIN_COOLDOWN',
     });
     return true;
   } catch {

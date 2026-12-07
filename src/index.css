@@ -111,3 +111,41 @@
 .animate-shift-sunset {
   animation: shiftSunsetGlow 3.2s ease-in-out infinite;
 }
+
+@media print {
+  @page {
+    margin: 0 !important;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body > *:not(#jso-thermal-print-root) {
+    display: none !important;
+  }
+
+  #jso-thermal-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .jso-thermal-sheet-58 {
+    width: 58mm !important;
+    max-width: 58mm !important;
+  }
+
+  .jso-thermal-sheet-80 {
+    width: 80mm !important;
+    max-width: 80mm !important;
+  }
+}

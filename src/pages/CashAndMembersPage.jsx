@@ -28,8 +28,16 @@ import {
 } from 'lucide-react';
 import { MEMBERSHIP_RATES, PAYMENT_METHODS } from '../data/mockData';
 import { computeCashSummary, isWithinGymHours } from '../services/gymApi';
+import { loadHardwareConfig, saveHardwareConfig } from '../services/hardwareConfigStore';
+import { printThermalTicket } from '../services/thermalPrinterService';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
-import { enrichMember, normalizeText, sortMembersByUrgency, toISODate } from '../utils/memberEnrich';
+import {
+  computeMembershipExpiryISO,
+  enrichMember,
+  normalizeText,
+  sortMembersByUrgency,
+  toISODate,
+} from '../utils/memberEnrich';
 import QRCode from 'qrcode';
 import {
   PUBLIC_MEMBER_PORTAL_URL,
@@ -150,6 +158,10 @@ export default function CashAndMembersPage({
   const [amount, setAmount] = useState(planPrices.Mensualidad || 750);
   const [payMethod, setPayMethod] = useState('Efectivo');
   const [isCharging, setIsCharging] = useState(false);
+  const [autoPrintMembership, setAutoPrintMembership] = useState(() =>
+    Boolean(loadHardwareConfig()?.printer?.autoPrintOnCheckout)
+  );
+  const [lastMembershipTicket, setLastMembershipTicket] = useState(null);
 
   const [cashTab, setCashTab] = useState(initialCashTab);
   const pendingPaymentNotices = useMemo(
@@ -404,16 +416,62 @@ export default function CashAndMembersPage({
     setAmount(planPrices[nextType] || member.montoHabitualMXN || 750);
   };
 
+  const buildMembershipTicketPayload = (member, planLabel, paidAmount, methodLabel) => {
+    const baseISO =
+      member?.fechaVencimiento && member.fechaVencimiento >= toISODate()
+        ? member.fechaVencimiento
+        : toISODate();
+    const nextExpiry = computeMembershipExpiryISO(baseISO, planLabel || 'Mensualidad');
+    const gymTitle = gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'J$O GYM';
+    return {
+      type: 'membresia',
+      gymName: gymTitle,
+      subtitle: 'Renovación de Membresía',
+      socioNombre: member?.nombre || 'Socio',
+      fechaVencimiento: nextExpiry,
+      turno: resolvedShift,
+      operador: activeUser?.nombre || 'Recepción',
+      metodo: methodLabel || payMethod,
+      fecha: toISODate(),
+      hora: new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }),
+      items: [
+        {
+          nombre: `Membresía ${planLabel || 'Mensualidad'} (${member?.nombre || 'Socio'})`,
+          qty: 1,
+          precioMXN: paidAmount,
+          subtotal: paidAmount,
+        },
+      ],
+      totalMXN: paidAmount,
+    };
+  };
+
+  const toggleAutoPrintMembership = (checked) => {
+    setAutoPrintMembership(checked);
+    const prev = loadHardwareConfig();
+    saveHardwareConfig({
+      ...prev,
+      printer: { ...prev.printer, autoPrintOnCheckout: checked },
+    });
+  };
+
   const handleConfirmInlineCharge = (memberId) => {
     if (isCharging || !isCashOpen) return;
+    const memberObj = enrichedMembers.find((m) => m.id === memberId) || members.find((m) => m.id === memberId);
+    const finalAmt = Math.max(10, Number(amount) || planPrices[feeType]);
+    const ticketSnapshot = buildMembershipTicketPayload(memberObj, feeType, finalAmt, payMethod);
     setIsCharging(true);
     setTimeout(() => {
       onRegisterPayment({
         memberId,
         feeType,
-        amount: Math.max(10, Number(amount) || planPrices[feeType]),
+        amount: finalAmt,
         method: payMethod,
       });
+      setLastMembershipTicket(ticketSnapshot);
+      if (autoPrintMembership) {
+        printThermalTicket(ticketSnapshot, gymConfig?.hardwareConfig?.printer);
+      }
       setChargingMemberId(null);
       setIsCharging(false);
     }, 150);
@@ -925,6 +983,24 @@ export default function CashAndMembersPage({
                 )}
               </div>
 
+              {lastMembershipTicket && (
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+                  <span className="font-semibold">
+                    Recibo listo: <strong>{lastMembershipTicket.socioNombre}</strong> ·{' '}
+                    {formatMXN(lastMembershipTicket.totalMXN)} (Vence {lastMembershipTicket.fechaVencimiento})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      printThermalTicket(lastMembershipTicket, gymConfig?.hardwareConfig?.printer)
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer shrink-0"
+                  >
+                    <Printer className="h-3 w-3" /> Imprimir Ticket
+                  </button>
+                </div>
+              )}
+
               {!search && (
                 <div className="flex flex-wrap gap-1.5">
                   {FILTER_TABS.map((f) => (
@@ -1210,15 +1286,45 @@ export default function CashAndMembersPage({
                                 ))}
                               </div>
 
-                              <button
-                                type="button"
-                                disabled={isCharging}
-                                onClick={() => handleConfirmInlineCharge(m.id)}
-                                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 text-white px-3.5 py-1.5 text-xs font-bold disabled:opacity-50 hover:bg-emerald-700 cursor-pointer"
-                              >
-                                <Check className="h-3.5 w-3.5 shrink-0" />
-                                {isCharging ? 'Enviando...' : `Enviar a Cobro en Caja (${formatMXN(amount)})`}
-                              </button>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <label className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-neutral-800 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={autoPrintMembership}
+                                    onChange={(e) => toggleAutoPrintMembership(e.target.checked)}
+                                    className="h-3.5 w-3.5 accent-neutral-950 cursor-pointer"
+                                  />
+                                  Auto-imprimir al cobrar
+                                </label>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const previewTicket = buildMembershipTicketPayload(
+                                      m,
+                                      feeType,
+                                      Math.max(10, Number(amount) || planPrices[feeType]),
+                                      payMethod
+                                    );
+                                    setLastMembershipTicket(previewTicket);
+                                    printThermalTicket(previewTicket, gymConfig?.hardwareConfig?.printer);
+                                  }}
+                                  className="whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                  Imprimir Ticket
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={isCharging}
+                                  onClick={() => handleConfirmInlineCharge(m.id)}
+                                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 text-white px-3.5 py-1.5 text-xs font-bold disabled:opacity-50 hover:bg-emerald-700 cursor-pointer"
+                                >
+                                  <Check className="h-3.5 w-3.5 shrink-0" />
+                                  {isCharging ? 'Enviando...' : `Enviar a Cobro en Caja (${formatMXN(amount)})`}
+                                </button>
+                              </div>
                             </div>
                           </div>
                         )}

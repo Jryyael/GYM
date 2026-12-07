@@ -158,7 +158,7 @@ export default function UnknownFingerprintEnrollModal({
     }
 
     let finalTemplate = String(capturedTemplate || '').trim();
-    let finalHuellaId = String(capturedId || `FP-${selectedMember.id}`).trim();
+    let finalHuellaId = 'ACTIVA';
 
     if (!isValidEnrolledTemplate(finalTemplate)) {
       const capRes = await runFourTouchCapture();
@@ -172,7 +172,7 @@ export default function UnknownFingerprintEnrollModal({
         return;
       }
       finalTemplate = capRes.template;
-      finalHuellaId = capRes.huellaId || finalHuellaId;
+      finalHuellaId = capRes.huellaId || 'ACTIVA';
     }
 
     setIsSaving(true);

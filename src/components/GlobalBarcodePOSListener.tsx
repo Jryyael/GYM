@@ -20,6 +20,7 @@ import SafeImage from './SafeImage';
 export interface BarcodeProduct {
   id: string;
   barcode?: string;
+  sku?: string;
   nombre: string;
   categoria?: string;
   precioMXN: number;
@@ -123,9 +124,11 @@ export function findProductByBarcode(
   const normalized = String(rawCode || '').trim().toLowerCase();
   if (!normalized) return null;
   return (
-    (products || []).find(
-      (p) => String(p.barcode || '').trim().toLowerCase() === normalized
-    ) || null
+    (products || []).find((p) => {
+      const bc = String(p.barcode || '').trim().toLowerCase();
+      const sku = String(p.sku || '').trim().toLowerCase();
+      return (bc && bc === normalized) || (sku && sku === normalized);
+    }) || null
   );
 }
 

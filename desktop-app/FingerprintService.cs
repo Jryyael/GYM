@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
@@ -42,10 +43,134 @@ namespace JsoRecepcion
         private string enrollingMemberId = "";
         private DateTime verificationCooldownUntilUtc = DateTime.MinValue;
         private List<MemberCacheEntry> membersPool = new List<MemberCacheEntry>();
+        private readonly ConcurrentDictionary<string, Template> binaryTemplates =
+            new ConcurrentDictionary<string, Template>(StringComparer.OrdinalIgnoreCase);
 
+        public string HuellasFolder { get; private set; }
+        public int EnrolledTemplatesCount => binaryTemplates.Count;
         public bool IsReaderConnected { get; private set; }
         public string ReaderProductName { get; private set; } = "DigitalPersona U.are.U 4500";
         public string LastStatusMessage { get; private set; } = "Inicializando lector biométrico...";
+
+        public FingerprintService()
+        {
+            HuellasFolder = !string.IsNullOrWhiteSpace(Program.HuellasRoot)
+                ? Program.HuellasRoot
+                : Path.Combine(Program.AppInstallRoot, "huellas");
+            try
+            {
+                Directory.CreateDirectory(HuellasFolder);
+            }
+            catch { }
+        }
+
+        private static string SanitizeMemberIdForFile(string memberId)
+        {
+            if (string.IsNullOrWhiteSpace(memberId)) return "";
+            StringBuilder sb = new StringBuilder();
+            foreach (char ch in memberId.Trim())
+            {
+                if (char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' || ch == '.')
+                {
+                    sb.Append(ch);
+                }
+            }
+            return sb.ToString();
+        }
+
+        public string GetTemplateFilePath(string memberId)
+        {
+            string clean = SanitizeMemberIdForFile(memberId);
+            if (string.IsNullOrWhiteSpace(clean)) return "";
+            return Path.Combine(HuellasFolder, clean + ".fpt");
+        }
+
+        public int LoadAllBinaryTemplatesFromDisk()
+        {
+            int loaded = 0;
+            try
+            {
+                Directory.CreateDirectory(HuellasFolder);
+                binaryTemplates.Clear();
+                foreach (string file in Directory.GetFiles(HuellasFolder, "*.fpt"))
+                {
+                    try
+                    {
+                        string memberId = Path.GetFileNameWithoutExtension(file);
+                        if (string.IsNullOrWhiteSpace(memberId)) continue;
+                        using FileStream fs = File.OpenRead(file);
+                        Template tpl = new Template(fs);
+                        binaryTemplates[memberId] = tpl;
+                        loaded++;
+                    }
+                    catch
+                    {
+                        // Ignorar archivos .fpt dañados sin romper el arranque
+                    }
+                }
+            }
+            catch { }
+            return loaded;
+        }
+
+        public bool SaveBinaryTemplateToDisk(string memberId, Template tpl)
+        {
+            if (tpl == null || string.IsNullOrWhiteSpace(memberId)) return false;
+            try
+            {
+                Directory.CreateDirectory(HuellasFolder);
+                string cleanId = memberId.Trim();
+                string filePath = GetTemplateFilePath(cleanId);
+                if (string.IsNullOrWhiteSpace(filePath)) return false;
+                using (FileStream fs = File.Create(filePath))
+                {
+                    tpl.Serialize(fs);
+                    fs.Flush();
+                }
+                binaryTemplates[cleanId] = tpl;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool SaveBinaryTemplateBase64(string memberId, string templateBase64)
+        {
+            if (string.IsNullOrWhiteSpace(memberId) || string.IsNullOrWhiteSpace(templateBase64)) return false;
+            try
+            {
+                byte[] raw = Convert.FromBase64String(templateBase64.Trim());
+                using MemoryStream ms = new MemoryStream(raw);
+                Template tpl = new Template(ms);
+                return SaveBinaryTemplateToDisk(memberId.Trim(), tpl);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public bool DeleteBinaryTemplate(string memberId)
+        {
+            if (string.IsNullOrWhiteSpace(memberId)) return false;
+            string cleanId = memberId.Trim();
+            binaryTemplates.TryRemove(cleanId, out _);
+            try
+            {
+                string filePath = GetTemplateFilePath(cleanId);
+                if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+                {
+                    File.Delete(filePath);
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
 
         public event EventHandler<FingerprintMatchEventArgs> FingerprintVerified;
         public event EventHandler<EnrollmentStepEventArgs> EnrollmentStep;
@@ -225,10 +350,17 @@ namespace JsoRecepcion
 
                     if (enroller.TemplateStatus == Enrollment.Status.Ready)
                     {
-                        byte[] bytes = enroller.Template.Bytes;
+                        Template enrolledTemplate = enroller.Template;
+                        byte[] bytes = enrolledTemplate.Bytes;
                         string tplB64 = Convert.ToBase64String(bytes);
                         string fpHash = ComputeSha256(bytes);
-                        string huellaId = "FP-" + fpHash.Substring(0, 12).ToUpperInvariant();
+                        string huellaId = "ACTIVA";
+
+                        if (!string.IsNullOrWhiteSpace(mid))
+                        {
+                            SaveBinaryTemplateToDisk(mid, enrolledTemplate);
+                        }
+
                         isEnrolling = false;
                         enroller = null;
                         enrollingMemberId = "";
@@ -243,7 +375,7 @@ namespace JsoRecepcion
                             TemplateBase64 = tplB64,
                             FpHash = fpHash,
                             HuellaId = huellaId,
-                            Message = "Huella registrada correctamente (4/4 toques) ✓"
+                            Message = "Huella guardada en binario local (.fpt) ✓ (4/4 toques)"
                         });
                         return;
                     }
@@ -315,18 +447,53 @@ namespace JsoRecepcion
             Verification verifier = new Verification();
             Verification.Result result = new Verification.Result();
 
+            // 1) Verificación binaria 1:N ultrarrápida contra archivos locales C:\JSO-Recepcion\huellas\*.fpt
+            foreach (KeyValuePair<string, Template> kvp in binaryTemplates)
+            {
+                if (kvp.Value == null || string.IsNullOrWhiteSpace(kvp.Key)) continue;
+                try
+                {
+                    result = new Verification.Result();
+                    verifier.Verify(fs, kvp.Value, ref result);
+                    if (result.Verified)
+                    {
+                        MemberCacheEntry cachedMeta = snapshot.Find(m =>
+                            m != null && string.Equals(m.id, kvp.Key, StringComparison.OrdinalIgnoreCase)
+                        );
+                        ActivateCooldown(2.5);
+                        FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
+                        {
+                            Matched = true,
+                            MemberId = kvp.Key,
+                            MemberName = cachedMeta?.name ?? "Socio",
+                            TemplateBase64 = fsB64,
+                            FpHash = fpHash,
+                            HuellaId = "ACTIVA"
+                        });
+                        return;
+                    }
+                }
+                catch
+                {
+                    // Ignorar plantilla corrupta individual y continuar con las demás
+                }
+            }
+
+            // 2) Respaldo: verificar contra plantillas Base64 cacheadas (e hidratar .fpt en disco si coincide)
             foreach (MemberCacheEntry member in snapshot)
             {
                 if (member == null || string.IsNullOrWhiteSpace(member.fingerprint_template)) continue;
 
                 string savedTemplateBase64 = member.fingerprint_template.Trim();
                 bool matched = false;
+                Template hydratedTpl = null;
                 try
                 {
                     byte[] tplBytes = Convert.FromBase64String(savedTemplateBase64);
                     using MemoryStream ms = new MemoryStream(tplBytes);
-                    Template tpl = new Template(ms);
-                    verifier.Verify(fs, tpl, ref result);
+                    hydratedTpl = new Template(ms);
+                    result = new Verification.Result();
+                    verifier.Verify(fs, hydratedTpl, ref result);
                     if (result.Verified)
                     {
                         matched = true;
@@ -334,12 +501,15 @@ namespace JsoRecepcion
                 }
                 catch
                 {
-                    // La plantilla almacenada no es un DPFP.Template válido (p. ej. FeatureSet antiguo de 1 toque): ignorar sin comparar texto.
                     matched = false;
                 }
 
                 if (matched)
                 {
+                    if (hydratedTpl != null)
+                    {
+                        SaveBinaryTemplateToDisk(member.id, hydratedTpl);
+                    }
                     ActivateCooldown(2.5);
                     FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
                     {
@@ -348,7 +518,7 @@ namespace JsoRecepcion
                         MemberName = member.name,
                         TemplateBase64 = fsB64,
                         FpHash = fpHash,
-                        HuellaId = huellaId
+                        HuellaId = "ACTIVA"
                     });
                     return;
                 }

@@ -12,6 +12,7 @@ namespace JsoRecepcion
     {
         public static string ResolvedDigitalPersonaDir { get; private set; } = "";
         public static string AppInstallRoot { get; private set; } = ResolveInstallRoot();
+        public static string HuellasRoot { get; private set; } = ResolveHuellasRoot();
 
         [STAThread]
         private static void Main()
@@ -19,6 +20,12 @@ namespace JsoRecepcion
             try
             {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
+            }
+            catch { }
+
+            try
+            {
+                Directory.CreateDirectory(HuellasRoot);
             }
             catch { }
 
@@ -59,6 +66,17 @@ namespace JsoRecepcion
                 Directory.CreateDirectory(fallback);
                 return fallback;
             }
+        }
+
+        private static string ResolveHuellasRoot()
+        {
+            string dir = Path.Combine(AppInstallRoot, "huellas");
+            try
+            {
+                Directory.CreateDirectory(dir);
+            }
+            catch { }
+            return dir;
         }
 
         private static string[] GetCandidateSdkFolders()

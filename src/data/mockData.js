@@ -25,6 +25,7 @@ export const DEFAULT_HARDWARE_CONFIG = {
   printer: {
     mode: 'system_usb', // 'bluetooth_escpos' | 'system_usb'
     paperWidth: '58mm', // '58mm' | '80mm'
+    autoPrintOnCheckout: false,
     bluetoothDeviceName: '',
     bluetoothConnected: false,
     usbConnected: false,
@@ -36,7 +37,7 @@ export const DEFAULT_HARDWARE_CONFIG = {
     portOrEndpoint: 'COM5',
     baudRate: 9600,
     serialCommand: 'OPEN',
-    ipWebhookUrl: 'http://localhost:5000/open-turnstile',
+    ipWebhookUrl: '',
     pulseMs: 600,
     openSeconds: 5,
     connected: false,

@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Barcode,
   Check,
   ChevronDown,
   ChevronUp,
@@ -14,8 +15,14 @@ import {
 } from 'lucide-react';
 import { PAYMENT_METHODS } from '../data/mockData';
 import { buildDailySalesHistory } from '../services/gymApi';
+import { findProductByBarcode } from '../components/GlobalBarcodePOSListener';
+import {
+  loadHardwareConfig,
+  playHardwareTone,
+  saveHardwareConfig,
+} from '../services/hardwareConfigStore';
 import { printThermalTicket } from '../services/thermalPrinterService';
-import { addDaysISO, toISODate } from '../utils/memberEnrich';
+import { addDaysISO, computeMembershipExpiryISO, toISODate } from '../utils/memberEnrich';
 import { formatMXN } from '../utils/storage';
 import ProductCategoryBadge, {
   PRODUCT_CATEGORY_OPTIONS,
@@ -70,6 +77,12 @@ export default function CounterPOSPage({
   const [posFeedback, setPosFeedback] = useState('');
   const [editingProduct, setEditingProduct] = useState(null);
   const [showProductModal, setShowProductModal] = useState(false);
+  const [posScanQuery, setPosScanQuery] = useState('');
+  const [scanFlashMsg, setScanFlashMsg] = useState('');
+  const [autoPrintTicket, setAutoPrintTicket] = useState(() =>
+    Boolean(loadHardwareConfig()?.printer?.autoPrintOnCheckout)
+  );
+  const posScanInputRef = useRef(null);
 
   // Physical Closing Count state
   const [onlyDrinksFilter, setOnlyDrinksFilter] = useState(false);
@@ -93,12 +106,61 @@ export default function CounterPOSPage({
     []
   );
 
+  useEffect(() => {
+    if (posTab === 'ventas' && !showProductModal) {
+      const id = setTimeout(() => {
+        try {
+          posScanInputRef.current?.focus();
+        } catch {}
+      }, 60);
+      return () => clearTimeout(id);
+    }
+    return undefined;
+  }, [posTab, showProductModal]);
+
   const filteredProducts = useMemo(() => {
+    const q = String(posScanQuery || '').trim().toLowerCase();
     return products.filter((p) => {
-      if (category === 'Todo') return true;
-      return resolveProductCategoryKey(p.categoria, p.nombre) === category;
+      if (category !== 'Todo' && resolveProductCategoryKey(p.categoria, p.nombre) !== category) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = `${p.nombre || ''} ${p.barcode || ''} ${p.sku || ''} ${p.categoria || ''}`.toLowerCase();
+      return hay.includes(q);
     });
-  }, [products, category]);
+  }, [products, category, posScanQuery]);
+
+  const handlePosBarcodeSubmit = (rawCode) => {
+    const code = String(rawCode || posScanQuery || '').trim();
+    if (!code) return;
+    const exact = findProductByBarcode(products, code);
+    const match =
+      exact ||
+      (filteredProducts.length === 1 && code.length >= 3 ? filteredProducts[0] : null);
+    if (!match) {
+      playHardwareTone('scan_unknown');
+      setScanFlashMsg(`Código no encontrado: ${code}`);
+      setTimeout(() => setScanFlashMsg(''), 2600);
+      return;
+    }
+    if ((Number(match.stock) || 0) <= 0) {
+      playHardwareTone('scan_unknown');
+      setScanFlashMsg(`${match.nombre} está agotado (stock 0).`);
+      setTimeout(() => setScanFlashMsg(''), 2600);
+      setPosScanQuery('');
+      return;
+    }
+    addToCart(match);
+    playHardwareTone('scan_ok');
+    setScanFlashMsg(`+1 ${match.nombre} agregado (${formatMXN(match.precioMXN)})`);
+    setPosScanQuery('');
+    setTimeout(() => setScanFlashMsg(''), 2000);
+    setTimeout(() => {
+      try {
+        posScanInputRef.current?.focus();
+      } catch {}
+    }, 10);
+  };
 
   const lowStockCount = useMemo(() => {
     return products.filter((p) => Number(p.stock) <= Number(p.stockMinimo ?? 5)).length;
@@ -267,6 +329,17 @@ export default function CounterPOSPage({
 
   /** Imprime un ticket térmico limpio usando el motor dual ESC/POS Bluetooth o USB/Sistema. */
   const handlePrintTicket = async (receiptOverride = null) => {
+    const firstMembership = (receiptOverride?.items || cartDetails || []).find(
+      (it) => it?.isMembership || it?.type === 'membership'
+    );
+    const resolvedExpiry =
+      receiptOverride?.fechaVencimiento ||
+      (firstMembership
+        ? computeMembershipExpiryISO(
+            firstMembership.memberData?.fechaVencimiento || toISODate(),
+            firstMembership.planName || firstMembership.planId || 'Mensualidad'
+          )
+        : undefined);
     const receipt =
       receiptOverride ||
       (cartDetails.length > 0
@@ -285,6 +358,8 @@ export default function CounterPOSPage({
               hour: '2-digit',
               minute: '2-digit',
             }),
+            socioNombre: firstMembership?.memberData?.nombre || undefined,
+            fechaVencimiento: resolvedExpiry,
           }
         : lastReceipt);
 
@@ -292,12 +367,16 @@ export default function CounterPOSPage({
 
     try {
       const res = await printThermalTicket({
-        type: 'venta',
+        type: firstMembership ? 'membresia' : 'venta',
         gymName,
         turno: receipt.turno || currentShift,
         metodo: receipt.method || paymentMethod,
         fecha: receipt.fecha,
         hora: receipt.hora,
+        socioNombre: receipt.socioNombre,
+        fechaVencimiento: receipt.fechaVencimiento || resolvedExpiry,
+        efectivoRecibidoMXN: receipt.efectivoRecibidoMXN,
+        cambioMXN: receipt.cambioMXN,
         items: receipt.items,
         totalMXN: receipt.totalMXN,
       });
@@ -305,6 +384,15 @@ export default function CounterPOSPage({
     } catch {
       if (typeof window !== 'undefined') window.print?.();
     }
+  };
+
+  const toggleAutoPrint = (checked) => {
+    setAutoPrintTicket(checked);
+    const prev = loadHardwareConfig();
+    saveHardwareConfig({
+      ...prev,
+      printer: { ...prev.printer, autoPrintOnCheckout: checked },
+    });
   };
 
   const handleCheckout = () => {
@@ -359,6 +447,14 @@ export default function CounterPOSPage({
         setCart([]);
         setCashReceivedInput('');
         setPosFeedback(`Cobro confirmado (${formatMXN(snapshot.totalMXN)}). Lista para imprimir ticket.`);
+        if (autoPrintTicket) {
+          handlePrintTicket(snapshot);
+        }
+        setTimeout(() => {
+          try {
+            posScanInputRef.current?.focus();
+          } catch {}
+        }, 40);
       } catch (err) {
         setPosFeedback(err?.message || 'No se pudo completar la venta.');
       } finally {
@@ -1083,6 +1179,48 @@ export default function CounterPOSPage({
             </div>
           )}
 
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <div className="relative flex-1">
+              <Barcode className="h-4 w-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={posScanInputRef}
+                type="text"
+                value={posScanQuery}
+                onChange={(e) => setPosScanQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handlePosBarcodeSubmit(posScanQuery);
+                  }
+                }}
+                placeholder="Escanea código de barras / SKU + Enter, o busca producto..."
+                aria-label="Escáner de código de barras o buscador de productos"
+                className="w-full rounded-xl border border-neutral-300 bg-white pl-9 pr-16 py-2 text-xs font-semibold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              />
+              {posScanQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPosScanQuery('');
+                    posScanInputRef.current?.focus();
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md border border-neutral-200 bg-neutral-100 px-2 py-0.5 text-[10px] font-bold text-neutral-700 hover:bg-neutral-200 cursor-pointer"
+                >
+                  Limpiar
+                </button>
+              )}
+            </div>
+            {scanFlashMsg && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-900 shrink-0"
+              >
+                {scanFlashMsg}
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-wrap gap-1.5">
             {visibleCategories.map((cat) => (
               <button
@@ -1358,6 +1496,16 @@ export default function CounterPOSPage({
                 : `Confirmar Compra / Cobrar (${formatMXN(cartTotal)})`}
             </button>
 
+            <label className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs font-semibold text-neutral-800 cursor-pointer">
+              <span>Auto-imprimir ticket al cobrar</span>
+              <input
+                type="checkbox"
+                checked={autoPrintTicket}
+                onChange={(e) => toggleAutoPrint(e.target.checked)}
+                className="h-4 w-4 accent-neutral-950 cursor-pointer"
+              />
+            </label>
+
             <button
               type="button"
               disabled={cartDetails.length === 0 && !lastReceipt}
@@ -1366,10 +1514,10 @@ export default function CounterPOSPage({
             >
               <Printer className="h-3.5 w-3.5" />
               {cartDetails.length > 0
-                ? 'Imprimir ticket'
+                ? 'Imprimir Ticket'
                 : lastReceipt
-                ? `Imprimir último ticket (${formatMXN(lastReceipt.totalMXN)})`
-                : 'Imprimir ticket'}
+                ? `Imprimir Último Ticket (${formatMXN(lastReceipt.totalMXN)})`
+                : 'Imprimir Ticket'}
             </button>
           </div>
         </aside>

@@ -436,7 +436,7 @@ export default function HardwarePeripheralsPanel({
                 }
                 className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-950"
               >
-                <option value="bridge_sdk">Puente Local SDK Huella (localhost:5000 / 3000)</option>
+                <option value="bridge_sdk">App Nativa Windows (J$O Recepción + U.are.U 4500)</option>
                 <option value="usb_serial_relay">USB Serial / Arduino / Relé COM (COM1-COM20)</option>
                 <option value="ip_webhook">Webhook HTTP / ZKTeco / AccessPRO</option>
                 <option value="simulator">Modo Simulador</option>
@@ -451,11 +451,11 @@ export default function HardwarePeripheralsPanel({
                   </label>
                   <input
                     type="text"
-                    value={hwConfig.accessHardware.ipWebhookUrl || 'http://localhost:5000/open-turnstile'}
+                    value={hwConfig.accessHardware.ipWebhookUrl || ''}
                     onChange={(e) =>
                       updateAndPersist('accessHardware', { ipWebhookUrl: e.target.value })
                     }
-                    placeholder="http://localhost:5000/open-turnstile"
+                    placeholder="http://192.168.1.200/open-turnstile"
                     className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-mono text-neutral-950"
                   />
                 </div>

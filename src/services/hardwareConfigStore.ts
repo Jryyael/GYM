@@ -16,6 +16,7 @@ export interface BarcodeHardwareConfig {
 export interface PrinterHardwareConfig {
   mode: 'bluetooth_escpos' | 'system_usb';
   paperWidth: '58mm' | '80mm';
+  autoPrintOnCheckout?: boolean;
   bluetoothDeviceName: string;
   bluetoothConnected: boolean;
   usbConnected?: boolean;

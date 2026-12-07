@@ -116,8 +116,9 @@ namespace JsoRecepcion
 
         private async Task InitializeDesktopAsync()
         {
-            // 1) Iniciar caché local + lector DigitalPersona inmediatamente
+            // 1) Iniciar caché local + plantillas binarias (*.fpt) + lector DigitalPersona inmediatamente
             fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
+            fingerprint.LoadAllBinaryTemplatesFromDisk();
             fingerprint.StartContinuousCapture();
 
             // 2) Inicializar WebView2 con perfil persistente en C:\JSO-Recepcion\webview_data
@@ -241,12 +242,33 @@ namespace JsoRecepcion
 
                             if (!string.IsNullOrWhiteSpace(memberId) && !string.IsNullOrWhiteSpace(tplB64))
                             {
+                                fingerprint.SaveBinaryTemplateBase64(memberId, tplB64);
                                 syncService.UpdateLocalFingerprint(memberId, tplB64, memberName, status, gymId);
                                 fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
                                 fingerprint.ActivateCooldown(2.5);
                                 PostHardwareStatus(reqId);
                             }
                         }
+                        break;
+
+                    case "DELETE_FINGERPRINT":
+                    case "DELETE_MEMBER_FINGERPRINT":
+                        {
+                            string memberId = root.TryGetProperty("memberId", out JsonElement mEl)
+                                ? (mEl.GetString() ?? "")
+                                : (root.TryGetProperty("id", out JsonElement iEl) ? (iEl.GetString() ?? "") : "");
+                            if (!string.IsNullOrWhiteSpace(memberId))
+                            {
+                                fingerprint.DeleteBinaryTemplate(memberId);
+                                syncService.UpdateLocalFingerprint(memberId, "", "", "", "");
+                                fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
+                                PostHardwareStatus(reqId);
+                            }
+                        }
+                        break;
+
+                    case "ACTIVATE_CHECKIN_COOLDOWN":
+                        fingerprint.ActivateCooldown(2.5);
                         break;
 
                     case "SYNC_MEMBERS_CACHE":
@@ -387,15 +409,34 @@ namespace JsoRecepcion
 
         private async Task HandleNativeEnrollmentStepAsync(EnrollmentStepEventArgs e)
         {
-            PostMessageToWeb(new
+            var progressPayload = new
             {
-                type = "ENROLLMENT_PROGRESS",
                 step = e.Step,
                 featuresNeeded = e.FeaturesNeeded,
                 completed = e.Completed,
                 failed = e.Failed,
                 memberId = e.MemberId,
                 message = e.Message
+            };
+            PostMessageToWeb(new
+            {
+                type = "FINGERPRINT_ENROLL_PROGRESS",
+                progressPayload.step,
+                progressPayload.featuresNeeded,
+                progressPayload.completed,
+                progressPayload.failed,
+                progressPayload.memberId,
+                progressPayload.message
+            });
+            PostMessageToWeb(new
+            {
+                type = "ENROLLMENT_PROGRESS",
+                progressPayload.step,
+                progressPayload.featuresNeeded,
+                progressPayload.completed,
+                progressPayload.failed,
+                progressPayload.memberId,
+                progressPayload.message
             });
 
             if (e.Completed && !string.IsNullOrWhiteSpace(e.TemplateBase64))
@@ -405,13 +446,14 @@ namespace JsoRecepcion
                     await syncService.UploadFingerprintTemplateAsync(e.MemberId, config.gymId, e.TemplateBase64);
                     fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
                 }
+                PostHardwareStatus();
                 PostMessageToWeb(new
                 {
                     type = "ENROLLMENT_COMPLETE",
                     ok = true,
                     memberId = e.MemberId,
                     templateBase64 = e.TemplateBase64,
-                    huellaId = e.HuellaId,
+                    huellaId = string.IsNullOrWhiteSpace(e.HuellaId) ? "ACTIVA" : e.HuellaId,
                     fpHash = e.FpHash,
                     message = e.Message
                 });
@@ -449,7 +491,9 @@ namespace JsoRecepcion
                 comPorts = comObjects,
                 printers = printerObjects,
                 biometricReaders = fingerprint.IsReaderConnected ? new[] { fingerprint.ReaderProductName } : Array.Empty<string>(),
-                cachedMembersCount = syncService.GetCachedMembersSnapshot().Count
+                cachedMembersCount = syncService.GetCachedMembersSnapshot().Count,
+                enrolledTemplatesCount = fingerprint.EnrolledTemplatesCount,
+                huellasDir = fingerprint.HuellasFolder
             });
         }
 

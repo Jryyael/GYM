@@ -23,6 +23,7 @@ export default function ProductFormModal({
   // Create / Edit fields
   const [nombre, setNombre] = useState(product?.nombre || '');
   const [barcode, setBarcode] = useState(product?.barcode || initialBarcode || '');
+  const [sku, setSku] = useState(product?.sku || '');
   const [categoria, setCategoria] = useState(() =>
     resolveProductCategoryKey(product?.categoria, product?.nombre)
   );
@@ -96,6 +97,7 @@ export default function ProductFormModal({
       onSaveProduct({
         id: product?.id || `PRD-${Math.floor(20 + Math.random() * 79)}`,
         barcode: barcode.trim(),
+        sku: sku.trim(),
         nombre: cleanName,
         categoria: categoryLabel,
         precioMXN: Math.max(1, Number(precioMXN) || 0),
@@ -242,24 +244,44 @@ export default function ProductFormModal({
                 />
               </div>
 
-              <div>
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700 mb-1.5">
-                  <Barcode className="h-3.5 w-3.5 text-neutral-500" />
-                  Código de barras (opcional · escanea aquí sin enviar)
-                </label>
-                <input
-                  type="text"
-                  value={barcode}
-                  onChange={(e) => setBarcode(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                    }
-                  }}
-                  placeholder="Ej. 7501000100014"
-                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700 mb-1.5">
+                    <Barcode className="h-3.5 w-3.5 text-neutral-500" />
+                    Código de barras
+                  </label>
+                  <input
+                    type="text"
+                    value={barcode}
+                    onChange={(e) => setBarcode(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }
+                    }}
+                    placeholder="Escanea aquí sin enviar..."
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                    SKU / Clave interna
+                  </label>
+                  <input
+                    type="text"
+                    value={sku}
+                    onChange={(e) => setSku(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }
+                    }}
+                    placeholder="Ej. PROT-WHEY-1"
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex items-center gap-3">

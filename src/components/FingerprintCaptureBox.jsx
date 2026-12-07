@@ -3,6 +3,7 @@ import { AlertCircle, Check, Fingerprint, RotateCcw, Usb, X } from 'lucide-react
 import { backendSync } from '../services/apiClient';
 import {
   captureBridgeFingerprint,
+  deleteNativeMemberFingerprint,
   getBridgeStatus,
   subscribeBridgeEvents,
 } from '../services/hardwareBridge';
@@ -88,11 +89,12 @@ export default function FingerprintCaptureBox({
 
   const handleReset = () => {
     abortCapture(true);
+    if (memberId) deleteNativeMemberFingerprint(memberId);
     setStep(0);
     setIsReading(false);
     setErrorMsg('');
     setHardwareNote('');
-    setStatusMessage('Huella reiniciada. Presiona "Capturar huella" para leer 3 toques.');
+    setStatusMessage('Huella reiniciada. Presiona "Capturar huella" para leer 4 toques.');
     onChange?.('', activePort, null);
   };
 
@@ -118,7 +120,7 @@ export default function FingerprintCaptureBox({
     } else {
       setErrorMsg(
         res?.mensaje ||
-          'No se detectó el lector U.are.U 4500 ni el Conector PC (localhost:5000). Verifica USB y que el conector esté abierto.'
+          'No se detectó el lector DigitalPersona U.are.U 4500. Verifica USB y abre J$O Recepción.'
       );
     }
   };
@@ -158,7 +160,7 @@ export default function FingerprintCaptureBox({
       },
     });
 
-    // 1) Intentar primero con el Conector PC local (http://localhost:5000/capture-fingerprint)
+    // 1) Captura nativa 4 toques (DPFP.Template) en J$O Recepción
     const bridgeCap = await captureBridgeFingerprint({
       memberId,
       signal: controller.signal,
@@ -175,10 +177,10 @@ export default function FingerprintCaptureBox({
       abortRef.current = null;
       setIsReading(false);
       setBridgeLectorConnected(true);
-      const nextHuellaId = bridgeCap.huellaId || `FP-${Date.now().toString().slice(-6)}`;
+      const nextHuellaId = bridgeCap.huellaId || 'ACTIVA';
       setStep(3);
       setStatusMessage('Huella registrada correctamente ✓');
-      setHardwareNote(`Template Base64 capturado desde Conector PC (${nextHuellaId}).`);
+      setHardwareNote('Plantilla binaria DPFP (.fpt) guardada localmente.');
       onChange?.(nextHuellaId, bridgeLectorLabel || activePort, {
         huellaTemplate: bridgeCap.template,
         huellaFpHash: bridgeCap.fpHash || '',

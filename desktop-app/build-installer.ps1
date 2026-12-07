@@ -78,6 +78,7 @@ $ProgressPreference = 'SilentlyContinue'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TargetDir = 'C:\JSO-Recepcion'
 $DataDir = Join-Path $TargetDir 'data'
+$HuellasDir = Join-Path $TargetDir 'huellas'
 $WebViewDir = Join-Path $TargetDir 'webview_data'
 
 Write-Host '[1/5] Deteniendo instancia abierta de JSO-Recepcion.exe (conservando datos y sesion)...' -ForegroundColor Cyan
@@ -87,6 +88,7 @@ Start-Sleep -Milliseconds 600
 Write-Host '[2/5] Creando C:\JSO-Recepcion y agregando exclusion en Windows Defender...' -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+New-Item -ItemType Directory -Force -Path $HuellasDir | Out-Null
 New-Item -ItemType Directory -Force -Path $WebViewDir | Out-Null
 try {
   Add-MpPreference -ExclusionPath $TargetDir -ErrorAction SilentlyContinue

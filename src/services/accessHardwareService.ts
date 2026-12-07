@@ -233,7 +233,7 @@ export class UsbSerialRelayAdapter implements AccessHardwareAdapter {
         };
       }
 
-      const webhookUrl = String(this.config.ipWebhookUrl || 'http://localhost:5000/open-turnstile').trim();
+      const webhookUrl = String(this.config.ipWebhookUrl || '').trim();
       const seconds = Math.max(1, Math.round(this.config.openSeconds || 5));
       if (webhookUrl && /^https?:\/\/localhost/i.test(webhookUrl)) {
         try {

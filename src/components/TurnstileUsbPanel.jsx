@@ -22,7 +22,7 @@ export default function TurnstileUsbPanel({
   const savedBaud = Number(turnstileUsb?.baudRate) || 9600;
   const savedSeconds = Number(turnstileUsb?.ventanaSegundos) || 5;
   const savedCommand = turnstileUsb?.comandoSerial || 'OPEN';
-  const savedWebhook = turnstileUsb?.webhookUrl || 'http://localhost:5000/open-turnstile';
+  const savedWebhook = turnstileUsb?.webhookUrl || '';
 
   const [portInput, setPortInput] = useState(savedPort);
   const [baudInput, setBaudInput] = useState(savedBaud);
@@ -40,7 +40,7 @@ export default function TurnstileUsbPanel({
     setBaudInput(Number(turnstileUsb?.baudRate) || 9600);
     setSecondsInput(Number(turnstileUsb?.ventanaSegundos) || 5);
     setCommandInput(turnstileUsb?.comandoSerial || 'OPEN');
-    setWebhookInput(turnstileUsb?.webhookUrl || 'http://localhost:5000/open-turnstile');
+    setWebhookInput(turnstileUsb?.webhookUrl || '');
     if (turnstileUsb) setLastResult(turnstileUsb);
   }, [turnstileUsb]);
 
@@ -247,13 +247,13 @@ export default function TurnstileUsbPanel({
           <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
             Webhook HTTP local / IP (Arduino, ZKTeco, AccessPRO)
           </label>
-          <input
-            type="text"
-            value={webhookInput}
-            onChange={(e) => setWebhookInput(e.target.value)}
-            placeholder="http://localhost:5000/open-turnstile"
-            className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
-          />
+            <input
+              type="text"
+              value={webhookInput}
+              onChange={(e) => setWebhookInput(e.target.value)}
+              placeholder="http://192.168.1.200/open-turnstile"
+              className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+            />
         </div>
       </div>
 

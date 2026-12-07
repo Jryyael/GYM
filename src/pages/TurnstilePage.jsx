@@ -683,8 +683,8 @@ export default function TurnstilePage({
       startTurnstileOpen(`Pulso serial enviado (${targetPort}) ✓`);
       return;
     }
-    setTurnstileState('Puente sin conexión');
-    setTurnstileMessage(`Conector PC no detectado en http://127.0.0.1:5000 (${targetPort}).`);
+    setTurnstileState('App Windows no detectada');
+    setTurnstileMessage(`Abre J$O Recepción en Windows para operar el torniquete (${targetPort}).`);
   };
 
   const handleDetectUsbSerialPorts = async (target = 'turnstile') => {

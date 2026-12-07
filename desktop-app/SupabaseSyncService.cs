@@ -149,7 +149,7 @@ namespace JsoRecepcion
             try
             {
                 string scope = string.IsNullOrWhiteSpace(config.gymId) ? "default" : config.gymId.Trim();
-                string cols = "id,name,gym_id,status,plan,expiry_date,streak,fingerprint_template,updated_at";
+                string cols = "id,name,gym_id,status,plan,expiry_date,streak,fingerprint_id,fingerprint_template,updated_at";
                 string url = restBase + "/members?select=" + cols + "&gym_id=eq." + Uri.EscapeDataString(scope) + "&order=name.asc&limit=5000";
 
                 using HttpRequestMessage req = CreateRequest(HttpMethod.Get, url, key, null, null);
@@ -284,6 +284,7 @@ namespace JsoRecepcion
             {
                 var patch = new Dictionary<string, object>
                 {
+                    ["fingerprint_id"] = "ACTIVA",
                     ["fingerprint_template"] = templateBase64 ?? "",
                     ["updated_at"] = DateTime.UtcNow.ToString("o")
                 };
@@ -291,7 +292,14 @@ namespace JsoRecepcion
                 string url = restBase + "/members?id=eq." + Uri.EscapeDataString(memberId) + "&gym_id=eq." + Uri.EscapeDataString(gymId);
                 using HttpRequestMessage req = CreateRequest(HttpMethod.Patch, url, key, payload, "return=minimal");
                 using HttpResponseMessage res = await http.SendAsync(req);
-                return res.IsSuccessStatusCode;
+                if (!res.IsSuccessStatusCode)
+                {
+                    string fallbackUrl = restBase + "/members?id=eq." + Uri.EscapeDataString(memberId);
+                    using HttpRequestMessage req2 = CreateRequest(HttpMethod.Patch, fallbackUrl, key, payload, "return=minimal");
+                    using HttpResponseMessage res2 = await http.SendAsync(req2);
+                    return res2.IsSuccessStatusCode;
+                }
+                return true;
             }
             catch
             {

@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS public.members (
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS fingerprint_id TEXT DEFAULT '';
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS fingerprint_template TEXT DEFAULT '';
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS phone TEXT DEFAULT '';
+ALTER TABLE public.members ADD COLUMN IF NOT EXISTS name TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_members_gym_id ON public.members(gym_id);
 CREATE INDEX IF NOT EXISTS idx_members_gym_vencimiento ON public.members(gym_id, fecha_vencimiento);
 
@@ -131,6 +132,7 @@ CREATE TABLE IF NOT EXISTS public.inventory (
   nombre TEXT NOT NULL,
   categoria TEXT DEFAULT 'General',
   barcode TEXT DEFAULT '',
+  sku TEXT DEFAULT '',
   precio_mxn NUMERIC(10,2) NOT NULL DEFAULT 0,
   costo_mxn NUMERIC(10,2) DEFAULT 0,
   stock INTEGER NOT NULL DEFAULT 0,
@@ -140,7 +142,29 @@ CREATE TABLE IF NOT EXISTS public.inventory (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (gym_id, id)
 );
+ALTER TABLE public.inventory ADD COLUMN IF NOT EXISTS barcode TEXT DEFAULT '';
+ALTER TABLE public.inventory ADD COLUMN IF NOT EXISTS sku TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_inventory_gym_id ON public.inventory(gym_id);
+
+CREATE TABLE IF NOT EXISTS public.products (
+  id TEXT NOT NULL,
+  gym_id TEXT NOT NULL REFERENCES public.gyms(gym_id) ON DELETE CASCADE,
+  nombre TEXT NOT NULL,
+  categoria TEXT DEFAULT 'General',
+  barcode TEXT DEFAULT '',
+  sku TEXT DEFAULT '',
+  precio_mxn NUMERIC(10,2) NOT NULL DEFAULT 0,
+  costo_mxn NUMERIC(10,2) DEFAULT 0,
+  stock INTEGER NOT NULL DEFAULT 0,
+  stock_minimo INTEGER NOT NULL DEFAULT 5,
+  unidad TEXT DEFAULT 'pieza',
+  imagen_url TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (gym_id, id)
+);
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS barcode TEXT DEFAULT '';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS sku TEXT DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_products_gym_id ON public.products(gym_id);
 
 -- 7. Movimientos de Caja (Ingresos y Egresos) por Gimnasio
 CREATE TABLE IF NOT EXISTS public.movements (
@@ -400,7 +424,7 @@ BEGIN
   FOR tbl IN
     SELECT unnest(ARRAY[
       'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'staff',
-      'inventory', 'movements', 'shifts', 'machines', 'routines',
+      'inventory', 'products', 'movements', 'shifts', 'machines', 'routines',
       'access_logs', 'checkins', 'announcements', 'gym_snapshots'
     ])
   LOOP

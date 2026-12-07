@@ -8,6 +8,7 @@ import OperatorSwitchModal from './components/OperatorSwitchModal';
 import ProductFormModal from './components/ProductFormModal';
 import ShiftHandoverConfirmModal from './components/ShiftHandoverConfirmModal';
 import SupportTicketModal from './components/SupportTicketModal';
+import ThermalReceiptPrintHost from './components/ThermalReceiptPrint';
 import UnknownFingerprintEnrollModal from './components/UnknownFingerprintEnrollModal';
 import JriCommandPage from './components/JriCommandPage';
 import JsoLogo from './components/JsoLogo';
@@ -24,7 +25,9 @@ import { GYM_CAPACITY } from './data/mockData';
 import { triggerTurnstileOpen } from './services/accessHardwareService';
 import { saveHardwareConfig } from './services/hardwareConfigStore';
 import {
+  activateNativeCheckinCooldown,
   broadcastJsoCheckinDisplay,
+  deleteNativeMemberFingerprint,
   getBridgeStatus,
   identifyBridgeFingerprint,
   isNativeWebView2,
@@ -1185,6 +1188,7 @@ export default function App() {
           });
 
           if (accessResult?.allowed) {
+            activateNativeCheckinCooldown();
             const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'COM5';
             const gateRes = await openBridgeGate({
               port,
@@ -1326,6 +1330,7 @@ export default function App() {
             direction: 'auto',
           });
           if (accessResult?.allowed) {
+            activateNativeCheckinCooldown();
             const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'COM5';
             const gateRes = await openBridgeTurnstile({
               port,
@@ -2265,7 +2270,7 @@ export default function App() {
         ok: false,
         allowed: false,
         message:
-          'Conector PC (localhost:5000) no detectado. Ejecuta Instalar-Puente-JSO.bat (capture.ps1) en recepción.',
+          'Abre el programa J$O Recepción en Windows para leer huellas con DigitalPersona U.are.U 4500.',
       };
     }
 
@@ -2402,7 +2407,7 @@ export default function App() {
           ipWebhookUrl:
             webhookUrl !== undefined
               ? webhookUrl
-              : prevHw.accessHardware?.ipWebhookUrl || 'http://localhost:5000/open-turnstile',
+              : prevHw.accessHardware?.ipWebhookUrl || '',
           openSeconds: Number(ventanaSegundos) || prevHw.accessHardware?.openSeconds || 5,
         },
       };
@@ -3286,6 +3291,7 @@ export default function App() {
             }}
             onProbeUsb={handleTestUsbReader}
             onDeleteMember={(memberId) => {
+              deleteNativeMemberFingerprint(memberId);
               const ok = applyServiceTransition(deleteGymMember, memberId);
               if (ok && backendOnline) backendSync.deleteMember(memberId);
             }}
@@ -3859,6 +3865,8 @@ export default function App() {
           {toast.message}
         </div>
       )}
+
+      <ThermalReceiptPrintHost />
     </div>
   );
 }

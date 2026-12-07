@@ -1,5 +1,6 @@
 import { formatMXN } from '../utils/storage';
 import { toISODate } from '../utils/memberEnrich';
+import { dispatchInDomThermalPrint } from '../components/ThermalReceiptPrint';
 import {
   loadHardwareConfig,
   saveHardwareConfig,
@@ -14,10 +15,12 @@ export interface ThermalTicketItem {
 }
 
 export interface ThermalTicketPayload {
-  type?: 'venta' | 'corte' | 'prueba';
+  type?: 'venta' | 'corte' | 'prueba' | 'membresia';
   folio?: string;
   gymName?: string;
   subtitle?: string;
+  socioNombre?: string;
+  fechaVencimiento?: string;
   fecha?: string;
   hora?: string;
   turno?: string;
@@ -624,6 +627,11 @@ function buildThermalPrintHtml(
           ? `<tr><td>Cambio</td><td class="r">${escapeHtml(formatMXN(ticket.cambioMXN))}</td></tr>`
           : ''
       }
+      ${
+        ticket.fechaVencimiento
+          ? `<tr><td>Vence el</td><td class="r"><strong>${escapeHtml(ticket.fechaVencimiento)}</strong></td></tr>`
+          : ''
+      }
     `;
   }
 
@@ -721,8 +729,21 @@ export async function printThermalTicket(
     }
   }
 
-  // USB / Windows Thermal Driver via dedicated @media print roll layout
+  // USB / Bluetooth Windows Default Printer via in-DOM @media print sheet (58mm / 80mm)
   try {
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      const printRoot = document.getElementById('jso-thermal-print-root');
+      if (printRoot) {
+        dispatchInDomThermalPrint(normalizedTicket, paperWidth);
+        return {
+          ok: true,
+          engine: 'system_usb',
+          paperWidth,
+          message: `Ticket térmico ${paperWidth} enviado a impresora predeterminada.`,
+        };
+      }
+    }
+
     if (typeof window !== 'undefined' && typeof window.open === 'function') {
       const win = window.open('', '_blank', 'width=380,height=620');
       if (win && win.document) {

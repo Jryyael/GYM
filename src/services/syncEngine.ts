@@ -1221,14 +1221,14 @@ export async function saveMemberFingerprintToCloud({
   const effectiveGymId = resolveCloudGymFilterId(gymId);
   const nowIso = new Date().toISOString();
   const cleanTpl = String(fingerprintTemplate || '').trim();
-  const cleanId = String(fingerprintId || `FP-${memberId}`).trim();
+  const cleanId = String(fingerprintId || (cleanTpl ? 'ACTIVA' : `FP-${memberId}`)).trim();
 
   try {
     let { data, error } = await client
       .from('members')
       .update({
         fingerprint_template: cleanTpl,
-        fingerprint_id: cleanId,
+        fingerprint_id: cleanId || 'ACTIVA',
         updated_at: nowIso,
       })
       .eq('id', memberId)
