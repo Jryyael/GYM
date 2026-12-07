@@ -31,9 +31,11 @@ export default function LocalBridgeConnectorCard({ theme, compact = false }) {
 
   useEffect(() => {
     refreshBridgeStatus();
-    const timer = setInterval(refreshBridgeStatus, 15000);
+    const intervalMs =
+      status?.online && status?.hardware?.lector?.connected ? 8000 : 2000;
+    const timer = setInterval(refreshBridgeStatus, intervalMs);
     return () => clearInterval(timer);
-  }, [refreshBridgeStatus]);
+  }, [refreshBridgeStatus, status?.online, status?.hardware?.lector?.connected]);
 
   const handleOpenGateTest = async () => {
     if (isOpeningGate) return;
@@ -63,10 +65,10 @@ export default function LocalBridgeConnectorCard({ theme, compact = false }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-extrabold text-neutral-950">
-            Conector PC Recepción (JSO Hardware Agent)
+            Conector PC Recepción (Puente Limpio PowerShell + Auto-inicio)
           </h2>
           <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
-            Agente instalable de Windows en <span className="font-mono font-semibold">http://localhost:5000</span> y <span className="font-mono font-semibold">ws://localhost:5000</span> para lector U.are.U 4500, torniquete COM5, impresora y escáner USB.
+            Puente nativo en PowerShell en <span className="font-mono font-semibold">http://localhost:5000</span> para lector DigitalPersona U.are.U 4500 y torniquete COM5 (sin <span className="font-mono">.exe</span> sin firmar ni bloqueos de Windows Defender).
           </p>
         </div>
 
@@ -153,14 +155,14 @@ export default function LocalBridgeConnectorCard({ theme, compact = false }) {
         </div>
       )}
 
-      {/* Descarga directa .exe + botones de prueba */}
+      {/* Descarga limpia capture.ps1 + .bat de auto-inicio (shell:startup, sin falsos positivos AV) */}
       <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1 text-xs text-neutral-700">
           <div className="font-extrabold text-neutral-950">
-            Instalador Clásico de Windows x64 (con drivers DPFP incluidos e inicio automático)
+            Instalación Automática Limpia para Windows (<span className="font-mono">capture.ps1</span> + <span className="font-mono">.bat</span>)
           </div>
-          <div>1. Descarga y ejecuta <span className="font-mono font-semibold">JSO-Hardware-Setup.exe</span>.</div>
-          <div>2. Se minimizará en la bandeja del sistema e iniciará automáticamente con Windows.</div>
+          <div>1. Descarga <span className="font-mono font-semibold">Instalar-Puente-JSO.bat</span> (y opcionalmente <span className="font-mono font-semibold">capture.ps1</span>) y ejecútalo.</div>
+          <div>2. Verifica el puerto 5000 para no duplicarse y configura inicio automático en <span className="font-mono">shell:startup</span> con captura continua.</div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -185,13 +187,22 @@ export default function LocalBridgeConnectorCard({ theme, compact = false }) {
           </button>
 
           <a
-            href="/JSO-Hardware-Setup.exe"
-            download="JSO-Hardware-Setup.exe"
+            href="/capture.ps1"
+            download="capture.ps1"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 transition cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" />
+            capture.ps1
+          </a>
+
+          <a
+            href="/Instalar-Puente-JSO.bat"
+            download="Instalar-Puente-JSO.bat"
             style={theme?.buttonStyle}
             className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold hover:opacity-90 transition cursor-pointer shadow-xs"
           >
             <Download className="h-3.5 w-3.5 shrink-0" />
-            Descargar Instalador J$O (.exe)
+            Instalar Puente (.bat)
           </a>
         </div>
       </div>

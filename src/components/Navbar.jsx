@@ -677,20 +677,6 @@ export default function Navbar({
                   </div>
                 </div>
 
-                {onOpenPortal && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowUserMenu(false);
-                      onOpenPortal();
-                    }}
-                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
-                  >
-                    <Smartphone className="h-4 w-4 shrink-0" />
-                    <span>Abrir Portal de Socios</span>
-                  </button>
-                )}
-
                 {isAdmin && (
                   <button
                     type="button"

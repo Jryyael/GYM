@@ -233,6 +233,20 @@ export default function App() {
     () => loadOperatorLock() || Boolean(gymState?.cashShiftSession?.isOpen === false)
   );
   const [splashDisplay, setSplashDisplay] = useState(null);
+  const splashAutoClearRef = React.useRef(null);
+  const showAutoClearingSplash = useCallback((displayObj, autoMs = 4500) => {
+    if (splashAutoClearRef.current) {
+      clearTimeout(splashAutoClearRef.current);
+      splashAutoClearRef.current = null;
+    }
+    setSplashDisplay(displayObj);
+    if (displayObj && autoMs > 0) {
+      splashAutoClearRef.current = setTimeout(() => {
+        setSplashDisplay(null);
+        splashAutoClearRef.current = null;
+      }, autoMs);
+    }
+  }, []);
   const [missingPhoneAlertMember, setMissingPhoneAlertMember] = useState(null);
   const [isSavingMissingPhone, setIsSavingMissingPhone] = useState(false);
   const [preselectedMemberId, setPreselectedMemberId] = useState(null);
@@ -345,7 +359,8 @@ export default function App() {
 
   const activeUser = useMemo(() => getActiveUser(gymState), [gymState]);
   const isMemberRoleActive = Boolean(
-    portalSession &&
+    portalMode &&
+      portalSession &&
       (portalSession.role === 'socio' || portalSession.role === 'cliente') &&
       portalSession.memberId
   );
@@ -402,36 +417,17 @@ export default function App() {
   }, [activeTab, isMemberRoleActive, isAdmin, canViewCharts, canReception, canEditCoach, isManagerAdmin]);
 
   useEffect(() => {
-    if (isMemberRoleActive) {
+    if (portalMode) {
       setApiUserRole('socio', portalSession?.nombre || 'Socio', false);
-      setPortalMode(true);
       setMonitorMode(false);
-      if (typeof window !== 'undefined' && !/^\/mi-gym\/?$/i.test(window.location.pathname)) {
-        window.history?.replaceState?.({}, '', '/mi-gym');
-      }
       return;
     }
     setApiUserRole(activeUser?.rol || 'Admin', activeUser?.nombre, canEditCoach);
-  }, [isMemberRoleActive, portalSession?.nombre, activeUser?.rol, activeUser?.nombre, canEditCoach]);
+  }, [portalMode, portalSession?.nombre, activeUser?.rol, activeUser?.nombre, canEditCoach]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const enforceRoutes = () => {
-      const latestSession = loadPortalSession(activeGymId);
-      const memberLocked = Boolean(
-        latestSession &&
-          (latestSession.role === 'socio' || latestSession.role === 'cliente') &&
-          latestSession.memberId
-      );
-      if (memberLocked) {
-        setPortalSession(latestSession);
-        setPortalMode(true);
-        setMonitorMode(false);
-        if (!/^\/mi-gym\/?$/i.test(window.location.pathname)) {
-          window.history?.replaceState?.({}, '', '/mi-gym');
-        }
-        return;
-      }
       if (isJriCommandPath()) {
         setJriCommandMode(true);
         setPortalMode(false);
@@ -440,8 +436,10 @@ export default function App() {
       } else if (isPortalPathOrQuery()) {
         setJriCommandMode(false);
         setPortalMode(true);
+        setMonitorMode(false);
         setLoginRouteMode(false);
         setAdminMasterRouteMode(false);
+        setPortalSession(loadPortalSession());
       } else if (isAdminMasterPath()) {
         setJriCommandMode(false);
         setPortalMode(false);
@@ -453,6 +451,7 @@ export default function App() {
         setLoginRouteMode(true);
         setAdminMasterRouteMode(false);
       } else {
+        // Strictly / and /admin remain Staff/Admin/Reception only (never mix with /mi-gym)
         setJriCommandMode(false);
         setPortalMode(false);
         setLoginRouteMode(false);
@@ -462,7 +461,7 @@ export default function App() {
     enforceRoutes();
     window.addEventListener('popstate', enforceRoutes);
     return () => window.removeEventListener('popstate', enforceRoutes);
-  }, [activeGymId]);
+  }, []);
 
   // Real-time connectivity detector + role-gated local hardware bridge + SSE stream
   useEffect(() => {
@@ -865,12 +864,13 @@ export default function App() {
       });
     };
     poll();
-    const timer = setInterval(poll, 15000);
+    const pollMs = bridgeStatus?.online && bridgeLectorOnline ? 8000 : 2000;
+    const timer = setInterval(poll, pollMs);
     return () => {
       mounted = false;
       clearInterval(timer);
     };
-  }, [canUseHardwareBridge, monitorMode, jriCommandMode]);
+  }, [canUseHardwareBridge, monitorMode, jriCommandMode, bridgeStatus?.online]);
 
   const bridgeLectorOnline = Boolean(
     bridgeStatus?.hardware?.lector === true || bridgeStatus?.hardware?.lector?.connected
@@ -949,12 +949,42 @@ export default function App() {
           return;
         }
 
-        const res = await verifyBridgeFingerprint({
+        let res = await verifyBridgeFingerprint({
           sample: scan.sample,
           templates: templatesPayload,
           openGate: false,
           signal: pollAbort.signal,
         });
+
+        if (!res?.verified && isSupabaseConfigured() && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+          const freshCloud = await pullGymDataFromCloud();
+          if (freshCloud?.ok && Array.isArray(freshCloud.members)) {
+            mergeCloudDataIntoState(freshCloud);
+            const cloudTemplates = freshCloud.members
+              .filter((m) => Boolean(m?.huellaTemplate))
+              .map((s) => {
+                const enriched = enrichMember(s);
+                const allowed =
+                  enriched.estadoVencimiento !== 'vencido' ||
+                  (graceOn && enriched.diasVencido <= graceDays);
+                return {
+                  id: s.id,
+                  memberId: s.id,
+                  huellaId: s.huellaId || '',
+                  allowed,
+                  template: s.huellaTemplate,
+                };
+              });
+            if (cloudTemplates.length > 0) {
+              res = await verifyBridgeFingerprint({
+                sample: scan.sample,
+                templates: cloudTemplates,
+                openGate: false,
+                signal: pollAbort.signal,
+              });
+            }
+          }
+        }
 
         if (cancelled || res?.aborted) return;
 
@@ -970,6 +1000,7 @@ export default function App() {
             const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'COM5';
             const gateRes = await openBridgeGate({
               port,
+              baudRate: 9600,
               reason: 'auto-biometric-checkin',
             });
             showToastRef.current?.(
@@ -1652,27 +1683,6 @@ export default function App() {
     }
   };
 
-  const handleOpenPortal = () => {
-    if (typeof window !== 'undefined' && window.history?.pushState) {
-      window.history.pushState({}, '', '/mi-gym');
-    }
-    setPortalMode(true);
-  };
-
-  const handleExitPortal = () => {
-    if (isMemberRoleActive) {
-      if (typeof window !== 'undefined' && window.history?.replaceState) {
-        window.history.replaceState({}, '', '/mi-gym');
-      }
-      setPortalMode(true);
-      return;
-    }
-    if (typeof window !== 'undefined' && window.history?.pushState) {
-      window.history.pushState({}, '', '/');
-    }
-    setPortalMode(false);
-  };
-
   const applyServiceTransition = (fn, payload) => {
     try {
       const { state: nextState, message } = fn(gymStateRef.current, payload);
@@ -1793,7 +1803,7 @@ export default function App() {
         () => backendSync.checkinMember(result.memberId || memberId, gymState.timeSlot)
       );
       if (nextState.gymConfig?.mostrarPantallazo !== false && result.checkinDisplay) {
-        setSplashDisplay(result.checkinDisplay);
+        showAutoClearingSplash(result.checkinDisplay, 4500);
       }
       triggerMissingPhoneAlertIfNeeded(resolvedMember);
     }
@@ -1870,12 +1880,22 @@ export default function App() {
           nextState.gymConfig?.mostrarPantallazo !== false &&
           result.checkinDisplay
         ) {
-          setSplashDisplay(result.checkinDisplay);
+          showAutoClearingSplash(result.checkinDisplay, 4500);
         }
         if (result.allowed && !result.isExit) {
           const matchedMember =
             result.checkinDisplay?.member ||
             (nextState.members || []).find((m) => m.id === (result.memberId || bridgeVer.memberId));
+          const latestLog = nextState.accessLogs?.[0] || null;
+          syncOrQueueOperation('CHECKIN_MEMBER', {
+            id: latestLog?.id || `CHK-${Date.now()}`,
+            memberId: result.memberId || bridgeVer.memberId,
+            nombre: matchedMember?.nombre || 'Socio',
+            metodo: 'DigitalPersona U.are.U 4500 (Conector PC)',
+            permitido: true,
+            memberSnapshot: matchedMember,
+            updated_at: new Date().toISOString(),
+          });
           triggerMissingPhoneAlertIfNeeded(matchedMember);
         }
         return { ok: true, ...result, gateOpened: Boolean(bridgeVer.gateOpened) };
@@ -1910,7 +1930,7 @@ export default function App() {
         ok: false,
         allowed: false,
         message:
-          'Conector PC (localhost:5000) no detectado. Abre JSO-Hardware-Bridge.exe en recepción.',
+          'Conector PC (localhost:5000) no detectado. Ejecuta Instalar-Puente-JSO.bat (capture.ps1) en recepción.',
       };
     }
 
@@ -2083,15 +2103,6 @@ export default function App() {
     }
   };
 
-  const handleGoToStaffLogin = () => {
-    setPortalMode(false);
-    setMonitorMode(false);
-    setLoginRouteMode(!staffSession?.userId);
-    if (typeof window !== 'undefined' && window.history?.pushState) {
-      window.history.pushState({}, '', staffSession?.userId ? '/' : '/login');
-    }
-  };
-
   const handleStaffAuthSuccess = ({ session, user, gym, nextState }) => {
     if (nextState) {
       commitGymState(nextState);
@@ -2106,7 +2117,7 @@ export default function App() {
     setAdminMasterRouteMode(false);
     if (typeof window !== 'undefined' && window.history?.replaceState) {
       if (/^\/(login|admin-master|mi-gym|portal)\/?$/i.test(window.location.pathname)) {
-        window.history.replaceState({}, '', '/');
+        window.history.replaceState({}, '', '/admin');
       }
     }
     showToast(`Bienvenido, ${session.nombre} (${session.rol}).`);
@@ -2176,7 +2187,9 @@ export default function App() {
     setAdminMasterRouteMode(false);
     setLoginRouteMode(true);
     if (typeof window !== 'undefined' && window.history?.replaceState) {
-      window.history.replaceState({}, '', '/login');
+      if (!/^\/admin\/?$/i.test(window.location.pathname)) {
+        window.history.replaceState({}, '', '/admin');
+      }
     }
     showToast('Sesión cerrada correctamente.');
   };
@@ -2432,7 +2445,7 @@ export default function App() {
     );
   }
 
-  if (isMemberRoleActive || portalMode) {
+  if (portalMode) {
     return (
       <MemberPortalPage
         gymState={gymState}
@@ -2451,8 +2464,6 @@ export default function App() {
           if (ok && backendOnline) backendSync.checkout(payload);
           return ok;
         }}
-        onExitPortal={isMemberRoleActive ? undefined : handleExitPortal}
-        onGoToStaffLogin={handleGoToStaffLogin}
         onPortalSessionChange={(sess) => setPortalSession(sess)}
       />
     );
@@ -2504,11 +2515,6 @@ export default function App() {
           }
         }}
         onAuthSuccess={handleStaffAuthSuccess}
-        onGoToMemberPortal={() => {
-          setLoginRouteMode(false);
-          setAdminMasterRouteMode(false);
-          handleOpenPortal();
-        }}
       />
     );
   }
@@ -2549,7 +2555,6 @@ export default function App() {
         pendingSyncCount={pendingSyncCount}
         onChangeConnectivityMode={handleChangeConnectivityMode}
         onForceSync={handleForceSyncNow}
-        onOpenPortal={handleOpenPortal}
         activeUser={activeUser}
         users={scopedUsers}
         isAdmin={isAdmin}

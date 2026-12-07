@@ -20,8 +20,11 @@ const STORAGE_KEY = 'gymflow_os_unified_v3';
 export const JSO_MASTER_GYMS_KEY = 'jso_master_gyms_v1';
 export const JSO_MASTER_REQUESTS_KEY = 'jso_master_requests_v1';
 export const POS_CART_STORAGE_KEY = 'gymflow_pos_cart_v1';
-export const PORTAL_SESSION_KEY = 'gymflow_member_portal_session_v1';
-export const STAFF_SESSION_KEY = 'gymflow_staff_auth_session_v1';
+export const PORTAL_SESSION_KEY = 'jso_member_session';
+export const STAFF_SESSION_KEY = 'jso_staff_session';
+const LEGACY_PORTAL_SESSION_KEY = 'gymflow_member_portal_session_v1';
+const LEGACY_STAFF_SESSION_KEY = 'gymflow_staff_auth_session_v1';
+export const PUBLIC_MEMBER_PORTAL_URL = 'https://gym-tau-puce.vercel.app/mi-gym';
 export const OPERATOR_LOCK_KEY = 'gymflow_operator_shift_locked_v1';
 const PORTAL_LOCKOUT_KEY = 'gymflow_portal_lockout_v1';
 export const DEFAULT_GYM_ID = 'gym-centro-01';
@@ -239,11 +242,7 @@ export function clearPortalLoginFailures(gymId = DEFAULT_GYM_ID, telefono = '') 
 export function buildPortalAccessWhatsApp({ member = {}, pin = '', gymConfig = {}, portalUrl = '' } = {}) {
   const cleanPin = resolveMemberPortalPin({ ...member, pinPortal: pin || member.pinPortal || member.pin });
   const gymName = gymConfig?.nombreGym || 'GymFlow Centro';
-  const resolvedPortalUrl =
-    portalUrl ||
-    (typeof window !== 'undefined' && window.location?.origin
-      ? `${window.location.origin}/mi-gym`
-      : '/mi-gym');
+  const resolvedPortalUrl = portalUrl || PUBLIC_MEMBER_PORTAL_URL;
   const rawPhone = String(member?.telefono || '').trim();
   const clean10 = normalizarTelefono(rawPhone);
   const waDigits = clean10.length === 10 ? `52${clean10}` : rawPhone.replace(/\D/g, '');
@@ -271,7 +270,15 @@ export function buildPortalAccessWhatsApp({ member = {}, pin = '', gymConfig = {
 export function loadPortalSession(expectedGymId = '') {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(PORTAL_SESSION_KEY);
+    let raw = window.localStorage.getItem(PORTAL_SESSION_KEY);
+    if (!raw) {
+      const legacy = window.localStorage.getItem(LEGACY_PORTAL_SESSION_KEY);
+      if (legacy) {
+        window.localStorage.setItem(PORTAL_SESSION_KEY, legacy);
+        window.localStorage.removeItem(LEGACY_PORTAL_SESSION_KEY);
+        raw = legacy;
+      }
+    }
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || !parsed.memberId) return null;
@@ -341,7 +348,15 @@ export function clearPortalSession() {
 export function loadStaffSession() {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(STAFF_SESSION_KEY);
+    let raw = window.localStorage.getItem(STAFF_SESSION_KEY);
+    if (!raw) {
+      const legacy = window.localStorage.getItem(LEGACY_STAFF_SESSION_KEY);
+      if (legacy) {
+        window.localStorage.setItem(STAFF_SESSION_KEY, legacy);
+        window.localStorage.removeItem(LEGACY_STAFF_SESSION_KEY);
+        raw = legacy;
+      }
+    }
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || !parsed.userId || !parsed.rol) return null;

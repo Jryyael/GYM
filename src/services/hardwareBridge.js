@@ -337,7 +337,8 @@ export async function waitForBridgeNextScan({ mode = 'verify', timeoutMs = 25000
 }
 
 /**
- * Suscripción en tiempo real a localhost:5000 (WebSocket ws://localhost:5000 primario + SSE /events respaldo)
+ * Suscripción en tiempo real a localhost:5000 (WebSocket ws://localhost:5000 + SSE /events)
+ * con reconexión automática silenciosa cada 2 segundos si el lector o puente se desconecta.
  */
 export function subscribeBridgeEvents({
   onScan,
@@ -345,18 +346,54 @@ export function subscribeBridgeEvents({
   onMode,
   onGateOpened,
   onCheckinDisplay,
+  onReconnectState,
   onError,
 } = {}) {
+  const RECONNECT_DELAY_MS = 2000;
   let ws = null;
   let es = null;
   let closed = false;
-  let sseFallbackStarted = false;
+  let reconnectTimer = null;
+  let sseFallbackActive = false;
+
+  const cleanupTransport = () => {
+    try {
+      ws?.close();
+    } catch {
+      // ignore
+    }
+    ws = null;
+    try {
+      es?.close();
+    } catch {
+      // ignore
+    }
+    es = null;
+    sseFallbackActive = false;
+  };
+
+  const scheduleReconnect = () => {
+    if (closed || reconnectTimer) return;
+    onReconnectState?.(false);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!closed) {
+        connect();
+      }
+    }, RECONNECT_DELAY_MS);
+  };
 
   const startSseFallback = () => {
-    if (closed || sseFallbackStarted || typeof EventSource === 'undefined') return;
-    sseFallbackStarted = true;
+    if (closed || sseFallbackActive || typeof EventSource === 'undefined') {
+      if (!closed) scheduleReconnect();
+      return;
+    }
+    sseFallbackActive = true;
     try {
       es = new EventSource(`${getHardwareBridgeUrl()}/events`);
+      es.onopen = () => {
+        if (!closed) onReconnectState?.(true);
+      };
       es.addEventListener('status', (evt) => {
         if (closed) return;
         try {
@@ -399,71 +436,86 @@ export function subscribeBridgeEvents({
         }
       });
       es.onerror = (err) => {
-        if (!closed) onError?.(err);
+        if (closed) return;
+        onError?.(err);
+        cleanupTransport();
+        scheduleReconnect();
       };
     } catch (err) {
       onError?.(err);
+      cleanupTransport();
+      scheduleReconnect();
     }
   };
 
-  if (typeof WebSocket !== 'undefined') {
-    try {
-      ws = new WebSocket(getHardwareBridgeWsUrl());
-      let opened = false;
-      ws.onopen = () => {
-        opened = true;
-      };
-      ws.onmessage = (evt) => {
-        if (closed) return;
-        try {
-          const parsed = JSON.parse(evt.data);
-          const kind = parsed?.event || parsed?.type;
-          if (kind === 'hello' && parsed.status) {
-            onStatus?.(parsed.status);
-          } else if (kind === 'status') {
-            onStatus?.(parsed);
-          } else if (kind === 'mode') {
-            onMode?.(parsed);
-          } else if (kind === 'scan') {
-            onScan?.(parsed);
-          } else if (kind === 'gate_opened') {
-            onGateOpened?.(parsed);
-          } else if (kind === 'checkin_display') {
-            onCheckinDisplay?.(parsed?.payload || parsed);
+  const connect = () => {
+    if (closed) return;
+    cleanupTransport();
+    if (typeof WebSocket !== 'undefined') {
+      try {
+        ws = new WebSocket(getHardwareBridgeWsUrl());
+        let opened = false;
+        ws.onopen = () => {
+          opened = true;
+          if (!closed) onReconnectState?.(true);
+        };
+        ws.onmessage = (evt) => {
+          if (closed) return;
+          try {
+            const parsed = JSON.parse(evt.data);
+            const kind = parsed?.event || parsed?.type;
+            if (kind === 'hello' && parsed.status) {
+              onStatus?.(parsed.status);
+            } else if (kind === 'status') {
+              onStatus?.(parsed);
+            } else if (kind === 'mode') {
+              onMode?.(parsed);
+            } else if (kind === 'scan') {
+              onScan?.(parsed);
+            } else if (kind === 'gate_opened') {
+              onGateOpened?.(parsed);
+            } else if (kind === 'checkin_display') {
+              onCheckinDisplay?.(parsed?.payload || parsed);
+            }
+          } catch {
+            // ignore malformed frames
           }
-        } catch {
-          // ignore malformed frames
-        }
-      };
-      ws.onerror = () => {
-        if (!closed && !opened) {
-          startSseFallback();
-        }
-      };
-      ws.onclose = () => {
-        if (!closed && !opened) {
-          startSseFallback();
-        }
-      };
-    } catch {
-      startSseFallback();
+        };
+        ws.onerror = () => {
+          if (closed) return;
+          if (!opened) {
+            try { ws?.close(); } catch {}
+            ws = null;
+            startSseFallback();
+          }
+        };
+        ws.onclose = () => {
+          if (closed) return;
+          if (!opened) {
+            startSseFallback();
+          } else {
+            cleanupTransport();
+            scheduleReconnect();
+          }
+        };
+        return;
+      } catch {
+        startSseFallback();
+        return;
+      }
     }
-  } else {
     startSseFallback();
-  }
+  };
+
+  connect();
 
   return () => {
     closed = true;
-    try {
-      ws?.close();
-    } catch {
-      // ignore
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
     }
-    try {
-      es?.close();
-    } catch {
-      // ignore
-    }
+    cleanupTransport();
   };
 }
 

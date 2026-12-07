@@ -476,7 +476,7 @@ export default function MemberPortalPage({
       setAuthError(
         `Bloqueo temporal del Portal Móvil de Socios (/mi-gym) para este teléfono por demasiados intentos fallidos (restan ${formatCountdown(
           lockStatus.remainingMs
-        )}). El acceso del staff es independiente en Panel de Recepción (/).`
+        )}).`
       );
       return;
     }
@@ -516,7 +516,7 @@ export default function MemberPortalPage({
           const failState = recordPortalLoginFailure(gymId, cleanPhone);
           setAuthError(
             failState.locked
-              ? 'Demasiados intentos fallidos en el Portal de Socios (/mi-gym). Bloqueado temporalmente 5 minutos (Panel de Recepción / es independiente).'
+              ? 'Demasiados intentos fallidos en el Portal de Socios (/mi-gym). Bloqueado temporalmente 5 minutos.'
               : `PIN incorrecto en Portal de Socios. Te quedan ${failState.remainingAttempts} intento(s) antes del bloqueo de 5 minutos.`
           );
           return;
@@ -600,7 +600,7 @@ export default function MemberPortalPage({
           const failState = recordPortalLoginFailure(gymId, cleanPhone);
           if (failState.locked) {
             setAuthError(
-              'Demasiados intentos fallidos (5) en el Portal Móvil de Socios (/mi-gym). Acceso bloqueado temporalmente 5 minutos para este teléfono (Panel de Recepción / no se bloquea aquí).'
+              'Demasiados intentos fallidos (5) en el Portal Móvil de Socios (/mi-gym). Acceso bloqueado temporalmente 5 minutos para este teléfono.'
             );
             return;
           }
@@ -1237,8 +1237,7 @@ export default function MemberPortalPage({
                 className="rounded-xl border border-amber-500/60 bg-amber-950/60 px-3.5 py-2.5 text-xs font-semibold text-amber-200"
               >
                 Bloqueo activo en <strong>Portal Móvil de Socios (/mi-gym)</strong> para este teléfono: restan{' '}
-                <span className="font-mono font-bold text-white">{formatCountdown(liveLockStatus.remainingMs)}</span>.{' '}
-                Si buscas el <strong>Panel de Recepción</strong>, accede desde la ruta principal <code>/</code>.
+                <span className="font-mono font-bold text-white">{formatCountdown(liveLockStatus.remainingMs)}</span>.
               </div>
             )}
 

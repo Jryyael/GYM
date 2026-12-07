@@ -1892,6 +1892,8 @@ const server = http.createServer(async (req, res) => {
   sendJson(res, 404, { ok: false, error: `Ruta no encontrada: ${route}` });
 });
 
+const net = require('net');
+
 server.on('error', (err) => {
   if (err && err.code === 'EADDRINUSE') {
     console.warn(`[JSO-Hardware-Bridge] El puerto ${PORT} ya está en uso (otra instancia activa).`);
@@ -1900,7 +1902,23 @@ server.on('error', (err) => {
   console.error('[JSO-Hardware-Bridge] Error de servidor:', err?.message || err);
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`[JSO-Hardware-Bridge v${VERSION}] Escuchando en http://localhost:${PORT}`);
-  console.log(`[JSO-Hardware-Bridge] Scripts en ${BRIDGE_DIR} | Torniquete ${DEFAULT_COM_PORT} @ 9600`);
+const probeSocket = net.createConnection({ port: PORT, host: '127.0.0.1' });
+probeSocket.setTimeout(400);
+probeSocket.on('connect', () => {
+  probeSocket.destroy();
+  console.log(`[JSO-Hardware-Bridge] Puerto ${PORT} ya activo en otra instancia. Omitiendo arranque duplicado.`);
+});
+probeSocket.on('timeout', () => {
+  probeSocket.destroy();
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`[JSO-Hardware-Bridge v${VERSION}] Escuchando en http://localhost:${PORT}`);
+    console.log(`[JSO-Hardware-Bridge] Scripts en ${BRIDGE_DIR} | Torniquete ${DEFAULT_COM_PORT} @ 9600`);
+  });
+});
+probeSocket.on('error', () => {
+  probeSocket.destroy();
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`[JSO-Hardware-Bridge v${VERSION}] Escuchando en http://localhost:${PORT}`);
+    console.log(`[JSO-Hardware-Bridge] Scripts en ${BRIDGE_DIR} | Torniquete ${DEFAULT_COM_PORT} @ 9600`);
+  });
 });

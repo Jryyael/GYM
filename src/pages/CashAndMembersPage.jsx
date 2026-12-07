@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   CloudUpload,
+  Copy,
   CreditCard,
   FileSpreadsheet,
   Landmark,
@@ -16,6 +17,8 @@ import {
   Package,
   Pencil,
   Phone,
+  Printer,
+  QrCode,
   Search,
   Unlock,
   UserCheck,
@@ -27,7 +30,13 @@ import { MEMBERSHIP_RATES, PAYMENT_METHODS } from '../data/mockData';
 import { computeCashSummary, isWithinGymHours } from '../services/gymApi';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
 import { enrichMember, normalizeText, sortMembersByUrgency, toISODate } from '../utils/memberEnrich';
-import { formatMXN, formatTimeNow, normalizePhone } from '../utils/storage';
+import QRCode from 'qrcode';
+import {
+  PUBLIC_MEMBER_PORTAL_URL,
+  formatMXN,
+  formatTimeNow,
+  normalizePhone,
+} from '../utils/storage';
 import { parseMembersExcelBuffer } from '../utils/excelMemberImporter';
 import MembershipCalendar from '../components/MembershipCalendar';
 import MemberFormModal from '../components/MemberFormModal';
@@ -164,6 +173,27 @@ export default function CashAndMembersPage({
   const [inlinePhoneDraft, setInlinePhoneDraft] = useState('');
   const [inlinePhoneError, setInlinePhoneError] = useState('');
   const [isSavingInlinePhone, setIsSavingInlinePhone] = useState(false);
+  const [showGymQrModal, setShowGymQrModal] = useState(false);
+  const [gymPortalQrSvg, setGymPortalQrSvg] = useState('');
+  const [copiedGymQrUrl, setCopiedGymQrUrl] = useState(false);
+
+  useEffect(() => {
+    if (!showGymQrModal) return;
+    let active = true;
+    QRCode.toString(PUBLIC_MEMBER_PORTAL_URL, {
+      type: 'svg',
+      width: 240,
+      margin: 2,
+      color: { dark: '#09090B', light: '#FFFFFF' },
+    })
+      .then((svg) => {
+        if (active) setGymPortalQrSvg(svg);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [showGymQrModal]);
 
   const handleExcelFileSelected = async (e) => {
     const file = e.target.files?.[0];
@@ -767,6 +797,14 @@ export default function CashAndMembersPage({
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
                     {isImportingExcel ? 'Importando...' : 'Importar Excel (.xlsx)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowGymQrModal(true)}
+                    className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                  >
+                    <QrCode className="h-3.5 w-3.5 shrink-0" />
+                    QR Portal (/mi-gym)
                   </button>
                 </>
               )}
@@ -1866,6 +1904,82 @@ export default function CashAndMembersPage({
             setShowExpenseModal(false);
           }}
         />
+      )}
+
+      {showGymQrModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Código QR del Portal de Socios"
+          onClick={() => setShowGymQrModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-neutral-200 bg-white p-5 shadow-2xl space-y-4 text-center"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-left">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  Portal Móvil Exclusivo de Socios
+                </div>
+                <h3 className="text-base font-extrabold text-neutral-950">
+                  {gymConfig?.nombreGym || 'J$O Centro'} · /mi-gym
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGymQrModal(false)}
+                className="rounded-lg p-1.5 text-neutral-500 hover:bg-neutral-100 cursor-pointer"
+                aria-label="Cerrar modal QR"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mx-auto w-60 h-60 rounded-2xl border border-neutral-200 bg-white p-2 flex items-center justify-center shadow-inner">
+              {gymPortalQrSvg ? (
+                <div
+                  className="w-full h-full [&>svg]:w-full [&>svg]:h-full"
+                  dangerouslySetInnerHTML={{ __html: gymPortalQrSvg }}
+                />
+              ) : (
+                <span className="text-xs text-neutral-400">Generando QR...</span>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-[11px] font-bold text-neutral-800 break-all">
+              {PUBLIC_MEMBER_PORTAL_URL}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(PUBLIC_MEMBER_PORTAL_URL);
+                    setCopiedGymQrUrl(true);
+                    setTimeout(() => setCopiedGymQrUrl(false), 1800);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+              >
+                {copiedGymQrUrl ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedGymQrUrl ? 'Enlace copiado' : 'Copiar enlace'}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print?.()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-neutral-950 px-3.5 py-2 text-xs font-bold text-white hover:bg-neutral-800 cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Imprimir
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

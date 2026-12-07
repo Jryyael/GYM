@@ -50,7 +50,6 @@ export default function StaffLoginPage({
   initialMode = 'login',
   onSelectGymWorkspace,
   onAuthSuccess,
-  onGoToMemberPortal,
 }) {
   const safeInitialMode =
     allowMasterGymRegister && initialMode === 'register' ? 'register' : 'login';
@@ -548,12 +547,12 @@ export default function StaffLoginPage({
           )}
 
           {mode === 'login' && (
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
-              {/* Opción 1: Acceso Personal del Gimnasio */}
-              <div className="md:col-span-7 space-y-4">
+            <div className="space-y-4">
+              {/* Acceso exclusivo Staff: Administración, Coach y Recepción (/admin) */}
+              <div className="space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-extrabold text-neutral-950">
-                    1. Panel de Recepción / Personal (/)
+                    Acceso Staff · Administración, Coach y Recepción (/admin)
                   </h2>
                   <div className="inline-flex rounded-lg bg-neutral-100 p-0.5 text-[11px] font-bold">
                     <button
@@ -796,30 +795,6 @@ export default function StaffLoginPage({
                     </div>
                   </form>
                 )}
-              </div>
-
-              {/* Opción 2: Acceso Clientes / Socios */}
-              <div className="md:col-span-5 rounded-2xl border border-indigo-200 bg-indigo-50/70 p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-2">
-                  <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white">
-                    <Smartphone className="h-5 w-5" />
-                  </div>
-                  <h2 className="text-base font-extrabold text-indigo-950">
-                    2. Acceso Clientes / Socios
-                  </h2>
-                  <p className="text-xs text-indigo-900/80 leading-relaxed">
-                    Consulta tu membresía, rutina personalizada, progreso de peso y registra tu salida en `/mi-gym`.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={onGoToMemberPortal}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-bold text-white hover:bg-indigo-700 transition cursor-pointer"
-                >
-                  <Smartphone className="h-4 w-4" />
-                  <span>Ir a Mi Portal (/mi-gym)</span>
-                </button>
               </div>
             </div>
           )}
