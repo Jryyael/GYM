@@ -1097,7 +1097,7 @@ export default function TurnstilePage({
         </article>
       </section>
 
-      <LocalBridgeConnectorCard compact theme={theme} />
+      <LocalBridgeConnectorCard compact gymConfig={gymConfig} theme={theme} />
 
       {/* 2. Zona Principal: Checador (Izq) + Recepción Respaldo & Conexión USB (Arriba Derecha) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

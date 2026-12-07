@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, DoorOpen, RefreshCw, Save, Usb, XCircle } from 'lucide-react';
+import { getBridgeDevices } from '../services/hardwareBridge';
 
 const TURNSTILE_PORT_PRESETS = [
   'AUTO',
@@ -43,6 +44,16 @@ export default function TurnstileUsbPanel({
     if (turnstileUsb) setLastResult(turnstileUsb);
   }, [turnstileUsb]);
 
+  useEffect(() => {
+    getBridgeDevices()
+      .then((res) => {
+        if (res?.online && Array.isArray(res.comPorts) && res.comPorts.length > 0) {
+          setRealPorts(res.comPorts);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const effectiveSeconds = Math.min(30, Math.max(1, Math.round(Number(secondsInput) || 5)));
   const effectiveBaud = Math.max(300, Math.round(Number(baudInput) || 9600));
   const presetValue = TURNSTILE_PORT_PRESETS.includes(portInput) ? portInput : 'MANUAL';
@@ -61,8 +72,20 @@ export default function TurnstileUsbPanel({
     if (isDetecting) return;
     setIsDetecting(true);
     try {
-      const list = (await onDetectPorts?.()) || [];
-      setRealPorts(Array.isArray(list) ? list : []);
+      const [parentList, bridgeDevs] = await Promise.all([
+        Promise.resolve(onDetectPorts?.()).catch(() => []),
+        getBridgeDevices().catch(() => null),
+      ]);
+      const combined = [
+        ...(Array.isArray(bridgeDevs?.comPorts) ? bridgeDevs.comPorts : []),
+        ...(Array.isArray(parentList) ? parentList : []),
+      ];
+      const byPort = new Map();
+      combined.forEach((item) => {
+        const key = String(item?.path || item?.port || '').toUpperCase();
+        if (key && !byPort.has(key)) byPort.set(key, item);
+      });
+      setRealPorts(Array.from(byPort.values()));
     } finally {
       setIsDetecting(false);
     }

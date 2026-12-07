@@ -1,4 +1,5 @@
-export const HARDWARE_BRIDGE_BASE_URL = 'http://localhost:5000';
+export const HARDWARE_BRIDGE_BASE_URL = 'http://127.0.0.1:5000';
+export const HARDWARE_BRIDGE_LOCALHOST_URL = 'http://localhost:5000';
 export const HARDWARE_BRIDGE_FALLBACK_URL = 'http://localhost:3000';
 export const CHECKIN_BROADCAST_CHANNEL = 'jso_checkin_display';
 export const LAST_CHECKIN_STORAGE_KEY = 'jso_last_checkin';
@@ -103,7 +104,7 @@ async function fetchBridgeJson(
 }
 
 /**
- * Consulta GET http://localhost:5000/status (con respaldo silencioso a http://localhost:3000/status)
+ * Consulta GET http://127.0.0.1:5000/status (con respaldo a localhost:5000 y localhost:3000)
  */
 export async function getBridgeStatus() {
   try {
@@ -115,14 +116,24 @@ export async function getBridgeStatus() {
     if (data?.ok) {
       activeBridgeBaseUrl = HARDWARE_BRIDGE_BASE_URL;
     } else if (data?.unreachable) {
-      const fallbackData = await fetchBridgeJson('/status', {
+      const localhostData = await fetchBridgeJson('/status', {
         method: 'GET',
         timeoutMs: 1400,
-        baseUrlOverride: HARDWARE_BRIDGE_FALLBACK_URL,
+        baseUrlOverride: HARDWARE_BRIDGE_LOCALHOST_URL,
       });
-      if (fallbackData?.ok) {
-        activeBridgeBaseUrl = HARDWARE_BRIDGE_FALLBACK_URL;
-        data = fallbackData;
+      if (localhostData?.ok) {
+        activeBridgeBaseUrl = HARDWARE_BRIDGE_LOCALHOST_URL;
+        data = localhostData;
+      } else {
+        const fallbackData = await fetchBridgeJson('/status', {
+          method: 'GET',
+          timeoutMs: 1200,
+          baseUrlOverride: HARDWARE_BRIDGE_FALLBACK_URL,
+        });
+        if (fallbackData?.ok) {
+          activeBridgeBaseUrl = HARDWARE_BRIDGE_FALLBACK_URL;
+          data = fallbackData;
+        }
       }
     }
 
@@ -157,6 +168,10 @@ export async function getBridgeStatus() {
       ok: Boolean(data?.ok),
       online: Boolean(data?.ok),
       hardware: { lector, torniquete },
+      comPorts: Array.isArray(data?.comPorts) ? data.comPorts : [],
+      printers: Array.isArray(data?.printers) ? data.printers : [],
+      biometricReaders: Array.isArray(data?.biometricReaders) ? data.biometricReaders : [],
+      config: data?.config || null,
       version: data?.version || '',
       message: data?.message || (data?.ok ? 'Puente local conectado.' : data?.error || ''),
       error: data?.ok ? '' : data?.error || 'Conector PC fuera de línea.',
@@ -165,6 +180,10 @@ export async function getBridgeStatus() {
     return {
       ok: false,
       online: false,
+      comPorts: [],
+      printers: [],
+      biometricReaders: [],
+      config: null,
       hardware: {
         lector: { connected: false, label: 'U.are.U 4500', status: 'offline' },
         torniquete: { connected: false, port: 'COM5', status: 'offline' },
@@ -172,6 +191,87 @@ export async function getBridgeStatus() {
       message: 'Conector PC fuera de línea.',
       error: 'Conector PC fuera de línea.',
     };
+  }
+}
+
+/**
+ * Consulta GET http://127.0.0.1:5000/devices para autodetectar puertos COM, lectores e impresoras reales.
+ */
+export async function getBridgeDevices() {
+  try {
+    let data = await fetchBridgeJson('/devices', {
+      method: 'GET',
+      timeoutMs: STATUS_TIMEOUT_MS,
+    });
+    if (!data?.ok && data?.unreachable) {
+      const alt = await fetchBridgeJson('/devices', {
+        method: 'GET',
+        timeoutMs: 1400,
+        baseUrlOverride:
+          getHardwareBridgeUrl() === HARDWARE_BRIDGE_BASE_URL
+            ? HARDWARE_BRIDGE_LOCALHOST_URL
+            : HARDWARE_BRIDGE_BASE_URL,
+      });
+      if (alt?.ok) data = alt;
+    }
+    return {
+      ok: Boolean(data?.ok),
+      online: Boolean(data?.ok),
+      comPorts: Array.isArray(data?.comPorts) ? data.comPorts : [],
+      printers: Array.isArray(data?.printers) ? data.printers : [],
+      biometricReaders: Array.isArray(data?.biometricReaders) ? data.biometricReaders : [],
+      config: data?.config || null,
+    };
+  } catch {
+    return {
+      ok: false,
+      online: false,
+      comPorts: [],
+      printers: [],
+      biometricReaders: [],
+      config: null,
+    };
+  }
+}
+
+/**
+ * Envía POST http://127.0.0.1:5000/open-turnstile (o /open-gate) para abrir el torniquete al instante.
+ */
+export async function openBridgeTurnstile(options = {}) {
+  try {
+    const body = {
+      port: options.port || 'COM5',
+      baudRate: Number(options.baudRate) || 9600,
+      command: options.command || 'OPEN',
+      pulseMs: Number(options.pulseMs) || 600,
+      reason: options.reason || 'Prueba directa desde J$O',
+    };
+    let data = await fetchBridgeJson('/open-turnstile', {
+      method: 'POST',
+      body,
+      timeoutMs: OPEN_GATE_TIMEOUT_MS,
+    });
+    if (!data?.ok && data?.status === 404) {
+      data = await fetchBridgeJson('/open-gate', {
+        method: 'POST',
+        body,
+        timeoutMs: OPEN_GATE_TIMEOUT_MS,
+      });
+    }
+    return {
+      ok: Boolean(data?.ok),
+      opened: Boolean(data?.opened ?? data?.ok),
+      port: data?.port || body.port,
+      message:
+        data?.message ||
+        (data?.ok
+          ? `Pulso enviado a ${body.port} ✓`
+          : data?.error || 'No se pudo abrir el torniquete.'),
+      error: data?.ok ? '' : data?.error || 'No se pudo abrir el torniquete.',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Error al abrir torniquete.';
+    return { ok: false, opened: false, message: msg, error: msg };
   }
 }
 

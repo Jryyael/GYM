@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Barcode,
   Bluetooth,
   CheckCircle2,
   Cpu,
   Printer,
+  RefreshCw,
   ShieldCheck,
   Zap,
 } from 'lucide-react';
@@ -12,6 +13,10 @@ import {
   loadHardwareConfig,
   saveHardwareConfig,
 } from '../services/hardwareConfigStore';
+import {
+  getBridgeDevices,
+  openBridgeTurnstile,
+} from '../services/hardwareBridge';
 import {
   connectBluetoothPrinter,
   disconnectBluetoothPrinter,
@@ -39,10 +44,32 @@ export default function HardwarePeripheralsPanel({
   );
   const [printerFeedback, setPrinterFeedback] = useState('');
   const [accessFeedback, setAccessFeedback] = useState('');
+  const [detectedDevices, setDetectedDevices] = useState({
+    online: false,
+    comPorts: [],
+    printers: [],
+    biometricReaders: [],
+  });
   const [isBusy, setIsBusy] = useState(false);
 
   const btStatus = getBluetoothPrinterStatus();
   const btSupported = isWebBluetoothSupported();
+
+  const refreshBridgeDevices = async () => {
+    const res = await getBridgeDevices().catch(() => null);
+    if (res?.online) {
+      setDetectedDevices({
+        online: true,
+        comPorts: res.comPorts || [],
+        printers: res.printers || [],
+        biometricReaders: res.biometricReaders || [],
+      });
+    }
+  };
+
+  useEffect(() => {
+    refreshBridgeDevices();
+  }, []);
 
   const updateAndPersist = (section, patch) => {
     const nextMerged = saveHardwareConfig({
@@ -255,6 +282,43 @@ export default function HardwarePeripheralsPanel({
             </div>
 
             <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="text-[11px] font-bold text-neutral-600">
+                  Impresora Térmica Predeterminada
+                </label>
+                <button
+                  type="button"
+                  onClick={refreshBridgeDevices}
+                  className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-700 hover:underline cursor-pointer"
+                >
+                  <RefreshCw className="h-2.5 w-2.5" /> Detectar
+                </button>
+              </div>
+              <select
+                aria-label="Impresora Térmica Predeterminada"
+                value={hwConfig.printer.usbDeviceLabel || ''}
+                onChange={(e) =>
+                  updateAndPersist('printer', {
+                    usbDeviceLabel: e.target.value,
+                    usbConnected: Boolean(e.target.value),
+                  })
+                }
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-950"
+              >
+                <option value="">
+                  {detectedDevices.printers.length > 0
+                    ? 'Predeterminada de Windows (Auto)'
+                    : 'Predeterminada del sistema (Driver USB)'}
+                </option>
+                {detectedDevices.printers.map((pr) => (
+                  <option key={pr.name} value={pr.name}>
+                    {pr.name} {pr.isDefault ? '(Predeterminada)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
               <label className="block text-[11px] font-bold text-neutral-600 mb-1">
                 Ancho del rollo térmico
               </label>
@@ -414,9 +478,10 @@ export default function HardwarePeripheralsPanel({
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11px] font-bold text-neutral-600 mb-1">
-                    Puerto COM1–COM20
+                    Puerto COM del Torniquete
                   </label>
                   <select
+                    aria-label="Puerto COM del Torniquete"
                     value={hwConfig.accessHardware.portOrEndpoint || 'COM5'}
                     onChange={(e) =>
                       updateAndPersist('accessHardware', { portOrEndpoint: e.target.value })
@@ -424,11 +489,18 @@ export default function HardwarePeripheralsPanel({
                     className="w-full rounded-xl border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono text-neutral-950"
                   >
                     <option value="AUTO">AUTO</option>
-                    {Array.from({ length: 20 }, (_, i) => `COM${i + 1}`).map((com) => (
-                      <option key={com} value={com}>
-                        {com}
+                    {detectedDevices.comPorts.map((cp) => (
+                      <option key={`det-${cp.port}`} value={cp.port}>
+                        {cp.label || cp.port} ✓
                       </option>
                     ))}
+                    {Array.from({ length: 20 }, (_, i) => `COM${i + 1}`)
+                      .filter((c) => !detectedDevices.comPorts.some((d) => d.port === c))
+                      .map((com) => (
+                        <option key={com} value={com}>
+                          {com}
+                        </option>
+                      ))}
                   </select>
                 </div>
                 <div>
@@ -499,11 +571,35 @@ export default function HardwarePeripheralsPanel({
             <button
               type="button"
               disabled={isBusy}
-              onClick={handleTestTurnstilePulse}
+              onClick={async () => {
+                if (isBusy) return;
+                setIsBusy(true);
+                setAccessFeedback('');
+                try {
+                  const bridgeRes = await openBridgeTurnstile({
+                    port: hwConfig.accessHardware.portOrEndpoint || 'COM5',
+                    baudRate: Number(hwConfig.accessHardware.baudRate) || 9600,
+                    command: hwConfig.accessHardware.serialCommand || 'OPEN',
+                    pulseMs: Number(hwConfig.accessHardware.pulseMs) || 600,
+                    reason: 'Probar Torniquete Ahora',
+                  });
+                  if (bridgeRes?.ok) {
+                    setAccessFeedback(bridgeRes.message);
+                  } else {
+                    const res = await triggerTurnstileOpen(
+                      'Probar Torniquete Ahora',
+                      hwConfig.accessHardware
+                    );
+                    setAccessFeedback(res.message);
+                  }
+                } finally {
+                  setIsBusy(false);
+                }
+              }}
               style={theme?.buttonStyle}
               className="w-full rounded-xl py-2 text-xs font-bold hover:opacity-90 cursor-pointer"
             >
-              Probar Apertura de Torniquete
+              Probar Torniquete Ahora
             </button>
             {onSimulateFingerprint && (
               <button
