@@ -159,10 +159,10 @@ export default function LocalBridgeConnectorCard({ theme, compact = false }) {
       <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1 text-xs text-neutral-700">
           <div className="font-extrabold text-neutral-950">
-            Instalación Automática Limpia para Windows (<span className="font-mono">capture.ps1</span> + <span className="font-mono">.bat</span>)
+            Paquete Limpio para Windows (<span className="font-mono">JSO-Puente-Windows.zip</span>)
           </div>
-          <div>1. Descarga <span className="font-mono font-semibold">Instalar-Puente-JSO.bat</span> (y opcionalmente <span className="font-mono font-semibold">capture.ps1</span>) y ejecútalo.</div>
-          <div>2. Verifica el puerto 5000 para no duplicarse y configura inicio automático en <span className="font-mono">shell:startup</span> con captura continua.</div>
+          <div>1. Descarga y descomprime <span className="font-mono font-semibold">JSO-Puente-Windows.zip</span> (contiene <span className="font-mono">capture.ps1</span> + <span className="font-mono">.bat</span> sin <span className="font-mono">.exe</span>).</div>
+          <div>2. Ejecuta <span className="font-mono font-semibold">Instalar-Puente-JSO.bat</span> para registrar el inicio en <span className="font-mono">shell:startup</span> sin bloqueos de Windows Defender.</div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -196,13 +196,13 @@ export default function LocalBridgeConnectorCard({ theme, compact = false }) {
           </a>
 
           <a
-            href="/Instalar-Puente-JSO.bat"
-            download="Instalar-Puente-JSO.bat"
+            href="/JSO-Puente-Windows.zip"
+            download="JSO-Puente-Windows.zip"
             style={theme?.buttonStyle}
             className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold hover:opacity-90 transition cursor-pointer shadow-xs"
           >
             <Download className="h-3.5 w-3.5 shrink-0" />
-            Instalar Puente (.bat)
+            Descargar Puente (.zip)
           </a>
         </div>
       </div>

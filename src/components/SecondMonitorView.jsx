@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   CheckCircle2,
   DoorOpen,
@@ -10,7 +11,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { loadGymState } from '../utils/storage.js';
+import { PUBLIC_MEMBER_PORTAL_URL, loadGymState } from '../utils/storage.js';
 import { getLocalDateString } from '../utils/memberEnrich.js';
 import { DEFAULT_MONITOR2_CONFIG } from '../utils/theme.js';
 import { backendSync, subscribeAccessStream } from '../services/apiClient.js';
@@ -135,6 +136,42 @@ function MemberSilhouetteSvg() {
         fill="#171717"
       />
     </svg>
+  );
+}
+
+function MonitorCheckinQrBadge() {
+  const [svgMarkup, setSvgMarkup] = useState('');
+  useEffect(() => {
+    let active = true;
+    QRCode.toString(PUBLIC_MEMBER_PORTAL_URL, {
+      type: 'svg',
+      width: 92,
+      margin: 1,
+      color: { dark: '#09090B', light: '#FFFFFF' },
+    })
+      .then((svg) => {
+        if (active) setSvgMarkup(svg);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (!svgMarkup) return null;
+  return (
+    <div
+      aria-label="Código QR de Check-in del Gimnasio"
+      className="fixed bottom-16 right-4 z-20 rounded-xl border-2 border-neutral-900 bg-white p-2 shadow-xl flex flex-col items-center gap-1"
+    >
+      <div
+        className="w-20 h-20 [&>svg]:w-full [&>svg]:h-full"
+        dangerouslySetInnerHTML={{ __html: svgMarkup }}
+      />
+      <div className="text-[10px] font-extrabold tracking-tight text-neutral-950">
+        Escanea · /mi-gym
+      </div>
+    </div>
   );
 }
 
@@ -955,6 +992,9 @@ export default function SecondMonitorView({
           </div>
         </div>
       )}
+
+      {/* Código QR fijo visible en esquina para check-in desde /mi-gym */}
+      <MonitorCheckinQrBadge />
 
       {/* 5. Barra inferior negra fija a lo ancho (Kiosko recepción) */}
       <footer className="relative z-10 w-full shrink-0 bg-black text-white px-5 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">

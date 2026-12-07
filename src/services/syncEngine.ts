@@ -560,6 +560,368 @@ export async function updateMemberPhoneInCloud({
 }
 
 /**
+ * Guarda Peso (30-250 kg), Estatura (120-220 cm) e IMC en `weight_history` de `public.members`.
+ */
+export async function saveMemberBiometricsToCloud({
+  memberId,
+  pesoKg,
+  estaturaCm,
+  fecha,
+  existingHistory = [],
+}: {
+  memberId: string;
+  pesoKg: number | string;
+  estaturaCm: number | string;
+  fecha?: string;
+  existingHistory?: Record<string, any>[];
+}): Promise<{
+  ok: boolean;
+  entry?: Record<string, any>;
+  weight_history?: Record<string, any>[];
+  bmi?: number;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const numKg = Number(pesoKg);
+  const numCm = Number(estaturaCm);
+  if (!Number.isFinite(numKg) || numKg < 30 || numKg > 250) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_WEIGHT',
+      message: 'Ingresa un peso válido entre 30 y 250 kg.',
+    };
+  }
+  if (!Number.isFinite(numCm) || numCm < 120 || numCm > 220) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_HEIGHT',
+      message: 'Ingresa una estatura válida entre 120 y 220 cm.',
+    };
+  }
+
+  const roundedKg = Math.round(numKg * 10) / 10;
+  const roundedCm = Math.round(numCm);
+  const heightM = roundedCm / 100;
+  const bmi = Math.round((roundedKg / (heightM * heightM)) * 10) / 10;
+  const dateISO = fecha || new Date().toISOString().slice(0, 10);
+  const nowIso = new Date().toISOString();
+
+  const baseList = Array.isArray(existingHistory) ? existingHistory : [];
+  const nextEntry = {
+    fecha: dateISO,
+    pesoKg: roundedKg,
+    estaturaCm: roundedCm,
+    bmi,
+    updated_at: nowIso,
+  };
+  const weight_history = [
+    ...baseList.filter((item) => item && item.fecha !== dateISO),
+    nextEntry,
+  ].sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')));
+
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return {
+      ok: false,
+      entry: nextEntry,
+      weight_history,
+      bmi,
+      errorCode: !client ? 'NO_SUPABASE_CLIENT' : 'INVALID_MEMBER',
+      message: 'Supabase no configurado.',
+    };
+  }
+
+  try {
+    const { error } = await client
+      .from('members')
+      .update({
+        weight_history,
+        updated_at: nowIso,
+      })
+      .eq('id', memberId);
+
+    if (error) {
+      return {
+        ok: false,
+        entry: nextEntry,
+        weight_history,
+        bmi,
+        errorCode: error.code || 'BIOMETRICS_UPDATE_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+
+    lastCloudSyncAt = nowIso;
+    lastCloudSyncError = '';
+    return {
+      ok: true,
+      entry: nextEntry,
+      weight_history,
+      bmi,
+      message: '✅ Medidas guardadas en tu perfil',
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error de red al guardar medidas.';
+    return {
+      ok: false,
+      entry: nextEntry,
+      weight_history,
+      bmi,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Marca la rutina diaria de hoy como completada en `public.members` (`routine` + `updated_at`).
+ */
+export async function completeMemberDailyRoutineInCloud({
+  memberId,
+  routine = null,
+  dayKey,
+  dateISO,
+  completedExercises = {},
+}: {
+  memberId: string;
+  routine?: Record<string, any> | null;
+  dayKey: string;
+  dateISO: string;
+  completedExercises?: Record<string, any>;
+}): Promise<{
+  ok: boolean;
+  routine?: Record<string, any>;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const nowIso = new Date().toISOString();
+  const baseRoutine = routine && typeof routine === 'object' ? routine : {};
+  const nextRoutine = {
+    ...baseRoutine,
+    lastCompletedDate: dateISO,
+    activeSessionDate: null,
+    completedDays: {
+      ...(baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
+        ? baseRoutine.completedDays
+        : {}),
+      [dateISO]: {
+        dayKey,
+        status: 'completed',
+        completedAt: nowIso,
+        exercises: completedExercises,
+      },
+    },
+  };
+
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return {
+      ok: false,
+      routine: nextRoutine,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Supabase no configurado.',
+    };
+  }
+
+  try {
+    const { error } = await client
+      .from('members')
+      .update({
+        routine: nextRoutine,
+        updated_at: nowIso,
+      })
+      .eq('id', memberId);
+
+    if (error) {
+      return {
+        ok: false,
+        routine: nextRoutine,
+        errorCode: error.code || 'ROUTINE_COMPLETE_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+
+    return {
+      ok: true,
+      routine: nextRoutine,
+      message: '✅ Rutina de hoy completada',
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error al guardar rutina completada.';
+    return {
+      ok: false,
+      routine: nextRoutine,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Registra asistencia por escaneo del QR del monitor en `public.checkins` evitando duplicados en el día.
+ */
+export async function registerMemberQrCheckinInCloud({
+  memberId,
+  memberName,
+  gymId = 'default',
+  dateISO,
+  memberSnapshot = null,
+}: {
+  memberId: string;
+  memberName: string;
+  gymId?: string;
+  dateISO?: string;
+  memberSnapshot?: Record<string, any> | null;
+}): Promise<{
+  ok: boolean;
+  alreadyCheckedIn?: boolean;
+  checkin?: Record<string, any>;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return {
+      ok: false,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Supabase no configurado para registrar QR.',
+    };
+  }
+  const todayStr = dateISO || new Date().toISOString().slice(0, 10);
+  const nowIso = new Date().toISOString();
+
+  try {
+    const existingRes = await client
+      .from('checkins')
+      .select('id, created_at')
+      .eq('member_id', memberId)
+      .gte('created_at', `${todayStr}T00:00:00.000Z`)
+      .limit(1);
+
+    if (!existingRes.error && Array.isArray(existingRes.data) && existingRes.data.length > 0) {
+      return {
+        ok: true,
+        alreadyCheckedIn: true,
+        checkin: existingRes.data[0],
+        message: 'Ya registraste tu asistencia de hoy.',
+      };
+    }
+
+    const row = {
+      id: `CHK-QR-${memberId}-${todayStr}`,
+      gym_id: gymId || 'default',
+      member_id: memberId,
+      member_name: memberName || 'Socio',
+      method: 'QR Monitor Recepción',
+      created_at: nowIso,
+    };
+    const { error } = await client.from('checkins').upsert(row, { onConflict: 'id' });
+    if (error) {
+      return {
+        ok: false,
+        errorCode: error.code || 'QR_CHECKIN_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+
+    if (memberSnapshot?.id) {
+      await client
+        .from('members')
+        .update({
+          last_checkin: nowIso,
+          streak: (Number(memberSnapshot.streak ?? memberSnapshot.asistenciasTotales) || 0) + 1,
+          updated_at: nowIso,
+        })
+        .eq('id', memberId);
+    }
+
+    return {
+      ok: true,
+      alreadyCheckedIn: false,
+      checkin: row,
+      message: '✅ Check-in registrado con QR del gimnasio',
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error de red al registrar QR.';
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Al ejecutar Corte de Caja / Cierre de Turno, cierra en Supabase las rutinas en curso
+ * y limpia sesiones activas de piso para dejar el aforo en 0.
+ */
+export async function closeShiftResetCloudOccupancyAndRoutines(
+  membersList: Record<string, any>[] = []
+): Promise<{ ok: boolean; updatedCount: number; errorCode?: string; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, updatedCount: 0, errorCode: 'NO_SUPABASE_CLIENT' };
+  const nowIso = new Date().toISOString();
+  const todayStr = nowIso.slice(0, 10);
+
+  const openMembers = (Array.isArray(membersList) ? membersList : []).filter(
+    (m) => m?.id && (m.enPiso || m.routine?.activeSessionDate === todayStr)
+  );
+  if (openMembers.length === 0) {
+    return { ok: true, updatedCount: 0, message: 'Aforo y rutinas en 0.' };
+  }
+
+  try {
+    await Promise.all(
+      openMembers.map((m) => {
+        const baseRoutine = m.routine && typeof m.routine === 'object' ? { ...m.routine } : {};
+        const prevCompleted =
+          baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
+            ? { ...baseRoutine.completedDays }
+            : {};
+        if (!prevCompleted[todayStr] && m.enPiso) {
+          prevCompleted[todayStr] = {
+            status: 'closed_at_shift_cut',
+            completedAt: nowIso,
+          };
+        }
+        return client
+          .from('members')
+          .update({
+            routine: {
+              ...baseRoutine,
+              activeSessionDate: null,
+              completedDays: prevCompleted,
+            },
+            updated_at: nowIso,
+          })
+          .eq('id', m.id);
+      })
+    );
+    return {
+      ok: true,
+      updatedCount: openMembers.length,
+      message: 'Aforo en vivo en 0 y rutinas abiertas cerradas en la nube.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      updatedCount: 0,
+      errorCode: err?.code || 'SHIFT_CLOSE_CLOUD_ERROR',
+      message: err instanceof Error ? err.message : 'Error cerrando rutinas en Supabase.',
+    };
+  }
+}
+
+/**
  * Registra una asistencia en `public.checkins` y actualiza último check-in / racha en `public.members`.
  */
 export async function upsertCheckinToCloud(

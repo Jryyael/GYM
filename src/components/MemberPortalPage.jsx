@@ -8,6 +8,7 @@ import {
   BellRing,
   Calendar,
   CalendarCheck,
+  Camera,
   Check,
   Clock,
   CreditCard,
@@ -37,8 +38,11 @@ import { backendSync, hasRemoteBackendApi, setApiUserRole } from '../services/ap
 import { filterCollectionByGymId } from '../services/gymApi';
 import {
   authenticateMemberPortalInSupabase,
+  completeMemberDailyRoutineInCloud,
   isSupabaseConfigured,
   pullGymDataFromCloud,
+  registerMemberQrCheckinInCloud,
+  saveMemberBiometricsToCloud,
 } from '../services/syncEngine';
 import {
   applyMissedWorkoutAdjustment,
@@ -207,8 +211,20 @@ export default function MemberPortalPage({
     return () => clearInterval(t);
   }, [liveLockStatus.locked]);
 
-  const [selectedDayKey, setSelectedDayKey] = useState(() => getWeekdayKey());
+  const [selectedDayKey, setSelectedDayKey] = useState(() => {
+    const keys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+    return keys[new Date().getDay()] || getWeekdayKey();
+  });
   const [completedExercises, setCompletedExercises] = useState({});
+  const [localRoutineCompletedToday, setLocalRoutineCompletedToday] = useState(false);
+  const [isCompletingRoutine, setIsCompletingRoutine] = useState(false);
+  const [routineCompleteMessage, setRoutineCompleteMessage] = useState('');
+  const [qrSubTab, setQrSubTab] = useState('escanear'); // 'escanear' | 'pase'
+  const [scannerRetryNonce, setScannerRetryNonce] = useState(0);
+  const [scannerStatus, setScannerStatus] = useState('');
+  const [scannerError, setScannerError] = useState('');
+  const [isSubmittingQrCheckin, setIsSubmittingQrCheckin] = useState(false);
+  const [qrScanFeedback, setQrScanFeedback] = useState(null);
   const [routineAdjustmentMode, setRoutineAdjustmentMode] = useState('normal');
   const [priorityMuscle, setPriorityMuscle] = useState('Pecho');
   const [priorityFreq, setPriorityFreq] = useState(2);
@@ -349,10 +365,180 @@ export default function MemberPortalPage({
         setRoutineAdjustmentMode('normal');
       }
     }
-    const todayWeight = (member?.pesoHistorial ?? []).find((w) => w?.fecha === todayISO);
+    const todayWeight = (member?.pesoHistorial ?? member?.weight_history ?? []).find(
+      (w) => w?.fecha === todayISO
+    );
     setWeightInput(todayWeight ? String(todayWeight.pesoKg) : '');
-    setHeightInput(member?.estaturaCm ? String(member.estaturaCm) : '');
-  }, [member?.id, member?.estaturaCm, member?.pesoHistorial, todayISO]);
+    const initHeight = member?.estaturaCm ?? todayWeight?.estaturaCm;
+    setHeightInput(initHeight ? String(initHeight) : '');
+    try {
+      const storedDone =
+        typeof window !== 'undefined' && window.localStorage
+          ? window.localStorage.getItem(`gymflow_portal_routine_done_${member?.id}_${todayISO}`)
+          : '';
+      const cloudDone = member?.routine?.completedDays?.[todayISO]?.status === 'completed';
+      setLocalRoutineCompletedToday(Boolean(storedDone === '1' || cloudDone));
+    } catch {
+      setLocalRoutineCompletedToday(Boolean(member?.routine?.completedDays?.[todayISO]?.status === 'completed'));
+    }
+  }, [member?.id, member?.estaturaCm, member?.pesoHistorial, member?.weight_history, member?.routine, todayISO]);
+
+  // Escáner de cámara trasera en Tab 1 ("Escanear QR del Gym")
+  const handleProcessGymQrCode = React.useCallback(
+    async (decodedText) => {
+      if (!member?.id || isSubmittingQrCheckin) return;
+      const cleanRaw = String(decodedText || '').trim();
+      if (!cleanRaw) return;
+      setIsSubmittingQrCheckin(true);
+      setScannerError('');
+      try {
+        const res = await registerMemberQrCheckinInCloud({
+          memberId: member.id,
+          memberName: member.nombre || member.name || 'Socio',
+          gymId: member.gym_id || gymId || 'default',
+          dateISO: todayISO,
+          memberSnapshot: rawMember || member,
+        });
+        setQrScanFeedback({
+          ok: Boolean(res?.ok),
+          message: res?.message || 'Asistencia procesada.',
+        });
+        if (res?.ok && !res.alreadyCheckedIn && res.checkin) {
+          setRemoteAccessLogs((prev) => [
+            {
+              id: res.checkin.id,
+              gym_id: res.checkin.gym_id,
+              memberId: member.id,
+              nombre: member.nombre || 'Socio',
+              tipo: 'entrada',
+              metodo: 'QR Monitor Recepción',
+              permitido: true,
+              motivo: 'Acceso concedido',
+              fecha: todayISO,
+              hora: new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }),
+            },
+            ...(prev || []),
+          ]);
+        }
+      } catch (err) {
+        setQrScanFeedback({
+          ok: false,
+          message: err?.message || 'No se pudo registrar la asistencia con QR.',
+        });
+      } finally {
+        setIsSubmittingQrCheckin(false);
+      }
+    },
+    [member, rawMember, gymId, todayISO, isSubmittingQrCheckin]
+  );
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !member?.id ||
+      activeTab !== 'qr' ||
+      qrSubTab !== 'escanear'
+    ) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let html5Scanner = null;
+    let stream = null;
+    let rafTimer = null;
+
+    const startScanner = async () => {
+      setScannerError('');
+      setScannerStatus('Iniciando cámara trasera...');
+      try {
+        const { Html5Qrcode } = await import('html5-qrcode');
+        if (cancelled) return;
+        const container = document.getElementById('jso-member-qr-reader');
+        if (!container) return;
+        html5Scanner = new Html5Qrcode('jso-member-qr-reader');
+        await html5Scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          (decodedText) => {
+            if (cancelled) return;
+            html5Scanner?.stop().catch(() => {});
+            setScannerStatus('QR detectado · Registrando entrada...');
+            handleProcessGymQrCode(decodedText);
+          },
+          () => {}
+        );
+        if (!cancelled) setScannerStatus('Apunta la cámara al código QR en el monitor del gimnasio.');
+      } catch (err) {
+        if (cancelled) return;
+        // Fallback ligero con BarcodeDetector si html5-qrcode falla o navegador soporta BarcodeDetector nativo
+        if (typeof window.BarcodeDetector !== 'undefined' && navigator?.mediaDevices?.getUserMedia) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: 'environment' },
+            });
+            if (cancelled) {
+              stream.getTracks().forEach((t) => t.stop());
+              return;
+            }
+            const videoEl = document.getElementById('jso-member-qr-video-fallback');
+            if (videoEl) {
+              videoEl.srcObject = stream;
+              await videoEl.play().catch(() => {});
+              const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+              setScannerStatus('Apunta la cámara al QR del monitor del gimnasio.');
+              const scanFrame = async () => {
+                if (cancelled || !videoEl) return;
+                try {
+                  const codes = await detector.detect(videoEl);
+                  if (Array.isArray(codes) && codes.length > 0 && codes[0]?.rawValue) {
+                    stream?.getTracks().forEach((t) => t.stop());
+                    handleProcessGymQrCode(codes[0].rawValue);
+                    return;
+                  }
+                } catch {
+                  // ignore frame decode error
+                }
+                rafTimer = setTimeout(scanFrame, 350);
+              };
+              rafTimer = setTimeout(scanFrame, 350);
+              return;
+            }
+          } catch (camErr) {
+            setScannerError(
+              camErr?.name === 'NotAllowedError'
+                ? 'Permiso de cámara denegado. Habilita el acceso a la cámara en tu navegador o usa "Mi Pase QR".'
+                : 'No se pudo acceder a la cámara trasera en este dispositivo.'
+            );
+            setScannerStatus('');
+            return;
+          }
+        }
+        const rawErr = String(err?.message || err?.name || '');
+        setScannerError(
+          rawErr.includes('NotAllowed') || rawErr.includes('Permission')
+            ? 'Permiso de cámara denegado. Autoriza la cámara o usa la pestaña "Mi Pase QR".'
+            : 'No se detectó cámara disponible en este dispositivo. Puedes usar "Mi Pase QR".'
+        );
+        setScannerStatus('');
+      }
+    };
+
+    startScanner();
+
+    return () => {
+      cancelled = true;
+      if (rafTimer) clearTimeout(rafTimer);
+      if (html5Scanner) {
+        html5Scanner
+          .stop()
+          .then(() => html5Scanner?.clear?.())
+          .catch(() => {});
+      }
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, [member?.id, activeTab, qrSubTab, scannerRetryNonce, handleProcessGymQrCode]);
 
   const getExerciseStatus = (ex, dayKey) => {
     const exName = ex?.machine?.nombre || ex?.ejercicio || '';
@@ -370,7 +556,14 @@ export default function MemberPortalPage({
 
   const handleLogExerciseStatus = async (ex, dayPlan, desiredStatus) => {
     if (!member?.id) return;
+    const weekdayKeys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+    const realTodayKey = weekdayKeys[new Date().getDay()] || 'lunes';
     const dayKey = dayPlan?.dayKey || 'lunes';
+    const isCompletedToday =
+      localRoutineCompletedToday || member?.routine?.completedDays?.[todayISO]?.status === 'completed';
+    if (dayKey !== realTodayKey || isCompletedToday) {
+      return;
+    }
     const exName = ex?.machine?.nombre || ex?.ejercicio || '';
     const uidKey = ex?.uid || ex?.machine?.id || `${dayKey}-${exName}`;
     const currentStatus = getExerciseStatus(ex, dayKey);
@@ -766,7 +959,7 @@ export default function MemberPortalPage({
     const daysCount = Math.min(7, Math.max(1, Number(rawMember.diasPorSemana) || 5));
     const resolvedCoach =
       rawMember.coachAsignado || gymConfig?.coachPrincipal || 'Coach Principal';
-    return WEEKDAY_ORDER.slice(0, daysCount).map((dayKey) => {
+    return WEEKDAY_ORDER.map((dayKey, dayIdx) => {
       const customDay = rawMember?.rutinaSemanal?.[dayKey];
       if (customDay && Array.isArray(customDay.ejercicios) && customDay.ejercicios.length > 0) {
         return {
@@ -786,6 +979,14 @@ export default function MemberPortalPage({
               zonaMuscular: ex.grupoMuscular || customDay.grupos?.[0] || 'Fuerza',
             },
           })),
+        };
+      }
+      if (dayIdx >= daysCount) {
+        return {
+          dayKey,
+          dayLabel: WEEKDAY_LABELS[dayKey],
+          focusLabel: 'Recuperación / Descanso activo',
+          exercises: [],
         };
       }
       const r = generateSmartRoutine({
@@ -873,11 +1074,16 @@ export default function MemberPortalPage({
   }, [accessLogsList, remoteAttendance?.checkedInDates, member?.id, todayISO]);
 
   const weightHistory = useMemo(() => {
-    const rawHist = Array.isArray(member?.pesoHistorial) ? member.pesoHistorial : [];
+    const rawHist =
+      Array.isArray(rawMember?.weight_history) && rawMember.weight_history.length > 0
+        ? rawMember.weight_history
+        : Array.isArray(member?.pesoHistorial)
+        ? member.pesoHistorial
+        : [];
     return rawHist
       .filter((w) => w && w.fecha && Number(w.pesoKg) > 0)
       .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
-  }, [member?.pesoHistorial]);
+  }, [rawMember?.weight_history, member?.pesoHistorial]);
 
   const dailyQuote = useMemo(
     () =>
@@ -1065,55 +1271,133 @@ export default function MemberPortalPage({
     setWeightError('');
     setWeightMessage('');
 
-    const parsedKg = Number(weightInput);
-    if (!Number.isFinite(parsedKg) || parsedKg < 25 || parsedKg > 350) {
-      setWeightError('Ingresa un peso válido entre 25 kg y 350 kg.');
+    const rawW = String(weightInput ?? '').trim();
+    const rawH = String(heightInput ?? '').trim() || (member?.estaturaCm ? String(member.estaturaCm) : '');
+    const parsedKg = rawW !== '' ? Number(rawW) : Number.NaN;
+    const parsedHeight = rawH !== '' ? Number(rawH) : Number.NaN;
+
+    if (!Number.isFinite(parsedKg) || parsedKg < 30 || parsedKg > 250) {
+      setWeightError('Ingresa un peso válido entre 30 kg y 250 kg.');
+      return;
+    }
+    if (!Number.isFinite(parsedHeight) || parsedHeight < 120 || parsedHeight > 220) {
+      setWeightError('Ingresa una estatura válida entre 120 cm y 220 cm.');
       return;
     }
 
-    const parsedHeight = heightInput.trim() !== '' ? Number(heightInput) : null;
-    if (parsedHeight !== null && (!Number.isFinite(parsedHeight) || parsedHeight < 100 || parsedHeight > 250)) {
-      setWeightError('Ingresa una estatura válida entre 100 cm y 250 cm.');
-      return;
-    }
+    const roundedKg = Math.round(parsedKg * 10) / 10;
+    const roundedCm = Math.round(parsedHeight);
 
     setIsSavingWeight(true);
     try {
-      const res = await onSaveWeight?.(
+      const cloudRes = isSupabaseConfigured()
+        ? await saveMemberBiometricsToCloud({
+            memberId: member.id,
+            pesoKg: roundedKg,
+            estaturaCm: roundedCm,
+            fecha: todayISO,
+            existingHistory: rawMember?.weight_history ?? rawMember?.pesoHistorial ?? [],
+          })
+        : null;
+
+      if (cloudRes && cloudRes.ok === false && !cloudRes.isNetworkError) {
+        setWeightError(cloudRes.message || 'No se pudo guardar en Supabase.');
+        return;
+      }
+
+      const localRes = await onSaveWeight?.(
         {
           memberId: member.id,
-          pesoKg: Math.round(parsedKg * 10) / 10,
-          ...(parsedHeight !== null ? { estaturaCm: Math.round(parsedHeight) } : {}),
+          pesoKg: roundedKg,
+          estaturaCm: roundedCm,
           fecha: todayISO,
         },
         portalSession?.portalToken || ''
       );
-      if (res && res.ok === false) {
-        setWeightError(res.error || 'No se pudo guardar el peso de hoy.');
-        return;
-      }
 
-      const roundedKg = Math.round(parsedKg * 10) / 10;
-      const nextMember = res?.member
-        ? sanitizeMemberForClientPortal(res.member)
-        : sanitizeMemberForClientPortal({
-            ...rawMember,
-            ...(parsedHeight !== null ? { estaturaCm: Math.round(parsedHeight) } : {}),
-            pesoHistorial: [
-              ...(rawMember?.pesoHistorial || []).filter((w) => w.fecha !== todayISO),
-              { fecha: todayISO, pesoKg: roundedKg, updated_at: new Date().toISOString() },
-            ].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))),
-          });
+      const nextWeightHistory =
+        cloudRes?.weight_history ||
+        localRes?.member?.pesoHistorial || [
+          ...(rawMember?.weight_history || rawMember?.pesoHistorial || []).filter(
+            (w) => w.fecha !== todayISO
+          ),
+          {
+            fecha: todayISO,
+            pesoKg: roundedKg,
+            estaturaCm: roundedCm,
+            bmi: Number((roundedKg / ((roundedCm / 100) ** 2)).toFixed(1)),
+            updated_at: new Date().toISOString(),
+          },
+        ].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+
+      const nextMember = sanitizeMemberForClientPortal({
+        ...(localRes?.member || rawMember),
+        estaturaCm: roundedCm,
+        pesoHistorial: nextWeightHistory,
+        weight_history: nextWeightHistory,
+      });
 
       setRemoteMember(nextMember);
       if (portalSession && nextMember) {
         savePortalSession({ ...portalSession, memberSnapshot: nextMember });
       }
-      setWeightMessage(`Peso de hoy (${roundedKg} kg) guardado.`);
+      setWeightMessage('✅ Medidas guardadas en tu perfil');
     } catch (err) {
-      setWeightError(err?.message || 'Error al guardar el peso de hoy.');
+      setWeightError(err?.message || 'Error al guardar las medidas de hoy.');
     } finally {
       setIsSavingWeight(false);
+    }
+  };
+
+  const handleFinishDailyRoutine = async (dayPlan) => {
+    if (!member?.id || isCompletingRoutine || localRoutineCompletedToday) return;
+    setIsCompletingRoutine(true);
+    setRoutineCompleteMessage('');
+    try {
+      const baseRoutine = rawMember?.routine ?? rawMember?.rutinaSemanal ?? {};
+      const cloudRes = isSupabaseConfigured()
+        ? await completeMemberDailyRoutineInCloud({
+            memberId: member.id,
+            routine: baseRoutine,
+            dayKey: dayPlan?.dayKey || todayKey,
+            dateISO: todayISO,
+            completedExercises,
+          })
+        : null;
+
+      const updatedRoutine = cloudRes?.routine || {
+        ...(typeof baseRoutine === 'object' ? baseRoutine : {}),
+        lastCompletedDate: todayISO,
+        completedDays: {
+          ...(baseRoutine?.completedDays || {}),
+          [todayISO]: {
+            dayKey: dayPlan?.dayKey || todayKey,
+            status: 'completed',
+            completedAt: new Date().toISOString(),
+            exercises: completedExercises,
+          },
+        },
+      };
+
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(`gymflow_portal_routine_done_${member.id}_${todayISO}`, '1');
+        }
+      } catch {
+        // ignore
+      }
+      setLocalRoutineCompletedToday(true);
+      setRoutineCompleteMessage('✅ Rutina de hoy completada');
+      const nextMember = sanitizeMemberForClientPortal({
+        ...rawMember,
+        routine: updatedRoutine,
+      });
+      setRemoteMember(nextMember);
+      if (portalSession && nextMember) {
+        savePortalSession({ ...portalSession, memberSnapshot: nextMember });
+      }
+    } finally {
+      setIsCompletingRoutine(false);
     }
   };
 
@@ -1330,8 +1614,14 @@ export default function MemberPortalPage({
   const recordedExitTime = latestExitToday?.hora || member.ultimaSalidaHora || '';
   const recordedStayLabel = latestExitToday?.tiempoEstancia || '';
 
+  const realWeekdayKeys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+  const realTodayKey = realWeekdayKeys[new Date().getDay()] || todayKey;
   const activeDayPlan =
     monthlyDays.find((d) => d.dayKey === selectedDayKey) || monthlyDays[0] || null;
+  const isViewingToday = activeDayPlan?.dayKey === realTodayKey;
+  const isTodayRoutineCompleted =
+    localRoutineCompletedToday ||
+    member?.routine?.completedDays?.[todayISO]?.status === 'completed';
   const activeExercises = activeDayPlan?.exercises ?? [];
   const doneCount = activeExercises.filter(
     (ex) => getExerciseStatus(ex, activeDayPlan?.dayKey) === 'hecho'
@@ -1928,6 +2218,18 @@ export default function MemberPortalPage({
                         {activeDayPlan.adjustedFrom ? ` (Recuperado: ${activeDayPlan.adjustedFrom})` : ''}
                       </div>
 
+                      {!isViewingToday && (
+                        <div
+                          role="status"
+                          className="rounded-xl border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs font-semibold text-amber-200 flex items-center gap-2"
+                        >
+                          <Clock className="h-4 w-4 shrink-0 text-amber-400" />
+                          <span>
+                            Solo lectura · Podrás registrar estos ejercicios el {activeDayPlan.dayLabel}
+                          </span>
+                        </div>
+                      )}
+
                       {activeExercises.length === 0 ? (
                         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs text-zinc-400">
                           Aún no hay ejercicios asignados para este día. Solicita tu rutina a {coachNombre}.
@@ -1943,6 +2245,7 @@ export default function MemberPortalPage({
                           );
                           const isDone = status === 'hecho';
                           const isSkipped = status === 'saltado';
+                          const exerciseButtonsDisabled = !isViewingToday || isTodayRoutineCompleted;
                           return (
                             <div
                               key={key}
@@ -1976,30 +2279,62 @@ export default function MemberPortalPage({
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <button
                                   type="button"
+                                  disabled={exerciseButtonsDisabled}
                                   onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'hecho')}
-                                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                                    isDone
-                                      ? 'border-emerald-400 bg-emerald-500 text-zinc-950'
-                                      : 'border-zinc-700 bg-zinc-950 text-white hover:border-emerald-500'
+                                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                                    exerciseButtonsDisabled
+                                      ? 'opacity-45 cursor-not-allowed border-zinc-800 bg-zinc-950 text-zinc-500'
+                                      : isDone
+                                      ? 'border-emerald-400 bg-emerald-500 text-zinc-950 cursor-pointer'
+                                      : 'border-zinc-700 bg-zinc-950 text-white hover:border-emerald-500 cursor-pointer'
                                   }`}
                                 >
-                                  <Check className="h-3.5 w-3.5" /> Hecho ✓
+                                  <Check className="h-3.5 w-3.5" /> Sí hice este ejercicio
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={exerciseButtonsDisabled}
                                   onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'saltado')}
-                                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                                    isSkipped
-                                      ? 'border-amber-400 bg-amber-500 text-zinc-950'
-                                      : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-amber-500'
+                                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                                    exerciseButtonsDisabled
+                                      ? 'opacity-45 cursor-not-allowed border-zinc-800 bg-zinc-950 text-zinc-500'
+                                      : isSkipped
+                                      ? 'border-amber-400 bg-amber-500 text-zinc-950 cursor-pointer'
+                                      : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-amber-500 cursor-pointer'
                                   }`}
                                 >
-                                  <X className="h-3.5 w-3.5" /> Me lo salté ✕
+                                  <X className="h-3.5 w-3.5" /> Me salté este ejercicio
                                 </button>
                               </div>
                             </div>
                           );
                         })
+                      )}
+
+                      {isViewingToday && activeExercises.length > 0 && (
+                        <div className="pt-2 space-y-2">
+                          <button
+                            type="button"
+                            disabled={isTodayRoutineCompleted || isCompletingRoutine}
+                            onClick={() => handleFinishDailyRoutine(activeDayPlan)}
+                            className={`w-full rounded-2xl py-3 px-4 text-sm font-black transition ${
+                              isTodayRoutineCompleted
+                                ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 cursor-default'
+                                : 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400 cursor-pointer shadow-lg shadow-emerald-500/20 disabled:opacity-50'
+                            }`}
+                          >
+                            {isCompletingRoutine
+                              ? 'Guardando progreso...'
+                              : isTodayRoutineCompleted
+                              ? '✅ Rutina de hoy completada'
+                              : 'He terminado mi rutina'}
+                          </button>
+                          {routineCompleteMessage && !isTodayRoutineCompleted && (
+                            <p className="text-center text-xs font-semibold text-emerald-300">
+                              {routineCompleteMessage}
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
                   ) : null}
@@ -2205,8 +2540,9 @@ export default function MemberPortalPage({
                     <input
                       type="number"
                       step="0.1"
-                      min={25}
-                      max={350}
+                      min={30}
+                      max={250}
+                      required
                       value={weightInput}
                       onChange={(e) => {
                         setWeightError('');
@@ -2222,10 +2558,14 @@ export default function MemberPortalPage({
                     </label>
                     <input
                       type="number"
-                      min={100}
-                      max={250}
+                      min={120}
+                      max={220}
+                      required
                       value={heightInput}
-                      onChange={(e) => setHeightInput(e.target.value)}
+                      onChange={(e) => {
+                        setWeightError('');
+                        setHeightInput(e.target.value);
+                      }}
                       placeholder="172"
                       className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm font-mono text-white"
                     />
@@ -2503,105 +2843,198 @@ export default function MemberPortalPage({
           </div>
         )}
 
-        {/* ==================== TAB 3: ACCESO QR ==================== */}
+        {/* ==================== TAB 3: ACCESO QR (DUAL: CÁMARA + MI PASE) ==================== */}
         {activeTab === 'qr' && (
           <div className="space-y-4">
             <div className="text-center space-y-1">
-              <h1 className="text-lg font-black text-white">Credencial Digital de Acceso</h1>
+              <h1 className="text-lg font-black text-white">Acceso QR del Gimnasio</h1>
               <p className="text-xs text-zinc-400">
-                Muestra este código QR en el escáner o recepción de {effectiveGymName}.
+                Escanea el QR de recepción para registrar tu entrada o muestra tu pase personal.
               </p>
             </div>
 
-            <section className="rounded-3xl border border-zinc-800 bg-gradient-to-b from-[#16161B] to-[#0E0E11] p-6 space-y-5 shadow-2xl max-w-sm mx-auto">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {member?.fotoUrl ? (
-                    <SafeImage
-                      src={member.fotoUrl}
-                      fallbackLabel={member?.nombre}
-                      className="h-11 w-11 rounded-full border border-zinc-700 shrink-0"
+            {/* Sub-pestañas QR */}
+            <div className="max-w-sm mx-auto grid grid-cols-2 gap-1.5 rounded-2xl border border-zinc-800 bg-[#121215] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setQrScanFeedback(null);
+                  setQrSubTab('escanear');
+                }}
+                className={`rounded-xl py-2 px-2 text-xs font-extrabold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                  qrSubTab === 'escanear'
+                    ? 'bg-emerald-500 text-zinc-950 shadow-xs'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Camera className="h-3.5 w-3.5" />
+                Escanear QR del Gym
+              </button>
+              <button
+                type="button"
+                onClick={() => setQrSubTab('pase')}
+                className={`rounded-xl py-2 px-2 text-xs font-extrabold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                  qrSubTab === 'pase'
+                    ? 'bg-white text-zinc-950 shadow-xs'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                Mi Pase QR
+              </button>
+            </div>
+
+            {qrSubTab === 'escanear' ? (
+              <section className="rounded-3xl border border-zinc-800 bg-gradient-to-b from-[#16161B] to-[#0E0E11] p-5 space-y-4 shadow-2xl max-w-sm mx-auto">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-white">
+                    Cámara de Check-in
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQrScanFeedback(null);
+                      setScannerRetryNonce((n) => n + 1);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3 w-3" /> Reiniciar cámara
+                  </button>
+                </div>
+
+                {qrScanFeedback && (
+                  <div
+                    role="status"
+                    className={`rounded-2xl border p-3.5 text-xs font-bold text-center ${
+                      qrScanFeedback.ok
+                        ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-200'
+                        : 'border-red-500/60 bg-red-950/60 text-red-200'
+                    }`}
+                  >
+                    {qrScanFeedback.message}
+                  </div>
+                )}
+
+                {!qrScanFeedback && (
+                  <div className="rounded-2xl border border-zinc-800 bg-black overflow-hidden relative min-h-[240px] flex items-center justify-center">
+                    <div id="jso-member-qr-reader" className="w-full" />
+                    <video
+                      id="jso-member-qr-video-fallback"
+                      playsInline
+                      muted
+                      className="hidden w-full h-60 object-cover"
                     />
-                  ) : (
-                    <div className="h-11 w-11 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center font-black text-sm text-white shrink-0">
-                      {firstName.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+
+                {scannerStatus && !scannerError && !qrScanFeedback && (
+                  <p className="text-center text-xs text-zinc-400">{scannerStatus}</p>
+                )}
+
+                {scannerError && (
+                  <div className="rounded-xl border border-amber-500/50 bg-amber-950/40 p-3 text-xs text-amber-200 space-y-2">
+                    <p className="font-semibold">{scannerError}</p>
+                    <button
+                      type="button"
+                      onClick={() => setQrSubTab('pase')}
+                      className="w-full rounded-lg bg-white text-zinc-950 py-2 text-xs font-extrabold cursor-pointer"
+                    >
+                      Mostrar Mi Pase QR en recepción
+                    </button>
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section className="rounded-3xl border border-zinc-800 bg-gradient-to-b from-[#16161B] to-[#0E0E11] p-6 space-y-5 shadow-2xl max-w-sm mx-auto">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {member?.fotoUrl ? (
+                      <SafeImage
+                        src={member.fotoUrl}
+                        fallbackLabel={member?.nombre}
+                        className="h-11 w-11 rounded-full border border-zinc-700 shrink-0"
+                      />
+                    ) : (
+                      <div className="h-11 w-11 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center font-black text-sm text-white shrink-0">
+                        {firstName.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-sm font-black text-white truncate">{member?.nombre}</div>
+                      <div className="text-xs font-mono text-zinc-400">{memberCodeLabel}</div>
                     </div>
-                  )}
-                  <div className="min-w-0">
-                    <div className="text-sm font-black text-white truncate">{member?.nombre}</div>
-                    <div className="text-xs font-mono text-zinc-400">{memberCodeLabel}</div>
+                  </div>
+
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase border shrink-0 ${
+                      isExpired
+                        ? 'border-red-500/60 bg-red-500/15 text-red-300'
+                        : isExpiring
+                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                        : 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                    }`}
+                  >
+                    {isExpired ? 'Vencido' : isExpiring ? 'Por vencer' : 'Activo'}
+                  </span>
+                </div>
+
+                {/* Pure High-Contrast White QR Container for Fast Scanner Reads */}
+                <div className="rounded-2xl bg-white p-4 shadow-inner flex flex-col items-center justify-center">
+                  <svg
+                    viewBox={`0 0 ${(qrMatrix.length || 25) + 4} ${(qrMatrix.length || 25) + 4}`}
+                    className="w-56 h-56 sm:w-60 sm:h-60"
+                    role="img"
+                    aria-label={`Código QR de acceso para ${member?.nombre || 'Socio'}`}
+                    shapeRendering="crispEdges"
+                  >
+                    <rect
+                      x="0"
+                      y="0"
+                      width={(qrMatrix.length || 25) + 4}
+                      height={(qrMatrix.length || 25) + 4}
+                      fill="#FFFFFF"
+                    />
+                    {qrMatrix.map((row, rIdx) =>
+                      row.map((dark, cIdx) =>
+                        dark ? (
+                          <rect
+                            key={`${rIdx}-${cIdx}`}
+                            x={cIdx + 2}
+                            y={rIdx + 2}
+                            width="1"
+                            height="1"
+                            fill="#09090B"
+                          />
+                        ) : null
+                      )
+                    )}
+                  </svg>
+                  <div className="mt-2 text-[11px] font-mono font-bold text-zinc-900 tracking-wider">
+                    {memberCodeLabel} · {member?.id}
                   </div>
                 </div>
 
-                <span
-                  className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase border shrink-0 ${
-                    isExpired
-                      ? 'border-red-500/60 bg-red-500/15 text-red-300'
-                      : isExpiring
-                      ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                      : 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
-                  }`}
-                >
-                  {isExpired ? 'Vencido' : isExpiring ? 'Por vencer' : 'Activo'}
-                </span>
-              </div>
-
-              {/* Pure High-Contrast White QR Container for Fast Scanner Reads */}
-              <div className="rounded-2xl bg-white p-4 shadow-inner flex flex-col items-center justify-center">
-                <svg
-                  viewBox={`0 0 ${(qrMatrix.length || 25) + 4} ${(qrMatrix.length || 25) + 4}`}
-                  className="w-56 h-56 sm:w-60 sm:h-60"
-                  role="img"
-                  aria-label={`Código QR de acceso para ${member?.nombre || 'Socio'}`}
-                  shapeRendering="crispEdges"
-                >
-                  <rect
-                    x="0"
-                    y="0"
-                    width={(qrMatrix.length || 25) + 4}
-                    height={(qrMatrix.length || 25) + 4}
-                    fill="#FFFFFF"
-                  />
-                  {qrMatrix.map((row, rIdx) =>
-                    row.map((dark, cIdx) =>
-                      dark ? (
-                        <rect
-                          key={`${rIdx}-${cIdx}`}
-                          x={cIdx + 2}
-                          y={rIdx + 2}
-                          width="1"
-                          height="1"
-                          fill="#09090B"
-                        />
-                      ) : null
-                    )
-                  )}
-                </svg>
-                <div className="mt-2 text-[11px] font-mono font-bold text-zinc-900 tracking-wider">
-                  {memberCodeLabel} · {member?.id}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3 text-xs">
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-400">Plan</div>
-                  <div className="font-bold text-white mt-0.5">
-                    {member?.tarifaHabitual || 'Mensualidad'}
+                <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3 text-xs">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-zinc-400">Plan</div>
+                    <div className="font-bold text-white mt-0.5">
+                      {member?.tarifaHabitual || 'Mensualidad'}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] uppercase tracking-wider text-zinc-400">Vigencia</div>
+                    <div className="font-mono font-bold text-white mt-0.5">
+                      {member?.fechaVencimiento || '—'}
+                    </div>
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-400">Vigencia</div>
-                  <div className="font-mono font-bold text-white mt-0.5">
-                    {member?.fechaVencimiento || '—'}
-                  </div>
-                </div>
-              </div>
 
-              <div className="text-center text-[11px] text-zinc-400 flex items-center justify-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                <span>Pase único vinculado a {effectiveGymName}</span>
-              </div>
-            </section>
+                <div className="text-center text-[11px] text-zinc-400 flex items-center justify-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  <span>Pase único vinculado a {effectiveGymName}</span>
+                </div>
+              </section>
+            )}
           </div>
         )}
 

@@ -973,9 +973,42 @@ export function closeShiftCut(state, options = {}) {
     ...(cutNote ? { notaAjuste: cutNote } : {}),
   };
 
+  const nowIso = new Date().toISOString();
+  const nextMembers = (state.members || []).map((m) => {
+    const memberGym = m?.gym_id || DEFAULT_GYM_ID;
+    const belongs = memberGym === gymId || (gymId === DEFAULT_GYM_ID && memberGym === 'default');
+    if (!belongs) return m;
+    const prevRoutine = m.routine && typeof m.routine === 'object' ? m.routine : null;
+    const prevCompleted =
+      prevRoutine?.completedDays && typeof prevRoutine.completedDays === 'object'
+        ? { ...prevRoutine.completedDays }
+        : {};
+    if (!prevCompleted[dateStr] && (m.enPiso || prevRoutine?.activeSessionDate === dateStr)) {
+      prevCompleted[dateStr] = { status: 'closed_at_shift_cut', completedAt: nowIso };
+    }
+    return {
+      ...m,
+      enPiso: false,
+      ...(prevRoutine
+        ? {
+            routine: {
+              ...prevRoutine,
+              activeSessionDate: null,
+              completedDays: prevCompleted,
+            },
+          }
+        : {}),
+    };
+  });
+
   return {
     state: {
       ...state,
+      members: nextMembers,
+      gymConfig: {
+        ...(state.gymConfig || {}),
+        enGymAhora: 0,
+      },
       shiftHistory: [cut, ...state.shiftHistory],
       transactions: [],
       expenses: [],
@@ -983,7 +1016,7 @@ export function closeShiftCut(state, options = {}) {
         ...(state.cashShiftSession || {}),
         isOpen: false,
         turno,
-        closedAt: new Date().toISOString(),
+        closedAt: nowIso,
         closedHora24: timeStr,
       },
       auditTrail: appendAudit(state.auditTrail, {
@@ -991,12 +1024,12 @@ export function closeShiftCut(state, options = {}) {
         accion: isClosedWithoutCount ? 'CIERRE_ADMIN_SIN_CONTEO' : 'CIERRE_CORTE',
         detalle: isClosedWithoutCount
           ? `Cierre realizado por Admin sin conteo final (${cut.id} · Neto ${formatMXN(summary.netTotal)})`
-          : `Corte ${cut.id} (${turno}) cerrado · Neto ${formatMXN(summary.netTotal)}`,
+          : `Corte ${cut.id} (${turno}) cerrado · Neto ${formatMXN(summary.netTotal)} · Aforo y rutinas cerradas en 0`,
       }),
     },
     message: isClosedWithoutCount
-      ? 'Cierre realizado por Admin sin conteo final'
-      : `Corte (${turno}) cerrado por ${formatMXN(summary.netTotal)}. Caja cerrada hasta nuevo turno.`,
+      ? 'Cierre realizado por Admin sin conteo final · Aforo reiniciado a 0'
+      : `Corte (${turno}) cerrado por ${formatMXN(summary.netTotal)}. Aforo en 0 y rutinas cerradas.`,
   };
 }
 

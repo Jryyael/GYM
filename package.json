@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
+    "html5-qrcode": "^2.3.9",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.511.0",
     "qrcode": "^1.5.4",

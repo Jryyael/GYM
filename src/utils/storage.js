@@ -137,6 +137,14 @@ export function sanitizeMemberForClientPortal(member = {}) {
     rutinaSemanal: member.rutinaSemanal,
     rutinaManual: member.rutinaManual,
     rutinasAgrupadas: member.rutinasAgrupadas,
+    routine: member.routine ?? undefined,
+    weight_history: Array.isArray(member.weight_history)
+      ? member.weight_history
+      : Array.isArray(member.pesoHistorial)
+      ? member.pesoHistorial
+      : [],
+    streak: Number(member.streak ?? member.rachaActual ?? 0) || 0,
+    last_checkin: member.last_checkin || '',
     updated_at: member.updated_at || '',
   };
 }

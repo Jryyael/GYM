@@ -120,6 +120,7 @@ import {
 } from './utils/storage';
 import {
   bulkUpsertMembersToCloud,
+  closeShiftResetCloudOccupancyAndRoutines,
   flushOfflineQueueToSupabase,
   hydrateMemberFromSupabaseRow,
   isSupabaseConfigured,
@@ -2358,10 +2359,16 @@ export default function App() {
     return ok;
   };
 
-  /** Cierra el corte de turno activo y sincroniza el cierre si hay conexión. */
+  /** Cierra el corte de turno activo, reinicia aforo en 0, cierra rutinas abiertas y sincroniza en Supabase. */
   const handleCloseShiftCut = (options = {}) => {
+    const membersBeforeClose = gymStateRef.current?.members || [];
     const ok = applyServiceTransition(closeShiftCut, options);
-    if (ok && backendOnline) backendSync.closeShift();
+    if (ok) {
+      if (!isOfflineEffective && isSupabaseConfigured()) {
+        closeShiftResetCloudOccupancyAndRoutines(membersBeforeClose).catch(() => {});
+      }
+      if (backendOnline) backendSync.closeShift();
+    }
     return ok;
   };
 
