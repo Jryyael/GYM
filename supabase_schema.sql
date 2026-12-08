@@ -290,19 +290,37 @@ CREATE INDEX IF NOT EXISTS idx_announcements_gym_id ON public.announcements(gym_
 
 ALTER TABLE public.machines ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 
--- 11d. Bandeja de Solicitudes al Coach (ej. Frecuencia 2 / Cambio de rutina)
+-- 11d. Catálogo de Coaches por Gimnasio (/coach y /admin)
+CREATE TABLE IF NOT EXISTS public.coaches (
+  id TEXT PRIMARY KEY,
+  gym_id TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  pin TEXT NOT NULL DEFAULT '1234',
+  specialty TEXT DEFAULT 'General',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_coaches_gym_active ON public.coaches(gym_id, is_active);
+
+-- 11e. Bandeja de Solicitudes al Coach (ej. Frecuencia 2 / Cambio de rutina)
 CREATE TABLE IF NOT EXISTS public.coach_requests (
   id TEXT PRIMARY KEY,
   gym_id TEXT NOT NULL DEFAULT 'default',
   member_id TEXT NOT NULL,
   member_name TEXT NOT NULL DEFAULT '',
   member_phone TEXT DEFAULT '',
+  coach_id TEXT DEFAULT '',
+  coach_name TEXT DEFAULT '',
   request_type TEXT NOT NULL DEFAULT 'Frecuencia 2',
   notes TEXT DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pendiente',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.coach_requests ADD COLUMN IF NOT EXISTS coach_id TEXT DEFAULT '';
+ALTER TABLE public.coach_requests ADD COLUMN IF NOT EXISTS coach_name TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_coach_requests_gym_status ON public.coach_requests(gym_id, status, created_at DESC);
 
 -- 12. Snapshot Completo para Sincronización Híbrida Instantánea
@@ -443,7 +461,7 @@ BEGIN
     SELECT unnest(ARRAY[
       'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'staff',
       'inventory', 'products', 'movements', 'shifts', 'machines', 'routines',
-      'access_logs', 'checkins', 'announcements', 'coach_requests', 'gym_snapshots'
+      'access_logs', 'checkins', 'announcements', 'coaches', 'coach_requests', 'gym_snapshots'
     ])
   LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
@@ -456,7 +474,7 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.access_logs, public.checkins, public.announcements, public.coach_requests, public.gym_snapshots';
+    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
   END IF;
 EXCEPTION WHEN OTHERS THEN
   NULL;

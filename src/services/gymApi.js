@@ -2860,9 +2860,11 @@ export function testUsbReaderConnection(state, { puerto, backendResult } = {}) {
 
 export function saveManualCoachRoutine(
   state,
-  { id, memberId, titulo, dayKey, coachNombre, bloques = [], guardarComoPlantilla = false }
+  { id, memberId, titulo, dayKey, coachNombre, bloques = [], guardarComoPlantilla = false, authorizedCoachSession = null }
 ) {
-  assertCoachOrAdmin(state, 'armar rutinas manuales del Coach');
+  if (!authorizedCoachSession?.id) {
+    assertCoachOrAdmin(state, 'armar rutinas manuales del Coach');
+  }
   if (!Array.isArray(bloques) || bloques.length === 0) {
     throw new Error('Agrega al menos un bloque de ejercicios.');
   }
@@ -3536,7 +3538,17 @@ export function recordMemberExerciseLog(
 
 export function submitMemberFrequencyRequest(
   state,
-  { memberId, muscle, frequency = 2, autoApply = false, nota = '' }
+  {
+    memberId,
+    muscle,
+    frequency = 2,
+    autoApply = false,
+    nota = '',
+    coachId = '',
+    coach_id = '',
+    coachName = '',
+    coach_name = '',
+  }
 ) {
   const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
   const member = (state.members || []).find(
@@ -3608,6 +3620,10 @@ export function submitMemberFrequencyRequest(
   const memberPhone = String(member.telefono || member.phone || '').trim();
   const requestType = `Frecuencia ${evaluation.frequency} · ${evaluation.muscle}`;
   const cleanNotes = String(nota || '').trim();
+  const coachIdVal = String(coachId || coach_id || '').trim();
+  const coachNameVal = String(
+    coachName || coach_name || member.coachAsignado || 'Coach General'
+  ).trim();
   const requestRecord = {
     id: `FREQ-${Date.now().toString().slice(-5)}`,
     uuid: `freq-${Date.now().toString().slice(-6)}`,
@@ -3618,9 +3634,13 @@ export function submitMemberFrequencyRequest(
     member_name: member.nombre,
     memberPhone,
     member_phone: memberPhone,
+    coachId: coachIdVal,
+    coach_id: coachIdVal,
+    coachName: coachNameVal,
+    coach_name: coachNameVal,
     request_type: requestType,
     requestType,
-    coachAsignado: member.coachAsignado || 'Coach General',
+    coachAsignado: coachNameVal,
     muscle: evaluation.muscle,
     frequency: evaluation.frequency,
     isLargeMuscle: evaluation.isLargeMuscle,
@@ -3654,9 +3674,11 @@ export function submitMemberFrequencyRequest(
 
 export function resolveMemberFrequencyRequest(
   state,
-  { requestId, accion = 'aprobar', respuestaCoach = '' }
+  { requestId, accion = 'aprobar', respuestaCoach = '', authorizedCoachSession = null }
 ) {
-  assertCoachOrAdmin(state, 'aprobar o rechazar ajustes de frecuencia');
+  if (!authorizedCoachSession?.id) {
+    assertCoachOrAdmin(state, 'aprobar o rechazar ajustes de frecuencia');
+  }
   const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
   const target = (state.frequencyRequests || []).find(
     (r) => r.id === requestId && (r.gym_id || DEFAULT_GYM_ID) === gymId
@@ -3666,8 +3688,15 @@ export function resolveMemberFrequencyRequest(
   }
   const cleanAccion = String(accion || 'aprobar').toLowerCase();
   const approve = cleanAccion === 'aprobar';
+  const markEnProceso = cleanAccion === 'en_proceso' || cleanAccion === 'en proceso';
   const markAtendida = cleanAccion === 'atendida' || cleanAccion === 'atender';
-  const nextStatus = approve ? 'aprobada' : markAtendida ? 'atendida' : 'rechazada';
+  const nextStatus = approve
+    ? 'aprobada'
+    : markEnProceso
+    ? 'en_proceso'
+    : markAtendida
+    ? 'atendida'
+    : 'rechazada';
   const nowIso = new Date().toISOString();
   const actor = getActiveUser(state).nombre;
 
@@ -4178,5 +4207,93 @@ export function switchActiveGymWorkspace(state, targetGymId) {
     },
     gym: target,
     message: `Terminal conectada a ${target.nombreGym}.`,
+  };
+}
+
+export function saveCoachProfile(state, payload = {}) {
+  if (!isAdminUser(state) && !isManagerOrAdmin(state)) {
+    throw new Error('Permiso denegado: solo Admin puede gestionar coaches.');
+  }
+  const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const cleanName = String(payload.name || payload.nombre || '').trim();
+  if (!cleanName) {
+    throw new Error('Ingresa el nombre del coach.');
+  }
+  const cleanPhone = normalizarTelefono(payload.phone || payload.telefono || '');
+  if (!cleanPhone || cleanPhone.length < 10) {
+    throw new Error('Ingresa un WhatsApp válido a 10 dígitos.');
+  }
+  const rawPin = String(payload.pin || '').replace(/\D/g, '').slice(0, 4);
+  const cleanPin = /^\d{4}$/.test(rawPin)
+    ? rawPin
+    : String(Math.floor(1000 + Math.random() * 9000));
+  const cleanSpecialty = String(payload.specialty || payload.especialidad || 'General').trim();
+  const nowIso = new Date().toISOString();
+  const existingList = Array.isArray(state.coaches) ? state.coaches : [];
+  const existing = payload.id ? existingList.find((c) => c.id === payload.id) : null;
+
+  const duplicatePhone = existingList.find(
+    (c) =>
+      (c.gym_id || DEFAULT_GYM_ID) === gymId &&
+      c.id !== payload.id &&
+      normalizarTelefono(c.phone || '') === cleanPhone
+  );
+  if (duplicatePhone) {
+    throw new Error(`El WhatsApp ${cleanPhone} ya está asignado a ${duplicatePhone.name}.`);
+  }
+
+  const record = {
+    id: existing?.id || payload.id || `COACH-${Date.now().toString().slice(-5)}`,
+    gym_id: gymId,
+    name: cleanName,
+    phone: cleanPhone,
+    pin: cleanPin,
+    specialty: cleanSpecialty || 'General',
+    is_active: payload.is_active !== undefined ? Boolean(payload.is_active) : true,
+    created_at: existing?.created_at || nowIso,
+    updated_at: nowIso,
+  };
+
+  const nextCoaches = existing
+    ? existingList.map((c) => (c.id === record.id ? record : c))
+    : [record, ...existingList];
+
+  return {
+    state: {
+      ...state,
+      coaches: nextCoaches,
+      auditTrail: appendAudit(state.auditTrail, {
+        accion: existing ? 'EDITAR_COACH' : 'ALTA_COACH',
+        detalle: `${record.name} · Tel. ${record.phone} · ${record.specialty}`,
+      }),
+    },
+    coach: record,
+    message: existing ? `Coach ${record.name} actualizado.` : `Coach ${record.name} agregado (PIN ${record.pin}).`,
+  };
+}
+
+export function toggleCoachActiveStatus(state, coachId) {
+  if (!isAdminUser(state) && !isManagerOrAdmin(state)) {
+    throw new Error('Permiso denegado: solo Admin puede cambiar estado de coaches.');
+  }
+  const existingList = Array.isArray(state.coaches) ? state.coaches : [];
+  const target = existingList.find((c) => c.id === coachId);
+  if (!target) {
+    throw new Error('Coach no encontrado.');
+  }
+  const nextActive = target.is_active === false;
+  const nowIso = new Date().toISOString();
+  const updated = { ...target, is_active: nextActive, updated_at: nowIso };
+  return {
+    state: {
+      ...state,
+      coaches: existingList.map((c) => (c.id === coachId ? updated : c)),
+      auditTrail: appendAudit(state.auditTrail, {
+        accion: nextActive ? 'ACTIVAR_COACH' : 'DESACTIVAR_COACH',
+        detalle: `${target.name} ${nextActive ? 'activado' : 'desactivado'}.`,
+      }),
+    },
+    coach: updated,
+    message: `${target.name} marcado como ${nextActive ? 'Activo' : 'Inactivo'}.`,
   };
 }

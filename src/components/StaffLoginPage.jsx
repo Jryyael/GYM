@@ -499,12 +499,47 @@ export default function StaffLoginPage({
 
   return (
     <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex flex-col justify-between p-4 sm:p-6">
-      <header className="w-full max-w-5xl mx-auto flex items-center justify-between gap-3">
+      <header className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
         <JsoLogo
           size="md"
           showWordmark
           subtitle={gymState?.gymConfig?.nombreGym || 'Plataforma Multi-Gimnasio'}
         />
+        <nav
+          aria-label="Selector de paneles"
+          className="inline-flex rounded-xl border border-neutral-200 bg-white p-1 gap-1 shadow-2xs"
+        >
+          <a
+            href="/admin"
+            onClick={(e) => {
+              e.preventDefault();
+              if (typeof window !== 'undefined') window.location.href = '/admin';
+            }}
+            className="rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-extrabold text-white"
+          >
+            Admin
+          </a>
+          <a
+            href="/coach"
+            onClick={(e) => {
+              e.preventDefault();
+              if (typeof window !== 'undefined') window.location.href = '/coach';
+            }}
+            className="rounded-lg px-3 py-1.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100"
+          >
+            Coach
+          </a>
+          <a
+            href="/mi-gym"
+            onClick={(e) => {
+              e.preventDefault();
+              if (typeof window !== 'undefined') window.location.href = '/mi-gym';
+            }}
+            className="rounded-lg px-3 py-1.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100"
+          >
+            Portal Socios
+          </a>
+        </nav>
       </header>
 
       {/* Main Centered Auth Container */}

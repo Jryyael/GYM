@@ -18,6 +18,7 @@ import {
   Settings,
   Smartphone,
   User,
+  Users,
   Wallet,
   Wifi,
   WifiOff,
@@ -50,6 +51,7 @@ const UNIFIED_NAV_ITEMS = [
   { id: 'access', label: 'Acceso', icon: Fingerprint },
   { id: 'routines', label: 'Rutinas', icon: Dumbbell },
   { id: 'machines', label: 'Máquinas', icon: Wrench },
+  { id: 'coaches', label: 'Coaches', icon: Users },
   { id: 'reports', label: 'Reportes', icon: BarChart3 },
   { id: 'settings', label: 'Ajustes', icon: Settings },
 ];
@@ -764,6 +766,23 @@ export default function Navbar({
                     <span>Ajustes y Roles</span>
                   </button>
                 )}
+
+                <a
+                  href="/coach"
+                  onClick={() => setShowUserMenu(false)}
+                  className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
+                >
+                  <Dumbbell className="h-4 w-4 shrink-0" />
+                  <span>Panel Coach (/coach)</span>
+                </a>
+                <a
+                  href="/mi-gym"
+                  onClick={() => setShowUserMenu(false)}
+                  className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
+                >
+                  <Smartphone className="h-4 w-4 shrink-0" />
+                  <span>Portal Socios (/mi-gym)</span>
+                </a>
 
                 {isAdmin && onResetDemo && (
                   <button

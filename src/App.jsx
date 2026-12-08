@@ -3,6 +3,8 @@ import Navbar from './components/Navbar';
 import CheckinSplashModal from './components/CheckinSplashModal';
 import MissingPhoneAlertModal from './components/MissingPhoneAlertModal';
 import GlobalBarcodePOSListener from './components/GlobalBarcodePOSListener';
+import CoachPortalPage from './components/CoachPortalPage';
+import CoachesManagerSection from './components/CoachesManagerSection';
 import MemberPortalPage from './components/MemberPortalPage';
 import OperatorSwitchModal from './components/OperatorSwitchModal';
 import ProductFormModal from './components/ProductFormModal';
@@ -94,6 +96,7 @@ import {
   resolveMemberFrequencyRequest,
   restoreFullBackup,
   saveCatalogProduct,
+  saveCoachProfile,
   saveGymMachine,
   saveManualCoachRoutine,
   saveMemberProfile,
@@ -108,6 +111,7 @@ import {
   switchOperatorWithPin,
   testTurnstileUsbConnection,
   testUsbReaderConnection,
+  toggleCoachActiveStatus,
   toggleGymAccessStatus,
   toggleMachineMaintenance,
   toggleMemberRestDay,
@@ -157,6 +161,7 @@ import {
   syncGymStateToCloud,
   updateMemberPhoneInCloud,
   updateMemberProfileInCloud,
+  upsertCoachInCloud,
   upsertGymMasterToCloud,
   upsertMemberToCloud,
   verifyCloudMembersCount,
@@ -249,6 +254,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('membresias');
   const [monitorMode, setMonitorMode] = useState(isMonitorQuery);
   const [portalMode, setPortalMode] = useState(initialRoute.mode === 'portal');
+  const [coachMode, setCoachMode] = useState(initialRoute.mode === 'coach');
   const [loginRouteMode, setLoginRouteMode] = useState(Boolean(initialRoute.loginOnly));
   const [adminMasterRouteMode, setAdminMasterRouteMode] = useState(false);
   const [jriCommandMode, setJriCommandMode] = useState(initialRoute.mode === 'superadmin');
@@ -388,6 +394,10 @@ export default function App() {
   const scopedFrequencyRequests = useMemo(
     () => filterCollectionByGymId(gymState.frequencyRequests || [], activeGymId),
     [gymState.frequencyRequests, activeGymId]
+  );
+  const scopedCoaches = useMemo(
+    () => filterCollectionByGymId(gymState.coaches || [], activeGymId),
+    [gymState.coaches, activeGymId]
   );
 
   const theme = useMemo(
@@ -869,6 +879,17 @@ export default function App() {
               })(),
             }
           : {}),
+        ...(Array.isArray(cloudData.coaches) && cloudData.coaches.length > 0
+          ? {
+              coaches: (() => {
+                const byId = new Map(cloudData.coaches.map((c) => [c.id, c]));
+                for (const lc of prev.coaches || []) {
+                  if (lc?.id && !byId.has(lc.id)) byId.set(lc.id, lc);
+                }
+                return Array.from(byId.values());
+              })(),
+            }
+          : {}),
         accessLogs: nextLogs,
       };
     });
@@ -1064,7 +1085,10 @@ export default function App() {
             ].slice(0, 250),
           }));
         } else if (
-          (table === 'announcements' || table === 'gyms' || table === 'coach_requests') &&
+          (table === 'announcements' ||
+            table === 'gyms' ||
+            table === 'coach_requests' ||
+            table === 'coaches') &&
           newRow
         ) {
           pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug }).then((fresh) => {
@@ -1981,6 +2005,8 @@ export default function App() {
           memberId: res.request.memberId,
           memberName: res.request.memberNombre,
           memberPhone: res.request.memberPhone || payload.memberPhone || '',
+          coachId: res.request.coachId || payload.coachId || '',
+          coachName: res.request.coachName || payload.coachName || '',
           requestType:
             res.request.request_type ||
             payload.requestType ||
@@ -2007,14 +2033,24 @@ export default function App() {
     }
   };
 
-  const handleResolveFrequencyRequest = async (requestId, accion = 'aprobar') => {
-    const ok = applyServiceTransition(resolveMemberFrequencyRequest, { requestId, accion });
+  const handleResolveFrequencyRequest = async (
+    requestId,
+    accion = 'aprobar',
+    extra = {}
+  ) => {
+    const ok = applyServiceTransition(resolveMemberFrequencyRequest, {
+      requestId,
+      accion,
+      authorizedCoachSession: extra?.authorizedCoachSession || null,
+    });
     if (ok && !isOfflineEffective) {
       if (isSupabaseConfigured()) {
         const cleanAccion = String(accion || 'aprobar').toLowerCase();
         const nextStatus =
           cleanAccion === 'aprobar'
             ? 'aprobada'
+            : cleanAccion === 'en_proceso' || cleanAccion === 'en proceso'
+            ? 'en_proceso'
             : cleanAccion === 'atendida' || cleanAccion === 'atender'
             ? 'atendida'
             : 'rechazada';
@@ -2024,6 +2060,26 @@ export default function App() {
         await backendSync.resolveFrequencyRequest(requestId, { accion });
       }
     }
+  };
+
+  const handleSaveCoach = (payload) => {
+    const res = saveCoachProfile(gymStateRef.current, payload);
+    commitGymState(res.state);
+    if (res.message) showToast(res.message);
+    if (res.coach && isSupabaseConfigured() && !isOfflineEffective) {
+      upsertCoachInCloud(res.coach, activeGymId).catch(() => {});
+    }
+    return res;
+  };
+
+  const handleToggleCoachActive = (coachId) => {
+    const res = toggleCoachActiveStatus(gymStateRef.current, coachId);
+    commitGymState(res.state);
+    if (res.message) showToast(res.message);
+    if (res.coach && isSupabaseConfigured() && !isOfflineEffective) {
+      upsertCoachInCloud(res.coach, activeGymId).catch(() => {});
+    }
+    return res;
   };
 
   const handleOpenCashShift = (payload = {}) => {
@@ -2700,6 +2756,14 @@ export default function App() {
 
   const handleSaveManualCoachRoutine = (payload) => {
     const res = applyServiceTransition(saveManualCoachRoutine, payload);
+    if (res && payload.memberId && isSupabaseConfigured() && !isOfflineEffective) {
+      const updatedMember = (gymStateRef.current?.members || []).find(
+        (m) => m.id === payload.memberId
+      );
+      if (updatedMember) {
+        upsertMemberToCloud(updatedMember, gymStateRef.current).catch(() => {});
+      }
+    }
     if (res && backendOnline) {
       backendSync.saveManualCoachRoutine(payload);
     }
@@ -3184,6 +3248,21 @@ export default function App() {
           return ok;
         }}
         onPortalSessionChange={(sess) => setPortalSession(sess)}
+      />
+    );
+  }
+
+  if (coachMode) {
+    return (
+      <CoachPortalPage
+        gymState={gymState}
+        tenantSlug={activeTenantSlug}
+        theme={theme}
+        onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
+        onResolveFrequencyRequest={handleResolveFrequencyRequest}
+        onRemoteSyncPatch={(pullRes) => {
+          if (pullRes?.ok) mergeCloudDataIntoState(pullRes);
+        }}
       />
     );
   }
@@ -3910,6 +3989,15 @@ export default function App() {
             onAdjustUnits={handleAdjustMachineUnits}
             onUpdateOccupancy={handleUpdateMachineOccupancy}
             onDeleteMachine={handleDeleteMachine}
+          />
+        )}
+
+        {activeTab === 'coaches' && (isAdmin || isManagerAdmin) && (
+          <CoachesManagerSection
+            coaches={scopedCoaches}
+            theme={theme}
+            onSaveCoach={handleSaveCoach}
+            onToggleCoachActive={handleToggleCoachActive}
           />
         )}
 

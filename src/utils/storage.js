@@ -1,5 +1,6 @@
 import {
   DEFAULT_ACCESS_LOGS,
+  DEFAULT_COACHES,
   DEFAULT_MACHINES,
   DEFAULT_PRODUCTS,
   DEFAULT_STAFF_USERS,
@@ -22,6 +23,7 @@ export const JSO_MASTER_REQUESTS_KEY = 'jso_master_requests_v1';
 export const POS_CART_STORAGE_KEY = 'gymflow_pos_cart_v1';
 export const PORTAL_SESSION_KEY = 'jso_member_session';
 export const STAFF_SESSION_KEY = 'jso_staff_session';
+export const COACH_SESSION_KEY = 'gym_coach_session';
 const LEGACY_PORTAL_SESSION_KEY = 'gymflow_member_portal_session_v1';
 const LEGACY_STAFF_SESSION_KEY = 'gymflow_staff_auth_session_v1';
 export const PUBLIC_MEMBER_PORTAL_URL = 'https://gym-tau-puce.vercel.app/mi-gym';
@@ -366,6 +368,59 @@ export function clearPortalSession() {
   }
 }
 
+export function loadCoachSession() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(COACH_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.id) return null;
+    return {
+      id: String(parsed.id),
+      gym_id: parsed.gym_id || DEFAULT_GYM_ID,
+      name: String(parsed.name || parsed.nombre || 'Coach'),
+      phone: normalizarTelefono(parsed.phone || parsed.telefono || ''),
+      specialty: String(parsed.specialty || 'General'),
+      is_active: parsed.is_active !== false,
+      role: 'coach',
+      loggedInAt: parsed.loggedInAt || new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCoachSession(coach = {}) {
+  const clean = {
+    id: String(coach.id || ''),
+    gym_id: coach.gym_id || DEFAULT_GYM_ID,
+    name: String(coach.name || coach.nombre || 'Coach'),
+    phone: normalizarTelefono(coach.phone || coach.telefono || ''),
+    specialty: String(coach.specialty || 'General'),
+    is_active: coach.is_active !== false,
+    role: 'coach',
+    loggedInAt: coach.loggedInAt || new Date().toISOString(),
+  };
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(COACH_SESSION_KEY, JSON.stringify(clean));
+    }
+  } catch {
+    // Ignore
+  }
+  return clean;
+}
+
+export function clearCoachSession() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(COACH_SESSION_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 export function loadStaffSession() {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
@@ -610,6 +665,10 @@ export function getDefaultGymState() {
     accessLogs: [],
     paymentNotices: [],
     frequencyRequests: [],
+    coaches: stampCollectionGymId(
+      DEFAULT_COACHES.map((c) => ({ ...c })),
+      gymId
+    ),
     currentShift: 'Matutino',
     cashShiftSession: {
       isOpen: true,
@@ -690,6 +749,10 @@ export function getDemoGymState() {
     ),
     paymentNotices: [],
     frequencyRequests: [],
+    coaches: stampCollectionGymId(
+      DEFAULT_COACHES.map((c) => ({ ...c })),
+      gymId
+    ),
     currentShift: 'Matutino',
     cashShiftSession: {
       isOpen: true,
@@ -1001,6 +1064,12 @@ export function normalizeLoadedState(parsed) {
     ),
     frequencyRequests: stampCollectionGymId(
       Array.isArray(parsed.frequencyRequests) ? parsed.frequencyRequests : [],
+      activeGymId
+    ),
+    coaches: stampCollectionGymId(
+      Array.isArray(parsed.coaches) && parsed.coaches.length > 0
+        ? parsed.coaches
+        : fallback.coaches,
       activeGymId
     ),
     currentShift:

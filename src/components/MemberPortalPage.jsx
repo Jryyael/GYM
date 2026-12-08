@@ -41,6 +41,7 @@ import {
   autoCloseStaleMemberRoutineInCloud,
   completeMemberDailyRoutineInCloud,
   createCoachRequestInCloud,
+  fetchCoachesFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
   isSupabaseConfigured,
@@ -248,6 +249,8 @@ export default function MemberPortalPage({
   const [freqErrorMsg, setFreqErrorMsg] = useState('');
   const [isSubmittingFreq, setIsSubmittingFreq] = useState(false);
   const [lastSubmittedCoachReq, setLastSubmittedCoachReq] = useState(null);
+  const [remoteCoaches, setRemoteCoaches] = useState([]);
+  const [selectedCoachId, setSelectedCoachId] = useState('');
   const [autoClosedIncompleteDate, setAutoClosedIncompleteDate] = useState('');
   const [quoteOffset, setQuoteOffset] = useState(0);
   const [restDayFeedback, setRestDayFeedback] = useState('');
@@ -1077,8 +1080,48 @@ export default function MemberPortalPage({
     });
   }, [member, effectiveAccessLogsList, remoteAttendance, effectiveOpeningDays]);
 
+  const activeCoachesList = useMemo(() => {
+    const localActive = filterCollectionByGymId(gymState?.coaches || [], gymId).filter(
+      (c) => c && c.is_active !== false
+    );
+    const byId = new Map();
+    remoteCoaches.forEach((c) => {
+      if (c?.id && c.is_active !== false) byId.set(c.id, c);
+    });
+    localActive.forEach((c) => {
+      if (c?.id && !byId.has(c.id)) byId.set(c.id, c);
+    });
+    return Array.from(byId.values());
+  }, [remoteCoaches, gymState?.coaches, gymId]);
+
+  useEffect(() => {
+    if (!member?.id || !isSupabaseConfigured()) return undefined;
+    let active = true;
+    fetchCoachesFromCloud(gymId, { activeOnly: true }).then((res) => {
+      if (active && res?.ok && Array.isArray(res.coaches)) {
+        setRemoteCoaches(res.coaches);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [member?.id, gymId]);
+
+  const selectedCoachObj = useMemo(() => {
+    if (activeCoachesList.length === 0) return null;
+    return (
+      activeCoachesList.find((c) => c.id === selectedCoachId) ||
+      activeCoachesList.find(
+        (c) =>
+          rawMember?.coachAsignado &&
+          String(c.name || '').toLowerCase() === String(rawMember.coachAsignado).toLowerCase()
+      ) ||
+      activeCoachesList[0]
+    );
+  }, [activeCoachesList, selectedCoachId, rawMember?.coachAsignado]);
+
   const coachNombre =
-    rawMember?.coachAsignado || gymConfig?.coachPrincipal || 'Coach Principal';
+    selectedCoachObj?.name || rawMember?.coachAsignado || gymConfig?.coachPrincipal || 'Coach Principal';
 
   const coachWaHref = useMemo(() => {
     const rawDigits = String(gymConfig?.whatsappNumero || '').replace(/\D/g, '');
@@ -1324,10 +1367,16 @@ export default function MemberPortalPage({
     setIsSubmittingFreq(true);
     try {
       const requestType = `Frecuencia ${frequencyEvaluation.frequency} · ${frequencyEvaluation.muscle}`;
+      const chosenCoachId = selectedCoachObj?.id || '';
+      const chosenCoachName = selectedCoachObj?.name || coachNombre;
+      const chosenCoachPhone = selectedCoachObj?.phone || gymConfig?.whatsappNumero || '';
       const payload = {
         memberId: member.id,
         memberName: member.nombre || member.name || 'Socio',
         memberPhone: member.telefono || member.phone || '',
+        coachId: chosenCoachId,
+        coachName: chosenCoachName,
+        coachPhone: chosenCoachPhone,
         requestType,
         muscle: frequencyEvaluation.muscle,
         frequency: frequencyEvaluation.frequency,
@@ -1335,7 +1384,7 @@ export default function MemberPortalPage({
         schedulePatch: frequencyEvaluation.schedulePatch,
         warning: frequencyEvaluation.warning,
         nota: freqNote.trim(),
-        coachAsignado: coachNombre,
+        coachAsignado: chosenCoachName,
       };
       let res = null;
       if (onSubmitFrequencyRequest) {
@@ -1346,6 +1395,8 @@ export default function MemberPortalPage({
           memberId: member.id,
           memberName: payload.memberName,
           memberPhone: payload.memberPhone,
+          coachId: chosenCoachId,
+          coachName: chosenCoachName,
           requestType,
           notes: payload.nota,
         });
@@ -1380,6 +1431,11 @@ export default function MemberPortalPage({
         memberId: member.id,
         memberNombre: payload.memberName,
         memberPhone: payload.memberPhone,
+        coachId: chosenCoachId,
+        coach_id: chosenCoachId,
+        coachName: chosenCoachName,
+        coach_name: chosenCoachName,
+        coachPhone: chosenCoachPhone,
         request_type: requestType,
         muscle: frequencyEvaluation.muscle,
         frequency: frequencyEvaluation.frequency,
@@ -1393,7 +1449,7 @@ export default function MemberPortalPage({
           savedReq,
           ...(prev || []).filter((x) => x.id !== savedReq.id),
         ]);
-        setLastSubmittedCoachReq(savedReq);
+        setLastSubmittedCoachReq({ ...savedReq, coachPhone: chosenCoachPhone, coachName: chosenCoachName });
       }
       setFreqNote('');
       setFreqStatusMsg(
@@ -2731,37 +2787,64 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
+                  {activeCoachesList.length > 0 && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                        Coach que atenderá tu solicitud
+                      </label>
+                      <select
+                        value={selectedCoachObj?.id || ''}
+                        onChange={(e) => setSelectedCoachId(e.target.value)}
+                        className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-bold text-white"
+                      >
+                        {activeCoachesList.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} {c.specialty ? `· ${c.specialty}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   {freqErrorMsg && (
                     <div className="rounded-xl border border-red-500/60 bg-red-950/60 p-2.5 text-xs font-semibold text-red-200">
                       {freqErrorMsg}
                     </div>
                   )}
                   {freqStatusMsg && (
-                    <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/60 p-3 space-y-2 text-xs font-semibold text-emerald-200">
+                    <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/60 p-3 space-y-2.5 text-xs font-semibold text-emerald-200">
                       <div>{freqStatusMsg}</div>
                       {lastSubmittedCoachReq && (
                         <a
                           href={(() => {
-                            const rawGymPhone = String(gymConfig?.whatsappNumero || '').replace(/\D/g, '');
-                            const gymWa = rawGymPhone.length === 10 ? `52${rawGymPhone}` : rawGymPhone;
-                            const msg = `Hola ${coachNombre}, soy ${member?.nombre || 'socio'} (${
+                            const coachDigits = normalizePhone(
+                              lastSubmittedCoachReq.coachPhone ||
+                                selectedCoachObj?.phone ||
+                                gymConfig?.whatsappNumero ||
+                                ''
+                            );
+                            const waTarget = coachDigits.length === 10 ? `52${coachDigits}` : coachDigits;
+                            const coachTargetLabel =
+                              lastSubmittedCoachReq.coachName || selectedCoachObj?.name || coachNombre;
+                            const msg = `Hola ${coachTargetLabel}, soy ${member?.nombre || 'socio'} (${
                               member?.telefono || ''
-                            }). Acabo de enviar una solicitud (${
+                            }). Acabo de enviarte una solicitud (${
                               lastSubmittedCoachReq.request_type ||
                               `Frecuencia ${lastSubmittedCoachReq.frequency} · ${lastSubmittedCoachReq.muscle}`
-                            }) a tu bandeja en ${remoteGym?.nombreGym || gymConfig?.nombreGym || 'J$O'}.${
+                            }) en ${remoteGym?.nombreGym || gymConfig?.nombreGym || 'J$O'}.${
                               lastSubmittedCoachReq.nota ? ` Nota: ${lastSubmittedCoachReq.nota}` : ''
                             }`;
-                            return gymWa
-                              ? `https://wa.me/${gymWa}?text=${encodeURIComponent(msg)}`
+                            return waTarget
+                              ? `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`
                               : `https://wa.me/?text=${encodeURIComponent(msg)}`;
                           })()}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500/30 transition"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition shadow-sm"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
-                          Avisar al Coach por WhatsApp (opcional)
+                          Enviar mensaje por WhatsApp a{' '}
+                          {lastSubmittedCoachReq.coachName || selectedCoachObj?.name || coachNombre}
                         </a>
                       )}
                     </div>

@@ -2059,6 +2059,7 @@ export async function pullGymDataFromCloud(
   accessLogs?: Record<string, any>[];
   announcements?: Record<string, any>[];
   coachRequests?: Record<string, any>[];
+  coaches?: Record<string, any>[];
 } | null> {
   const client = getSupabaseClient();
   if (!client) return null;
@@ -2066,28 +2067,30 @@ export async function pullGymDataFromCloud(
 
   try {
     const gymLookupKey = options.slug || effectiveGymId;
-    const [membersRes, checkinsRes, announcementsRes, gymLookupRes, coachReqRes] = await Promise.all([
-      client
-        .from('members')
-        .select('*')
-        .eq('gym_id', effectiveGymId)
-        .order('updated_at', { ascending: false })
-        .limit(2000),
-      client
-        .from('checkins')
-        .select('*')
-        .eq('gym_id', effectiveGymId)
-        .order('created_at', { ascending: false })
-        .limit(250),
-      client
-        .from('announcements')
-        .select('*')
-        .eq('gym_id', effectiveGymId)
-        .order('created_at', { ascending: false })
-        .limit(50),
-      resolveGymBySlugOrIdFromCloud(gymLookupKey),
-      fetchCoachRequestsFromCloud(effectiveGymId),
-    ]);
+    const [membersRes, checkinsRes, announcementsRes, gymLookupRes, coachReqRes, coachesRes] =
+      await Promise.all([
+        client
+          .from('members')
+          .select('*')
+          .eq('gym_id', effectiveGymId)
+          .order('updated_at', { ascending: false })
+          .limit(2000),
+        client
+          .from('checkins')
+          .select('*')
+          .eq('gym_id', effectiveGymId)
+          .order('created_at', { ascending: false })
+          .limit(250),
+        client
+          .from('announcements')
+          .select('*')
+          .eq('gym_id', effectiveGymId)
+          .order('created_at', { ascending: false })
+          .limit(50),
+        resolveGymBySlugOrIdFromCloud(gymLookupKey),
+        fetchCoachRequestsFromCloud(effectiveGymId),
+        fetchCoachesFromCloud(effectiveGymId),
+      ]);
 
     if (membersRes.error) {
       const code = membersRes.error.code || 'SUPABASE_READ_ERROR';
@@ -2159,6 +2162,7 @@ export async function pullGymDataFromCloud(
       accessLogs,
       announcements,
       coachRequests: coachReqRes?.requests || [],
+      coaches: coachesRes?.coaches || [],
       message: `✅ Sincronizado en la nube: ${hydratedMembers.length} socios`,
     };
   } catch (err: any) {
@@ -2232,6 +2236,11 @@ export function subscribeRealtimeGym(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'coach_requests' },
         (payload: any) => notifyTableChange('coach_requests', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'coaches' },
+        (payload: any) => notifyTableChange('coaches', payload)
       )
       .subscribe();
 
@@ -3135,6 +3144,10 @@ function hydrateCoachRequestRow(row: Record<string, any>) {
     member_name: String(row.member_name || row.memberNombre || 'Socio'),
     memberPhone: String(row.member_phone || row.memberPhone || ''),
     member_phone: String(row.member_phone || row.memberPhone || ''),
+    coachId: String(row.coach_id || row.coachId || ''),
+    coach_id: String(row.coach_id || row.coachId || ''),
+    coachName: String(row.coach_name || row.coachName || ''),
+    coach_name: String(row.coach_name || row.coachName || ''),
     request_type: rawType,
     requestType: rawType,
     muscle: parsedMuscle || 'General',
@@ -3157,6 +3170,8 @@ export async function createCoachRequestInCloud({
   memberId,
   memberName,
   memberPhone = '',
+  coachId = '',
+  coachName = '',
   requestType = 'Frecuencia 2',
   notes = '',
 }: {
@@ -3165,6 +3180,8 @@ export async function createCoachRequestInCloud({
   memberId: string;
   memberName: string;
   memberPhone?: string;
+  coachId?: string;
+  coachName?: string;
   requestType?: string;
   notes?: string;
 }): Promise<{
@@ -3186,7 +3203,14 @@ export async function createCoachRequestInCloud({
     status: 'pendiente',
     created_at: nowIso,
   };
-  const hydrated = hydrateCoachRequestRow({ ...minimalPayload, gym_id: effectiveGymId });
+  const extendedPayload = {
+    ...minimalPayload,
+    gym_id: effectiveGymId,
+    coach_id: String(coachId || '').trim(),
+    coach_name: String(coachName || '').trim(),
+    updated_at: nowIso,
+  };
+  const hydrated = hydrateCoachRequestRow(extendedPayload);
   const client = getSupabaseClient();
   if (!client) {
     return { ok: false, request: hydrated, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
@@ -3195,7 +3219,7 @@ export async function createCoachRequestInCloud({
   try {
     let { data, error } = await client
       .from('coach_requests')
-      .upsert({ ...minimalPayload, gym_id: effectiveGymId, updated_at: nowIso }, { onConflict: 'id' })
+      .upsert(extendedPayload, { onConflict: 'id' })
       .select()
       .single();
 
@@ -3203,7 +3227,7 @@ export async function createCoachRequestInCloud({
       error &&
       (error.code === 'PGRST204' ||
         error.code === '42703' ||
-        /gym_id|updated_at/i.test(error.message || ''))
+        /gym_id|updated_at|coach_id|coach_name/i.test(error.message || ''))
     ) {
       const retry = await client
         .from('coach_requests')
@@ -3225,7 +3249,7 @@ export async function createCoachRequestInCloud({
 
     return {
       ok: true,
-      request: hydrateCoachRequestRow(data || minimalPayload),
+      request: hydrateCoachRequestRow({ ...extendedPayload, ...(data || {}) }),
       message: 'Tu solicitud ya está en la bandeja del coach.',
     };
   } catch (err: any) {
@@ -3319,4 +3343,145 @@ export async function resolveCoachRequestInCloud({
   } catch (err: any) {
     return { ok: false, message: err instanceof Error ? err.message : 'Error' };
   }
+}
+
+function hydrateCoachRow(row: Record<string, any>) {
+  const cleanDigits = String(row.phone || row.telefono || '').replace(/\D/g, '');
+  return {
+    id: String(row.id || ''),
+    gym_id: row.gym_id || 'default',
+    name: String(row.name || row.nombre || 'Coach').trim(),
+    phone: cleanDigits.length >= 10 ? cleanDigits.slice(-10) : cleanDigits,
+    pin: String(row.pin || '1234').trim(),
+    specialty: String(row.specialty || row.especialidad || 'General').trim(),
+    is_active: row.is_active !== false,
+    created_at: row.created_at || new Date().toISOString(),
+    updated_at: row.updated_at || new Date().toISOString(),
+  };
+}
+
+/**
+ * Lista coaches desde `public.coaches` (filtrando opcionalmente por `is_active = true`).
+ */
+export async function fetchCoachesFromCloud(
+  gymId = 'default',
+  options: { activeOnly?: boolean } = {}
+): Promise<{ ok: boolean; coaches: Record<string, any>[] }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, coaches: [] };
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    let query = client.from('coaches').select('*').eq('gym_id', effectiveGymId);
+    if (options.activeOnly) query = query.eq('is_active', true);
+    let { data, error } = await query.order('created_at', { ascending: true });
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /gym_id/i.test(error.message || ''))
+    ) {
+      let fallbackQ = client.from('coaches').select('*');
+      if (options.activeOnly) fallbackQ = fallbackQ.eq('is_active', true);
+      const retry = await fallbackQ.order('created_at', { ascending: true });
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error || !Array.isArray(data)) {
+      return { ok: false, coaches: [] };
+    }
+    return { ok: true, coaches: data.map(hydrateCoachRow) };
+  } catch {
+    return { ok: false, coaches: [] };
+  }
+}
+
+/**
+ * Crea o actualiza un coach en `public.coaches` (`id`, `name`, `phone`, `pin`, `specialty`, `is_active`).
+ */
+export async function upsertCoachInCloud(
+  coach: Record<string, any>,
+  gymId = 'default'
+): Promise<{ ok: boolean; coach: Record<string, any>; message?: string }> {
+  const nowIso = new Date().toISOString();
+  const effectiveGymId = resolveCloudGymFilterId(gymId || coach.gym_id);
+  const minimalRow = {
+    id: String(coach.id || `COACH-${Date.now()}`),
+    name: String(coach.name || coach.nombre || 'Coach').trim(),
+    phone: String(coach.phone || coach.telefono || '').replace(/\D/g, '').slice(-10),
+    pin: String(coach.pin || '1234').replace(/\D/g, '').slice(0, 4).padStart(4, '0'),
+    specialty: String(coach.specialty || coach.especialidad || 'General').trim(),
+    is_active: coach.is_active !== false,
+  };
+  const hydrated = hydrateCoachRow({ ...minimalRow, gym_id: effectiveGymId });
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, coach: hydrated, message: 'Supabase no configurado.' };
+
+  try {
+    let { data, error } = await client
+      .from('coaches')
+      .upsert({ ...minimalRow, gym_id: effectiveGymId, updated_at: nowIso }, { onConflict: 'id' })
+      .select()
+      .single();
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /gym_id|updated_at/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('coaches')
+        .upsert(minimalRow, { onConflict: 'id' })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error) {
+      return { ok: false, coach: hydrated, message: error.message };
+    }
+    return { ok: true, coach: hydrateCoachRow(data || minimalRow), message: 'Coach guardado en Supabase.' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      coach: hydrated,
+      message: err instanceof Error ? err.message : 'Error guardando coach.',
+    };
+  }
+}
+
+/**
+ * Autentica un coach en `/coach` validando Teléfono (10 dígitos) y PIN (4 dígitos) contra `public.coaches` (`is_active = true`).
+ */
+export async function authenticateCoachPortalInSupabase({
+  phone,
+  pin,
+  gymId = 'default',
+}: {
+  phone: string;
+  pin: string;
+  gymId?: string;
+}): Promise<{ ok: boolean; coach?: Record<string, any>; message?: string }> {
+  const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+  const cleanPin = String(pin || '').trim();
+  if (cleanPhone.length !== 10 || !/^\d{4}$/.test(cleanPin)) {
+    return { ok: false, message: 'Teléfono de 10 dígitos y PIN de 4 dígitos requeridos.' };
+  }
+  const res = await fetchCoachesFromCloud(gymId, { activeOnly: true });
+  if (!res.ok) {
+    return { ok: false, message: 'No fue posible consultar coaches activos en Supabase.' };
+  }
+  const hit = res.coaches.find(
+    (c) =>
+      c.is_active !== false &&
+      String(c.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone &&
+      String(c.pin || '').trim() === cleanPin
+  );
+  if (!hit) {
+    return { ok: false, message: 'Teléfono o PIN incorrecto, o coach inactivo.' };
+  }
+  return { ok: true, coach: hit };
 }

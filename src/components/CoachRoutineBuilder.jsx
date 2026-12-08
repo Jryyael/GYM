@@ -38,6 +38,7 @@ export default function CoachRoutineBuilder({
     () =>
       (machines || []).filter(
         (m) =>
+          m.is_active !== false &&
           m.estado === 'activa' &&
           Number(m.unidadesDisponibles ?? m.unidadesTotales ?? 1) > 0
       ),

@@ -2024,6 +2024,17 @@ export const DEFAULT_STAFF_USERS = [
   },
 ];
 
+export const DEFAULT_COACHES = [
+  {
+    id: 'COACH-01',
+    name: 'Coach Principal',
+    phone: '9711000003',
+    pin: '3030',
+    specialty: 'Hipertrofia y Fuerza',
+    is_active: true,
+  },
+];
+
 export const INITIAL_LIVE_OCCUPANCY_BASE = 42;
 
 export function createDefaultGymRequests(now = new Date()) {
