@@ -162,6 +162,7 @@ import {
   updateMemberPhoneInCloud,
   updateMemberProfileInCloud,
   upsertCoachInCloud,
+  upsertGymMachineInCloud,
   upsertGymMasterToCloud,
   upsertMemberToCloud,
   verifyCloudMembersCount,
@@ -865,7 +866,7 @@ export default function App() {
               },
             }
           : {}),
-        ...(Array.isArray(cloudData.machines) && cloudData.machines.length > 0
+        ...(Array.isArray(cloudData.machines)
           ? { machines: cloudData.machines }
           : {}),
         ...(Array.isArray(cloudData.coachRequests) && cloudData.coachRequests.length > 0
@@ -1088,7 +1089,8 @@ export default function App() {
           (table === 'announcements' ||
             table === 'gyms' ||
             table === 'coach_requests' ||
-            table === 'coaches') &&
+            table === 'coaches' ||
+            table === 'gym_machines') &&
           newRow
         ) {
           pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug }).then((fresh) => {
@@ -2320,6 +2322,10 @@ export default function App() {
   const handleSaveMachine = (payload) => {
     const exists = gymState.machines.some((m) => m.id === payload.id);
     const nextState = applyServiceTransition(saveGymMachine, payload);
+    const savedMachine = nextState?.machines?.find((m) => m.id === payload.id) || payload;
+    if (nextState && isSupabaseConfigured() && !isOfflineEffective) {
+      upsertGymMachineInCloud(savedMachine, activeGymId).catch(() => {});
+    }
     if (nextState && backendOnline) {
       if (exists) {
         backendSync.updateMachine(payload.id, payload);
@@ -2331,6 +2337,10 @@ export default function App() {
 
   const handleDeleteMachine = (machineId) => {
     const nextState = applyServiceTransition(deleteGymMachine, machineId);
+    const updated = nextState?.machines?.find((m) => m.id === machineId);
+    if (updated && isSupabaseConfigured() && !isOfflineEffective) {
+      upsertGymMachineInCloud(updated, activeGymId).catch(() => {});
+    }
     if (nextState && backendOnline) {
       backendSync.updateMachine(machineId, {
         estado: 'mantenimiento',
@@ -2343,6 +2353,9 @@ export default function App() {
   const handleToggleMachineMaintenance = (machineId) => {
     const nextState = applyServiceTransition(toggleMachineMaintenance, machineId);
     const updated = nextState?.machines?.find((m) => m.id === machineId);
+    if (updated && isSupabaseConfigured() && !isOfflineEffective) {
+      upsertGymMachineInCloud(updated, activeGymId).catch(() => {});
+    }
     if (updated && backendOnline) {
       backendSync.updateMachine(machineId, {
         estado: updated.estado,
@@ -2354,6 +2367,9 @@ export default function App() {
   const handleAdjustMachineUnits = (machineId, delta) => {
     const nextState = applyServiceTransition((s) => adjustMachineAvailableUnits(s, machineId, delta));
     const updated = nextState?.machines?.find((m) => m.id === machineId);
+    if (updated && isSupabaseConfigured() && !isOfflineEffective) {
+      upsertGymMachineInCloud(updated, activeGymId).catch(() => {});
+    }
     if (updated && backendOnline) {
       backendSync.updateMachine(machineId, {
         estado: updated.estado,

@@ -42,6 +42,7 @@ import {
   completeMemberDailyRoutineInCloud,
   createCoachRequestInCloud,
   fetchCoachesFromCloud,
+  fetchGymMachinesFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
   isSupabaseConfigured,
@@ -144,14 +145,18 @@ export default function MemberPortalPage({
 }) {
   const gymConfig = gymState?.gymConfig || {};
   const gymId = gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const [remoteMachines, setRemoteMachines] = useState([]);
   const membersList = useMemo(
     () => filterCollectionByGymId(gymState?.members || [], gymId),
     [gymState?.members, gymId]
   );
-  const machinesList = useMemo(
-    () => filterCollectionByGymId(gymState?.machines || [], gymId),
-    [gymState?.machines, gymId]
-  );
+  const machinesList = useMemo(() => {
+    const base = filterCollectionByGymId(gymState?.machines || [], gymId);
+    const list = remoteMachines.length > 0 ? remoteMachines : base;
+    return [...list].sort(
+      (a, b) => Number(a?.sort_order ?? 999) - Number(b?.sort_order ?? 999)
+    );
+  }, [gymState?.machines, remoteMachines, gymId]);
   const noticesList = useMemo(
     () => filterCollectionByGymId(gymState?.paymentNotices || [], gymId),
     [gymState?.paymentNotices, gymId]
@@ -1097,9 +1102,16 @@ export default function MemberPortalPage({
   useEffect(() => {
     if (!member?.id || !isSupabaseConfigured()) return undefined;
     let active = true;
-    fetchCoachesFromCloud(gymId, { activeOnly: true }).then((res) => {
-      if (active && res?.ok && Array.isArray(res.coaches)) {
-        setRemoteCoaches(res.coaches);
+    Promise.all([
+      fetchCoachesFromCloud(gymId, { activeOnly: true }),
+      fetchGymMachinesFromCloud(gymId),
+    ]).then(([coachesRes, machinesRes]) => {
+      if (!active) return;
+      if (coachesRes?.ok && Array.isArray(coachesRes.coaches)) {
+        setRemoteCoaches(coachesRes.coaches);
+      }
+      if (machinesRes?.ok && Array.isArray(machinesRes.machines)) {
+        setRemoteMachines(machinesRes.machines);
       }
     });
     return () => {

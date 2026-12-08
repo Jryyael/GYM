@@ -11,6 +11,7 @@ import {
 import {
   DEFAULT_GYM_ID,
   loadGymState,
+  normalizeMachineRecord,
   normalizePhone,
   resolveMemberPortalPin,
   saveGymState,
@@ -2060,6 +2061,7 @@ export async function pullGymDataFromCloud(
   announcements?: Record<string, any>[];
   coachRequests?: Record<string, any>[];
   coaches?: Record<string, any>[];
+  machines?: Record<string, any>[];
 } | null> {
   const client = getSupabaseClient();
   if (!client) return null;
@@ -2067,8 +2069,15 @@ export async function pullGymDataFromCloud(
 
   try {
     const gymLookupKey = options.slug || effectiveGymId;
-    const [membersRes, checkinsRes, announcementsRes, gymLookupRes, coachReqRes, coachesRes] =
-      await Promise.all([
+    const [
+      membersRes,
+      checkinsRes,
+      announcementsRes,
+      gymLookupRes,
+      coachReqRes,
+      coachesRes,
+      gymMachinesRes,
+    ] = await Promise.all([
         client
           .from('members')
           .select('*')
@@ -2090,6 +2099,7 @@ export async function pullGymDataFromCloud(
         resolveGymBySlugOrIdFromCloud(gymLookupKey),
         fetchCoachRequestsFromCloud(effectiveGymId),
         fetchCoachesFromCloud(effectiveGymId),
+        fetchGymMachinesFromCloud(effectiveGymId),
       ]);
 
     if (membersRes.error) {
@@ -2163,6 +2173,7 @@ export async function pullGymDataFromCloud(
       announcements,
       coachRequests: coachReqRes?.requests || [],
       coaches: coachesRes?.coaches || [],
+      ...(gymMachinesRes?.ok ? { machines: gymMachinesRes.machines } : {}),
       message: `✅ Sincronizado en la nube: ${hydratedMembers.length} socios`,
     };
   } catch (err: any) {
@@ -2241,6 +2252,11 @@ export function subscribeRealtimeGym(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'coaches' },
         (payload: any) => notifyTableChange('coaches', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'gym_machines' },
+        (payload: any) => notifyTableChange('gym_machines', payload)
       )
       .subscribe();
 
@@ -3484,4 +3500,127 @@ export async function authenticateCoachPortalInSupabase({
     return { ok: false, message: 'Teléfono o PIN incorrecto, o coach inactivo.' };
   }
   return { ok: true, coach: hit };
+}
+
+export function hydrateGymMachineRow(row: Record<string, any>) {
+  const isActive = row.is_active !== false;
+  const qty = Math.max(1, Number(row.quantity ?? row.unidades_totales ?? row.unidadesTotales ?? 1) || 1);
+  return normalizeMachineRecord({
+    id: String(row.id || ''),
+    gym_id: row.gym_id || 'default',
+    category: row.category || 'Torso, espalda y abdomen',
+    name: row.name || row.nombre || 'Equipo',
+    nombre: row.name || row.nombre || 'Equipo',
+    quantity: qty,
+    unidadesTotales: qty,
+    unidadesDisponibles: isActive ? qty : 0,
+    notes: row.notes ?? row.notas ?? '',
+    notas: row.notes ?? row.notas ?? '',
+    is_active: isActive,
+    estado: isActive ? 'activa' : 'mantenimiento',
+    sort_order: Number(row.sort_order ?? 0) || 0,
+    updated_at: row.updated_at || new Date().toISOString(),
+  });
+}
+
+/**
+ * Lee el catálogo real de máquinas desde `public.gym_machines` ordenado por `sort_order ASC`.
+ */
+export async function fetchGymMachinesFromCloud(gymId = 'default'): Promise<{
+  ok: boolean;
+  machines: Record<string, any>[];
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, machines: [] };
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    let { data, error } = await client
+      .from('gym_machines')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .order('sort_order', { ascending: true });
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /gym_id/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('gym_machines')
+        .select('*')
+        .order('sort_order', { ascending: true });
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error || !Array.isArray(data)) {
+      return { ok: false, machines: [] };
+    }
+    return { ok: true, machines: data.map(hydrateGymMachineRow) };
+  } catch {
+    return { ok: false, machines: [] };
+  }
+}
+
+/**
+ * Crea o actualiza una máquina en `public.gym_machines` (`id`, `category`, `name`, `quantity`, `notes`, `is_active`, `sort_order`).
+ */
+export async function upsertGymMachineInCloud(
+  machine: Record<string, any>,
+  gymId = 'default'
+): Promise<{ ok: boolean; machine: Record<string, any>; message?: string }> {
+  const nowIso = new Date().toISOString();
+  const effectiveGymId = resolveCloudGymFilterId(gymId || machine.gym_id);
+  const normalized = normalizeMachineRecord(machine);
+  const minimalRow = {
+    id: String(normalized.id || `MAC-${Date.now().toString().slice(-5)}`),
+    category: normalized.category || 'Torso, espalda y abdomen',
+    name: normalized.name || normalized.nombre || 'Equipo',
+    quantity: Math.max(1, Number(normalized.quantity ?? normalized.unidadesTotales ?? 1) || 1),
+    notes: String(normalized.notes ?? normalized.notas ?? '').trim(),
+    is_active: normalized.is_active !== false && normalized.estado === 'activa',
+    sort_order: Number(normalized.sort_order ?? 0) || 0,
+  };
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, machine: normalized, message: 'Supabase no configurado.' };
+  }
+  try {
+    let { data, error } = await client
+      .from('gym_machines')
+      .upsert({ ...minimalRow, gym_id: effectiveGymId, updated_at: nowIso }, { onConflict: 'id' })
+      .select()
+      .single();
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /gym_id|updated_at/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('gym_machines')
+        .upsert(minimalRow, { onConflict: 'id' })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error) {
+      return { ok: false, machine: normalized, message: error.message };
+    }
+    return {
+      ok: true,
+      machine: hydrateGymMachineRow(data || minimalRow),
+      message: `Máquina "${minimalRow.name}" sincronizada en Supabase.`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      machine: normalized,
+      message: err instanceof Error ? err.message : 'Error sincronizando máquina.',
+    };
+  }
 }

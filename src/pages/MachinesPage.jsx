@@ -8,10 +8,10 @@ import {
   Pencil,
   Plus,
   Search,
-  Trash2,
   Wrench,
   X,
 } from 'lucide-react';
+import { GYM_MACHINE_CATEGORIES } from '../data/mockData';
 import MachineFormModal from '../components/MachineFormModal';
 import { toISODate } from '../utils/memberEnrich';
 
@@ -25,7 +25,7 @@ function normalizeText(value) {
 
 const STATUS_FILTERS = [
   { id: 'all', label: 'Todas' },
-  { id: 'activa', label: 'Operando' },
+  { id: 'activa', label: 'Disponible' },
   { id: 'falla', label: 'Con Falla / Mantenimiento' },
 ];
 
@@ -40,12 +40,7 @@ function LifterTrainingIcon({ className = 'h-10 w-10' }) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <path
-        d="M8 16h32"
-        stroke="currentColor"
-        strokeWidth="3"
-        strokeLinecap="round"
-      />
+      <path d="M8 16h32" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
       <rect x="4" y="11.5" width="4" height="9" rx="1.5" fill="currentColor" />
       <rect x="40" y="11.5" width="4" height="9" rx="1.5" fill="currentColor" />
     </svg>
@@ -80,75 +75,93 @@ function GearAlertIcon({ className = 'h-10 w-10' }) {
 export default function MachinesPage({
   machines = [],
   theme,
-  isAdmin = true,
   onSaveMachine,
   onToggleMaintenance,
   onAdjustUnits,
-  onDeleteMachine,
 }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [groupFilter, setGroupFilter] = useState('Todos');
+  const [categoryFilter, setCategoryFilter] = useState('Todas');
   const [editingMachine, setEditingMachine] = useState(null);
   const [detailMachineId, setDetailMachineId] = useState(null);
   const [showModal, setShowModal] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [busyId, setBusyId] = useState(null);
 
   const todayISO = toISODate();
 
-  const muscleGroups = useMemo(() => {
-    const groups = new Set(['Todos']);
-    machines.forEach((m) => {
-      if (m.grupoMuscular) groups.add(m.grupoMuscular);
+  const sortedMachines = useMemo(() => {
+    return [...(machines || [])].sort((a, b) => {
+      const diff = (Number(a?.sort_order) || 0) - (Number(b?.sort_order) || 0);
+      if (diff !== 0) return diff;
+      return String(a?.name || a?.nombre || '').localeCompare(String(b?.name || b?.nombre || ''));
     });
-    return Array.from(groups);
   }, [machines]);
+
+  const categoryOptions = useMemo(() => {
+    const cats = new Set(GYM_MACHINE_CATEGORIES);
+    sortedMachines.forEach((m) => {
+      if (m.category) cats.add(m.category);
+    });
+    return ['Todas', ...Array.from(cats)];
+  }, [sortedMachines]);
 
   const stats = useMemo(() => {
     let activeCount = 0;
-    let maintenanceOrFailCount = 0;
+    let maintenanceCount = 0;
     let totalUnits = 0;
     let availableUnits = 0;
 
-    machines.forEach((m) => {
-      const total = Number(m.unidadesTotales ?? m.unidadesDisponibles ?? 1) || 1;
-      const avail = Number(m.unidadesDisponibles) || 0;
-      totalUnits += total;
+    sortedMachines.forEach((m) => {
+      const qty = Math.max(1, Number(m.quantity ?? m.unidadesTotales ?? m.unidadesDisponibles ?? 1) || 1);
+      const isOperational = m.is_active !== false && m.estado !== 'mantenimiento' && m.estado !== 'baja';
+      const avail = isOperational ? Number(m.unidadesDisponibles ?? qty) || qty : 0;
+      totalUnits += qty;
       availableUnits += avail;
-      if (m.estado === 'baja' || m.estado === 'mantenimiento' || avail === 0) {
-        maintenanceOrFailCount += 1;
-      } else {
-        activeCount += 1;
-      }
+      if (isOperational) activeCount += 1;
+      else maintenanceCount += 1;
     });
 
     return {
-      total: machines.length,
+      total: sortedMachines.length,
       activeCount,
-      maintenanceOrFailCount,
+      maintenanceCount,
       totalUnits,
       availableUnits,
     };
-  }, [machines]);
+  }, [sortedMachines]);
 
   const filteredMachines = useMemo(() => {
     const q = normalizeText(search);
-    return machines.filter((m) => {
-      const avail = Number(m.unidadesDisponibles) || 0;
-      const isOperational = m.estado === 'activa' && avail > 0;
+    return sortedMachines.filter((m) => {
+      const isOperational = m.is_active !== false && m.estado !== 'mantenimiento' && m.estado !== 'baja';
       if (statusFilter === 'activa' && !isOperational) return false;
       if (statusFilter === 'falla' && isOperational) return false;
-      if (groupFilter !== 'Todos' && m.grupoMuscular !== groupFilter) return false;
+      const cat = m.category || 'Torso, espalda y abdomen';
+      if (categoryFilter !== 'Todas' && cat !== categoryFilter) return false;
       if (!q) return true;
-      const haystack = normalizeText(`${m.nombre} ${m.grupoMuscular} ${m.zona} ${m.id}`);
+      const haystack = normalizeText(
+        `${m.name || m.nombre} ${m.category || ''} ${m.notes || m.notas || ''} ${m.grupoMuscular || ''} ${m.id}`
+      );
       return haystack.includes(q);
     });
-  }, [machines, search, statusFilter, groupFilter]);
+  }, [sortedMachines, search, statusFilter, categoryFilter]);
+
+  const groupedSections = useMemo(() => {
+    const groupsMap = new Map();
+    GYM_MACHINE_CATEGORIES.forEach((cat) => groupsMap.set(cat, []));
+    filteredMachines.forEach((m) => {
+      const cat = m.category || 'Torso, espalda y abdomen';
+      if (!groupsMap.has(cat)) groupsMap.set(cat, []);
+      groupsMap.get(cat).push(m);
+    });
+    return Array.from(groupsMap.entries())
+      .map(([cat, list]) => ({ category: cat, machines: list }))
+      .filter((sec) => sec.machines.length > 0);
+  }, [filteredMachines]);
 
   const detailMachine = useMemo(
-    () => machines.find((m) => m.id === detailMachineId) || null,
-    [machines, detailMachineId]
+    () => sortedMachines.find((m) => m.id === detailMachineId) || null,
+    [sortedMachines, detailMachineId]
   );
 
   const runAction = (id, fn) => {
@@ -161,22 +174,27 @@ export default function MachinesPage({
     }
   };
 
-  const handleToggleFailure = (m) => {
-    const avail = Number(m.unidadesDisponibles) || 0;
-    const isOperational = m.estado === 'activa' && avail > 0;
+  const handleToggleActiveSwitch = (m) => {
+    const isOperational = m.is_active !== false && m.estado !== 'mantenimiento' && m.estado !== 'baja';
+    const qty = Math.max(1, Number(m.quantity ?? m.unidadesTotales ?? 1) || 1);
     runAction(m.id, () => {
       if (isOperational) {
         onSaveMachine?.({
           ...m,
+          is_active: false,
           estado: 'mantenimiento',
+          unidadesDisponibles: 0,
           ultimoMantenimiento: todayISO,
         });
       } else {
         onToggleMaintenance?.(m.id);
         onSaveMachine?.({
           ...m,
+          is_active: true,
           estado: 'activa',
-          unidadesDisponibles: Math.max(1, Number(m.unidadesDisponibles) || 1),
+          quantity: qty,
+          unidadesTotales: qty,
+          unidadesDisponibles: qty,
           ultimoMantenimiento: todayISO,
         });
       }
@@ -185,13 +203,17 @@ export default function MachinesPage({
 
   return (
     <div className="w-full max-w-full overflow-x-hidden space-y-4">
-      {/* Compact Header */}
       <section className="rounded-2xl border border-neutral-200 bg-white px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Wrench className="h-5 w-5 text-neutral-950" />
-          <h1 className="text-lg font-extrabold text-neutral-950">
-            Inventario de Máquinas y Equipo
-          </h1>
+        <div>
+          <div className="flex items-center gap-2">
+            <Wrench className="h-5 w-5 text-neutral-950" />
+            <h1 className="text-lg font-extrabold text-neutral-950">
+              Inventario de Máquinas y Equipo
+            </h1>
+          </div>
+          <p className="text-xs text-neutral-500 mt-0.5">
+            Conectado a <span className="font-mono">public.gym_machines</span> ordenado por <span className="font-mono">sort_order ASC</span> y agrupado por categoría.
+          </p>
         </div>
 
         <button
@@ -208,7 +230,6 @@ export default function MachinesPage({
         </button>
       </section>
 
-      {/* 3 Protagonist Centered KPI Cards */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="rounded-2xl border border-neutral-200 bg-white p-5 flex flex-col items-center justify-center text-center gap-2 shadow-2xs">
           <div className="h-12 w-12 rounded-2xl bg-neutral-100 text-neutral-950 flex items-center justify-center">
@@ -245,18 +266,17 @@ export default function MachinesPage({
             <GearAlertIcon className="h-9 w-9" />
           </div>
           <div className="font-mono text-4xl sm:text-5xl font-black text-amber-800 leading-none">
-            {stats.maintenanceOrFailCount}
+            {stats.maintenanceCount}
           </div>
           <div className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
             Mantenimiento / Falla
           </div>
           <div className="text-[11px] font-mono text-amber-700">
-            {stats.maintenanceOrFailCount === 0 ? 'Todo operando al 100%' : 'Requieren atención'}
+            {stats.maintenanceCount === 0 ? 'Todo operando al 100%' : 'Requieren atención'}
           </div>
         </div>
       </section>
 
-      {/* Single-Line Search & Status Quick Filter */}
       <section className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
           <div className="relative flex-1 min-w-[180px] max-w-sm">
@@ -265,20 +285,20 @@ export default function MachinesPage({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar máquina, músculo o zona..."
+              placeholder="Buscar máquina, categoría o nota..."
               className="w-full rounded-xl border border-neutral-300 bg-white pl-9 pr-3 py-1.5 text-xs sm:text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
             />
           </div>
 
           <select
-            value={groupFilter}
-            onChange={(e) => setGroupFilter(e.target.value)}
-            aria-label="Filtrar por grupo muscular"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filtrar por categoría"
             className="rounded-xl border border-neutral-300 bg-neutral-50 px-3 py-1.5 text-xs font-bold text-neutral-900 focus:border-neutral-950 focus:outline-none"
           >
-            {muscleGroups.map((group) => (
-              <option key={group} value={group}>
-                {group === 'Todos' ? 'Grupo: Todos' : group}
+            {categoryOptions.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat === 'Todas' ? 'Categoría: Todas' : cat}
               </option>
             ))}
           </select>
@@ -306,157 +326,206 @@ export default function MachinesPage({
         </div>
       </section>
 
-      {/* Compact High-Density Equipment Grid */}
-      {filteredMachines.length === 0 ? (
+      {groupedSections.length === 0 ? (
         <section className="rounded-2xl border border-neutral-200 bg-white p-8 text-center space-y-2">
           <Dumbbell className="h-7 w-7 text-neutral-400 mx-auto" />
-          <p className="text-sm font-bold text-neutral-900">No se encontraron máquinas.</p>
+          <p className="text-sm font-bold text-neutral-900">
+            No hay máquinas registradas aún en <span className="font-mono">public.gym_machines</span>.
+          </p>
+          <p className="text-xs text-neutral-500">
+            Usa "Nueva máquina / equipo" para agregar el inventario real de tu gimnasio.
+          </p>
         </section>
       ) : (
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-          {filteredMachines.map((m) => {
-            const isMaintenance = m.estado === 'mantenimiento';
-            const isBaja = m.estado === 'baja';
-            const avail = Number(m.unidadesDisponibles) || 0;
-            const total = Number(m.unidadesTotales ?? avail ?? 1) || 1;
-            const isOperational = m.estado === 'activa' && avail > 0;
-            const isBusy = busyId === m.id;
+        <div className="space-y-5">
+          {groupedSections.map((section) => (
+            <section key={section.category} className="space-y-3">
+              <div className="flex items-center justify-between border-b border-neutral-200 pb-2 px-1">
+                <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
+                  {section.category}
+                </h2>
+                <span className="rounded-full bg-neutral-100 border border-neutral-200 px-2.5 py-0.5 font-mono text-[11px] font-bold text-neutral-700">
+                  {section.machines.length}
+                </span>
+              </div>
 
-            const statusLabel = isBaja
-              ? 'Fuera de Servicio'
-              : isMaintenance
-              ? 'Mantenimiento'
-              : avail === 0
-              ? 'Fuera de Servicio'
-              : 'Operando';
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                {section.machines.map((m) => {
+                  const isOperational =
+                    m.is_active !== false && m.estado !== 'mantenimiento' && m.estado !== 'baja';
+                  const qty = Math.max(
+                    1,
+                    Number(m.quantity ?? m.unidadesTotales ?? m.unidadesDisponibles ?? 1) || 1
+                  );
+                  const isBusy = busyId === m.id;
+                  const notesText = String(m.notes ?? m.notas ?? '').trim();
 
-            const statusClass =
-              statusLabel === 'Operando'
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : statusLabel === 'Mantenimiento'
-                ? 'bg-amber-50 text-amber-900 border-amber-200'
-                : 'bg-red-50 text-red-800 border-red-200';
-
-            return (
-              <article
-                key={m.id}
-                className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition shadow-2xs ${
-                  isOperational
-                    ? 'border-neutral-200 bg-white hover:border-neutral-950'
-                    : 'border-amber-200 bg-amber-50/25 hover:border-amber-600'
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="inline-flex rounded-md bg-neutral-100 border border-neutral-200 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-neutral-700 truncate max-w-[145px]">
-                      {m.grupoMuscular}
-                      {m.zona ? ` · ${m.zona}` : ''}
-                    </span>
-
-                    <span
-                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${statusClass}`}
+                  return (
+                    <article
+                      key={m.id}
+                      className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition shadow-2xs ${
+                        isOperational
+                          ? 'border-neutral-200 bg-white hover:border-neutral-950'
+                          : 'border-amber-300 bg-amber-50/40 hover:border-amber-600'
+                      }`}
                     >
-                      {statusLabel}
-                    </span>
-                  </div>
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="inline-flex rounded-md bg-neutral-100 border border-neutral-200 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-neutral-700 truncate max-w-[160px]">
+                            {m.category || section.category}
+                          </span>
 
-                  <h2 className="text-sm sm:text-base font-extrabold text-neutral-950 leading-snug line-clamp-2">
-                    {m.nombre}
-                  </h2>
-                </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isOperational}
+                            disabled={isBusy}
+                            onClick={() => handleToggleActiveSwitch(m)}
+                            className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold transition cursor-pointer ${
+                              isOperational
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                                : 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
+                            }`}
+                          >
+                            {isOperational ? 'Disponible' : 'En mantenimiento'}
+                          </button>
+                        </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-neutral-100 text-xs">
-                  <span className="font-semibold text-neutral-500">Unidades:</span>
-                  <div className="inline-flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={avail <= 0 || isBaja || isBusy}
-                      onClick={() => runAction(m.id, () => onAdjustUnits?.(m.id, -1))}
-                      aria-label={`Restar unidad a ${m.nombre}`}
-                      className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950 disabled:opacity-35 cursor-pointer"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="font-mono font-extrabold text-neutral-950 min-w-[38px] text-center">
-                      {avail}/{total}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={avail >= total || isBaja || isBusy}
-                      onClick={() => runAction(m.id, () => onAdjustUnits?.(m.id, 1))}
-                      aria-label={`Sumar unidad a ${m.nombre}`}
-                      className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950 disabled:opacity-35 cursor-pointer"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
+                        <h3 className="text-sm sm:text-base font-extrabold text-neutral-950 leading-snug line-clamp-2">
+                          {m.name || m.nombre}
+                        </h3>
 
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => handleToggleFailure(m)}
-                    className={`flex-1 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-bold transition cursor-pointer ${
-                      isOperational
-                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-600'
-                        : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:border-emerald-600'
-                    }`}
-                  >
-                    {isOperational ? (
-                      <>
-                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> Reportar falla
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Marcar como Reparada
-                      </>
-                    )}
-                  </button>
+                        {notesText ? (
+                          <p className="text-xs text-neutral-600 line-clamp-2">{notesText}</p>
+                        ) : (
+                          <p className="text-[11px] text-neutral-400 italic">Sin notas adicionales</p>
+                        )}
+                      </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmDeleteId(null);
-                      setDetailMachineId(m.id);
-                    }}
-                    className="whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-xl border border-neutral-300 bg-white px-2.5 py-2 text-xs font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer shrink-0"
-                    title="Ver detalle / historial"
-                  >
-                    <Eye className="h-3.5 w-3.5" /> Detalle
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </section>
+                      <div className="flex items-center justify-between pt-2 border-t border-neutral-100 text-xs">
+                        <span className="font-semibold text-neutral-500">Cantidad:</span>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={qty <= 1 || isBusy}
+                            onClick={() =>
+                              runAction(m.id, () =>
+                                onSaveMachine?.({
+                                  ...m,
+                                  quantity: Math.max(1, qty - 1),
+                                  unidadesTotales: Math.max(1, qty - 1),
+                                  unidadesDisponibles: isOperational ? Math.max(1, qty - 1) : 0,
+                                })
+                              )
+                            }
+                            aria-label={`Restar cantidad a ${m.name || m.nombre}`}
+                            className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950 disabled:opacity-35 cursor-pointer"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                          <span className="font-mono font-extrabold text-neutral-950 min-w-[32px] text-center">
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              runAction(m.id, () => {
+                                if (onAdjustUnits) {
+                                  onSaveMachine?.({
+                                    ...m,
+                                    quantity: qty + 1,
+                                    unidadesTotales: qty + 1,
+                                    unidadesDisponibles: isOperational ? qty + 1 : 0,
+                                  });
+                                }
+                              })
+                            }
+                            aria-label={`Sumar cantidad a ${m.name || m.nombre}`}
+                            className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950 disabled:opacity-35 cursor-pointer"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleToggleActiveSwitch(m)}
+                          className={`flex-1 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-bold transition cursor-pointer ${
+                            isOperational
+                              ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-600'
+                              : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:border-emerald-600'
+                          }`}
+                        >
+                          {isOperational ? (
+                            <>
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> Reportar falla
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Marcar como Reparada
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMachine(m);
+                            setShowModal(true);
+                          }}
+                          className="h-8 w-8 inline-flex items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-neutral-950 hover:text-neutral-950 cursor-pointer shrink-0"
+                          title="Editar equipo"
+                          aria-label={`Editar ${m.name || m.nombre}`}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setDetailMachineId(m.id)}
+                          className="h-8 w-8 inline-flex items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-neutral-950 hover:text-neutral-950 cursor-pointer shrink-0"
+                          title="Ver detalle / historial"
+                          aria-label={`Ver detalles de ${m.name || m.nombre}`}
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
       )}
 
-      {/* Compact Machine Detail & History Modal */}
       {detailMachine && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           onClick={() => setDetailMachineId(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xl"
             onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 shadow-xl"
           >
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start justify-between gap-2 border-b border-neutral-100 pb-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
-                  {detailMachine.grupoMuscular} · {detailMachine.zona || 'General'}
+                  {detailMachine.category || 'Equipo'} · #{detailMachine.id}
                 </div>
-                <h2 className="text-lg font-extrabold text-neutral-950 mt-0.5">
-                  {detailMachine.nombre}
-                </h2>
-                <div className="font-mono text-xs text-neutral-400">ID: {detailMachine.id}</div>
+                <h3 className="text-lg font-extrabold text-neutral-950">
+                  {detailMachine.name || detailMachine.nombre}
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setDetailMachineId(null)}
+                className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
                 aria-label="Cerrar detalle"
-                className="rounded-lg border border-neutral-200 p-1.5 text-neutral-500 hover:border-neutral-950 hover:text-neutral-950 cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -464,42 +533,30 @@ export default function MachinesPage({
 
             <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 space-y-2 text-xs">
               <div className="flex justify-between">
-                <span className="text-neutral-500 font-semibold">Estado operativo</span>
-                <strong className="text-neutral-950">
-                  {detailMachine.estado === 'baja'
-                    ? 'Fuera de Servicio'
-                    : detailMachine.estado === 'mantenimiento'
-                    ? 'Mantenimiento'
-                    : 'Operando'}
-                </strong>
+                <span className="text-neutral-500 font-semibold">Estado</span>
+                <span className="font-bold text-neutral-950">
+                  {detailMachine.is_active !== false ? 'Disponible' : 'En mantenimiento'}
+                </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-neutral-500 font-semibold">Unidades activas</span>
-                <strong className="font-mono text-neutral-950">
-                  {Number(detailMachine.unidadesDisponibles) || 0}/
-                  {Number(detailMachine.unidadesTotales ?? detailMachine.unidadesDisponibles ?? 1) ||
-                    1}
-                </strong>
+                <span className="text-neutral-500 font-semibold">Cantidad</span>
+                <span className="font-mono font-bold text-neutral-950">
+                  {detailMachine.quantity ?? detailMachine.unidadesTotales ?? 1}
+                </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-neutral-500 font-semibold">Últ. Mantenimiento</span>
-                <strong className="font-mono text-neutral-950">
-                  {detailMachine.ultimoMantenimiento ||
-                    detailMachine.updated_at?.slice(0, 10) ||
-                    'Sin registro'}
-                </strong>
+                <span className="text-neutral-500 font-semibold">Orden (`sort_order`)</span>
+                <span className="font-mono font-bold text-neutral-950">
+                  {detailMachine.sort_order ?? 0}
+                </span>
               </div>
-              {detailMachine.notas && (
-                <div className="pt-2 border-t border-neutral-200 text-neutral-700">
-                  <span className="font-bold block text-[11px] text-neutral-500 mb-0.5">
-                    Notas técnicas:
-                  </span>
-                  {detailMachine.notas}
-                </div>
-              )}
+              <div className="pt-1.5 border-t border-neutral-200 text-neutral-600">
+                <span className="font-semibold text-neutral-800 block mb-0.5">Notas:</span>
+                {detailMachine.notes || detailMachine.notas || 'Sin notas registradas.'}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => {
@@ -511,39 +568,16 @@ export default function MachinesPage({
               >
                 <Pencil className="h-3.5 w-3.5" /> Editar equipo
               </button>
-
-              {isAdmin &&
-                (confirmDeleteId !== detailMachine.id ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(detailMachine.id)}
-                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:border-amber-600 cursor-pointer"
-                    title="Desactivar sin borrar rutinas existentes"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> Desactivar
-                  </button>
-                ) : (
-                  <div className="inline-flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onDeleteMachine?.(detailMachine.id);
-                        setConfirmDeleteId(null);
-                        setDetailMachineId(null);
-                      }}
-                      className="rounded-xl bg-amber-600 px-3 py-2 text-xs font-bold text-white cursor-pointer"
-                    >
-                      Confirmar (conserva rutinas)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-                ))}
+              <button
+                type="button"
+                onClick={() => {
+                  handleToggleActiveSwitch(detailMachine);
+                  setDetailMachineId(null);
+                }}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:border-amber-600 cursor-pointer"
+              >
+                {detailMachine.is_active !== false ? 'Poner en mantenimiento' : 'Marcar Disponible'}
+              </button>
             </div>
           </div>
         </div>
@@ -552,7 +586,7 @@ export default function MachinesPage({
       {showModal && (
         <MachineFormModal
           machine={editingMachine}
-          machines={machines}
+          machines={sortedMachines}
           theme={theme}
           onClose={() => {
             setShowModal(false);

@@ -1,9 +1,9 @@
 import {
   DEFAULT_ACCESS_LOGS,
   DEFAULT_COACHES,
-  DEFAULT_MACHINES,
   DEFAULT_PRODUCTS,
   DEFAULT_STAFF_USERS,
+  GYM_MACHINE_CATEGORIES,
   INITIAL_LIVE_OCCUPANCY_BASE,
   createDefaultExpenses,
   createDefaultGymConfig,
@@ -520,15 +520,84 @@ export function deriveMachineStatus(ocupacionActual) {
   return 'Disponible';
 }
 
+export function deriveMuscleGroupAndZoneFromCategory(category = '', name = '', existingGroup = '') {
+  const cat = String(category || '').toLowerCase();
+  const n = String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  if (existingGroup) {
+    const cleanZone = cat.includes('cardio')
+      ? 'Cardio'
+      : cat.includes('peso libre') || cat.includes('bancos')
+      ? 'Peso Libre'
+      : 'Máquinas Guiadas';
+    return { grupoMuscular: existingGroup, zona: cleanZone };
+  }
+
+  if (cat.includes('cardio') || /caminadora|eliptica|bici|remadora|escaladora/.test(n)) {
+    return { grupoMuscular: 'Cardio', zona: 'Cardio', patron: 'Cardio / Metabólico' };
+  }
+  if (cat.includes('pierna') || cat.includes('gluteo') || cat.includes('glúteo')) {
+    if (/gluteo|glúteo|hip thrust|abductor|patada/.test(n)) {
+      return { grupoMuscular: 'Glúteos', zona: 'Máquinas Guiadas', patron: 'Dominante Cadera' };
+    }
+    if (/femoral|peso muerto|isquio/.test(n)) {
+      return { grupoMuscular: 'Femoral', zona: 'Máquinas Guiadas', patron: 'Dominante Cadera' };
+    }
+    return { grupoMuscular: 'Pierna', zona: 'Máquinas Guiadas', patron: 'Dominante Rodilla' };
+  }
+  if (cat.includes('hombro') || cat.includes('brazos')) {
+    if (/tricep|trícep|fondo/.test(n)) {
+      return { grupoMuscular: 'Brazos', zona: 'Máquinas Guiadas', patron: 'Aislamiento / Polea' };
+    }
+    if (/bicep|bícep|scott|curl|brazo/.test(n)) {
+      return { grupoMuscular: 'Brazos', zona: 'Peso Libre', patron: 'Aislamiento / Polea' };
+    }
+    return { grupoMuscular: 'Hombro', zona: 'Máquinas Guiadas', patron: 'Empuje Vertical' };
+  }
+  if (cat.includes('torso') || cat.includes('espalda') || cat.includes('abdomen')) {
+    if (/espalda|jalon|remo|dorsal|dominada/.test(n)) {
+      return { grupoMuscular: 'Espalda', zona: 'Máquinas Guiadas', patron: 'Tracción Vertical' };
+    }
+    return { grupoMuscular: 'Pecho', zona: 'Máquinas Guiadas', patron: 'Empuje Horizontal' };
+  }
+  if (cat.includes('bancos') || cat.includes('racks') || cat.includes('peso libre')) {
+    if (/sentadilla|rack|pierna|jaula/.test(n)) {
+      return { grupoMuscular: 'Pierna', zona: 'Peso Libre', patron: 'Dominante Rodilla' };
+    }
+    if (/bicep|curl|mancuerna/.test(n)) {
+      return { grupoMuscular: 'Full Body', zona: 'Peso Libre', patron: 'Peso Libre Multiplanar' };
+    }
+    return { grupoMuscular: 'Pecho', zona: 'Peso Libre', patron: 'Empuje Horizontal' };
+  }
+  return { grupoMuscular: 'Full Body', zona: 'Máquinas Guiadas', patron: 'Peso Libre Multiplanar' };
+}
+
 export function normalizeMachineRecord(m = {}) {
   const validStates = new Set(['activa', 'mantenimiento', 'baja']);
+  const cleanName = String(m.name || m.nombre || 'Equipo').trim();
+  const cleanCategory = String(
+    m.category ||
+      (m.grupoMuscular === 'Cardio'
+        ? 'Cardio'
+        : m.grupoMuscular === 'Pierna' || m.grupoMuscular === 'Glúteos' || m.grupoMuscular === 'Femoral'
+        ? 'Pierna y glúteo'
+        : m.grupoMuscular === 'Hombro' || m.grupoMuscular === 'Brazos'
+        ? 'Hombro y brazos'
+        : m.zona === 'Peso Libre'
+        ? 'Bancos, racks y peso libre'
+        : 'Torso, espalda y abdomen')
+  ).trim();
+  const derived = deriveMuscleGroupAndZoneFromCategory(cleanCategory, cleanName, m.grupoMuscular);
   const ocupacion = Math.min(
     100,
     Math.max(0, Number(m.ocupacionActual ?? m.ocupacionEstimada ?? 35) || 0)
   );
   const totales = Math.max(
     1,
-    Number(m.unidadesTotales ?? m.unidadesDisponibles ?? 1) || 1
+    Number(m.quantity ?? m.unidadesTotales ?? m.unidadesDisponibles ?? 1) || 1
   );
   const rawDisp =
     m.unidadesDisponibles === undefined || m.unidadesDisponibles === null
@@ -541,11 +610,24 @@ export function normalizeMachineRecord(m = {}) {
       : m.estado;
   const estado = validStates.has(rawEstado) ? rawEstado : 'activa';
   const isActive = m.is_active === false ? false : estado === 'activa';
+  const cleanNotes = String(m.notes ?? m.notas ?? '').trim();
 
   return {
     ...m,
+    id: String(m.id || ''),
+    name: cleanName,
+    nombre: cleanName,
+    category: GYM_MACHINE_CATEGORIES.includes(cleanCategory)
+      ? cleanCategory
+      : cleanCategory || 'Torso, espalda y abdomen',
+    quantity: totales,
     unidadesTotales: totales,
     unidadesDisponibles: estado === 'baja' || !isActive ? 0 : disponibles,
+    notes: cleanNotes,
+    notas: cleanNotes,
+    sort_order: Number(m.sort_order ?? 0) || 0,
+    grupoMuscular: m.grupoMuscular || derived.grupoMuscular,
+    patronMovimiento: m.patronMovimiento || derived.patron || 'Empuje Horizontal',
     ocupacionActual: ocupacion,
     ocupacionEstimada: ocupacion,
     estado,
@@ -553,7 +635,7 @@ export function normalizeMachineRecord(m = {}) {
     estadoOcupacion: deriveMachineStatus(ocupacion),
     alternativaId: typeof m.alternativaId === 'string' ? m.alternativaId : '',
     tiempoPromedioMin: Math.max(3, Number(m.tiempoPromedioMin) || 12),
-    zona: m.zona || 'Máquinas Guiadas',
+    zona: m.zona || derived.zona || 'Máquinas Guiadas',
   };
 }
 
@@ -658,10 +740,7 @@ export function getDefaultGymState() {
     expenses: [],
     shiftHistory: [],
     inventoryMovements: [],
-    machines: stampCollectionGymId(
-      DEFAULT_MACHINES.map((m) => normalizeMachineRecord(m)),
-      gymId
-    ),
+    machines: [],
     accessLogs: [],
     paymentNotices: [],
     frequencyRequests: [],
@@ -739,10 +818,7 @@ export function getDemoGymState() {
     expenses: stampCollectionGymId(createDefaultExpenses(now), gymId),
     shiftHistory: stampCollectionGymId(createDefaultShiftHistory(now), gymId),
     inventoryMovements: stampCollectionGymId(createDefaultInventoryMovements(now), gymId),
-    machines: stampCollectionGymId(
-      DEFAULT_MACHINES.map((m) => normalizeMachineRecord(m)),
-      gymId
-    ),
+    machines: [],
     accessLogs: stampCollectionGymId(
       DEFAULT_ACCESS_LOGS.map((l) => ({ ...l })),
       gymId
@@ -1043,17 +1119,12 @@ export function normalizeLoadedState(parsed) {
       Array.isArray(parsed.inventoryMovements) ? parsed.inventoryMovements : [],
       activeGymId
     ),
-    machines: (() => {
-      if (!Array.isArray(parsed.machines) || parsed.machines.length === 0) {
-        return fallback.machines;
-      }
-      const existing = parsed.machines.map((m) => normalizeMachineRecord(m));
-      const existingIds = new Set(existing.map((m) => m.id));
-      const missingNewDefaults = fallback.machines.filter(
-        (m) => ['MAC-19', 'MAC-20', 'MAC-21', 'MAC-22', 'MAC-23'].includes(m.id) && !existingIds.has(m.id)
-      );
-      return stampCollectionGymId([...existing, ...missingNewDefaults], activeGymId);
-    })(),
+    machines: Array.isArray(parsed.machines)
+      ? stampCollectionGymId(
+          parsed.machines.map((m) => normalizeMachineRecord(m)),
+          activeGymId
+        )
+      : [],
     accessLogs: stampCollectionGymId(
       Array.isArray(parsed.accessLogs) ? parsed.accessLogs : fallback.accessLogs,
       activeGymId

@@ -1,30 +1,11 @@
 import React, { useState } from 'react';
 import { Dumbbell, Save, X } from 'lucide-react';
-import { deriveMachineStatus } from '../utils/storage';
-
-const MUSCLE_GROUPS = [
-  'Pecho',
-  'Espalda',
-  'Pierna',
-  'Hombro',
-  'Brazos',
-  'Cardio',
-  'Full Body',
-];
-
-const MOVEMENT_PATTERNS = [
-  'Empuje Horizontal',
-  'Empuje Vertical',
-  'Tracción Vertical',
-  'Tracción Horizontal',
-  'Dominante Rodilla',
-  'Dominante Cadera',
-  'Aislamiento / Polea',
-  'Cardio / Metabólico',
-  'Peso Libre Multiplanar',
-];
-
-const ZONES = ['Peso Libre', 'Máquinas Guiadas', 'Poleas', 'Cardio'];
+import { GYM_MACHINE_CATEGORIES } from '../data/mockData';
+import {
+  deriveMachineStatus,
+  deriveMuscleGroupAndZoneFromCategory,
+  normalizeMachineRecord,
+} from '../utils/storage';
 
 export default function MachineFormModal({
   machine,
@@ -35,75 +16,71 @@ export default function MachineFormModal({
 }) {
   const isEditing = Boolean(machine);
 
-  const [nombre, setNombre] = useState(machine?.nombre || '');
-  const [grupoMuscular, setGrupoMuscular] = useState(machine?.grupoMuscular || 'Pecho');
-  const [patronMovimiento, setPatronMovimiento] = useState(
-    machine?.patronMovimiento || 'Empuje Horizontal'
+  const [category, setCategory] = useState(
+    machine?.category && GYM_MACHINE_CATEGORIES.includes(machine.category)
+      ? machine.category
+      : machine?.category || GYM_MACHINE_CATEGORIES[3]
   );
-  const [unidadesTotales, setUnidadesTotales] = useState(
-    machine?.unidadesTotales ?? machine?.unidadesDisponibles ?? 1
+  const [name, setName] = useState(machine?.name || machine?.nombre || '');
+  const [quantity, setQuantity] = useState(
+    machine?.quantity ?? machine?.unidadesTotales ?? machine?.unidadesDisponibles ?? 1
   );
-  const [unidadesDisponibles, setUnidadesDisponibles] = useState(
-    machine?.unidadesDisponibles ?? machine?.unidadesTotales ?? 1
+  const [notes, setNotes] = useState(machine?.notes ?? machine?.notas ?? '');
+  const [isActive, setIsActive] = useState(
+    machine ? machine.is_active !== false && machine.estado !== 'mantenimiento' && machine.estado !== 'baja' : true
   );
-  const [estado, setEstado] = useState(
-    ['activa', 'mantenimiento', 'baja'].includes(machine?.estado) ? machine.estado : 'activa'
+  const [sortOrder, setSortOrder] = useState(
+    machine?.sort_order ?? (Array.isArray(machines) ? machines.length + 1 : 1)
   );
-  const [alternativaId, setAlternativaId] = useState(machine?.alternativaId || '');
-  const [ocupacionActual, setOcupacionActual] = useState(
-    machine?.ocupacionActual ?? machine?.ocupacionEstimada ?? 35
-  );
-  const [tiempoPromedioMin, setTiempoPromedioMin] = useState(machine?.tiempoPromedioMin ?? 12);
-  const [zona, setZona] = useState(machine?.zona || 'Máquinas Guiadas');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const alternativeOptions = machines.filter((m) => m.id !== machine?.id);
-
-  const handleTotalesChange = (val) => {
-    const nextTotal = Math.max(1, Math.min(30, Number(val) || 1));
-    setUnidadesTotales(nextTotal);
-    setUnidadesDisponibles((prev) => Math.min(nextTotal, Math.max(0, Number(prev) || 0)));
-  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
     if (isSubmitting) return;
 
-    const cleanName = nombre.trim();
+    const cleanName = String(name || '').trim();
     if (!cleanName) {
       setError('Ingresa el nombre del equipo o estación.');
       return;
     }
 
-    const total = Math.max(1, Math.min(30, Number(unidadesTotales) || 1));
-    const available =
-      estado === 'baja'
-        ? 0
-        : Math.min(total, Math.max(0, Number(unidadesDisponibles) || 0));
+    const total = Math.max(1, Math.min(99, Number(quantity) || 1));
+    const derived = deriveMuscleGroupAndZoneFromCategory(
+      category,
+      cleanName,
+      machine?.grupoMuscular || ''
+    );
+    const pct = Math.min(100, Math.max(0, Number(machine?.ocupacionActual ?? 35) || 0));
 
     setIsSubmitting(true);
     setError('');
 
-    setTimeout(() => {
-      const pct = Math.min(100, Math.max(0, Number(ocupacionActual) || 0));
-      onSave({
-        id: machine?.id || `MAC-${Date.now().toString().slice(-4)}`,
-        nombre: cleanName,
-        grupoMuscular,
-        patronMovimiento,
-        unidadesTotales: total,
-        unidadesDisponibles: available,
-        estado,
-        alternativaId: alternativaId || '',
-        ocupacionActual: pct,
-        ocupacionEstimada: pct,
-        estadoOcupacion: deriveMachineStatus(pct),
-        tiempoPromedioMin: Math.max(3, Number(tiempoPromedioMin) || 12),
-        zona,
-      });
+    const payload = normalizeMachineRecord({
+      ...(machine || {}),
+      id: machine?.id || `MAC-${Date.now().toString().slice(-5)}`,
+      category,
+      name: cleanName,
+      nombre: cleanName,
+      quantity: total,
+      unidadesTotales: total,
+      unidadesDisponibles: isActive ? total : 0,
+      notes: String(notes || '').trim(),
+      notas: String(notes || '').trim(),
+      is_active: isActive,
+      estado: isActive ? 'activa' : 'mantenimiento',
+      sort_order: Number(sortOrder) || 0,
+      grupoMuscular: machine?.grupoMuscular || derived.grupoMuscular,
+      patronMovimiento: machine?.patronMovimiento || derived.patron || 'Empuje Horizontal',
+      zona: machine?.zona || derived.zona || 'Máquinas Guiadas',
+      ocupacionActual: pct,
+      ocupacionEstimada: pct,
+      estadoOcupacion: deriveMachineStatus(pct),
+    });
+
+    Promise.resolve(onSave?.(payload)).finally(() => {
       setIsSubmitting(false);
-    }, 150);
+    });
   };
 
   return (
@@ -113,7 +90,9 @@ export default function MachineFormModal({
           <div className="flex items-center gap-2.5">
             <Dumbbell className="h-5 w-5 text-neutral-900" />
             <h3 className="text-base font-bold text-neutral-950">
-              {isEditing ? `Editar ${machine.nombre}` : 'Agregar Máquina / Equipo'}
+              {isEditing
+                ? `Editar ${machine.name || machine.nombre}`
+                : 'Agregar Máquina / Equipo'}
             </h3>
           </div>
           <button
@@ -127,44 +106,37 @@ export default function MachineFormModal({
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           {error && (
-            <div className="rounded-xl border border-neutral-300 bg-neutral-100 px-4 py-2.5 text-sm font-medium text-neutral-950">
+            <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 text-sm font-medium text-red-800">
               {error}
             </div>
           )}
 
           <div>
             <label className="block text-sm font-semibold text-neutral-800 mb-1.5">
-              Nombre del equipo o estación
+              Nombre del equipo o estación *
             </label>
             <input
               type="text"
-              value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
-              placeholder="Ej. Caminadora Pro, Polea Doble, Prensa 45°"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Ej. Caminadora Pro, Rack de Sentadilla, Prensa 45°"
               className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-base text-neutral-950 focus:border-neutral-950 focus:outline-none"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div className="sm:col-span-2">
               <label className="block text-sm font-semibold text-neutral-800 mb-1.5">
-                Grupo muscular / Tipo
+                Categoría *
               </label>
               <select
-                value={grupoMuscular}
-                onChange={(e) => {
-                  const g = e.target.value;
-                  setGrupoMuscular(g);
-                  if (g === 'Cardio') {
-                    setPatronMovimiento('Cardio / Metabólico');
-                    setZona('Cardio');
-                  }
-                }}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-neutral-950 focus:border-neutral-950 focus:outline-none"
               >
-                {MUSCLE_GROUPS.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
+                {GYM_MACHINE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
                   </option>
                 ))}
               </select>
@@ -172,138 +144,60 @@ export default function MachineFormModal({
 
             <div>
               <label className="block text-sm font-semibold text-neutral-800 mb-1.5">
-                Patrón de movimiento
-              </label>
-              <select
-                value={patronMovimiento}
-                onChange={(e) => setPatronMovimiento(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
-              >
-                {MOVEMENT_PATTERNS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-sm font-semibold text-neutral-800 mb-1.5">
-                Unidades totales
+                Cantidad *
               </label>
               <input
                 type="number"
                 min={1}
-                max={30}
-                value={unidadesTotales}
-                onChange={(e) => handleTotalesChange(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                max={99}
+                value={quantity}
+                onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
               />
             </div>
+          </div>
 
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div className="sm:col-span-2">
               <label className="block text-sm font-semibold text-neutral-800 mb-1.5">
-                Disponibles hoy
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={unidadesTotales}
-                value={estado === 'baja' ? 0 : unidadesDisponibles}
-                disabled={estado === 'baja'}
-                onChange={(e) =>
-                  setUnidadesDisponibles(
-                    Math.min(unidadesTotales, Math.max(0, Number(e.target.value) || 0))
-                  )
-                }
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm font-mono text-neutral-950 disabled:bg-neutral-100 focus:border-neutral-950 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-neutral-800 mb-1.5">
-                Estado operativo
+                Estado (`is_active`)
               </label>
               <select
-                value={estado}
-                onChange={(e) => setEstado(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm font-semibold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                value={isActive ? 'activa' : 'mantenimiento'}
+                onChange={(e) => setIsActive(e.target.value === 'activa')}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-neutral-950 focus:border-neutral-950 focus:outline-none"
               >
-                <option value="activa">Activa</option>
+                <option value="activa">Disponible</option>
                 <option value="mantenimiento">En mantenimiento</option>
-                <option value="baja">Baja</option>
               </select>
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2">
+            <div>
               <label className="block text-sm font-semibold text-neutral-800 mb-1.5">
-                Equipo sustituto si falla o se satura
-              </label>
-              <select
-                value={alternativaId}
-                onChange={(e) => setAlternativaId(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
-              >
-                <option value="">Automático (por músculo/patrón)</option>
-                {alternativeOptions.map((alt) => (
-                  <option key={alt.id} value={alt.id}>
-                    {alt.nombre} ({alt.grupoMuscular})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-neutral-800 mb-1.5">Zona</label>
-              <select
-                value={zona}
-                onChange={(e) => setZona(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
-              >
-                {ZONES.map((z) => (
-                  <option key={z} value={z}>
-                    {z}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center rounded-xl border border-neutral-200 bg-neutral-50 p-4">
-            <div className="sm:col-span-2">
-              <div className="flex items-center justify-between text-sm mb-1.5">
-                <span className="font-semibold text-neutral-800">Ocupación estimada base</span>
-                <span className="font-mono font-bold text-neutral-950">
-                  {ocupacionActual}% ({deriveMachineStatus(ocupacionActual)})
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={ocupacionActual}
-                onChange={(e) => setOcupacionActual(Number(e.target.value))}
-                className="w-full accent-neutral-950 cursor-pointer"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                Min. promedio
+                Orden (`sort_order`)
               </label>
               <input
                 type="number"
-                min={3}
-                max={60}
-                value={tiempoPromedioMin}
-                onChange={(e) => setTiempoPromedioMin(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                min={0}
+                max={9999}
+                value={sortOrder}
+                onChange={(e) => setSortOrder(Math.max(0, Number(e.target.value) || 0))}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-neutral-800 mb-1.5">
+              Notas técnicas o descripción (opcional)
+            </label>
+            <textarea
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Ej. Capacidad 150 kg, cable revisado en enero, incluye agarre neutro..."
+              className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+            />
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-neutral-200">

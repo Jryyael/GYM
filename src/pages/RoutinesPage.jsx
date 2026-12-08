@@ -1447,25 +1447,30 @@ export default function RoutinesPage({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-            {simulatedCatalog.map((m) => (
+            {simulatedCatalog.map((m) => {
+              const isAvailable = m.is_active !== false && m.estado !== 'mantenimiento' && m.estado !== 'baja';
+              const totalUnits = Number(m.quantity ?? m.unidadesTotales ?? m.unidadesDisponibles ?? 1);
+              return (
               <div
                 key={m.id}
                 className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 space-y-3"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-base font-bold text-neutral-950">{m.nombre}</div>
-                    <div className="text-xs text-neutral-500">
-                      {m.grupoMuscular} · {m.unidadesDisponibles}/
-                      {m.unidadesTotales || m.unidadesDisponibles} u. ·{' '}
-                      {m.estado === 'mantenimiento'
-                        ? 'En mantenimiento'
-                        : m.estado === 'baja'
-                        ? 'Baja'
-                        : m.estadoOcupacion || m.estado}
+                  <div className="min-w-0">
+                    <div className="text-base font-bold text-neutral-950">
+                      {m.name || m.nombre}
                     </div>
+                    <div className="text-xs text-neutral-500">
+                      {m.category || m.grupoMuscular} · Cantidad: {totalUnits} ·{' '}
+                      {isAvailable ? 'Disponible' : 'En mantenimiento'}
+                    </div>
+                    {(m.notes || m.notas) && (
+                      <div className="text-[11px] text-neutral-500 mt-1 line-clamp-2">
+                        {m.notes || m.notas}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -1479,11 +1484,24 @@ export default function RoutinesPage({
                     </button>
                     <button
                       type="button"
-                      title="Desactivar / En mantenimiento (conserva rutinas)"
-                      onClick={() => onDeleteMachine(m.id)}
-                      className="rounded-lg p-1.5 text-neutral-400 hover:bg-white hover:text-neutral-950 cursor-pointer"
+                      title={isAvailable ? 'Cambiar a En mantenimiento' : 'Marcar como Disponible'}
+                      onClick={() => {
+                        const raw = machines.find((x) => x.id === m.id) || m;
+                        const nextActive = !isAvailable;
+                        onSaveMachine?.({
+                          ...raw,
+                          is_active: nextActive,
+                          estado: nextActive ? 'activa' : 'mantenimiento',
+                          unidadesDisponibles: nextActive ? Math.max(1, totalUnits) : 0,
+                        });
+                      }}
+                      className={`rounded-lg px-2 py-1 text-[11px] font-semibold cursor-pointer border ${
+                        isAvailable
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                          : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      }`}
                     >
-                      <Trash2 className="h-4 w-4" />
+                      {isAvailable ? 'Disponible' : 'En mantenimiento'}
                     </button>
                   </div>
                 </div>
@@ -1505,7 +1523,8 @@ export default function RoutinesPage({
                   />
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

@@ -226,44 +226,59 @@ export function machineMatchesSingleGroup(machine, targetGroup) {
   if (!machine || !targetGroup) return false;
   const g = String(machine.grupoMuscular || '').trim();
   const pat = String(machine.patronMovimiento || '').trim();
-  const name = String(machine.nombre || '');
+  const cat = String(machine.category || '').toLowerCase();
+  const name = String(machine.name || machine.nombre || '');
 
   switch (targetGroup) {
     case 'Pecho':
-      return g === 'Pecho';
+      return g === 'Pecho' || /pecho|press.*banca|peck|inclinado|cristo/i.test(name);
     case 'Espalda':
-      return g === 'Espalda';
+      return g === 'Espalda' || /espalda|jal[oó]n|remo|dominada|dorsal/i.test(name);
     case 'Hombro':
-      return g === 'Hombro' || machine.id === 'MAC-10';
+      return (
+        g === 'Hombro' ||
+        /hombro|militar|lateral|deltoide|mancuerna/i.test(name) ||
+        cat.includes('hombro')
+      );
     case 'Brazos':
-      return g === 'Brazos' || machine.id === 'MAC-09' || machine.id === 'MAC-10';
+      return (
+        g === 'Brazos' ||
+        g === 'Full Body' ||
+        /b[ií]cep|tr[ií]cep|polea|mancuerna|scott|predicador/i.test(name) ||
+        cat.includes('brazos')
+      );
     case 'Tríceps':
       return (
         g === 'Tríceps' ||
-        machine.id === 'MAC-20' ||
-        /tr[ií]cep|fondo/i.test(name) ||
-        machine.id === 'MAC-09'
+        g === 'Brazos' ||
+        /tr[ií]cep|fondo|polea|cuerda/i.test(name)
       );
     case 'Bíceps':
       return (
         g === 'Bíceps' ||
-        machine.id === 'MAC-19' ||
-        (/b[ií]cep|scott/i.test(name) && g !== 'Pierna' && g !== 'Femoral') ||
-        machine.id === 'MAC-10'
+        g === 'Brazos' ||
+        (/b[ií]cep|scott|predicador|curl|mancuerna/i.test(name) && g !== 'Pierna' && g !== 'Femoral')
       );
     case 'Cuádriceps':
-      return g === 'Cuádriceps' || (g === 'Pierna' && pat === 'Dominante Rodilla');
+      return (
+        g === 'Cuádriceps' ||
+        (g === 'Pierna' && pat === 'Dominante Rodilla') ||
+        /cu[aá]dricep|hack|prensa|sentadilla|extensi[oó]n/i.test(name) ||
+        cat.includes('pierna')
+      );
     case 'Femoral':
       return (
         g === 'Femoral' ||
-        (g === 'Pierna' && pat === 'Dominante Cadera' && !/abductor|patada/i.test(name))
+        (g === 'Pierna' && pat === 'Dominante Cadera' && !/abductor|patada/i.test(name)) ||
+        /femoral|peso muerto|isquio/i.test(name) ||
+        cat.includes('pierna')
       );
     case 'Glúteos':
       return (
         g === 'Glúteos' ||
-        machine.id === 'MAC-08' ||
-        machine.id === 'MAC-23' ||
-        /gl[uú]teo|hip thrust|abductor/i.test(name)
+        /gl[uú]teo|hip thrust|abductor|patada/i.test(name) ||
+        cat.includes('glúteo') ||
+        cat.includes('gluteo')
       );
     case 'Pierna':
     case 'Pierna completa':
@@ -271,10 +286,13 @@ export function machineMatchesSingleGroup(machine, targetGroup) {
         g === 'Pierna' ||
         g === 'Cuádriceps' ||
         g === 'Femoral' ||
-        g === 'Glúteos'
+        g === 'Glúteos' ||
+        cat.includes('pierna') ||
+        cat.includes('glúteo') ||
+        cat.includes('gluteo')
       );
     case 'Cardio':
-      return g === 'Cardio';
+      return g === 'Cardio' || cat.includes('cardio');
     default:
       return g === targetGroup;
   }

@@ -227,6 +227,20 @@ CREATE TABLE IF NOT EXISTS public.machines (
 );
 CREATE INDEX IF NOT EXISTS idx_machines_gym_id ON public.machines(gym_id);
 
+-- 9b. Inventario Real de Máquinas por Gimnasio (public.gym_machines)
+CREATE TABLE IF NOT EXISTS public.gym_machines (
+  id TEXT PRIMARY KEY,
+  gym_id TEXT NOT NULL DEFAULT 'default',
+  category TEXT NOT NULL DEFAULT 'Torso, espalda y abdomen',
+  name TEXT NOT NULL,
+  quantity INTEGER NOT NULL DEFAULT 1,
+  notes TEXT DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_gym_machines_sort ON public.gym_machines(sort_order ASC);
+
 -- 10. Rutinas y Plantillas por Gimnasio / Socio
 CREATE TABLE IF NOT EXISTS public.routines (
   id TEXT NOT NULL,
@@ -460,7 +474,7 @@ BEGIN
   FOR tbl IN
     SELECT unnest(ARRAY[
       'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'staff',
-      'inventory', 'products', 'movements', 'shifts', 'machines', 'routines',
+      'inventory', 'products', 'movements', 'shifts', 'machines', 'gym_machines', 'routines',
       'access_logs', 'checkins', 'announcements', 'coaches', 'coach_requests', 'gym_snapshots'
     ])
   LOOP
@@ -474,7 +488,7 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
+    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.gym_machines, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
   END IF;
 EXCEPTION WHEN OTHERS THEN
   NULL;

@@ -19,6 +19,7 @@ import {
   authenticateCoachPortalInSupabase,
   fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
+  fetchGymMachinesFromCloud,
   isSupabaseConfigured,
   pullGymDataFromCloud,
   resolveCoachRequestInCloud,
@@ -58,6 +59,7 @@ export default function CoachPortalPage({
   const [remoteRequests, setRemoteRequests] = useState([]);
   const [remoteMembers, setRemoteMembers] = useState([]);
   const [remoteLogs, setRemoteLogs] = useState([]);
+  const [remoteMachines, setRemoteMachines] = useState([]);
   const [actionFeedback, setActionFeedback] = useState('');
 
   const localCoaches = useMemo(
@@ -85,26 +87,36 @@ export default function CoachPortalPage({
     return Array.from(byId.values());
   }, [gymState?.accessLogs, remoteLogs, gymId]);
 
-  // Solo máquinas activas para crear rutinas nuevas
-  const allMachines = useMemo(
-    () => filterCollectionByGymId(gymState?.machines || [], gymId),
-    [gymState?.machines, gymId]
-  );
+  // Máquinas ordenadas por sort_order desde Supabase (gym_machines) o estado local
+  const allMachines = useMemo(() => {
+    const base = filterCollectionByGymId(gymState?.machines || [], gymId);
+    const list = remoteMachines.length > 0 ? remoteMachines : base;
+    return [...list].sort(
+      (a, b) => Number(a?.sort_order ?? 999) - Number(b?.sort_order ?? 999)
+    );
+  }, [gymState?.machines, remoteMachines, gymId]);
 
   useEffect(() => {
     if (!coachSession?.id || !isSupabaseConfigured()) return undefined;
     let active = true;
     Promise.all([
       fetchCoachRequestsFromCloud(gymId),
+      fetchGymMachinesFromCloud(gymId),
       pullGymDataFromCloud(gymId, { slug: tenantSlug }),
-    ]).then(([reqRes, pullRes]) => {
+    ]).then(([reqRes, machinesRes, pullRes]) => {
       if (!active) return;
       if (reqRes?.ok && Array.isArray(reqRes.requests)) {
         setRemoteRequests(reqRes.requests);
       }
+      if (machinesRes?.ok && Array.isArray(machinesRes.machines)) {
+        setRemoteMachines(machinesRes.machines);
+      }
       if (pullRes?.ok) {
         if (Array.isArray(pullRes.members)) setRemoteMembers(pullRes.members);
         if (Array.isArray(pullRes.accessLogs)) setRemoteLogs(pullRes.accessLogs);
+        if (Array.isArray(pullRes.machines) && (!machinesRes?.ok || pullRes.machines.length > 0)) {
+          setRemoteMachines(pullRes.machines);
+        }
         if (Array.isArray(pullRes.coachRequests) && pullRes.coachRequests.length > 0) {
           setRemoteRequests(pullRes.coachRequests);
         }

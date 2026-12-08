@@ -3990,7 +3990,7 @@ export function createMasterGymDatabase(
       : {}),
   }));
   const starterProducts = DEFAULT_PRODUCTS.map((p) => ({ ...p, gym_id: candidateId }));
-  const starterMachines = DEFAULT_MACHINES.map((m) => ({ ...m, gym_id: candidateId }));
+  const starterMachines = [];
 
   return {
     state: {
