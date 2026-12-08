@@ -386,7 +386,7 @@ namespace JsoRecepcion
                         FeatureSet dupCheckFs = ExtractFeatureSet(sample, DataPurpose.Verification);
                         if (dupCheckFs != null)
                         {
-                            Verification dupVerifier = new Verification();
+                            Verification dupVerifier = new Verification { FARRequested = 21474 };
                             foreach (KeyValuePair<string, Template> existingKvp in binaryTemplates)
                             {
                                 if (existingKvp.Value == null || string.IsNullOrWhiteSpace(existingKvp.Key)) continue;
@@ -527,33 +527,32 @@ namespace JsoRecepcion
                 snapshot = new List<MemberCacheEntry>(membersPool);
             }
 
-            Verification verifier = new Verification();
-            Verification.Result result = new Verification.Result();
+            Verification verifier = new Verification { FARRequested = 21474 };
+            string bestMemberId = "";
+            string bestMemberName = "";
+            int bestFar = int.MaxValue;
+            Template bestHydratedTpl = null;
+            bool matchedFromBase64 = false;
 
-            // 1) Verificación binaria 1:N ultrarrápida contra archivos locales C:\JSO-Recepcion\huellas\*.fpt
+            // 1) Evaluar TODOS los archivos locales C:\JSO-Recepcion\huellas\*.fpt y elegir el mejor score (FARAchieved más bajo)
             foreach (KeyValuePair<string, Template> kvp in binaryTemplates)
             {
                 if (kvp.Value == null || string.IsNullOrWhiteSpace(kvp.Key)) continue;
                 try
                 {
-                    result = new Verification.Result();
+                    Verification.Result result = new Verification.Result();
                     verifier.Verify(fs, kvp.Value, ref result);
-                    if (result.Verified)
+                    if (result.Verified && result.FARAchieved < bestFar)
                     {
+                        string candidateId = kvp.Key.Trim();
                         MemberCacheEntry cachedMeta = snapshot.Find(m =>
-                            m != null && string.Equals(m.id, kvp.Key, StringComparison.OrdinalIgnoreCase)
+                            m != null && string.Equals(m.id, candidateId, StringComparison.OrdinalIgnoreCase)
                         );
-                        ActivateCooldown(3.0);
-                        FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
-                        {
-                            Matched = true,
-                            MemberId = kvp.Key,
-                            MemberName = cachedMeta?.name ?? "Socio",
-                            TemplateBase64 = fsB64,
-                            FpHash = fpHash,
-                            HuellaId = kvp.Key
-                        });
-                        return;
+                        bestFar = result.FARAchieved;
+                        bestMemberId = candidateId;
+                        bestMemberName = !string.IsNullOrWhiteSpace(cachedMeta?.name) ? cachedMeta.name : "Socio";
+                        bestHydratedTpl = null;
+                        matchedFromBase64 = false;
                     }
                 }
                 catch
@@ -562,49 +561,56 @@ namespace JsoRecepcion
                 }
             }
 
-            // 2) Respaldo: verificar contra plantillas Base64 cacheadas (e hidratar .fpt en disco si coincide)
+            // 2) Evaluar plantillas Base64 cacheadas que aún no están en disco y comparar score
             foreach (MemberCacheEntry member in snapshot)
             {
-                if (member == null || string.IsNullOrWhiteSpace(member.fingerprint_template)) continue;
+                if (member == null || string.IsNullOrWhiteSpace(member.id) || string.IsNullOrWhiteSpace(member.fingerprint_template))
+                {
+                    continue;
+                }
+                string candidateId = member.id.Trim();
+                if (binaryTemplates.ContainsKey(candidateId)) continue;
 
                 string savedTemplateBase64 = member.fingerprint_template.Trim();
-                bool matched = false;
-                Template hydratedTpl = null;
                 try
                 {
                     byte[] tplBytes = Convert.FromBase64String(savedTemplateBase64);
                     using MemoryStream ms = new MemoryStream(tplBytes);
-                    hydratedTpl = new Template(ms);
-                    result = new Verification.Result();
+                    Template hydratedTpl = new Template(ms);
+                    Verification.Result result = new Verification.Result();
                     verifier.Verify(fs, hydratedTpl, ref result);
-                    if (result.Verified)
+                    if (result.Verified && result.FARAchieved < bestFar)
                     {
-                        matched = true;
+                        bestFar = result.FARAchieved;
+                        bestMemberId = candidateId;
+                        bestMemberName = !string.IsNullOrWhiteSpace(member.name) ? member.name : "Socio";
+                        bestHydratedTpl = hydratedTpl;
+                        matchedFromBase64 = true;
                     }
                 }
                 catch
                 {
-                    matched = false;
+                    // Ignorar plantilla Base64 inválida y continuar
                 }
+            }
 
-                if (matched)
+            if (!string.IsNullOrWhiteSpace(bestMemberId))
+            {
+                if (matchedFromBase64 && bestHydratedTpl != null)
                 {
-                    if (hydratedTpl != null)
-                    {
-                        SaveBinaryTemplateToDisk(member.id, hydratedTpl);
-                    }
-                    ActivateCooldown(3.0);
-                    FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
-                    {
-                        Matched = true,
-                        MemberId = member.id,
-                        MemberName = member.name,
-                        TemplateBase64 = fsB64,
-                        FpHash = fpHash,
-                        HuellaId = member.id
-                    });
-                    return;
+                    SaveBinaryTemplateToDisk(bestMemberId, bestHydratedTpl);
                 }
+                ActivateCooldown(3.0);
+                FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
+                {
+                    Matched = true,
+                    MemberId = bestMemberId,
+                    MemberName = bestMemberName,
+                    TemplateBase64 = fsB64,
+                    FpHash = fpHash,
+                    HuellaId = bestMemberId
+                });
+                return;
             }
 
             FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs

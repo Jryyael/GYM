@@ -150,6 +150,7 @@ import {
   updateMemberPhoneInCloud,
   updateMemberProfileInCloud,
   upsertGymMasterToCloud,
+  upsertMemberToCloud,
   verifyCloudMembersCount,
 } from './services/syncEngine';
 import {
@@ -1404,10 +1405,34 @@ export default function App() {
       },
       onFingerprintMatch: async (evt) => {
         if (cancelled || !evt) return;
-        if (evt.matched && evt.memberId) {
+        const cleanId = String(evt.memberId || evt.huellaId || '').trim().toUpperCase();
+        if (evt.matched && cleanId) {
+          const currentMembers = scopedMembersRef.current || gymStateRef.current?.members || [];
+          const exactMatchedMember =
+            currentMembers.find((m) => {
+              if (!m) return false;
+              const mFpId = String(m.fingerprint_id || '').trim().toUpperCase();
+              const mHuellaId = String(m.huellaId || '').trim().toUpperCase();
+              const mId = String(m.id || '').trim().toUpperCase();
+              return (
+                (mFpId && mFpId !== 'ACTIVA' && mFpId === cleanId) ||
+                (mHuellaId && mHuellaId !== 'ACTIVA' && mHuellaId === cleanId) ||
+                (mId && mId === cleanId)
+              );
+            }) || null;
+
+          if (!exactMatchedMember) {
+            setAutoUnrecognizedAlert(`Huella (${cleanId}) sin socio vinculado en este gimnasio`);
+            setTimeout(() => {
+              if (!cancelled) setAutoUnrecognizedAlert('');
+            }, 3000);
+            return;
+          }
+
           setAutoUnrecognizedAlert('');
           const accessResult = handleSimulateCheckInRef.current?.({
-            memberId: evt.memberId,
+            memberId: exactMatchedMember.id,
+            huellaId: exactMatchedMember.fingerprint_id || exactMatchedMember.huellaId || cleanId,
             method: 'DigitalPersona U.are.U 4500 (Nativo)',
             direction: 'auto',
           });
@@ -1426,17 +1451,17 @@ export default function App() {
             const latestLog = gymStateRef.current?.accessLogs?.[0] || null;
             syncOrQueueOperation('CHECKIN_MEMBER', {
               id: ensureValidUuid(latestLog?.id),
-              memberId: evt.memberId,
-              nombre: accessResult.member?.nombre || evt.memberName || evt.member?.name || 'Socio',
+              memberId: exactMatchedMember.id,
+              nombre: accessResult.member?.nombre || exactMatchedMember.nombre || evt.memberName || 'Socio',
               metodo: 'DigitalPersona U.are.U 4500 (Nativo)',
               permitido: true,
-              memberSnapshot: accessResult.member || null,
+              memberSnapshot: accessResult.member || exactMatchedMember,
               updated_at: new Date().toISOString(),
             });
             showToastRef.current?.(
               gateRes?.ok
-                ? `${accessResult.member?.nombre || evt.memberName || 'Socio'}: Acceso concedido · Torniquete abierto`
-                : `${accessResult.member?.nombre || evt.memberName || 'Socio'}: Acceso concedido${gateRes?.error ? ` (${gateRes.error})` : ''}`
+                ? `${accessResult.member?.nombre || exactMatchedMember.nombre || 'Socio'}: Acceso concedido · Torniquete abierto`
+                : `${accessResult.member?.nombre || exactMatchedMember.nombre || 'Socio'}: Acceso concedido${gateRes?.error ? ` (${gateRes.error})` : ''}`
             );
             if (typeof window !== 'undefined') {
               window.dispatchEvent(
@@ -1444,7 +1469,7 @@ export default function App() {
                   detail: {
                     ok: true,
                     allowed: true,
-                    memberId: evt.memberId,
+                    memberId: exactMatchedMember.id,
                     message: accessResult.message || 'Acceso concedido · Torniquete abierto ✓',
                   },
                 })
@@ -1463,7 +1488,7 @@ export default function App() {
                   detail: {
                     ok: true,
                     allowed: false,
-                    memberId: evt.memberId,
+                    memberId: exactMatchedMember.id,
                     message: deniedMsg,
                   },
                 })
@@ -3272,13 +3297,16 @@ export default function App() {
                 : payload;
               const prevStateSnapshot = gymStateRef.current;
               let ok = null;
+              let directSavedMember = null;
               try {
-                const { state: nextState, message } = saveMemberProfile(
-                  gymStateRef.current,
-                  savePayload
-                );
+                const {
+                  state: nextState,
+                  member: createdOrUpdatedMember,
+                  message,
+                } = saveMemberProfile(gymStateRef.current, savePayload);
                 commitGymState(nextState);
                 ok = nextState;
+                directSavedMember = createdOrUpdatedMember || null;
                 if (message) showToast(message);
               } catch (err) {
                 const errMsg = err?.message || 'No se pudo guardar el socio.';
@@ -3287,9 +3315,10 @@ export default function App() {
               }
 
               if (ok) {
-                const targetMemberId = payload.id || ok.members?.[0]?.id;
+                const targetMemberId = String(directSavedMember?.id || payload.id || '').trim();
                 const savedMemberRecord =
-                  (ok.members || []).find((m) => m.id === targetMemberId) || ok.members?.[0];
+                  directSavedMember ||
+                  (targetMemberId ? (ok.members || []).find((m) => m.id === targetMemberId) || null : null);
                 const explicitPin = payload.pinPortal ?? payload.pin;
                 const nowUpdatedAt = payload.updated_at || new Date().toISOString();
                 const mergedTemplate = String(
@@ -3307,9 +3336,18 @@ export default function App() {
                 const mergedFpId =
                   rawFpId && rawFpId.toUpperCase() !== 'ACTIVA'
                     ? rawFpId
-                    : mergedTemplate
+                    : mergedTemplate && targetMemberId
                     ? targetMemberId
                     : '';
+                const syncedMembersList = (ok.members || []).map((m) =>
+                  m.id === targetMemberId
+                    ? {
+                        ...m,
+                        fingerprint_id: mergedFpId || m.fingerprint_id || '',
+                        huellaId: mergedFpId || m.huellaId || '',
+                      }
+                    : m
+                );
                 const cloudMemberPayload = {
                   ...payload,
                   ...(savedMemberRecord || {}),
@@ -3321,21 +3359,21 @@ export default function App() {
                   updated_at: nowUpdatedAt,
                 };
 
-                syncNativeMembersCache(activeGymId, ok.members || []);
+                syncNativeMembersCache(activeGymId, syncedMembersList);
                 if (mergedTemplate && targetMemberId) {
                   syncNativeMemberTemplate({
                     memberId: targetMemberId,
                     memberName: savedMemberRecord?.nombre || payload.nombre || 'Socio',
                     status: savedMemberRecord?.status || 'active',
                     fingerprint_template: mergedTemplate,
-                    fingerprintId: mergedFpId,
+                    fingerprintId: mergedFpId || targetMemberId,
                     gymId: savedMemberRecord?.gym_id || activeGymId,
                   });
                 }
 
-                if (!isCreate && payload.id) {
+                if (!isCreate && targetMemberId) {
                   if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
-                    const cloudRes = await updateMemberProfileInCloud(cloudMemberPayload, ok);
+                    const cloudRes = await upsertMemberToCloud(cloudMemberPayload, ok);
                     if (!cloudRes?.ok) {
                       if (cloudRes?.isNetworkError) {
                         setCloudReachable(false);

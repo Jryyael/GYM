@@ -227,17 +227,25 @@ export function syncNativeMembersCache(gymId = 'default', members = []) {
   if (!isNativeWebView2()) return false;
   try {
     ensureWebViewListenerAttached();
-    const compactMembers = (Array.isArray(members) ? members : []).map((m) => ({
-      id: String(m.id || ''),
-      name: String(m.nombre || m.name || 'Socio'),
-      gym_id: String(m.gym_id || gymId || 'default'),
-      status: String(m.status || m.estado || 'active'),
-      plan: String(m.tarifaHabitual || m.plan || 'Mensualidad'),
-      expiry_date: m.fechaVencimiento || m.expiry_date || '',
-      expires_at: m.fechaVencimiento || m.expires_at || m.expiry_date || '',
-      streak: Number(m.asistenciasTotales ?? m.streak ?? 0) || 0,
-      fingerprint_template: String(m.huellaTemplate || m.fingerprint_template || '').trim(),
-    }));
+    const compactMembers = (Array.isArray(members) ? members : []).map((m) => {
+      const tpl = String(m.huellaTemplate || m.fingerprint_template || '').trim();
+      const rawFpId = String(m.fingerprint_id || m.huellaId || '').trim();
+      const resolvedFpId =
+        rawFpId && rawFpId.toUpperCase() !== 'ACTIVA' ? rawFpId : tpl ? String(m.id || '').trim() : '';
+      return {
+        id: String(m.id || ''),
+        name: String(m.nombre || m.name || 'Socio'),
+        phone: String(m.telefono || m.phone || ''),
+        gym_id: String(m.gym_id || gymId || 'default'),
+        status: String(m.status || m.estado || 'active'),
+        plan: String(m.tarifaHabitual || m.plan || 'Mensualidad'),
+        expiry_date: m.fechaVencimiento || m.expiry_date || '',
+        expires_at: m.fechaVencimiento || m.expires_at || m.expiry_date || '',
+        streak: Number(m.asistenciasTotales ?? m.streak ?? 0) || 0,
+        fingerprint_id: resolvedFpId,
+        fingerprint_template: tpl,
+      };
+    });
     window.chrome.webview.postMessage({
       type: 'SYNC_MEMBERS_CACHE',
       gymId: String(gymId || 'default'),

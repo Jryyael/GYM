@@ -391,7 +391,8 @@ namespace JsoRecepcion
 
         private async Task ExecuteTurnstileAsync(string port, int baud, int pulse, string cmd, string reqId)
         {
-            SerialPulseResult res = await Task.Run(() => TurnstileSerialService.OpenTurnstile(port, baud, pulse, cmd));
+            string resolvedPort = TurnstileSerialService.ResolveComPort(string.IsNullOrWhiteSpace(port) ? config.comPort : port);
+            SerialPulseResult res = await Task.Run(() => TurnstileSerialService.OpenTurnstile(resolvedPort, baud, pulse, cmd));
             if (res.Ok)
             {
                 PostMessageToWeb(new
@@ -465,6 +466,8 @@ namespace JsoRecepcion
                     {
                         id = e.MemberId,
                         name = resolvedName,
+                        phone = m?.phone ?? "",
+                        fingerprint_id = !string.IsNullOrWhiteSpace(m?.fingerprint_id) ? m.fingerprint_id : e.MemberId,
                         status = m?.status ?? "active",
                         expires_at = expiresAt,
                         expiry_date = expiresAt,
@@ -561,15 +564,14 @@ namespace JsoRecepcion
         private void PostHardwareStatus(string reqId = "")
         {
             string[] ports = TurnstileSerialService.GetAvailablePorts();
-            string targetPort = string.IsNullOrWhiteSpace(config.comPort) ? "COM5" : config.comPort.Trim();
-            bool turnstileConnected = string.Equals(targetPort, "AUTO", StringComparison.OrdinalIgnoreCase)
-                ? ports.Length > 0
-                : ports.Any(p => string.Equals(p, targetPort, StringComparison.OrdinalIgnoreCase));
+            string resolvedPort = TurnstileSerialService.ResolveComPort(config.comPort);
+            bool turnstileConnected = !string.IsNullOrWhiteSpace(resolvedPort) &&
+                ports.Any(p => string.Equals(p, resolvedPort, StringComparison.OrdinalIgnoreCase));
 
             List<string> allPrinters = TicketPrinterService.GetInstalledPrinters();
             List<string> physicalPrinters = TicketPrinterService.GetPhysicalTicketPrinters();
             bool printerConnected = physicalPrinters.Count > 0;
-            bool scannerConnected = hidBarcodeActivityDetected || HasPhysicalBarcodeScanner();
+            bool scannerConnected = HasPhysicalBarcodeScanner();
 
             var comObjects = ports.Select(p => new { port = p, path = p, label = p + " - Windows Serial" }).ToArray();
             var printerObjects = allPrinters.Select(pr => new { name = pr, driver = pr, isDefault = false }).ToArray();
@@ -587,7 +589,7 @@ namespace JsoRecepcion
                 printerConnected,
                 readerLabel = fingerprint.ReaderProductName,
                 sdkPath = Program.ResolvedDigitalPersonaDir,
-                defaultPort = config.comPort,
+                defaultPort = !string.IsNullOrWhiteSpace(resolvedPort) ? resolvedPort : config.comPort,
                 comPorts = comObjects,
                 printers = printerObjects,
                 physicalPrinters = physicalPrinters.ToArray(),
@@ -641,7 +643,6 @@ namespace JsoRecepcion
                     return false;
                 }
 
-                int usbHidKeyboards = 0;
                 for (int i = 0; i < count; i++)
                 {
                     var dev = list[i];
@@ -671,28 +672,32 @@ namespace JsoRecepcion
                         continue;
                     }
 
-                    // Bar Code Scanner HID Usage Page (0x008C) or known scanner vendor/device strings
+                    // Detección estricta únicamente de escáneres USB/HID reales (Usage Page 0x008C o VID/nombre de escáner)
                     if (upper.Contains("UP:008C") ||
                         upper.Contains("BARCODE") ||
                         upper.Contains("SCANNER") ||
+                        upper.Contains("ESCANER") ||
                         upper.Contains("SYMBOL") ||
                         upper.Contains("HONEYWELL") ||
                         upper.Contains("ZEBRA") ||
                         upper.Contains("DATALOGIC") ||
                         upper.Contains("NEWLAND") ||
-                        upper.Contains("OPTICON"))
+                        upper.Contains("OPTICON") ||
+                        upper.Contains("NETUM") ||
+                        upper.Contains("EYOYO") ||
+                        upper.Contains("INATECK") ||
+                        upper.Contains("SUNLUX") ||
+                        upper.Contains("VID_05E0") ||
+                        upper.Contains("VID_0C2E") ||
+                        upper.Contains("VID_0536") ||
+                        upper.Contains("VID_05F9") ||
+                        upper.Contains("VID_065A"))
                     {
                         return true;
                     }
-
-                    if (dev.dwType == RIM_TYPEKEYBOARD && upper.Contains("HID#VID_"))
-                    {
-                        usbHidKeyboards++;
-                    }
                 }
 
-                // 2+ external USB HID keyboard devices alongside main keyboard indicates HID wedge scanner
-                return usbHidKeyboards >= 2;
+                return false;
             }
             catch
             {

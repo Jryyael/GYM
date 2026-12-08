@@ -97,9 +97,16 @@ namespace JsoRecepcion
                 foreach (MemberCacheEntry m in incoming)
                 {
                     if (m == null) continue;
+                    m.phone = (m.phone ?? "").Trim();
                     string exp = !string.IsNullOrWhiteSpace(m.expires_at) ? m.expires_at : (m.expiry_date ?? "");
                     m.expires_at = exp;
                     if (string.IsNullOrWhiteSpace(m.expiry_date)) m.expiry_date = exp;
+                    string rawFpId = (m.fingerprint_id ?? "").Trim();
+                    if ((string.IsNullOrWhiteSpace(rawFpId) || string.Equals(rawFpId, "ACTIVA", StringComparison.OrdinalIgnoreCase)) &&
+                        !string.IsNullOrWhiteSpace(m.fingerprint_template))
+                    {
+                        m.fingerprint_id = (m.id ?? "").Trim();
+                    }
                 }
                 members = incoming;
                 SaveMembersCacheUnsafe(members);
@@ -122,6 +129,7 @@ namespace JsoRecepcion
                 if (found != null)
                 {
                     found.fingerprint_template = cleanTpl;
+                    found.fingerprint_id = string.IsNullOrWhiteSpace(cleanTpl) ? "" : cleanId;
                     if (!string.IsNullOrWhiteSpace(memberName)) found.name = memberName.Trim();
                     if (!string.IsNullOrWhiteSpace(status)) found.status = status.Trim();
                     found.updated_at = DateTime.UtcNow.ToString("o");
@@ -134,6 +142,7 @@ namespace JsoRecepcion
                         name = string.IsNullOrWhiteSpace(memberName) ? "Socio" : memberName.Trim(),
                         gym_id = string.IsNullOrWhiteSpace(gymId) ? config.gymId : gymId.Trim(),
                         status = string.IsNullOrWhiteSpace(status) ? "active" : status.Trim(),
+                        fingerprint_id = string.IsNullOrWhiteSpace(cleanTpl) ? "" : cleanId,
                         fingerprint_template = cleanTpl,
                         updated_at = DateTime.UtcNow.ToString("o")
                     });
@@ -156,7 +165,7 @@ namespace JsoRecepcion
             try
             {
                 string scope = string.IsNullOrWhiteSpace(config.gymId) ? "default" : config.gymId.Trim();
-                string cols = "id,name,gym_id,status,plan,expiry_date,streak,fingerprint_id,fingerprint_template,updated_at";
+                string cols = "id,name,phone,gym_id,status,plan,expiry_date,streak,fingerprint_id,fingerprint_template,updated_at";
                 string url = restBase + "/members?select=" + cols + "&gym_id=eq." + Uri.EscapeDataString(scope) + "&order=name.asc&limit=5000";
 
                 using HttpRequestMessage req = CreateRequest(HttpMethod.Get, url, key, null, null);

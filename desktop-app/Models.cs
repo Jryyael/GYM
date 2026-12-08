@@ -22,6 +22,7 @@ namespace JsoRecepcion
     {
         public string id { get; set; } = "";
         public string name { get; set; } = "Socio";
+        public string phone { get; set; } = "";
         public string gym_id { get; set; } = "default";
         public string status { get; set; } = "active";
         public string plan { get; set; } = "Mensualidad";

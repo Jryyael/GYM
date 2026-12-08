@@ -529,8 +529,28 @@ export function saveMemberProfile(state, payload) {
             : payload.estaturaCm === '' || payload.estaturaCm === null
             ? null
             : m.estaturaCm ?? null,
-        huellaId: payload.huellaId !== undefined ? payload.huellaId.trim() : m.huellaId,
-        fingerprint_id: payload.huellaId !== undefined ? payload.huellaId.trim() : (m.fingerprint_id || m.huellaId || ''),
+        huellaId: (() => {
+          const tpl =
+            payload.huellaTemplate !== undefined
+              ? String(payload.huellaTemplate || '').trim()
+              : String(m.huellaTemplate || m.fingerprint_template || '').trim();
+          const rawFp =
+            payload.huellaId !== undefined
+              ? String(payload.huellaId || '').trim()
+              : String(m.fingerprint_id || m.huellaId || '').trim();
+          return rawFp && rawFp.toUpperCase() !== 'ACTIVA' ? rawFp : tpl ? m.id : '';
+        })(),
+        fingerprint_id: (() => {
+          const tpl =
+            payload.huellaTemplate !== undefined
+              ? String(payload.huellaTemplate || '').trim()
+              : String(m.huellaTemplate || m.fingerprint_template || '').trim();
+          const rawFp =
+            payload.huellaId !== undefined
+              ? String(payload.huellaId || '').trim()
+              : String(m.fingerprint_id || m.huellaId || '').trim();
+          return rawFp && rawFp.toUpperCase() !== 'ACTIVA' ? rawFp : tpl ? m.id : '';
+        })(),
         huellaTemplate:
           payload.huellaTemplate !== undefined ? payload.huellaTemplate : m.huellaTemplate,
         fingerprint_template:
@@ -606,11 +626,14 @@ export function saveMemberProfile(state, payload) {
     gym_id: gymId,
     updated_at: nowIso,
     huellaId: cleanHuella,
+    fingerprint_id: cleanHuella,
     pinPortal: resolveMemberPortalPin({
       telefono: cleanNewPhone || rawPhoneInput,
       pinPortal: payload.pinPortal ?? payload.pin,
     }),
     huellaTemplate:
+      typeof payload.huellaTemplate === 'string' ? payload.huellaTemplate : '',
+    fingerprint_template:
       typeof payload.huellaTemplate === 'string' ? payload.huellaTemplate : '',
     huellaFpHash:
       typeof payload.huellaFpHash === 'string' ? payload.huellaFpHash : '',
@@ -1473,9 +1496,16 @@ export function validateTurnstileAccess(
   state,
   { memberId, huellaId, method = 'Huella Biométrica', direction = 'auto' }
 ) {
+  const cleanMemberId = String(memberId || '').trim().toUpperCase();
+  const cleanHuellaToken = String(huellaId || '').trim().toUpperCase();
   const member = state.members.find((m) => {
-    if (memberId && m.id === memberId) return true;
-    if (huellaId && String(m.huellaId || '').toLowerCase() === String(huellaId).toLowerCase()) {
+    if (!m) return false;
+    const mId = String(m.id || '').trim().toUpperCase();
+    const mFpId = String(m.fingerprint_id || m.huellaId || '').trim().toUpperCase();
+    if (cleanMemberId && (mId === cleanMemberId || (mFpId && mFpId !== 'ACTIVA' && mFpId === cleanMemberId))) {
+      return true;
+    }
+    if (cleanHuellaToken && cleanHuellaToken !== 'ACTIVA' && (mFpId === cleanHuellaToken || mId === cleanHuellaToken)) {
       return true;
     }
     return false;

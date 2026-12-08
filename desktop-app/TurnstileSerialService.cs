@@ -20,9 +20,38 @@ namespace JsoRecepcion
             }
         }
 
+        public static string ResolveComPort(string configuredPort)
+        {
+            string[] ports = GetAvailablePorts();
+            string raw = (configuredPort ?? "").Trim();
+            if (!string.IsNullOrWhiteSpace(raw) && !string.Equals(raw, "AUTO", StringComparison.OrdinalIgnoreCase))
+            {
+                return raw.ToUpperInvariant();
+            }
+            if (ports.Length == 0)
+            {
+                return "";
+            }
+            string com5 = Array.Find(ports, p => string.Equals(p, "COM5", StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(com5))
+            {
+                return com5.ToUpperInvariant();
+            }
+            return (ports[0] ?? "").Trim().ToUpperInvariant();
+        }
+
         public static SerialPulseResult OpenTurnstile(string portName, int baudRate = 9600, int pulseMs = 350, string command = "OPEN")
         {
-            string targetPort = string.IsNullOrWhiteSpace(portName) ? "COM5" : portName.Trim().ToUpperInvariant();
+            string targetPort = ResolveComPort(portName);
+            if (string.IsNullOrWhiteSpace(targetPort))
+            {
+                return new SerialPulseResult
+                {
+                    Ok = false,
+                    PortName = "",
+                    Message = "No se encontró ningún puerto COM serial conectado en Windows."
+                };
+            }
             int safeBaud = baudRate > 0 ? baudRate : 9600;
             int safePulse = Math.Max(150, Math.Min(3000, pulseMs > 0 ? pulseMs : 350));
             string safeCmd = string.IsNullOrWhiteSpace(command) ? "OPEN" : command.Trim();

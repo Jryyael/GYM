@@ -166,7 +166,11 @@ export function buildMemberCloudRow(
     streak: Number(member.streak ?? member.rachaActual ?? member.asistenciasTotales ?? 0) || 0,
     last_checkin: member.last_checkin || member.ultimoCheckin || null,
     photo_url: member.photo_url || member.fotoUrl || '',
-    fingerprint_id: member.fingerprint_id || member.huellaId || '',
+    fingerprint_id: (() => {
+      const rawFpId = String(member.fingerprint_id || member.huellaId || '').trim();
+      const tpl = String(member.fingerprint_template || member.huellaTemplate || '').trim();
+      return rawFpId && rawFpId.toUpperCase() !== 'ACTIVA' ? rawFpId : tpl ? String(member.id) : '';
+    })(),
     fingerprint_template: member.fingerprint_template || member.huellaTemplate || '',
     routine: member.routine ?? member.rutinaSemanal ?? null,
     weight_history: Array.isArray(member.weight_history)
@@ -442,13 +446,17 @@ export async function insertMemberToCloud(
   try {
     let { data, error } = await client
       .from('members')
-      .insert(row)
+      .upsert(row, { onConflict: 'id' })
       .select()
       .single();
 
     if (error && (error.code === 'PGRST204' || /fingerprint_id/i.test(error.message || ''))) {
       const { fingerprint_id: _omitFpId, ...withoutFpId } = row as any;
-      const retry = await client.from('members').insert(withoutFpId).select().single();
+      const retry = await client
+        .from('members')
+        .upsert(withoutFpId, { onConflict: 'id' })
+        .select()
+        .single();
       data = retry.data;
       error = retry.error;
     }
