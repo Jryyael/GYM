@@ -356,6 +356,7 @@ export async function upsertMemberToCloud(
   gymStateOrConfig: Record<string, any> = {}
 ): Promise<{
   ok: boolean;
+  data?: Record<string, any> | null;
   count?: number;
   errorCode?: string;
   isNetworkError?: boolean;
@@ -374,7 +375,11 @@ export async function upsertMemberToCloud(
   const gymScope = row.gym_id;
 
   try {
-    const { error } = await client.from('members').upsert(row, { onConflict: 'id' });
+    const { data, error } = await client
+      .from('members')
+      .upsert(row, { onConflict: 'id' })
+      .select()
+      .single();
     if (error) {
       const code = error.code || 'MEMBER_UPSERT_ERROR';
       lastCloudSyncError = `[${code}] ${error.message}`;
@@ -391,6 +396,7 @@ export async function upsertMemberToCloud(
     lastCloudSyncError = '';
     return {
       ok: true,
+      data,
       count: cntRes.ok ? cntRes.count : undefined,
       message: cntRes.ok
         ? cntRes.message
@@ -399,6 +405,75 @@ export async function upsertMemberToCloud(
   } catch (err: any) {
     const code = err?.code || 'NETWORK_ERROR';
     const msg = err instanceof Error ? err.message : 'Error de red al guardar en Supabase.';
+    lastCloudSyncError = `[${code}] ${msg}`;
+    return {
+      ok: false,
+      errorCode: code,
+      isNetworkError: isNetworkFailureError(code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Inserción explícita de un nuevo socio en `public.members` con `.select().single()`.
+ */
+export async function insertMemberToCloud(
+  member: Record<string, any>,
+  gymStateOrConfig: Record<string, any> = {}
+): Promise<{
+  ok: boolean;
+  data?: Record<string, any> | null;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  if (!member?.id) {
+    return { ok: false, errorCode: 'INVALID_MEMBER', message: 'Socio sin ID.' };
+  }
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const row = buildMemberCloudRow(member, gymStateOrConfig, nowIso);
+  try {
+    let { data, error } = await client
+      .from('members')
+      .insert(row)
+      .select()
+      .single();
+
+    if (error && (error.code === 'PGRST204' || /fingerprint_id/i.test(error.message || ''))) {
+      const { fingerprint_id: _omitFpId, ...withoutFpId } = row as any;
+      const retry = await client.from('members').insert(withoutFpId).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error || !data) {
+      const code = error?.code || 'MEMBER_INSERT_ERROR';
+      const msg = error?.message || 'Supabase rechazó el registro del socio.';
+      lastCloudSyncError = `[${code}] ${msg}`;
+      return {
+        ok: false,
+        errorCode: code,
+        isNetworkError: isNetworkFailureError(code, msg),
+        message: msg,
+      };
+    }
+
+    lastCloudSyncAt = nowIso;
+    lastCloudSyncError = '';
+    return {
+      ok: true,
+      data,
+      message: `Socio ${row.name} guardado en Supabase.`,
+    };
+  } catch (err: any) {
+    const code = err?.code || 'NETWORK_ERROR';
+    const msg = err instanceof Error ? err.message : 'Error de red al registrar socio en Supabase.';
     lastCloudSyncError = `[${code}] ${msg}`;
     return {
       ok: false,
@@ -1245,14 +1320,18 @@ export async function saveMemberFingerprintToCloud({
   const effectiveGymId = resolveCloudGymFilterId(gymId);
   const nowIso = new Date().toISOString();
   const cleanTpl = String(fingerprintTemplate || '').trim();
-  const cleanId = String(fingerprintId || (cleanTpl ? 'ACTIVA' : `FP-${memberId}`)).trim();
+  const cleanId = String(
+    fingerprintId && String(fingerprintId).trim().toUpperCase() !== 'ACTIVA'
+      ? fingerprintId
+      : memberId
+  ).trim();
 
   try {
     let { data, error } = await client
       .from('members')
       .update({
         fingerprint_template: cleanTpl,
-        fingerprint_id: cleanId || 'ACTIVA',
+        fingerprint_id: cleanId || memberId,
         updated_at: nowIso,
       })
       .eq('id', memberId)

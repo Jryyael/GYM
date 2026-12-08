@@ -506,7 +506,8 @@ namespace JsoRecepcion
 
             if (e.Completed && !string.IsNullOrWhiteSpace(e.TemplateBase64))
             {
-                if (!string.IsNullOrWhiteSpace(e.MemberId))
+                if (!string.IsNullOrWhiteSpace(e.MemberId) &&
+                    syncService.GetCachedMembersSnapshot().Any(x => string.Equals(x.id, e.MemberId, StringComparison.OrdinalIgnoreCase)))
                 {
                     await syncService.UploadFingerprintTemplateAsync(e.MemberId, config.gymId, e.TemplateBase64);
                     fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
@@ -518,7 +519,9 @@ namespace JsoRecepcion
                     ok = true,
                     memberId = e.MemberId,
                     templateBase64 = e.TemplateBase64,
-                    huellaId = string.IsNullOrWhiteSpace(e.HuellaId) ? "ACTIVA" : e.HuellaId,
+                    huellaId = string.IsNullOrWhiteSpace(e.HuellaId)
+                        ? (!string.IsNullOrWhiteSpace(e.MemberId) ? e.MemberId : ("FP-" + e.FpHash))
+                        : e.HuellaId,
                     fpHash = e.FpHash,
                     message = e.Message
                 });

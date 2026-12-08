@@ -351,10 +351,54 @@ namespace JsoRecepcion
                 lock (lockObj)
                 {
                     if (enroller == null) return;
+                    string mid = enrollingMemberId;
+                    if (enroller.FeaturesNeeded == 4 && !string.IsNullOrWhiteSpace(mid))
+                    {
+                        FeatureSet dupCheckFs = ExtractFeatureSet(sample, DataPurpose.Verification);
+                        if (dupCheckFs != null)
+                        {
+                            Verification dupVerifier = new Verification();
+                            foreach (KeyValuePair<string, Template> existingKvp in binaryTemplates)
+                            {
+                                if (existingKvp.Value == null || string.IsNullOrWhiteSpace(existingKvp.Key)) continue;
+                                if (string.Equals(existingKvp.Key, mid, StringComparison.OrdinalIgnoreCase)) continue;
+                                try
+                                {
+                                    Verification.Result dupRes = new Verification.Result();
+                                    dupVerifier.Verify(dupCheckFs, existingKvp.Value, ref dupRes);
+                                    if (dupRes.Verified)
+                                    {
+                                        MemberCacheEntry existingMeta = membersPool.Find(m =>
+                                            m != null && string.Equals(m.id, existingKvp.Key, StringComparison.OrdinalIgnoreCase)
+                                        );
+                                        string existingName = !string.IsNullOrWhiteSpace(existingMeta?.name)
+                                            ? existingMeta.name
+                                            : existingKvp.Key;
+                                        isEnrolling = false;
+                                        enroller = null;
+                                        enrollingMemberId = "";
+                                        verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(3.0);
+
+                                        EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
+                                        {
+                                            Step = 0,
+                                            FeaturesNeeded = 4,
+                                            Failed = true,
+                                            MemberId = existingKvp.Key,
+                                            Message = "Esta huella ya pertenece al socio " + existingName + " (" + existingKvp.Key + ")."
+                                        });
+                                        return;
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+
                     enroller.AddFeatures(fs);
                     int remaining = (int)enroller.FeaturesNeeded;
                     int step = Math.Min(4, Math.Max(1, 4 - remaining));
-                    string mid = enrollingMemberId;
+                    string midAfter = enrollingMemberId;
 
                     if (enroller.TemplateStatus == Enrollment.Status.Ready)
                     {
@@ -362,24 +406,26 @@ namespace JsoRecepcion
                         byte[] bytes = enrolledTemplate.Bytes;
                         string tplB64 = Convert.ToBase64String(bytes);
                         string fpHash = ComputeSha256(bytes);
-                        string huellaId = "ACTIVA";
+                        string huellaId = !string.IsNullOrWhiteSpace(midAfter)
+                            ? midAfter
+                            : ("FP-" + fpHash.Substring(0, 12).ToUpperInvariant());
 
-                        if (!string.IsNullOrWhiteSpace(mid))
+                        if (!string.IsNullOrWhiteSpace(midAfter))
                         {
-                            SaveBinaryTemplateToDisk(mid, enrolledTemplate);
+                            SaveBinaryTemplateToDisk(midAfter, enrolledTemplate);
                         }
 
                         isEnrolling = false;
                         enroller = null;
                         enrollingMemberId = "";
-                        verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(2.5);
+                        verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(3.0);
 
                         EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                         {
                             Step = 4,
                             FeaturesNeeded = 0,
                             Completed = true,
-                            MemberId = mid,
+                            MemberId = midAfter,
                             TemplateBase64 = tplB64,
                             FpHash = fpHash,
                             HuellaId = huellaId,
@@ -396,7 +442,7 @@ namespace JsoRecepcion
                             Step = 0,
                             FeaturesNeeded = 4,
                             Failed = true,
-                            MemberId = mid,
+                            MemberId = midAfter,
                             Message = "Muestras inconsistentes. Inicia los 4 toques con el mismo dedo."
                         });
                         return;
@@ -406,7 +452,7 @@ namespace JsoRecepcion
                     {
                         Step = step,
                         FeaturesNeeded = remaining,
-                        MemberId = mid,
+                        MemberId = midAfter,
                         Message = "Lectura " + step + " de 4 capturada ✓ Coloca el dedo nuevamente..."
                     });
                 }
@@ -468,7 +514,7 @@ namespace JsoRecepcion
                         MemberCacheEntry cachedMeta = snapshot.Find(m =>
                             m != null && string.Equals(m.id, kvp.Key, StringComparison.OrdinalIgnoreCase)
                         );
-                        ActivateCooldown(2.5);
+                        ActivateCooldown(3.0);
                         FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
                         {
                             Matched = true,
@@ -476,7 +522,7 @@ namespace JsoRecepcion
                             MemberName = cachedMeta?.name ?? "Socio",
                             TemplateBase64 = fsB64,
                             FpHash = fpHash,
-                            HuellaId = "ACTIVA"
+                            HuellaId = kvp.Key
                         });
                         return;
                     }
@@ -518,7 +564,7 @@ namespace JsoRecepcion
                     {
                         SaveBinaryTemplateToDisk(member.id, hydratedTpl);
                     }
-                    ActivateCooldown(2.5);
+                    ActivateCooldown(3.0);
                     FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
                     {
                         Matched = true,
@@ -526,7 +572,7 @@ namespace JsoRecepcion
                         MemberName = member.name,
                         TemplateBase64 = fsB64,
                         FpHash = fpHash,
-                        HuellaId = "ACTIVA"
+                        HuellaId = member.id
                     });
                     return;
                 }

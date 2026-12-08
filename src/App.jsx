@@ -138,6 +138,7 @@ import {
   ensureValidUuid,
   flushOfflineQueueToSupabase,
   hydrateMemberFromSupabaseRow,
+  insertMemberToCloud,
   isSupabaseConfigured,
   pullGymDataFromCloud,
   pushOperationToSupabase,
@@ -3175,14 +3176,31 @@ export default function App() {
               }
             }}
             onSaveMember={async (payload) => {
-              const shouldQueueInitialPayment = !payload.id && payload.cobrarAhora !== false;
+              const isCreate = payload.isNewMember === true || !payload.id;
+              const shouldQueueInitialPayment = isCreate && payload.cobrarAhora !== false;
               const savePayload = shouldQueueInitialPayment
                 ? { ...payload, cobrarAhora: false }
                 : payload;
-              const ok = applyServiceTransition(saveMemberProfile, savePayload);
+              const prevStateSnapshot = gymStateRef.current;
+              let ok = null;
+              try {
+                const { state: nextState, message } = saveMemberProfile(
+                  gymStateRef.current,
+                  savePayload
+                );
+                commitGymState(nextState);
+                ok = nextState;
+                if (message) showToast(message);
+              } catch (err) {
+                const errMsg = err?.message || 'No se pudo guardar el socio.';
+                showToast({ message: errMsg, variant: 'error', durationMs: 5000 });
+                return { ok: false, message: errMsg };
+              }
+
               if (ok) {
                 const targetMemberId = payload.id || ok.members?.[0]?.id;
-                const savedMemberRecord = (ok.members || []).find((m) => m.id === targetMemberId);
+                const savedMemberRecord =
+                  (ok.members || []).find((m) => m.id === targetMemberId) || ok.members?.[0];
                 const explicitPin = payload.pinPortal ?? payload.pin;
                 const nowUpdatedAt = payload.updated_at || new Date().toISOString();
                 const mergedTemplate = String(
@@ -3191,12 +3209,18 @@ export default function App() {
                     payload.huellaTemplate ||
                     ''
                 ).trim();
-                const mergedFpId = String(
+                const rawFpId = String(
                   savedMemberRecord?.fingerprint_id ||
                     savedMemberRecord?.huellaId ||
                     payload.huellaId ||
                     ''
                 ).trim();
+                const mergedFpId =
+                  rawFpId && rawFpId.toUpperCase() !== 'ACTIVA'
+                    ? rawFpId
+                    : mergedTemplate
+                    ? targetMemberId
+                    : '';
                 const cloudMemberPayload = {
                   ...payload,
                   ...(savedMemberRecord || {}),
@@ -3208,6 +3232,7 @@ export default function App() {
                   updated_at: nowUpdatedAt,
                 };
 
+                syncNativeMembersCache(activeGymId, ok.members || []);
                 if (mergedTemplate && targetMemberId) {
                   syncNativeMemberTemplate({
                     memberId: targetMemberId,
@@ -3219,7 +3244,7 @@ export default function App() {
                   });
                 }
 
-                if (payload.id) {
+                if (!isCreate && payload.id) {
                   if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
                     const cloudRes = await updateMemberProfileInCloud(cloudMemberPayload, ok);
                     if (!cloudRes?.ok) {
@@ -3244,9 +3269,9 @@ export default function App() {
                     });
                   }
                 } else {
-                  const createdMember = ok.members?.[0];
+                  const createdMember = savedMemberRecord;
                   const createPayload = {
-                    id: createdMember?.id,
+                    id: createdMember?.id || targetMemberId,
                     nombre: createdMember?.nombre || payload.nombre,
                     telefono: createdMember?.telefono ?? payload.telefono,
                     ...(explicitPin ? { pinPortal: explicitPin, pin: explicitPin } : {}),
@@ -3268,14 +3293,51 @@ export default function App() {
                     cobrarAhora: false,
                     updated_at: createdMember?.updated_at || nowUpdatedAt,
                   };
-                  syncOrQueueOperation(
-                    'CREATE_MEMBER',
-                    {
-                      ...createPayload,
-                      member: cloudMemberPayload,
-                    },
-                    () => backendSync.createMember(createPayload)
-                  );
+
+                  if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+                    const cloudRes = await insertMemberToCloud(cloudMemberPayload, ok);
+                    if (!cloudRes?.ok) {
+                      const errMsg =
+                        cloudRes?.message || 'Supabase rechazó el alta del socio.';
+                      if (cloudRes?.isNetworkError) {
+                        syncOrQueueOperation(
+                          'CREATE_MEMBER',
+                          {
+                            ...createPayload,
+                            member: cloudMemberPayload,
+                          },
+                          () => backendSync.createMember(createPayload)
+                        );
+                      } else {
+                        commitGymState(prevStateSnapshot);
+                        setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
+                        showToast({
+                          message: `Error Supabase: ${errMsg}`,
+                          variant: 'error',
+                          durationMs: 5000,
+                        });
+                        return { ok: false, message: errMsg };
+                      }
+                    } else {
+                      setCloudSyncBanner({
+                        ok: true,
+                        message: cloudRes.message || `✅ Socio registrado en Supabase`,
+                      });
+                      if (backendOnline) {
+                        backendSync.createMember(createPayload);
+                      }
+                    }
+                  } else {
+                    syncOrQueueOperation(
+                      'CREATE_MEMBER',
+                      {
+                        ...createPayload,
+                        member: cloudMemberPayload,
+                      },
+                      () => backendSync.createMember(createPayload)
+                    );
+                  }
+
                   if (shouldQueueInitialPayment && createdMember) {
                     const ticketPlan =
                       payload.feeType || createdMember.tarifaHabitual || 'Mensualidad';

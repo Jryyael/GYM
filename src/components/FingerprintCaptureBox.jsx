@@ -35,7 +35,7 @@ export default function FingerprintCaptureBox({
   const [bridgeLectorLabel, setBridgeLectorLabel] = useState('');
   const usbConnected = bridgeLectorConnected || Boolean(usbReader?.conectado);
 
-  const [step, setStep] = useState(value ? 3 : 0);
+  const [step, setStep] = useState(value ? 4 : 0);
   const [isReading, setIsReading] = useState(false);
   const [statusMessage, setStatusMessage] = useState(
     value ? 'Huella registrada correctamente ✓' : DEFAULT_MESSAGE
@@ -66,9 +66,9 @@ export default function FingerprintCaptureBox({
   useEffect(() => {
     if (!isReading) {
       if (value) {
-        setStep(3);
+        setStep(4);
         setStatusMessage('Huella registrada correctamente ✓');
-      } else if (step === 3) {
+      } else if (step === 4) {
         setStep(0);
         setStatusMessage(DEFAULT_MESSAGE);
       }
@@ -82,7 +82,7 @@ export default function FingerprintCaptureBox({
     }
     if (!silent && mountedRef.current) {
       setIsReading(false);
-      setStep(value ? 3 : 0);
+      setStep(value ? 4 : 0);
       setStatusMessage(value ? 'Huella registrada correctamente ✓' : 'Lectura cancelada.');
     }
   };
@@ -147,9 +147,9 @@ export default function FingerprintCaptureBox({
           setStatusMessage(evt.message || 'Muestras distintas. Inicia nuevamente (0/4)...');
           return;
         }
-        const prog = Math.min(4, Math.max(0, Number(evt.progress) || 0));
+        const prog = Math.min(4, Math.max(0, Number(evt.step ?? evt.progress) || 0));
         if (prog > 0) {
-          setStep(prog >= 4 ? 3 : prog === 3 ? 2 : prog === 2 ? 2 : 1);
+          setStep(prog);
           setStatusMessage(
             prog >= 4
               ? 'Huella registrada correctamente ✓'
@@ -177,10 +177,11 @@ export default function FingerprintCaptureBox({
       abortRef.current = null;
       setIsReading(false);
       setBridgeLectorConnected(true);
-      const nextHuellaId = bridgeCap.huellaId || 'ACTIVA';
-      setStep(3);
-      setStatusMessage('Huella registrada correctamente ✓');
-      setHardwareNote('Plantilla binaria DPFP (.fpt) guardada localmente.');
+      const nextHuellaId =
+        memberId || bridgeCap.huellaId || `FP-${Date.now().toString().slice(-6)}`;
+      setStep(4);
+      setStatusMessage('Huella registrada correctamente ✓ (4/4)');
+      setHardwareNote(`Plantilla binaria DPFP (.fpt) vinculada a ${nextHuellaId}.`);
       onChange?.(nextHuellaId, bridgeLectorLabel || activePort, {
         huellaTemplate: bridgeCap.template,
         huellaFpHash: bridgeCap.fpHash || '',
@@ -278,20 +279,8 @@ export default function FingerprintCaptureBox({
       return;
     }
 
-    const dup = (existingMembers || []).find(
-      (m) =>
-        m.huellaId &&
-        finalRes.huellaId &&
-        String(m.huellaId).toLowerCase() === String(finalRes.huellaId).toLowerCase()
-    );
-    if (dup) {
-      setStep(0);
-      setErrorMsg(`Esta huella ya pertenece a ${dup.nombre}.`);
-      return;
-    }
-
-    setStep(3);
-    onChange?.(finalRes.huellaId, finalRes.puerto || activePort, {
+    setStep(4);
+    onChange?.(memberId || finalRes.huellaId, finalRes.puerto || activePort, {
       huellaTemplate: finalRes.templateBase64,
       huellaFpHash: finalRes.fpHash || '',
       huellaFormat: finalRes.format || finalRes.sdkKind || 'DPFP_TEMPLATE',
@@ -299,8 +288,8 @@ export default function FingerprintCaptureBox({
     });
   };
 
-  const progressPercent = step >= 3 ? 100 : step === 2 ? 66 : step === 1 ? 33 : 0;
-  const isCompleted = step >= 3 && Boolean(value);
+  const progressPercent = step >= 4 ? 100 : step === 3 ? 75 : step === 2 ? 50 : step === 1 ? 25 : 0;
+  const isCompleted = step >= 4 && Boolean(value);
 
   return (
     <div
@@ -362,7 +351,7 @@ export default function FingerprintCaptureBox({
           </div>
 
           <div className="flex items-center justify-between text-[11px] text-neutral-600 font-mono">
-            <span>Lectura {step}/3</span>
+            <span>Lectura {step}/4</span>
             <span>{value ? `ID: ${value}` : 'Sin huella'}</span>
           </div>
         </div>

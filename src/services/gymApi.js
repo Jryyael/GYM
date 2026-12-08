@@ -435,7 +435,8 @@ export function saveMemberProfile(state, payload) {
   const nowIso = payload.updated_at || new Date().toISOString();
   const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
   const exists = Boolean(
-    payload.id &&
+    payload.isNewMember !== true &&
+      payload.id &&
       state.members.some((m) => m.id === payload.id && (m.gym_id || DEFAULT_GYM_ID) === gymId)
   );
 
@@ -572,17 +573,17 @@ export function saveMemberProfile(state, payload) {
     : basePrice;
   const method = payload.method || 'Efectivo';
   const cobrarAhora = payload.cobrarAhora !== false;
-  const newId = `SOC-${Math.floor(111 + Math.random() * 888)}`;
-  const cleanHuella = typeof payload.huellaId === 'string' ? payload.huellaId.trim() : '';
-
-  if (cleanHuella) {
-    const dup = state.members.find(
-      (m) => String(m.huellaId || '').toLowerCase() === cleanHuella.toLowerCase()
-    );
-    if (dup) {
-      throw new Error(`La huella "${cleanHuella}" ya está registrada en ${dup.nombre}.`);
-    }
-  }
+  const newId =
+    payload.id && String(payload.id).trim()
+      ? String(payload.id).trim()
+      : `SOC-${Math.floor(111 + Math.random() * 888)}`;
+  const rawHuella = typeof payload.huellaId === 'string' ? payload.huellaId.trim() : '';
+  const cleanHuella =
+    rawHuella && rawHuella.toUpperCase() !== 'ACTIVA'
+      ? rawHuella
+      : payload.huellaTemplate
+      ? newId
+      : '';
 
   const rawPhoneInput = (payload.telefono || '').trim();
   const cleanNewPhone = normalizarTelefono(rawPhoneInput);
@@ -2929,13 +2930,17 @@ export function registerMemberFingerprint(
   }
 
   const others = state.members.filter((m) => m.id !== memberId);
-  const cleanHuella = typeof huellaId === 'string' && huellaId.trim() ? huellaId.trim() : '';
+  const rawHuella = typeof huellaId === 'string' && huellaId.trim() ? huellaId.trim() : '';
+  const cleanHuella =
+    rawHuella && rawHuella.toUpperCase() !== 'ACTIVA' ? rawHuella : memberId;
   if (!cleanHuella) {
     throw new Error('No se recibió una huella válida desde el lector DigitalPersona.');
   }
 
   const dup = others.find(
-    (m) => String(m.huellaId || '').toLowerCase() === cleanHuella.toLowerCase()
+    (m) =>
+      String(m.huellaId || '').toLowerCase() === cleanHuella.toLowerCase() &&
+      String(m.huellaId || '').toUpperCase() !== 'ACTIVA'
   );
   if (dup) {
     throw new Error(`La huella "${cleanHuella}" ya está registrada en ${dup.nombre}.`);

@@ -299,7 +299,7 @@ namespace JsoRecepcion
             {
                 var patch = new Dictionary<string, object>
                 {
-                    ["fingerprint_id"] = "ACTIVA",
+                    ["fingerprint_id"] = string.IsNullOrWhiteSpace(memberId) ? "" : memberId.Trim(),
                     ["fingerprint_template"] = templateBase64 ?? "",
                     ["updated_at"] = DateTime.UtcNow.ToString("o")
                 };

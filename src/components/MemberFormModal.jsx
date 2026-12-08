@@ -10,6 +10,22 @@ import {
 } from '../utils/storage';
 import ImagePickerField from './ImagePickerField';
 import FingerprintCaptureBox from './FingerprintCaptureBox';
+import { deleteNativeMemberFingerprint } from '../services/hardwareBridge';
+
+function createDraftMemberUuid() {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // fallback
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
 export default function MemberFormModal({
   member,
@@ -25,6 +41,8 @@ export default function MemberFormModal({
 }) {
   const isEditing = Boolean(member);
   const prices = planPrices || MEMBERSHIP_RATES;
+  const [draftMemberId] = useState(() => createDraftMemberUuid());
+  const effectiveMemberId = member?.id || draftMemberId;
 
   const [nombre, setNombre] = useState(member?.nombre || '');
   const [telefono, setTelefono] = useState(member?.telefono || '');
@@ -125,14 +143,21 @@ export default function MemberFormModal({
     setError('');
 
     try {
+      const resolvedHuellaId =
+        huellaId.trim() && huellaId.trim().toUpperCase() !== 'ACTIVA'
+          ? huellaId.trim()
+          : huellaTemplate
+          ? effectiveMemberId
+          : '';
       const result = await onSaveMember({
-        ...(isEditing ? { id: member.id } : {}),
+        id: effectiveMemberId,
+        isNewMember: !isEditing,
         nombre: cleanName,
         telefono: cleanPhone || '',
         pinPortal: cleanPin,
         pin: cleanPin,
         fotoUrl,
-        huellaId: huellaId.trim(),
+        huellaId: resolvedHuellaId,
         huellaTemplate,
         huellaFpHash,
         huellaFormat,
@@ -151,6 +176,10 @@ export default function MemberFormModal({
           result?.message ||
             'No se pudo guardar: verifica que el teléfono, huella o conexión con Supabase sean válidos.'
         );
+        return;
+      }
+      if (!isEditing && cobrarAhora) {
+        onClose?.();
         return;
       }
       setSavedMemberAccess({
@@ -386,13 +415,13 @@ export default function MemberFormModal({
             </div>
           </div>
 
-          {/* Huella Digital (Opcional) con barra de progreso real 0% -> 33% -> 66% -> 100% */}
+          {/* Huella Digital (Opcional) con barra de progreso real 0% -> 25% -> 50% -> 75% -> 100% */}
           <FingerprintCaptureBox
             compact
-            memberId={member?.id || ''}
+            memberId={effectiveMemberId}
             value={huellaId}
             usbReader={usbReader}
-            existingMembers={(existingMembers || []).filter((m) => m.id !== member?.id)}
+            existingMembers={(existingMembers || []).filter((m) => m.id !== effectiveMemberId)}
             theme={theme}
             onProbeUsb={onProbeUsb}
             onChange={(nextId, port, meta) => {
@@ -494,7 +523,12 @@ export default function MemberFormModal({
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-200">
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                if (!isEditing && (huellaTemplate || huellaId)) {
+                  deleteNativeMemberFingerprint(effectiveMemberId);
+                }
+                onClose?.();
+              }}
               className="rounded-xl border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
             >
               Cancelar
