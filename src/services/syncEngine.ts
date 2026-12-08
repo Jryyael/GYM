@@ -1891,7 +1891,7 @@ export async function authenticateMemberPortalInSupabase({
   machines?: Record<string, any>[];
 }> {
   const cleanPhone = normalizePhone(phone);
-  const cleanPin = String(pin || '').trim();
+  const cleanPin = String(pin || '').replace(/\D/g, '').trim();
   const client = getSupabaseClient();
 
   if (!client || !cleanPhone || !/^\d{4}$/.test(cleanPin)) {
@@ -1947,11 +1947,26 @@ export async function authenticateMemberPortalInSupabase({
       }
     }
 
-    const pool: Record<string, any>[] = Array.isArray(membersRes.data)
+    let pool: Record<string, any>[] = Array.isArray(membersRes.data)
       ? membersRes.data.map(hydrateMemberFromSupabaseRow)
       : [];
 
-    const phoneMatch = pool.find((m) => normalizePhone(m.phone || m.telefono) === cleanPhone) || null;
+    let phoneMatch = pool.find((m) => normalizePhone(m.phone || m.telefono) === cleanPhone) || null;
+    if (!phoneMatch && (!slug || slug === 'default')) {
+      const globalRes = await client
+        .from('members')
+        .select('*')
+        .limit(2000);
+      if (!globalRes.error && Array.isArray(globalRes.data) && globalRes.data.length > 0) {
+        const globalPool = globalRes.data.map(hydrateMemberFromSupabaseRow);
+        const globalHit =
+          globalPool.find((m) => normalizePhone(m.phone || m.telefono) === cleanPhone) || null;
+        if (globalHit) {
+          phoneMatch = globalHit;
+          pool = globalPool;
+        }
+      }
+    }
     if (!phoneMatch) {
       return {
         ok: false,
@@ -1960,7 +1975,9 @@ export async function authenticateMemberPortalInSupabase({
       };
     }
 
-    const expectedPin = String(phoneMatch.pin || phoneMatch.pinPortal || '1234').trim();
+    const expectedPin = String(phoneMatch.pin || phoneMatch.pinPortal || '1234')
+      .replace(/\D/g, '')
+      .trim();
     if (expectedPin !== cleanPin) {
       return {
         ok: false,

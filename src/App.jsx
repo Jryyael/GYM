@@ -258,6 +258,13 @@ export default function App() {
       clearTimeout(splashAutoClearRef.current);
       splashAutoClearRef.current = null;
     }
+    if (
+      typeof window !== 'undefined' &&
+      String(window.location.pathname || '').toLowerCase().includes('/mi-gym')
+    ) {
+      setSplashDisplay(null);
+      return;
+    }
     setSplashDisplay(displayObj);
     if (displayObj && autoMs > 0) {
       splashAutoClearRef.current = setTimeout(() => {
@@ -461,10 +468,11 @@ export default function App() {
         setJriCommandMode(false);
         setPortalMode(true);
         setMonitorMode(false);
+        setSplashDisplay(null);
         setLoginRouteMode(false);
         setAdminMasterRouteMode(false);
         setActiveTenantSlug(nextRoute.gymSlug || 'default');
-        setPortalSession(loadPortalSession());
+        setPortalSession((prev) => loadPortalSession() || prev);
       } else {
         setJriCommandMode(false);
         setPortalMode(false);
@@ -2949,6 +2957,7 @@ export default function App() {
     return (
       <MemberPortalPage
         gymState={gymState}
+        tenantSlug={activeTenantSlug}
         liveOccupancy={liveOccupancy}
         isOfflineEffective={isOfflineEffective}
         onSubmitPaymentNotice={handleSubmitPortalPaymentNotice}

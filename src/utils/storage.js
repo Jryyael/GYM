@@ -290,7 +290,15 @@ export function loadPortalSession(expectedGymId = '') {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || !parsed.memberId) return null;
-    if (expectedGymId && (parsed.gym_id || DEFAULT_GYM_ID) !== expectedGymId) return null;
+    if (
+      expectedGymId &&
+      expectedGymId !== 'default' &&
+      parsed.gym_id &&
+      parsed.gym_id !== 'default' &&
+      parsed.gym_id !== expectedGymId
+    ) {
+      return null;
+    }
     const role = String(parsed.role || '').toLowerCase();
     if (role !== 'socio' && role !== 'cliente') return null;
     if (!parsed.portalToken && !parsed.sessionProof) return null;

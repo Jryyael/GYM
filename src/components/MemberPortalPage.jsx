@@ -114,6 +114,7 @@ function getFirstName(fullName = '') {
 
 export default function MemberPortalPage({
   gymState,
+  tenantSlug = '',
   liveOccupancy,
   isOfflineEffective = false,
   initialTab = 'inicio',
@@ -145,7 +146,7 @@ export default function MemberPortalPage({
     [gymState?.accessLogs, gymId]
   );
 
-  const [portalSession, setPortalSession] = useState(() => loadPortalSession(gymId));
+  const [portalSession, setPortalSession] = useState(() => loadPortalSession());
   const [sessionMemberId, setSessionMemberId] = useState(() => portalSession?.memberId || '');
   const [remoteMember, setRemoteMember] = useState(() => portalSession?.memberSnapshot || null);
   const [remotePlan, setRemotePlan] = useState(() => portalSession?.monthlyPlan || null);
@@ -253,97 +254,99 @@ export default function MemberPortalPage({
   const [weightError, setWeightError] = useState('');
   const [isSavingWeight, setIsSavingWeight] = useState(false);
 
-  // Verify session integrity against localStorage tampering & backend /api/portal/me
+  // Mantener sesión del socio persistente durante recargas y actualizaciones Realtime (solo cerrar en Cerrar sesión)
   useEffect(() => {
-    const currentSession = loadPortalSession(gymId);
-    if (!currentSession) {
-      if (sessionMemberId) {
-        setSessionMemberId('');
-        setRemoteMember(null);
-      }
-      return;
+    const activeSession = portalSession || loadPortalSession();
+    if (!activeSession?.memberId) {
+      return undefined;
     }
 
-    const localMatch = membersList.find((m) => m.id === currentSession.memberId);
-    if (localMatch && !verifyPortalSessionProof(currentSession, localMatch)) {
-      clearPortalSession();
-      setPortalSession(null);
-      setSessionMemberId('');
-      setRemoteMember(null);
-      setAuthError('Sesión inválida detectada. Por seguridad inicia sesión nuevamente.');
-      onPortalSessionChange?.(null);
-      return;
+    if (!sessionMemberId) {
+      setSessionMemberId(activeSession.memberId);
+    }
+    if (!remoteMember && activeSession.memberSnapshot) {
+      setRemoteMember(sanitizeMemberForClientPortal(activeSession.memberSnapshot));
     }
 
     if (!isOfflineEffective && isSupabaseConfigured()) {
-      const targetGymId = currentSession.gym_id || gymId;
+      const targetGymId = activeSession.gym_id || gymId;
       let active = true;
-      pullGymDataFromCloud(targetGymId).then((cloudData) => {
-        if (!active || !cloudData?.ok) return;
-        if (Array.isArray(cloudData.members) && cloudData.members.length > 0) {
-          setRemoteMembersPool(cloudData.members);
-          const freshMe = cloudData.members.find((m) => m.id === currentSession.memberId);
-          if (freshMe) {
-            setRemoteMember(sanitizeMemberForClientPortal(enrichMember(freshMe)));
+      pullGymDataFromCloud(targetGymId)
+        .then((cloudData) => {
+          if (!active || !cloudData?.ok) return;
+          if (Array.isArray(cloudData.members) && cloudData.members.length > 0) {
+            setRemoteMembersPool(cloudData.members);
+            const freshMe = cloudData.members.find((m) => m.id === activeSession.memberId);
+            if (freshMe) {
+              const sanitized = sanitizeMemberForClientPortal(enrichMember(freshMe));
+              setRemoteMember(sanitized);
+              try {
+                const updatedSess = savePortalSession({
+                  ...activeSession,
+                  memberSnapshot: sanitized,
+                  gymMembers: cloudData.members,
+                });
+                setPortalSession(updatedSess);
+              } catch {
+                // ignore storage quota errors
+              }
+            }
           }
-        }
-        if (cloudData.gymConfig) {
-          setRemoteGym(cloudData.gymConfig);
-        }
-        if (Array.isArray(cloudData.accessLogs) && cloudData.accessLogs.length > 0) {
-          setRemoteAccessLogs(cloudData.accessLogs);
-        }
-      });
+          if (cloudData.gymConfig) {
+            setRemoteGym(cloudData.gymConfig);
+          }
+          if (Array.isArray(cloudData.accessLogs) && cloudData.accessLogs.length > 0) {
+            setRemoteAccessLogs(cloudData.accessLogs);
+          }
+        })
+        .catch(() => {
+          // Mantener la sesión actual aunque falle la recarga en segundo plano
+        });
       return () => {
         active = false;
       };
     }
 
-    if (currentSession.portalToken && !isOfflineEffective && hasRemoteBackendApi()) {
+    if (activeSession.portalToken && !isOfflineEffective && hasRemoteBackendApi()) {
       let active = true;
-      backendSync.portalMe(currentSession.portalToken, gymId).then((res) => {
-        if (!active) return;
-        if (res && res.ok === false && !res.offlineForced) {
-          clearPortalSession();
-          setPortalSession(null);
-          setSessionMemberId('');
-          setRemoteMember(null);
-          setAuthError(res.error?.message || 'Tu sesión expiró. Inicia sesión nuevamente.');
-          onPortalSessionChange?.(null);
-        } else if (res?.ok && res.member) {
+      backendSync
+        .portalMe(activeSession.portalToken, gymId)
+        .then((res) => {
+          if (!active || !res?.ok || !res.member) return;
           setRemoteMember(sanitizeMemberForClientPortal(res.member));
           if (res.monthlyPlan) setRemotePlan(res.monthlyPlan);
           if (res.gym) setRemoteGym(res.gym);
           if (res.attendanceSummary) setRemoteAttendance(res.attendanceSummary);
           if (Array.isArray(res.paymentNotices)) setRemoteNotices(res.paymentNotices);
           if (Array.isArray(res.frequencyRequests)) setRemoteFrequencyRequests(res.frequencyRequests);
-        }
-      });
+        })
+        .catch(() => {
+          // Mantener sesión estable
+        });
       return () => {
         active = false;
       };
     }
     return undefined;
-  }, [gymId, isOfflineEffective, membersList, sessionMemberId]);
+  }, [gymId, isOfflineEffective, sessionMemberId]);
 
   const rawMember = useMemo(() => {
     if (!sessionMemberId) return null;
     const localHit = membersList.find((m) => m.id === sessionMemberId);
     if (localHit) {
-      if (portalSession && !verifyPortalSessionProof(portalSession, localHit)) {
-        return null;
-      }
-      return sanitizeMemberForClientPortal(enrichMember(localHit));
+      const sanitizedLocal = sanitizeMemberForClientPortal(enrichMember(localHit));
+      return remoteMember && remoteMember.id === sessionMemberId
+        ? { ...remoteMember, ...sanitizedLocal }
+        : sanitizedLocal;
     }
-    if (
-      remoteMember &&
-      remoteMember.id === sessionMemberId &&
-      (remoteMember.gym_id || gymId) === (portalSession?.gym_id || gymId)
-    ) {
+    if (remoteMember && remoteMember.id === sessionMemberId) {
       return sanitizeMemberForClientPortal(remoteMember);
     }
+    if (portalSession?.memberSnapshot?.id === sessionMemberId) {
+      return sanitizeMemberForClientPortal(portalSession.memberSnapshot);
+    }
     return null;
-  }, [membersList, sessionMemberId, portalSession, remoteMember, gymId]);
+  }, [membersList, sessionMemberId, portalSession, remoteMember]);
   const member = useMemo(() => (rawMember ? enrichMember(rawMember) : null), [rawMember]);
 
   const todayISO = toISODate();
@@ -694,7 +697,7 @@ export default function MemberPortalPage({
       if (!isOfflineEffective && isSupabaseConfigured()) {
         const supaRes = await authenticateMemberPortalInSupabase({
           gymId,
-          slug: gymConfig?.slug,
+          slug: tenantSlug || gymConfig?.slug,
           phone: cleanPhone,
           pin: cleanPin,
         });
@@ -832,7 +835,7 @@ export default function MemberPortalPage({
       if (cloudMembersPool.length > 0) setRemoteMembersPool(cloudMembersPool);
       if (cloudLogsList.length > 0) setRemoteAccessLogs(cloudLogsList);
 
-      const savedSession = savePortalSession({
+      let savedSession = {
         gym_id: matchedGymId,
         memberId: matchedId,
         nombre: matchedName,
@@ -847,7 +850,14 @@ export default function MemberPortalPage({
         accessLogs: cloudLogsList,
         paymentNotices: memberNotices,
         frequencyRequests: memberFreqRequests,
-      });
+        role: 'socio',
+        tipo: 'cliente',
+      };
+      try {
+        savedSession = savePortalSession(savedSession) || savedSession;
+      } catch {
+        // Conservar sesión en memoria aunque localStorage esté restringido
+      }
       setPortalSession(savedSession);
       setApiUserRole('socio', matchedName || 'Socio', false);
       onPortalSessionChange?.(savedSession);
