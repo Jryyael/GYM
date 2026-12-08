@@ -139,6 +139,7 @@ import { resolveTenantRoute } from './utils/tenantRouting';
 import {
   bulkUpsertMembersToCloud,
   closeShiftResetCloudOccupancyAndRoutines,
+  createCoachRequestInCloud,
   ensureValidUuid,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
@@ -148,6 +149,7 @@ import {
   isSupabaseConfigured,
   pullGymDataFromCloud,
   pushOperationToSupabase,
+  resolveCoachRequestInCloud,
   resolveGymBySlugOrIdFromCloud,
   saveGymHardwareConfigToCloud,
   saveMemberFingerprintToCloud,
@@ -856,6 +858,17 @@ export default function App() {
         ...(Array.isArray(cloudData.machines) && cloudData.machines.length > 0
           ? { machines: cloudData.machines }
           : {}),
+        ...(Array.isArray(cloudData.coachRequests) && cloudData.coachRequests.length > 0
+          ? {
+              frequencyRequests: (() => {
+                const byId = new Map(cloudData.coachRequests.map((r) => [r.id, r]));
+                for (const lr of prev.frequencyRequests || []) {
+                  if (lr?.id && !byId.has(lr.id)) byId.set(lr.id, lr);
+                }
+                return Array.from(byId.values());
+              })(),
+            }
+          : {}),
         accessLogs: nextLogs,
       };
     });
@@ -1050,7 +1063,10 @@ export default function App() {
               ...(prev.accessLogs || []).filter((l) => l.id !== logItem.id),
             ].slice(0, 250),
           }));
-        } else if ((table === 'announcements' || table === 'gyms') && newRow) {
+        } else if (
+          (table === 'announcements' || table === 'gyms' || table === 'coach_requests') &&
+          newRow
+        ) {
           pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug }).then((fresh) => {
             if (active && fresh?.ok) mergeCloudDataIntoState(fresh);
           });
@@ -1958,6 +1974,20 @@ export default function App() {
       const res = submitMemberFrequencyRequest(gymStateRef.current, payload);
       commitGymState(res.state);
       if (res.message) showToast(res.message);
+      if (!res.autoApplied && res.request && isSupabaseConfigured() && !isOfflineEffective) {
+        createCoachRequestInCloud({
+          id: res.request.id,
+          gymId: activeGymId,
+          memberId: res.request.memberId,
+          memberName: res.request.memberNombre,
+          memberPhone: res.request.memberPhone || payload.memberPhone || '',
+          requestType:
+            res.request.request_type ||
+            payload.requestType ||
+            `Frecuencia ${res.request.frequency} · ${res.request.muscle}`,
+          notes: res.request.nota || payload.nota || '',
+        }).catch(() => {});
+      }
       const syncRes = await syncOrQueueOperation(
         'CREATE_FREQUENCY_REQUEST',
         payload,
@@ -1979,8 +2009,20 @@ export default function App() {
 
   const handleResolveFrequencyRequest = async (requestId, accion = 'aprobar') => {
     const ok = applyServiceTransition(resolveMemberFrequencyRequest, { requestId, accion });
-    if (ok && backendOnline && !isOfflineEffective) {
-      await backendSync.resolveFrequencyRequest(requestId, { accion });
+    if (ok && !isOfflineEffective) {
+      if (isSupabaseConfigured()) {
+        const cleanAccion = String(accion || 'aprobar').toLowerCase();
+        const nextStatus =
+          cleanAccion === 'aprobar'
+            ? 'aprobada'
+            : cleanAccion === 'atendida' || cleanAccion === 'atender'
+            ? 'atendida'
+            : 'rechazada';
+        resolveCoachRequestInCloud({ id: requestId, status: nextStatus }).catch(() => {});
+      }
+      if (backendOnline) {
+        await backendSync.resolveFrequencyRequest(requestId, { accion });
+      }
     }
   };
 
@@ -2234,7 +2276,11 @@ export default function App() {
   const handleDeleteMachine = (machineId) => {
     const nextState = applyServiceTransition(deleteGymMachine, machineId);
     if (nextState && backendOnline) {
-      backendSync.deleteMachine(machineId);
+      backendSync.updateMachine(machineId, {
+        estado: 'mantenimiento',
+        is_active: false,
+        unidadesDisponibles: 0,
+      });
     }
   };
 
@@ -3200,6 +3246,11 @@ export default function App() {
         onSyncMembersToCloud={handleSyncMembersToCloud}
         isSyncingMembersCloud={isSyncingMembersCloud}
         hardwareStatus={nativeHardwareStatus}
+        pendingCoachRequestsCount={
+          (scopedFrequencyRequests || []).filter(
+            (r) => String(r?.status || r?.estado || 'pendiente').toLowerCase() === 'pendiente'
+          ).length
+        }
         activeUser={activeUser}
         users={scopedUsers}
         isAdmin={isAdmin}
@@ -3274,6 +3325,9 @@ export default function App() {
             shiftHistory={scopedShiftHistory}
             auditTrail={gymState.auditTrail}
             paymentNotices={scopedPaymentNotices}
+            accessLogs={scopedAccessLogs}
+            frequencyRequests={scopedFrequencyRequests}
+            onResolveFrequencyRequest={handleResolveFrequencyRequest}
             gymConfig={gymState.gymConfig}
             theme={theme}
             activeUser={activeUser}

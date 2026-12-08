@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Copy,
   CreditCard,
@@ -27,6 +28,7 @@ import {
   buildMonthlyRoutineTextWhatsApp,
 } from '../utils/routinePdf';
 import { normalizeMembershipPlans } from '../utils/memberEnrich';
+import { analyzeWorkoutProgressAndStaleSessions } from '../utils/attendanceUtils';
 import FingerprintCaptureBox from './FingerprintCaptureBox';
 import SafeImage from './SafeImage';
 
@@ -43,6 +45,7 @@ const PLANS = ['Mensualidad', 'Semana', 'Visita'];
 export default function MemberDetailModal({
   member,
   renewals,
+  accessLogs = [],
   machines = [],
   timeSlot = 'pico',
   gymConfig,
@@ -180,6 +183,11 @@ export default function MemberDetailModal({
     return memberRenewals.reduce((sum, r) => sum + (Number(r.montoMXN) || 0), 0);
   }, [memberRenewals]);
 
+  const workoutProgressInfo = useMemo(
+    () => analyzeWorkoutProgressAndStaleSessions({ member, accessLogs }),
+    [member, accessLogs]
+  );
+
   if (!member) return null;
 
   const prices = gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
@@ -291,6 +299,31 @@ export default function MemberDetailModal({
               </div>
             </div>
           </div>
+
+          {/* Indicador para Coach / Admin de días asistiendo sin registrar progreso */}
+          {(workoutProgressInfo.daysWithoutProgress >= 1 ||
+            workoutProgressInfo.incompleteHistoryDates.length > 0) && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+              <div className="flex items-center gap-2 font-bold">
+                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                <span>
+                  {workoutProgressInfo.daysWithoutProgress >= 1
+                    ? `${workoutProgressInfo.daysWithoutProgress} ${
+                        workoutProgressInfo.daysWithoutProgress === 1 ? 'día' : 'días'
+                      } sin registrar progreso`
+                    : 'Sesión previa marcada como Incompleta'}
+                </span>
+              </div>
+              <div className="text-[11px] font-semibold text-amber-800">
+                Último avance:{' '}
+                <strong className="font-mono">
+                  {workoutProgressInfo.lastWorkoutCompletedISO || 'Sin registros'}
+                </strong>
+                {workoutProgressInfo.incompleteHistoryDates.length > 0 &&
+                  ` · Incompletas: ${workoutProgressInfo.incompleteHistoryDates.length}`}
+              </div>
+            </div>
+          )}
 
           {/* Fingerprint Status & 3-Step Capture */}
           <div className="rounded-xl border border-neutral-200 bg-white p-4 space-y-3">

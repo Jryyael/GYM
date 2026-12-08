@@ -73,6 +73,7 @@ export default function Navbar({
   onSyncMembersToCloud,
   isSyncingMembersCloud = false,
   hardwareStatus = null,
+  pendingCoachRequestsCount = 0,
   onOpenPortal,
   activeUser,
   users = [],
@@ -363,6 +364,11 @@ export default function Navbar({
       >
         <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
         <span>{item.label}</span>
+        {item.id === 'routines' && pendingCoachRequestsCount > 0 && (
+          <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 font-mono text-[10px] font-extrabold text-white">
+            {pendingCoachRequestsCount}
+          </span>
+        )}
       </button>
     );
   };

@@ -38,16 +38,21 @@ import { backendSync, hasRemoteBackendApi, setApiUserRole } from '../services/ap
 import { filterCollectionByGymId } from '../services/gymApi';
 import {
   authenticateMemberPortalInSupabase,
+  autoCloseStaleMemberRoutineInCloud,
   completeMemberDailyRoutineInCloud,
+  createCoachRequestInCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
   isSupabaseConfigured,
   pullGymDataFromCloud,
   registerMemberQrCheckinInCloud,
   saveMemberBiometricsToCloud,
+  saveMemberExerciseProgressInCloud,
 } from '../services/syncEngine';
 import {
+  analyzeWorkoutProgressAndStaleSessions,
   applyMissedWorkoutAdjustment,
+  buildAutoClosedIncompleteRoutine,
   buildMemberWeeklySummary,
   computeMemberAttendanceStats,
   normalizeCanonicalMuscleGroup,
@@ -242,6 +247,8 @@ export default function MemberPortalPage({
   const [freqStatusMsg, setFreqStatusMsg] = useState('');
   const [freqErrorMsg, setFreqErrorMsg] = useState('');
   const [isSubmittingFreq, setIsSubmittingFreq] = useState(false);
+  const [lastSubmittedCoachReq, setLastSubmittedCoachReq] = useState(null);
+  const [autoClosedIncompleteDate, setAutoClosedIncompleteDate] = useState('');
   const [quoteOffset, setQuoteOffset] = useState(0);
   const [restDayFeedback, setRestDayFeedback] = useState('');
   const [exitFeedback, setExitFeedback] = useState('');
@@ -410,6 +417,66 @@ export default function MemberPortalPage({
       setLocalRoutineCompletedToday(Boolean(member?.routine?.completedDays?.[todayISO]?.status === 'completed'));
     }
   }, [member?.id, member?.estaturaCm, member?.pesoHistorial, member?.weight_history, member?.routine, todayISO]);
+
+  const workoutProgressStatus = useMemo(
+    () =>
+      analyzeWorkoutProgressAndStaleSessions({
+        member: rawMember || member,
+        accessLogs: effectiveAccessLogsList,
+      }),
+    [rawMember, member, effectiveAccessLogsList]
+  );
+
+  // Cerrar automáticamente rutinas abiertas de días anteriores como "Incompleta" para no sumar racha falsa
+  useEffect(() => {
+    if (!member?.id || !rawMember) return;
+    const localStaleDates = [];
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const prefix = `gymflow_portal_done_${member.id}_`;
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const k = window.localStorage.key(i);
+          if (!k || !k.startsWith(prefix)) continue;
+          const datePart = k.slice(prefix.length).slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(datePart) && datePart < todayISO) {
+            const wasDone = window.localStorage.getItem(`gymflow_portal_routine_done_${member.id}_${datePart}`) === '1';
+            if (!wasDone) localStaleDates.push(datePart);
+          }
+        }
+      }
+    } catch {
+      // ignore localStorage scan errors
+    }
+
+    const combinedStale = [
+      ...new Set([...(workoutProgressStatus?.staleIncompleteDates || []), ...localStaleDates]),
+    ].sort();
+    if (combinedStale.length === 0) return;
+
+    const patchedRoutine = buildAutoClosedIncompleteRoutine(
+      rawMember.routine ?? rawMember.rutinaSemanal,
+      combinedStale,
+      todayISO
+    );
+    if (!patchedRoutine) return;
+
+    setAutoClosedIncompleteDate(combinedStale[combinedStale.length - 1]);
+    const nextMember = sanitizeMemberForClientPortal({
+      ...rawMember,
+      routine: patchedRoutine,
+    });
+    setRemoteMember(nextMember);
+    if (portalSession && nextMember) {
+      savePortalSession({ ...portalSession, memberSnapshot: nextMember });
+    }
+    if (isSupabaseConfigured()) {
+      autoCloseStaleMemberRoutineInCloud({
+        memberId: member.id,
+        gymId,
+        routine: patchedRoutine,
+      }).catch(() => {});
+    }
+  }, [member?.id, todayISO, workoutProgressStatus?.staleIncompleteDates?.join(',')]);
 
   // Escáner de cámara trasera en Tab 1 ("Escanear QR del Gym")
   const handleProcessGymQrCode = React.useCallback(
@@ -620,6 +687,7 @@ export default function MemberPortalPage({
     const nextLogs = baseLogs.filter(
       (item) => !(item?.fecha === todayISO && item?.diaKey === dayKey && item?.ejercicio === exName)
     );
+    const nowIso = new Date().toISOString();
     if (nextStatus !== 'pendiente') {
       nextLogs.unshift({
         uuid: `exlog-${Date.now().toString().slice(-6)}`,
@@ -628,12 +696,35 @@ export default function MemberPortalPage({
         ejercicio: exName,
         grupoMuscular,
         status: nextStatus,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       });
     }
+    const baseRoutine = rawMember?.routine && typeof rawMember.routine === 'object' ? rawMember.routine : {};
+    const prevDayEntry = baseRoutine.completedDays?.[todayISO];
+    const nextRoutine = {
+      ...baseRoutine,
+      ...(nextStatus === 'hecho' ? { lastWorkoutCompletedAt: nowIso } : {}),
+      activeSessionDate: prevDayEntry?.status === 'completed' ? null : todayISO,
+      completedDays: {
+        ...(baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
+          ? baseRoutine.completedDays
+          : {}),
+        [todayISO]:
+          prevDayEntry?.status === 'completed'
+            ? prevDayEntry
+            : { dayKey, status: 'in_progress', updatedAt: nowIso },
+      },
+    };
     const optimisticMember = sanitizeMemberForClientPortal({
       ...rawMember,
       exerciseLogs: nextLogs.slice(0, 300),
+      routine: nextRoutine,
+      ...(nextStatus === 'hecho'
+        ? {
+            last_workout_completed_at: nowIso,
+            lastWorkoutCompletedAt: nowIso,
+          }
+        : {}),
     });
     setRemoteMember(optimisticMember);
     if (portalSession) {
@@ -641,6 +732,18 @@ export default function MemberPortalPage({
     }
 
     try {
+      const nextCompletedMap = { ...completedExercises, [uidKey]: nextStatus };
+      if (!onLogExercise && isSupabaseConfigured()) {
+        saveMemberExerciseProgressInCloud({
+          memberId: member.id,
+          gymId,
+          routine: baseRoutine,
+          dayKey,
+          dateISO: todayISO,
+          completedExercises: nextCompletedMap,
+          markLastWorkoutCompleted: nextStatus === 'hecho',
+        }).catch(() => {});
+      }
       const res = onLogExercise
         ? await onLogExercise(
             {
@@ -1026,19 +1129,33 @@ export default function MemberPortalPage({
           dayKey,
           dayLabel: WEEKDAY_LABELS[dayKey],
           focusLabel: customDay.label || 'Rutina personalizada',
-          exercises: customDay.ejercicios.map((ex, idx) => ({
-            uid: ex.uid || `SEED-${dayKey}-${idx + 1}`,
-            ejercicio: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
-            series: Number(ex.series) || 3,
-            reps: ex.reps || '10–12 reps',
-            descansoSeg: Number(ex.descansoSeg) || 60,
-            notas: ex.notas || '',
-            machine: {
-              id: ex.machineId || `SEED-${dayKey}-${idx + 1}`,
-              nombre: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
-              zonaMuscular: ex.grupoMuscular || customDay.grupos?.[0] || 'Fuerza',
-            },
-          })),
+          exercises: customDay.ejercicios.map((ex, idx) => {
+            const matchedMachine = machinesList.find(
+              (mc) => mc.id === (ex.machineId || ex.machine?.id)
+            );
+            const enMantenimiento = Boolean(
+              matchedMachine
+                ? matchedMachine.is_active === false ||
+                    (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
+                    Number(matchedMachine.unidadesDisponibles) === 0
+                : ex?.enMantenimiento || ex?.machine?.is_active === false
+            );
+            return {
+              uid: ex.uid || `SEED-${dayKey}-${idx + 1}`,
+              ejercicio: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
+              series: Number(ex.series) || 3,
+              reps: ex.reps || '10–12 reps',
+              descansoSeg: Number(ex.descansoSeg) || 60,
+              notas: ex.notas || '',
+              enMantenimiento,
+              machine: {
+                id: ex.machineId || `SEED-${dayKey}-${idx + 1}`,
+                nombre: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
+                zonaMuscular: ex.grupoMuscular || customDay.grupos?.[0] || 'Fuerza',
+                ...(matchedMachine || {}),
+              },
+            };
+          }),
         };
       }
       if (dayIdx >= daysCount) {
@@ -1199,14 +1316,19 @@ export default function MemberPortalPage({
     if (!member || isSubmittingFreq) return;
     setFreqErrorMsg('');
     setFreqStatusMsg('');
+    if (!autoApply) setLastSubmittedCoachReq(null);
     if (autoApply && !frequencyEvaluation.canAutoApply) {
       setFreqErrorMsg(frequencyEvaluation.warning);
       return;
     }
     setIsSubmittingFreq(true);
     try {
+      const requestType = `Frecuencia ${frequencyEvaluation.frequency} · ${frequencyEvaluation.muscle}`;
       const payload = {
         memberId: member.id,
+        memberName: member.nombre || member.name || 'Socio',
+        memberPhone: member.telefono || member.phone || '',
+        requestType,
         muscle: frequencyEvaluation.muscle,
         frequency: frequencyEvaluation.frequency,
         autoApply: Boolean(autoApply),
@@ -1215,12 +1337,34 @@ export default function MemberPortalPage({
         nota: freqNote.trim(),
         coachAsignado: coachNombre,
       };
-      const res = onSubmitFrequencyRequest
-        ? await onSubmitFrequencyRequest(payload, portalSession?.portalToken || '')
-        : await backendSync.createFrequencyRequest(payload, portalSession?.portalToken || '');
+      let res = null;
+      if (onSubmitFrequencyRequest) {
+        res = await onSubmitFrequencyRequest(payload, portalSession?.portalToken || '');
+      } else if (!autoApply && isSupabaseConfigured()) {
+        res = await createCoachRequestInCloud({
+          gymId,
+          memberId: member.id,
+          memberName: payload.memberName,
+          memberPhone: payload.memberPhone,
+          requestType,
+          notes: payload.nota,
+        });
+        if (!res?.ok) {
+          const fallbackApi = await backendSync.createFrequencyRequest(
+            payload,
+            portalSession?.portalToken || ''
+          );
+          if (fallbackApi?.ok !== false) res = fallbackApi;
+        }
+      } else {
+        res = await backendSync.createFrequencyRequest(
+          payload,
+          portalSession?.portalToken || ''
+        );
+      }
 
-      if (res && res.ok === false && !res.offlineQueued) {
-        setFreqErrorMsg(res.error || 'No se pudo procesar tu ajuste de frecuencia.');
+      if (res && res.ok === false && !res.offlineQueued && !res.request) {
+        setFreqErrorMsg(res.error || res.message || 'No se pudo procesar tu ajuste de frecuencia.');
         return;
       }
 
@@ -1231,21 +1375,34 @@ export default function MemberPortalPage({
           savePortalSession({ ...portalSession, memberSnapshot: nextM });
         }
       }
-      if (res?.request) {
+      const savedReq = res?.request || {
+        id: `CREQ-${Date.now()}`,
+        memberId: member.id,
+        memberNombre: payload.memberName,
+        memberPhone: payload.memberPhone,
+        request_type: requestType,
+        muscle: frequencyEvaluation.muscle,
+        frequency: frequencyEvaluation.frequency,
+        nota: payload.nota,
+        notes: payload.nota,
+        estado: 'pendiente',
+        status: 'pendiente',
+      };
+      if (!autoApply) {
         setRemoteFrequencyRequests((prev) => [
-          res.request,
-          ...(prev || []).filter((x) => x.id !== res.request.id),
+          savedReq,
+          ...(prev || []).filter((x) => x.id !== savedReq.id),
         ]);
+        setLastSubmittedCoachReq(savedReq);
       }
       setFreqNote('');
       setFreqStatusMsg(
-        res?.message ||
-          (autoApply
-            ? `Frecuencia F${frequencyEvaluation.frequency} aplicada en ${frequencyEvaluation.muscle}.`
-            : `Solicitud enviada a ${coachNombre} para ${frequencyEvaluation.muscle} (F${frequencyEvaluation.frequency}).`)
+        autoApply
+          ? res?.message || `Frecuencia F${frequencyEvaluation.frequency} aplicada en ${frequencyEvaluation.muscle}.`
+          : `✅ Tu solicitud (${requestType}) ya está en la bandeja del coach (${coachNombre}).`
       );
     } catch (err) {
-      setFreqErrorMsg(err?.message || 'Error al enviar solicitud de frecuencia.');
+      setFreqErrorMsg(err?.message || 'Error al enviar solicitud al coach.');
     } finally {
       setIsSubmittingFreq(false);
     }
@@ -1427,15 +1584,18 @@ export default function MemberPortalPage({
           })
         : null;
 
+      const nowIso = new Date().toISOString();
       const updatedRoutine = cloudRes?.routine || {
         ...(typeof baseRoutine === 'object' ? baseRoutine : {}),
         lastCompletedDate: todayISO,
+        lastWorkoutCompletedAt: nowIso,
+        activeSessionDate: null,
         completedDays: {
           ...(baseRoutine?.completedDays || {}),
           [todayISO]: {
             dayKey: dayPlan?.dayKey || todayKey,
             status: 'completed',
-            completedAt: new Date().toISOString(),
+            completedAt: nowIso,
             exercises: completedExercises,
           },
         },
@@ -1453,6 +1613,8 @@ export default function MemberPortalPage({
       const nextMember = sanitizeMemberForClientPortal({
         ...rawMember,
         routine: updatedRoutine,
+        last_workout_completed_at: nowIso,
+        lastWorkoutCompletedAt: nowIso,
       });
       setRemoteMember(nextMember);
       if (portalSession && nextMember) {
@@ -2263,6 +2425,31 @@ export default function MemberPortalPage({
             {/* Sub-tab 1: Mi Rutina */}
             {routineSubTab === 'rutina' && (
               <div className="space-y-4">
+                {workoutProgressStatus?.daysWithoutProgress >= 1 && (
+                  <div
+                    role="status"
+                    className="rounded-2xl border border-amber-500/50 bg-amber-950/40 p-3.5 text-xs font-semibold text-amber-100 flex items-start gap-2.5"
+                  >
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                    <span>
+                      Llevas {workoutProgressStatus.daysWithoutProgress}{' '}
+                      {workoutProgressStatus.daysWithoutProgress === 1 ? 'día' : 'días'} asistiendo sin registrar tu progreso. Marca tus ejercicios al terminar para llevar tu historial.
+                    </span>
+                  </div>
+                )}
+
+                {autoClosedIncompleteDate && (
+                  <div
+                    role="status"
+                    className="rounded-2xl border border-zinc-700 bg-zinc-900/90 px-3.5 py-2.5 text-xs text-zinc-300 flex items-center gap-2"
+                  >
+                    <Clock className="h-4 w-4 shrink-0 text-zinc-400" />
+                    <span>
+                      Tu sesión abierta del <strong className="font-mono text-white">{autoClosedIncompleteDate}</strong> quedó marcada automáticamente como <strong className="text-amber-300">Incompleta</strong> (sin racha falsa). Ya puedes iniciar la rutina de hoy.
+                    </span>
+                  </div>
+                )}
+
                 {attendanceStats?.missedLastWorkout && (
                   <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 p-4 space-y-2.5">
                     <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
@@ -2355,6 +2542,11 @@ export default function MemberPortalPage({
                           );
                           const isDone = status === 'hecho';
                           const isSkipped = status === 'saltado';
+                          const isMaintenanceMachine = Boolean(
+                            ex?.enMantenimiento ||
+                              ex?.machine?.is_active === false ||
+                              (ex?.machine?.estado && ex.machine.estado !== 'activa')
+                          );
                           const exerciseButtonsDisabled = !isViewingToday || isTodayRoutineCompleted;
                           return (
                             <div
@@ -2372,6 +2564,11 @@ export default function MemberPortalPage({
                                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-950 text-zinc-300">
                                     {canonicalMuscle}
                                   </span>
+                                  {isMaintenanceMachine && (
+                                    <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-500/50 bg-amber-950/60 text-amber-300">
+                                      Equipo en mantenimiento
+                                    </span>
+                                  )}
                                   <div className={`text-sm font-bold ${isDone ? 'line-through text-emerald-300' : 'text-white'}`}>
                                     {idx + 1}. {exName}
                                   </div>
@@ -2540,8 +2737,33 @@ export default function MemberPortalPage({
                     </div>
                   )}
                   {freqStatusMsg && (
-                    <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/60 p-2.5 text-xs font-semibold text-emerald-200">
-                      {freqStatusMsg}
+                    <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/60 p-3 space-y-2 text-xs font-semibold text-emerald-200">
+                      <div>{freqStatusMsg}</div>
+                      {lastSubmittedCoachReq && (
+                        <a
+                          href={(() => {
+                            const rawGymPhone = String(gymConfig?.whatsappNumero || '').replace(/\D/g, '');
+                            const gymWa = rawGymPhone.length === 10 ? `52${rawGymPhone}` : rawGymPhone;
+                            const msg = `Hola ${coachNombre}, soy ${member?.nombre || 'socio'} (${
+                              member?.telefono || ''
+                            }). Acabo de enviar una solicitud (${
+                              lastSubmittedCoachReq.request_type ||
+                              `Frecuencia ${lastSubmittedCoachReq.frequency} · ${lastSubmittedCoachReq.muscle}`
+                            }) a tu bandeja en ${remoteGym?.nombreGym || gymConfig?.nombreGym || 'J$O'}.${
+                              lastSubmittedCoachReq.nota ? ` Nota: ${lastSubmittedCoachReq.nota}` : ''
+                            }`;
+                            return gymWa
+                              ? `https://wa.me/${gymWa}?text=${encodeURIComponent(msg)}`
+                              : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                          })()}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500/30 transition"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Avisar al Coach por WhatsApp (opcional)
+                        </a>
+                      )}
                     </div>
                   )}
 

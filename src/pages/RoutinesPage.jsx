@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowRightLeft,
   BellRing,
   Check,
@@ -17,7 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_WEEKLY_SPLITS } from '../data/mockData';
-import { buildMemberWeeklySummary, normalizeOpeningDays } from '../utils/attendanceUtils';
+import {
+  analyzeWorkoutProgressAndStaleSessions,
+  buildMemberWeeklySummary,
+  normalizeOpeningDays,
+} from '../utils/attendanceUtils';
 import { normalizeText } from '../utils/memberEnrich';
 import {
   DAY_COMBO_PRESETS,
@@ -169,9 +174,18 @@ export default function RoutinesPage({
   const pendingFrequencyRequests = useMemo(
     () =>
       (Array.isArray(frequencyRequests) ? frequencyRequests : []).filter(
-        (r) => r.estado === 'pendiente'
+        (r) => String(r?.status || r?.estado || 'pendiente').toLowerCase() === 'pendiente'
       ),
     [frequencyRequests]
+  );
+
+  const selectedMemberProgress = useMemo(
+    () =>
+      analyzeWorkoutProgressAndStaleSessions({
+        member: selectedMember,
+        accessLogs,
+      }),
+    [selectedMember, accessLogs]
   );
 
   const selectedMemberWeeklySummary = useMemo(() => {
@@ -618,6 +632,27 @@ export default function RoutinesPage({
 
           <button
             type="button"
+            onClick={() => setViewMode(viewMode === 'requests' ? 'auto' : 'requests')}
+            style={viewMode === 'requests' ? theme?.buttonStyle : undefined}
+            className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+              viewMode === 'requests'
+                ? 'border-transparent'
+                : 'border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950'
+            }`}
+          >
+            <BellRing className="h-3.5 w-3.5" />
+            <span>Solicitudes al Coach</span>
+            {pendingFrequencyRequests.length > 0 ? (
+              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 font-mono text-[10px] font-extrabold text-white">
+                {pendingFrequencyRequests.length}
+              </span>
+            ) : (
+              <span>(0)</span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setViewMode(viewMode === 'catalog' ? 'auto' : 'catalog')}
             style={viewMode === 'catalog' ? theme?.buttonStyle : undefined}
             className={`whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
@@ -631,58 +666,106 @@ export default function RoutinesPage({
         </div>
       </div>
 
-      {/* Pending F2/F3/F4 Frequency Requests (Only rendered when pending) */}
-      {pendingFrequencyRequests.length > 0 && (
+      {/* Pending F2/F3/F4 Frequency Requests (Only rendered when pending or when tab active) */}
+      {(pendingFrequencyRequests.length > 0 || viewMode === 'requests') && (
         <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs sm:text-sm font-extrabold text-neutral-950 flex items-center gap-1.5">
               <BellRing className="h-4 w-4 text-amber-700" />
               Solicitudes de Frecuencia Muscular ({pendingFrequencyRequests.length})
+              {pendingFrequencyRequests.length > 0 && (
+                <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-red-600 px-1.5 font-mono text-[11px] font-extrabold text-white">
+                  {pendingFrequencyRequests.length}
+                </span>
+              )}
             </h2>
-            <span className="text-[11px] font-semibold text-amber-900">Portal de Socios</span>
+            <span className="text-[11px] font-semibold text-amber-900">Bandeja del Coach · Portal de Socios</span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {pendingFrequencyRequests.map((req) => (
-              <div
-                key={req.id}
-                className="rounded-xl border border-amber-200 bg-white p-3 flex flex-wrap items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMemberId(req.memberId)}
-                    className="text-xs font-extrabold text-neutral-950 hover:underline text-left cursor-pointer truncate"
+          {pendingFrequencyRequests.length === 0 ? (
+            <p className="text-xs text-neutral-600 py-2">
+              No hay solicitudes pendientes al coach por atender.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {pendingFrequencyRequests.map((req) => {
+                const matchedMember = (members || []).find((mb) => mb.id === req.memberId);
+                const phoneDigits = String(
+                  req.memberPhone || req.member_phone || matchedMember?.telefono || ''
+                ).replace(/\D/g, '');
+                const waPhone = phoneDigits.length === 10 ? `52${phoneDigits}` : phoneDigits;
+                const reqTypeText =
+                  req.request_type ||
+                  req.requestType ||
+                  `${req.muscle || 'Rutina'} · F${req.frequency || 2}`;
+                const memberDisplayName = req.memberNombre || req.member_name || matchedMember?.nombre || 'Socio';
+                const noteText = req.notes || req.nota || '';
+                const waMsg = `Hola ${memberDisplayName}, recibimos tu solicitud (${reqTypeText}) en ${
+                  gymConfig?.nombreGym || 'J$O'
+                }. Ya la estamos atendiendo.`;
+                const waHref = waPhone
+                  ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`
+                  : `https://wa.me/?text=${encodeURIComponent(waMsg)}`;
+                return (
+                  <div
+                    key={req.id}
+                    className="rounded-xl border border-amber-200 bg-white p-3 flex flex-wrap items-center justify-between gap-2"
                   >
-                    {req.memberNombre}
-                  </button>
-                  <div className="text-[11px] text-neutral-600">
-                    <span className="font-mono font-bold text-neutral-950">
-                      {req.muscle} · F{req.frequency}
-                    </span>{' '}
-                    {req.nota ? `· "${req.nota}"` : ''}
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMemberId(req.memberId);
+                          if (viewMode === 'requests') setViewMode('auto');
+                        }}
+                        className="text-xs font-extrabold text-neutral-950 hover:underline text-left cursor-pointer truncate"
+                      >
+                        {memberDisplayName}
+                      </button>
+                      <div className="text-[11px] text-neutral-600">
+                        <span className="font-mono font-bold text-neutral-950">{reqTypeText}</span>{' '}
+                        {noteText ? `· "${noteText}"` : ''}
+                      </div>
+                    </div>
+                    {canEditCoach && (
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-emerald-50 text-emerald-900 px-2.5 py-1.5 text-[11px] font-bold hover:bg-emerald-100"
+                        >
+                          <ExternalLink className="h-3 w-3" /> WhatsApp
+                        </a>
+                        {req.schedulePatch && (
+                          <button
+                            type="button"
+                            onClick={() => onResolveFrequencyRequest?.(req.id, 'aprobar')}
+                            className="inline-flex items-center gap-1 rounded-lg bg-neutral-950 text-white px-2.5 py-1.5 text-[11px] font-bold hover:opacity-90 cursor-pointer"
+                          >
+                            <Check className="h-3 w-3" /> Aprobar y aplicar
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onResolveFrequencyRequest?.(req.id, 'atendida')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-neutral-900 bg-white text-neutral-950 px-2.5 py-1.5 text-[11px] font-bold hover:bg-neutral-950 hover:text-white cursor-pointer"
+                        >
+                          <Check className="h-3 w-3" /> Atendida
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onResolveFrequencyRequest?.(req.id, 'rechazar')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white text-neutral-800 px-2.5 py-1.5 text-[11px] font-bold hover:border-red-600 hover:text-red-700 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" /> Rechazar
+                        </button>
+                      </div>
+                    )}
                   </div>
-                </div>
-                {canEditCoach && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onResolveFrequencyRequest?.(req.id, 'aprobar')}
-                      className="inline-flex items-center gap-1 rounded-lg bg-neutral-950 text-white px-2.5 py-1.5 text-[11px] font-bold hover:opacity-90 cursor-pointer"
-                    >
-                      <Check className="h-3 w-3" /> Aprobar y aplicar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onResolveFrequencyRequest?.(req.id, 'rechazar')}
-                      className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white text-neutral-800 px-2.5 py-1.5 text-[11px] font-bold hover:border-red-600 hover:text-red-700 cursor-pointer"
-                    >
-                      <X className="h-3 w-3" /> Rechazar
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
@@ -723,6 +806,15 @@ export default function RoutinesPage({
                 <h2 className="text-lg sm:text-xl font-extrabold text-neutral-950 truncate">
                   Resumen Semanal de {memberName}
                 </h2>
+                {selectedMemberProgress.daysWithoutProgress >= 1 && (
+                  <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                    <span>
+                      {selectedMemberProgress.daysWithoutProgress}{' '}
+                      {selectedMemberProgress.daysWithoutProgress === 1 ? 'día' : 'días'} sin registrar progreso
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 my-auto">
@@ -1251,11 +1343,20 @@ export default function RoutinesPage({
                             {ex.ordenFinal}
                           </span>
                           <div className="min-w-0 flex-1 space-y-1">
-                            {ex.bloqueLabel && (
-                              <span className="inline-block rounded-md bg-neutral-950 px-2 py-0.5 text-[10px] font-bold text-white">
-                                {ex.bloqueLabel}
-                              </span>
-                            )}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {ex.bloqueLabel && (
+                                <span className="inline-block rounded-md bg-neutral-950 px-2 py-0.5 text-[10px] font-bold text-white">
+                                  {ex.bloqueLabel}
+                                </span>
+                              )}
+                              {(ex.enMantenimiento ||
+                                ex.machine?.is_active === false ||
+                                (ex.machine?.estado && ex.machine.estado !== 'activa')) && (
+                                <span className="inline-block rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
+                                  Equipo en mantenimiento
+                                </span>
+                              )}
+                            </div>
                             <h3 className="text-base font-extrabold text-neutral-950 leading-snug">
                               {ex.machine.nombre}
                             </h3>
@@ -1378,6 +1479,7 @@ export default function RoutinesPage({
                     </button>
                     <button
                       type="button"
+                      title="Desactivar / En mantenimiento (conserva rutinas)"
                       onClick={() => onDeleteMachine(m.id)}
                       className="rounded-lg p-1.5 text-neutral-400 hover:bg-white hover:text-neutral-950 cursor-pointer"
                     >

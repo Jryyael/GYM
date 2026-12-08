@@ -243,6 +243,16 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     asistenciasTotales: Number(row.streak) || 0,
     last_checkin: row.last_checkin || '',
     ultimoCheckin: row.last_checkin || '',
+    last_workout_completed_at:
+      row.last_workout_completed_at ||
+      row.routine?.lastWorkoutCompletedAt ||
+      row.routine?.lastCompletedDate ||
+      '',
+    lastWorkoutCompletedAt:
+      row.last_workout_completed_at ||
+      row.routine?.lastWorkoutCompletedAt ||
+      row.routine?.lastCompletedDate ||
+      '',
     enPiso: false,
     photo_url: row.photo_url || '',
     fotoUrl: row.photo_url || '',
@@ -958,6 +968,7 @@ export async function completeMemberDailyRoutineInCloud({
   const nextRoutine = {
     ...baseRoutine,
     lastCompletedDate: dateISO,
+    lastWorkoutCompletedAt: nowIso,
     activeSessionDate: null,
     completedDays: {
       ...(baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
@@ -984,14 +995,32 @@ export async function completeMemberDailyRoutineInCloud({
 
   try {
     const effectiveGymId = resolveCloudGymFilterId(gymId);
-    const { error } = await client
+    let { error } = await client
       .from('members')
       .update({
         routine: nextRoutine,
+        last_workout_completed_at: nowIso,
         updated_at: nowIso,
       })
       .eq('id', memberId)
       .eq('gym_id', effectiveGymId);
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /last_workout_completed_at/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('members')
+        .update({
+          routine: nextRoutine,
+          updated_at: nowIso,
+        })
+        .eq('id', memberId)
+        .eq('gym_id', effectiveGymId);
+      error = retry.error;
+    }
 
     if (error) {
       return {
@@ -1017,6 +1046,136 @@ export async function completeMemberDailyRoutineInCloud({
       isNetworkError: isNetworkFailureError(err?.code, msg),
       message: msg,
     };
+  }
+}
+
+/**
+ * Registra avance parcial (ejercicios marcados/saltados hoy) en `public.members.routine`
+ * y actualiza `last_workout_completed_at` cuando al menos un ejercicio fue marcado como hecho.
+ */
+export async function saveMemberExerciseProgressInCloud({
+  memberId,
+  gymId = 'default',
+  routine = null,
+  dayKey,
+  dateISO,
+  completedExercises = {},
+  markLastWorkoutCompleted = false,
+}: {
+  memberId: string;
+  gymId?: string;
+  routine?: Record<string, any> | null;
+  dayKey: string;
+  dateISO: string;
+  completedExercises?: Record<string, any>;
+  markLastWorkoutCompleted?: boolean;
+}): Promise<{ ok: boolean; routine?: Record<string, any>; lastWorkoutCompletedAt?: string }> {
+  const nowIso = new Date().toISOString();
+  const baseRoutine = routine && typeof routine === 'object' ? routine : {};
+  const existingDay = baseRoutine.completedDays?.[dateISO];
+  const isAlreadyCompleted = existingDay?.status === 'completed';
+
+  const nextRoutine = {
+    ...baseRoutine,
+    ...(markLastWorkoutCompleted ? { lastWorkoutCompletedAt: nowIso } : {}),
+    activeSessionDate: isAlreadyCompleted ? null : dateISO,
+    completedDays: {
+      ...(baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
+        ? baseRoutine.completedDays
+        : {}),
+      [dateISO]: isAlreadyCompleted
+        ? existingDay
+        : {
+            dayKey,
+            status: 'in_progress',
+            updatedAt: nowIso,
+            exercises: completedExercises,
+          },
+    },
+  };
+
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return {
+      ok: false,
+      routine: nextRoutine,
+      lastWorkoutCompletedAt: markLastWorkoutCompleted ? nowIso : undefined,
+    };
+  }
+
+  try {
+    const effectiveGymId = resolveCloudGymFilterId(gymId);
+    const updatePayload: Record<string, any> = {
+      routine: nextRoutine,
+      updated_at: nowIso,
+    };
+    if (markLastWorkoutCompleted) {
+      updatePayload.last_workout_completed_at = nowIso;
+    }
+
+    let { error } = await client
+      .from('members')
+      .update(updatePayload)
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId);
+
+    if (
+      error &&
+      markLastWorkoutCompleted &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /last_workout_completed_at/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('members')
+        .update({ routine: nextRoutine, updated_at: nowIso })
+        .eq('id', memberId)
+        .eq('gym_id', effectiveGymId);
+      error = retry.error;
+    }
+
+    return {
+      ok: !error,
+      routine: nextRoutine,
+      lastWorkoutCompletedAt: markLastWorkoutCompleted ? nowIso : undefined,
+    };
+  } catch {
+    return {
+      ok: false,
+      routine: nextRoutine,
+      lastWorkoutCompletedAt: markLastWorkoutCompleted ? nowIso : undefined,
+    };
+  }
+}
+
+/**
+ * Cierra automáticamente una rutina abierta de días anteriores como 'incomplete' ("Incompleta")
+ * sin modificar `streak` ni `last_workout_completed_at`.
+ */
+export async function autoCloseStaleMemberRoutineInCloud({
+  memberId,
+  gymId = 'default',
+  routine,
+}: {
+  memberId: string;
+  gymId?: string;
+  routine: Record<string, any>;
+}): Promise<{ ok: boolean }> {
+  const client = getSupabaseClient();
+  if (!client || !memberId || !routine) return { ok: false };
+  try {
+    const effectiveGymId = resolveCloudGymFilterId(gymId);
+    const { error } = await client
+      .from('members')
+      .update({
+        routine,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId);
+    return { ok: !error };
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -1899,6 +2058,7 @@ export async function pullGymDataFromCloud(
   members?: Record<string, any>[];
   accessLogs?: Record<string, any>[];
   announcements?: Record<string, any>[];
+  coachRequests?: Record<string, any>[];
 } | null> {
   const client = getSupabaseClient();
   if (!client) return null;
@@ -1906,7 +2066,7 @@ export async function pullGymDataFromCloud(
 
   try {
     const gymLookupKey = options.slug || effectiveGymId;
-    const [membersRes, checkinsRes, announcementsRes, gymLookupRes] = await Promise.all([
+    const [membersRes, checkinsRes, announcementsRes, gymLookupRes, coachReqRes] = await Promise.all([
       client
         .from('members')
         .select('*')
@@ -1926,6 +2086,7 @@ export async function pullGymDataFromCloud(
         .order('created_at', { ascending: false })
         .limit(50),
       resolveGymBySlugOrIdFromCloud(gymLookupKey),
+      fetchCoachRequestsFromCloud(effectiveGymId),
     ]);
 
     if (membersRes.error) {
@@ -1997,6 +2158,7 @@ export async function pullGymDataFromCloud(
       members: hydratedMembers,
       accessLogs,
       announcements,
+      coachRequests: coachReqRes?.requests || [],
       message: `✅ Sincronizado en la nube: ${hydratedMembers.length} socios`,
     };
   } catch (err: any) {
@@ -2065,6 +2227,11 @@ export function subscribeRealtimeGym(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'gyms', filter: gymFilter },
         (payload: any) => notifyTableChange('gyms', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'coach_requests' },
+        (payload: any) => notifyTableChange('coach_requests', payload)
       )
       .subscribe();
 
@@ -2950,5 +3117,206 @@ export async function upsertMembershipPlansToCloud(
       isNetworkError: isNetworkFailureError(err?.code, msg),
       message: msg,
     };
+  }
+}
+
+function hydrateCoachRequestRow(row: Record<string, any>) {
+  const rawType = String(row.request_type || row.requestType || 'Frecuencia 2').trim();
+  const typeMatch = rawType.match(/Frecuencia\s+(\d+)\s*(?:[·:-]\s*(.+))?/i);
+  const parsedFreq = typeMatch ? Number(typeMatch[1]) || 2 : Number(row.frequency) || 2;
+  const parsedMuscle = typeMatch && typeMatch[2] ? typeMatch[2].trim() : String(row.muscle || '').trim();
+  const statusRaw = String(row.status || row.estado || 'pendiente').trim().toLowerCase();
+  return {
+    id: String(row.id || `COACH-${Date.now()}`),
+    gym_id: row.gym_id || 'default',
+    memberId: String(row.member_id || row.memberId || ''),
+    member_id: String(row.member_id || row.memberId || ''),
+    memberNombre: String(row.member_name || row.memberNombre || 'Socio'),
+    member_name: String(row.member_name || row.memberNombre || 'Socio'),
+    memberPhone: String(row.member_phone || row.memberPhone || ''),
+    member_phone: String(row.member_phone || row.memberPhone || ''),
+    request_type: rawType,
+    requestType: rawType,
+    muscle: parsedMuscle || 'General',
+    frequency: parsedFreq,
+    nota: String(row.notes ?? row.nota ?? '').trim(),
+    notes: String(row.notes ?? row.nota ?? '').trim(),
+    status: statusRaw,
+    estado: statusRaw,
+    created_at: row.created_at || row.createdAt || new Date().toISOString(),
+    createdAt: row.created_at || row.createdAt || new Date().toISOString(),
+  };
+}
+
+/**
+ * Crea una solicitud al coach en `public.coach_requests` (ej. Frecuencia 2 / Cambio de rutina).
+ */
+export async function createCoachRequestInCloud({
+  id,
+  gymId = 'default',
+  memberId,
+  memberName,
+  memberPhone = '',
+  requestType = 'Frecuencia 2',
+  notes = '',
+}: {
+  id?: string;
+  gymId?: string;
+  memberId: string;
+  memberName: string;
+  memberPhone?: string;
+  requestType?: string;
+  notes?: string;
+}): Promise<{
+  ok: boolean;
+  request: Record<string, any>;
+  errorCode?: string;
+  message: string;
+}> {
+  const nowIso = new Date().toISOString();
+  const cleanId = String(id || `CREQ-${Date.now()}`);
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const minimalPayload = {
+    id: cleanId,
+    member_id: String(memberId || ''),
+    member_name: String(memberName || 'Socio').trim(),
+    member_phone: String(memberPhone || '').trim(),
+    request_type: String(requestType || 'Frecuencia 2').trim(),
+    notes: String(notes || '').trim(),
+    status: 'pendiente',
+    created_at: nowIso,
+  };
+  const hydrated = hydrateCoachRequestRow({ ...minimalPayload, gym_id: effectiveGymId });
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, request: hydrated, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+
+  try {
+    let { data, error } = await client
+      .from('coach_requests')
+      .upsert({ ...minimalPayload, gym_id: effectiveGymId, updated_at: nowIso }, { onConflict: 'id' })
+      .select()
+      .single();
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /gym_id|updated_at/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('coach_requests')
+        .upsert(minimalPayload, { onConflict: 'id' })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        ok: false,
+        request: hydrated,
+        errorCode: error.code || 'COACH_REQUEST_INSERT_ERROR',
+        message: error.message,
+      };
+    }
+
+    return {
+      ok: true,
+      request: hydrateCoachRequestRow(data || minimalPayload),
+      message: 'Tu solicitud ya está en la bandeja del coach.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      request: hydrated,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error enviando solicitud al coach.',
+    };
+  }
+}
+
+/**
+ * Lee solicitudes en `public.coach_requests` ordenadas por `created_at DESC`.
+ */
+export async function fetchCoachRequestsFromCloud(gymId = 'default'): Promise<{
+  ok: boolean;
+  requests: Record<string, any>[];
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, requests: [] };
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    let { data, error } = await client
+      .from('coach_requests')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .order('created_at', { ascending: false })
+      .limit(200);
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /gym_id/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('coach_requests')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(200);
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error || !Array.isArray(data)) {
+      return { ok: false, requests: [] };
+    }
+    return {
+      ok: true,
+      requests: data.map(hydrateCoachRequestRow),
+    };
+  } catch {
+    return { ok: false, requests: [] };
+  }
+}
+
+/**
+ * Actualiza el estado de una solicitud en `public.coach_requests` (ej. 'atendida', 'aprobada', 'rechazada').
+ */
+export async function resolveCoachRequestInCloud({
+  id,
+  status = 'atendida',
+}: {
+  id: string;
+  status?: string;
+}): Promise<{ ok: boolean; errorCode?: string; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client || !id) return { ok: false };
+  const nowIso = new Date().toISOString();
+  try {
+    let { error } = await client
+      .from('coach_requests')
+      .update({ status, updated_at: nowIso })
+      .eq('id', id);
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /updated_at/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('coach_requests')
+        .update({ status })
+        .eq('id', id);
+      error = retry.error;
+    }
+
+    return { ok: !error, errorCode: error?.code, message: error?.message };
+  } catch (err: any) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Error' };
   }
 }

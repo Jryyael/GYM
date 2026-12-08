@@ -517,10 +517,10 @@ export default function MachinesPage({
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteId(detailMachine.id)}
-                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:border-red-600 cursor-pointer"
-                    title="Dar de baja"
+                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:border-amber-600 cursor-pointer"
+                    title="Desactivar sin borrar rutinas existentes"
                   >
-                    <Trash2 className="h-3.5 w-3.5" /> Dar de baja
+                    <Trash2 className="h-3.5 w-3.5" /> Desactivar
                   </button>
                 ) : (
                   <div className="inline-flex items-center gap-1.5">
@@ -531,9 +531,9 @@ export default function MachinesPage({
                         setConfirmDeleteId(null);
                         setDetailMachineId(null);
                       }}
-                      className="rounded-xl bg-red-600 px-3 py-2 text-xs font-bold text-white cursor-pointer"
+                      className="rounded-xl bg-amber-600 px-3 py-2 text-xs font-bold text-white cursor-pointer"
                     >
-                      Confirmar baja
+                      Confirmar (conserva rutinas)
                     </button>
                     <button
                       type="button"

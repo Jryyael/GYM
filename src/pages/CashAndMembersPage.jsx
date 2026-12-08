@@ -10,6 +10,8 @@ import {
   CloudUpload,
   Copy,
   CreditCard,
+  Dumbbell,
+  ExternalLink,
   FileSpreadsheet,
   Landmark,
   Lock,
@@ -41,6 +43,7 @@ import {
   sortMembersByUrgency,
   toISODate,
 } from '../utils/memberEnrich';
+import { analyzeWorkoutProgressAndStaleSessions } from '../utils/attendanceUtils';
 import QRCode from 'qrcode';
 import {
   PUBLIC_MEMBER_PORTAL_URL,
@@ -87,6 +90,8 @@ export default function CashAndMembersPage({
   shiftHistory = [],
   auditTrail = [],
   paymentNotices = [],
+  accessLogs = [],
+  frequencyRequests = [],
   gymConfig,
   theme,
   activeUser = null,
@@ -120,6 +125,7 @@ export default function CashAndMembersPage({
   onSyncMembersToCloud,
   onImportExcelMembers,
   onQuickSaveMemberPhone,
+  onResolveFrequencyRequest,
   isSyncingMembersCloud = false,
   initialCashTab = 'movimientos',
 }) {
@@ -173,6 +179,13 @@ export default function CashAndMembersPage({
   const pendingPaymentNotices = useMemo(
     () => (paymentNotices || []).filter((n) => n.estado === 'pendiente'),
     [paymentNotices]
+  );
+  const pendingCoachRequests = useMemo(
+    () =>
+      (frequencyRequests || []).filter(
+        (r) => String(r?.status || r?.estado || 'pendiente').toLowerCase() === 'pendiente'
+      ),
+    [frequencyRequests]
   );
   const [detailMemberId, setDetailMemberId] = useState(null);
   const [editingMember, setEditingMember] = useState(null);
@@ -625,6 +638,93 @@ export default function CashAndMembersPage({
     </div>
   );
 
+  const renderCoachRequestsInbox = () => (
+    <div className="space-y-2.5">
+      {pendingCoachRequests.length === 0 ? (
+        <p className="text-xs text-neutral-400 py-6 text-center">
+          No hay solicitudes pendientes al coach en este momento.
+        </p>
+      ) : (
+        pendingCoachRequests.map((req) => {
+          const reqPhoneDigits = String(
+            req.memberPhone ||
+              req.member_phone ||
+              (members || []).find((mb) => mb.id === req.memberId)?.telefono ||
+              ''
+          ).replace(/\D/g, '');
+          const waPhone = reqPhoneDigits.length === 10 ? `52${reqPhoneDigits}` : reqPhoneDigits;
+          const reqTypeLabel =
+            req.request_type ||
+            req.requestType ||
+            `Frecuencia ${req.frequency || 2} · ${req.muscle || 'Rutina'}`;
+          const memberDisplayName = req.memberNombre || req.member_name || 'Socio';
+          const reqNotes = req.notes || req.nota || '';
+          const waMsg = `Hola ${memberDisplayName}, recibimos tu solicitud "${reqTypeLabel}" en ${
+            gymConfig?.nombreGym || 'J$O'
+          }. Ya la estamos revisando para ajustar tu rutina.`;
+          const waHref = waPhone
+            ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`
+            : `https://wa.me/?text=${encodeURIComponent(waMsg)}`;
+
+          return (
+            <div
+              key={req.id}
+              className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold text-neutral-950 truncate">
+                    {memberDisplayName}
+                  </div>
+                  <div className="text-xs font-semibold text-neutral-700">
+                    <span className="font-mono font-bold text-neutral-950">{reqTypeLabel}</span>
+                    {reqPhoneDigits ? ` · Tel. ${reqPhoneDigits}` : ''}
+                  </div>
+                  {reqNotes && (
+                    <div className="text-xs text-neutral-600 mt-0.5 italic">"{reqNotes}"</div>
+                  )}
+                </div>
+                <span className="rounded-full border border-red-300 bg-red-50 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-red-700 shrink-0">
+                  Pendiente
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Abrir WhatsApp
+                </a>
+                {req.schedulePatch && (
+                  <button
+                    type="button"
+                    onClick={() => onResolveFrequencyRequest?.(req.id, 'aprobar')}
+                    style={theme?.buttonStyle}
+                    className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold hover:opacity-90 cursor-pointer"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    Aprobar y aplicar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onResolveFrequencyRequest?.(req.id, 'atendida')}
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-neutral-950 bg-white px-3 py-1.5 text-xs font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white cursor-pointer"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  Marcar como Atendida
+                </button>
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+
   return (
     <div className="w-full max-w-full overflow-x-hidden space-y-5">
       {/* FILA 1 — Barra Superior de Turno (Centrada a ancho completo en Membresías; con Total solo en vista legacy cash) */}
@@ -955,9 +1055,9 @@ export default function CashAndMembersPage({
             </div>
           )}
 
-          {/* Protagonist Switch: Padrón de Socios vs Avisos de pago por confirmar */}
+          {/* Protagonist Switch: Padrón de Socios vs Avisos de pago vs Solicitudes al Coach */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 pb-3">
-            <div className="inline-flex rounded-xl border border-neutral-200 bg-neutral-100 p-1">
+            <div className="inline-flex flex-wrap rounded-xl border border-neutral-200 bg-neutral-100 p-1 gap-1">
               <button
                 type="button"
                 onClick={() => setMainLeftTab('socios')}
@@ -977,11 +1077,32 @@ export default function CashAndMembersPage({
                 <BellRing className="h-3.5 w-3.5" />
                 Avisos de pago por confirmar ({pendingPaymentNotices.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setMainLeftTab('coach_requests')}
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  mainLeftTab === 'coach_requests'
+                    ? 'bg-white text-neutral-950 shadow-xs'
+                    : 'text-neutral-600'
+                }`}
+              >
+                <Dumbbell className="h-3.5 w-3.5" />
+                <span>Solicitudes al Coach</span>
+                {pendingCoachRequests.length > 0 ? (
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 font-mono text-[10px] font-extrabold text-white">
+                    {pendingCoachRequests.length}
+                  </span>
+                ) : (
+                  <span>(0)</span>
+                )}
+              </button>
             </div>
           </div>
 
           {mainLeftTab === 'avisos' ? (
             renderPaymentNoticesList()
+          ) : mainLeftTab === 'coach_requests' ? (
+            renderCoachRequestsInbox()
           ) : (
             <>
               <div className="relative">
@@ -1064,6 +1185,10 @@ export default function CashAndMembersPage({
                       transactions,
                       plans: activeMembershipPlans,
                     });
+                    const memberProgress = analyzeWorkoutProgressAndStaleSessions({
+                      member: m,
+                      accessLogs,
+                    });
 
                     return (
                       <div key={m.id} className="bg-white">
@@ -1107,6 +1232,12 @@ export default function CashAndMembersPage({
                                 {!hasValidPhone && (
                                   <span className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
                                     Sin WhatsApp
+                                  </span>
+                                )}
+                                {memberProgress.daysWithoutProgress >= 1 && (
+                                  <span className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                                    {memberProgress.daysWithoutProgress}{' '}
+                                    {memberProgress.daysWithoutProgress === 1 ? 'día' : 'días'} sin registrar progreso
                                   </span>
                                 )}
                               </div>
@@ -1985,6 +2116,7 @@ export default function CashAndMembersPage({
         <MemberDetailModal
           member={detailMember}
           renewals={renewals}
+          accessLogs={accessLogs}
           machines={machines}
           timeSlot={timeSlot}
           gymConfig={gymConfig}

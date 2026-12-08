@@ -289,6 +289,7 @@ const PEAK_SURGE_IDS = new Set(['MAC-01', 'MAC-04', 'MAC-08', 'MAC-09', 'MAC-14'
 
 export function isMachineOperational(machine) {
   if (!machine) return false;
+  if (machine.is_active === false) return false;
   const estado = machine.estado || 'activa';
   return estado === 'activa' && Number(machine.unidadesDisponibles) > 0;
 }
@@ -310,11 +311,17 @@ export function applyTimeSlotSimulation(machines, timeSlotId = 'pico') {
     }
 
     const validStates = new Set(['activa', 'mantenimiento', 'baja']);
-    const estado = validStates.has(machine.estado) ? machine.estado : 'activa';
+    const rawEstado =
+      machine.is_active === false && (!machine.estado || machine.estado === 'activa')
+        ? 'mantenimiento'
+        : machine.estado;
+    const estado = validStates.has(rawEstado) ? rawEstado : 'activa';
+    const isActive = machine.is_active === false ? false : estado === 'activa';
 
     return {
       ...machine,
       estado,
+      is_active: isActive,
       unidadesTotales: Math.max(1, Number(machine.unidadesTotales ?? machine.unidadesDisponibles ?? 1)),
       alternativaId: machine.alternativaId || '',
       ocupacionBase: base,
@@ -451,8 +458,20 @@ export function resolveManualCoachRoutine({
     const blockItems = [];
     (blk.ejercicios || []).forEach((item) => {
       const mId = item.machineId || item.id;
-      const machine = simById.get(mId);
-      if (!machine || !isMachineOperational(machine)) return;
+      const foundMachine = simById.get(mId);
+      const operational = Boolean(foundMachine && isMachineOperational(foundMachine));
+      const enMantenimiento = !operational;
+      const machine = foundMachine || {
+        id: mId || `MAINT-${bIdx + 1}`,
+        nombre: item.nombre || item.ejercicio || 'Equipo asignado',
+        grupoMuscular: item.grupoMuscular || 'General',
+        patronMovimiento: 'General',
+        zona: 'Piso',
+        estado: 'mantenimiento',
+        is_active: false,
+        unidadesDisponibles: 0,
+        ocupacionActual: 0,
+      };
 
       const ordenFinal = exercises.length + 1;
       const entry = {
@@ -466,14 +485,17 @@ export function resolveManualCoachRoutine({
         reps,
         descansoSeg,
         machine,
+        enMantenimiento,
         bloqueId: blk.id || `BLK-${bIdx + 1}`,
         bloqueTipo: tipo,
         bloqueLabel: blockLabel,
         wasSubstituted: false,
         wasSaturatedOriginally: false,
         movedInOrder: false,
-        orderBadge: blockLabel,
-        aiNote: `${blockLabel} · Asignado manualmente por Coach ${coachNombre}.`,
+        orderBadge: enMantenimiento ? 'Equipo en mantenimiento' : blockLabel,
+        aiNote: enMantenimiento
+          ? 'Equipo en mantenimiento · Solicita equipo alternativo o espera reactivación.'
+          : `${blockLabel} · Asignado manualmente por Coach ${coachNombre}.`,
         waitSavedMin: 0,
       };
       exercises.push(entry);

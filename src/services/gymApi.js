@@ -2017,9 +2017,19 @@ export function deleteGymMachine(state, machineId) {
     return { state, message: 'Equipo no encontrado.' };
   }
 
-  const updated = state.machines
-    .filter((m) => m.id !== machineId)
-    .map((m) => (m.alternativaId === machineId ? { ...m, alternativaId: '' } : m));
+  // Protección de rutinas existentes: desactivar / marcar en mantenimiento (is_active = false) sin borrar de BD
+  const nowIso = new Date().toISOString();
+  const updated = state.machines.map((m) =>
+    m.id === machineId
+      ? normalizeMachineRecord({
+          ...m,
+          estado: 'mantenimiento',
+          is_active: false,
+          unidadesDisponibles: 0,
+          updated_at: nowIso,
+        })
+      : m
+  );
 
   return {
     state: {
@@ -2027,11 +2037,11 @@ export function deleteGymMachine(state, machineId) {
       machines: updated,
       lastCheckinDisplay: refreshLastCheckinRoutine(state, updated),
       auditTrail: appendAudit(state.auditTrail, {
-        accion: 'BAJA_EQUIPO',
-        detalle: `${target.nombre} dado de baja definitiva del catálogo.`,
+        accion: 'DESACTIVAR_EQUIPO',
+        detalle: `${target.nombre} marcado en mantenimiento / inactivo (is_active = false) conservando rutinas.`,
       }),
     },
-    message: `Equipo "${target.nombre}" eliminado del catálogo.`,
+    message: `Equipo "${target.nombre}" marcado en mantenimiento (rutinas existentes conservadas).`,
   };
 }
 
@@ -3472,9 +3482,38 @@ export function recordMemberExerciseLog(
         updated_at: nowIso,
       });
     }
+    const baseRoutine = m.routine && typeof m.routine === 'object' ? m.routine : {};
+    const prevDayEntry = baseRoutine.completedDays?.[fecha];
+    const nextCompletedDays = {
+      ...(baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
+        ? baseRoutine.completedDays
+        : {}),
+      [fecha]:
+        prevDayEntry?.status === 'completed'
+          ? prevDayEntry
+          : {
+              dayKey: diaKey,
+              status: 'in_progress',
+              updatedAt: nowIso,
+            },
+    };
+    const nextRoutine = {
+      ...baseRoutine,
+      ...(cleanStatus === 'hecho' ? { lastWorkoutCompletedAt: nowIso } : {}),
+      activeSessionDate: prevDayEntry?.status === 'completed' ? null : fecha,
+      completedDays: nextCompletedDays,
+    };
+
     updatedMember = {
       ...m,
       exerciseLogs: filtered.slice(0, 300),
+      routine: nextRoutine,
+      ...(cleanStatus === 'hecho'
+        ? {
+            last_workout_completed_at: nowIso,
+            lastWorkoutCompletedAt: nowIso,
+          }
+        : {}),
       updated_at: nowIso,
     };
     return updatedMember;
@@ -3566,21 +3605,33 @@ export function submitMemberFrequencyRequest(
     throw new Error(`Ya enviaste una solicitud pendiente para ${evaluation.muscle}.`);
   }
 
+  const memberPhone = String(member.telefono || member.phone || '').trim();
+  const requestType = `Frecuencia ${evaluation.frequency} · ${evaluation.muscle}`;
+  const cleanNotes = String(nota || '').trim();
   const requestRecord = {
     id: `FREQ-${Date.now().toString().slice(-5)}`,
     uuid: `freq-${Date.now().toString().slice(-6)}`,
     gym_id: gymId,
     memberId: member.id,
+    member_id: member.id,
     memberNombre: member.nombre,
+    member_name: member.nombre,
+    memberPhone,
+    member_phone: memberPhone,
+    request_type: requestType,
+    requestType,
     coachAsignado: member.coachAsignado || 'Coach General',
     muscle: evaluation.muscle,
     frequency: evaluation.frequency,
     isLargeMuscle: evaluation.isLargeMuscle,
     warning: evaluation.warning || '',
-    nota: String(nota || '').trim(),
+    nota: cleanNotes,
+    notes: cleanNotes,
     schedulePatch: evaluation.schedulePatch,
     estado: 'pendiente',
+    status: 'pendiente',
     createdAt: nowIso,
+    created_at: nowIso,
     updated_at: nowIso,
   };
 
@@ -3613,7 +3664,10 @@ export function resolveMemberFrequencyRequest(
   if (!target) {
     throw new Error('Solicitud de frecuencia no encontrada.');
   }
-  const approve = String(accion).toLowerCase() === 'aprobar';
+  const cleanAccion = String(accion || 'aprobar').toLowerCase();
+  const approve = cleanAccion === 'aprobar';
+  const markAtendida = cleanAccion === 'atendida' || cleanAccion === 'atender';
+  const nextStatus = approve ? 'aprobada' : markAtendida ? 'atendida' : 'rechazada';
   const nowIso = new Date().toISOString();
   const actor = getActiveUser(state).nombre;
 
@@ -3621,7 +3675,8 @@ export function resolveMemberFrequencyRequest(
     r.id === requestId
       ? {
           ...r,
-          estado: approve ? 'aprobada' : 'rechazada',
+          estado: nextStatus,
+          status: nextStatus,
           respuestaCoach: String(respuestaCoach || '').trim(),
           resolvedAt: nowIso,
           resolvedBy: actor,
@@ -3658,13 +3713,19 @@ export function resolveMemberFrequencyRequest(
       frequencyRequests: nextRequests,
       auditTrail: appendAudit(state.auditTrail, {
         actor,
-        accion: approve ? 'FRECUENCIA_APROBADA_COACH' : 'FRECUENCIA_RECHAZADA_COACH',
-        detalle: `${target.memberNombre} · ${target.muscle} F${target.frequency}`,
+        accion: approve
+          ? 'FRECUENCIA_APROBADA_COACH'
+          : markAtendida
+          ? 'SOLICITUD_COACH_ATENDIDA'
+          : 'FRECUENCIA_RECHAZADA_COACH',
+        detalle: `${target.memberNombre} · ${target.request_type || `${target.muscle} F${target.frequency}`}`,
       }),
     },
     request: nextRequests.find((r) => r.id === requestId),
     message: approve
       ? `Frecuencia F${target.frequency} en ${target.muscle} aprobada y aplicada para ${target.memberNombre}.`
+      : markAtendida
+      ? `Solicitud de ${target.memberNombre} marcada como Atendida.`
       : `Solicitud de ${target.memberNombre} rechazada.`,
   };
 }

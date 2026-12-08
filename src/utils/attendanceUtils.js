@@ -373,3 +373,219 @@ export function applyMissedWorkoutAdjustment({
     };
   });
 }
+
+function parseIsoDayMs(isoStr) {
+  const clean = String(isoStr || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+  const ms = new Date(`${clean}T00:00:00`).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function diffCalendarDays(fromISO, toISO) {
+  const fromMs = parseIsoDayMs(fromISO);
+  const toMs = parseIsoDayMs(toISO);
+  if (fromMs === null || toMs === null) return null;
+  return Math.round((toMs - fromMs) / 86400000);
+}
+
+/**
+ * Evalúa:
+ * 1) Cuántos días lleva el socio asistiendo recientemente (`last_checkin` / logs) sin registrar avance (`last_workout_completed_at`).
+ * 2) Qué rutinas abiertas de días anteriores (`< todayISO`) quedaron sin completar y deben marcarse como `incomplete` ("Incompleta").
+ */
+export function analyzeWorkoutProgressAndStaleSessions({
+  member,
+  accessLogs = [],
+  referenceDate = new Date(),
+  staleOpenLocalDates = [],
+}) {
+  const ref = new Date(referenceDate);
+  const todayISO = toLocalISODate(ref);
+  if (!member || typeof member !== 'object') {
+    return {
+      todayISO,
+      lastWorkoutCompletedAt: null,
+      lastWorkoutCompletedISO: null,
+      lastCheckinISO: null,
+      hasRecentCheckin: false,
+      daysWithoutProgress: 0,
+      staleIncompleteDates: [],
+      incompleteHistoryDates: [],
+    };
+  }
+
+  const completedDates = [];
+  const rawCompletedField = String(
+    member.last_workout_completed_at || member.lastWorkoutCompletedAt || ''
+  ).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(rawCompletedField)) {
+    completedDates.push(rawCompletedField);
+  }
+  const routineLastCompleted = String(member.routine?.lastCompletedDate || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(routineLastCompleted)) {
+    completedDates.push(routineLastCompleted);
+  }
+  const completedDaysObj =
+    member.routine?.completedDays && typeof member.routine.completedDays === 'object'
+      ? member.routine.completedDays
+      : {};
+  Object.entries(completedDaysObj).forEach(([dateKey, entry]) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey) && entry?.status === 'completed') {
+      completedDates.push(String(entry.completedAt || dateKey));
+    }
+  });
+  const exLogs = Array.isArray(member.exerciseLogs) ? member.exerciseLogs : [];
+  exLogs.forEach((l) => {
+    if (l?.status === 'hecho' && /^\d{4}-\d{2}-\d{2}/.test(String(l.fecha || ''))) {
+      completedDates.push(String(l.updated_at || l.fecha));
+    }
+  });
+
+  completedDates.sort((a, b) => a.localeCompare(b));
+  const lastWorkoutCompletedAt =
+    completedDates.length > 0 ? completedDates[completedDates.length - 1] : null;
+  const lastWorkoutCompletedISO = lastWorkoutCompletedAt ? lastWorkoutCompletedAt.slice(0, 10) : null;
+
+  const checkinDateSet = extractCheckinDatesForMember(member.id, accessLogs, todayISO);
+  const rawLastCheckin = String(
+    member.last_checkin || member.ultimoCheckin || member.ultimaEntradaAt || ''
+  ).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(rawLastCheckin)) {
+    const d = rawLastCheckin.slice(0, 10);
+    if (d <= todayISO) checkinDateSet.add(d);
+  }
+  const allCheckinDates = [...checkinDateSet].filter((d) => d <= todayISO).sort();
+  const lastCheckinISO = allCheckinDates.length > 0 ? allCheckinDates[allCheckinDates.length - 1] : null;
+  const daysSinceLastCheckin = lastCheckinISO ? diffCalendarDays(lastCheckinISO, todayISO) : null;
+  const hasRecentCheckin = daysSinceLastCheckin !== null && daysSinceLastCheckin >= 0 && daysSinceLastCheckin <= 14;
+
+  const todayHasCompletedExercise = exLogs.some(
+    (l) => l?.fecha === todayISO && l?.status === 'hecho'
+  );
+  const completedToday =
+    lastWorkoutCompletedISO === todayISO ||
+    completedDaysObj?.[todayISO]?.status === 'completed' ||
+    todayHasCompletedExercise;
+
+  let daysWithoutProgress = 0;
+  if (hasRecentCheckin && !completedToday) {
+    const unloggedCheckinDates = allCheckinDates.filter((d) => {
+      if (lastWorkoutCompletedISO && d <= lastWorkoutCompletedISO) return false;
+      const dDiff = diffCalendarDays(d, todayISO);
+      return dDiff !== null && dDiff >= 0 && dDiff <= 30;
+    });
+
+    if (unloggedCheckinDates.length > 0) {
+      daysWithoutProgress = unloggedCheckinDates.length;
+    } else if (lastWorkoutCompletedISO && lastCheckinISO && lastCheckinISO >= lastWorkoutCompletedISO) {
+      daysWithoutProgress = Math.max(1, diffCalendarDays(lastWorkoutCompletedISO, todayISO) || 1);
+    } else if (!lastWorkoutCompletedISO) {
+      const fallbackDays = Math.max(
+        1,
+        Math.min(30, Number(member.streak ?? member.rachaActual ?? 0) || (daysSinceLastCheckin || 1))
+      );
+      daysWithoutProgress = fallbackDays;
+    }
+  }
+
+  // Detectar sesiones abiertas de días anteriores (< todayISO) que no fueron completadas -> "Incompleta"
+  const staleSet = new Set();
+  const activeSessDate = String(member.routine?.activeSessionDate || '').trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(activeSessDate) && activeSessDate < todayISO) {
+    if (completedDaysObj[activeSessDate]?.status !== 'completed') {
+      staleSet.add(activeSessDate);
+    }
+  }
+  Object.entries(completedDaysObj).forEach(([dateKey, entry]) => {
+    if (
+      /^\d{4}-\d{2}-\d{2}$/.test(dateKey) &&
+      dateKey < todayISO &&
+      (entry?.status === 'in_progress' || entry?.status === 'open')
+    ) {
+      staleSet.add(dateKey);
+    }
+  });
+  exLogs.forEach((l) => {
+    const f = String(l?.fecha || '').slice(0, 10);
+    if (
+      /^\d{4}-\d{2}-\d{2}$/.test(f) &&
+      f < todayISO &&
+      (l.status === 'hecho' || l.status === 'saltado') &&
+      completedDaysObj[f]?.status !== 'completed' &&
+      completedDaysObj[f]?.status !== 'incomplete'
+    ) {
+      staleSet.add(f);
+    }
+  });
+  (Array.isArray(staleOpenLocalDates) ? staleOpenLocalDates : []).forEach((d) => {
+    const clean = String(d || '').slice(0, 10);
+    if (
+      /^\d{4}-\d{2}-\d{2}$/.test(clean) &&
+      clean < todayISO &&
+      completedDaysObj[clean]?.status !== 'completed' &&
+      completedDaysObj[clean]?.status !== 'incomplete'
+    ) {
+      staleSet.add(clean);
+    }
+  });
+
+  const staleIncompleteDates = [...staleSet].sort();
+  const incompleteHistoryDates = [
+    ...new Set([
+      ...staleIncompleteDates,
+      ...Object.entries(completedDaysObj)
+        .filter(([, entry]) => entry?.status === 'incomplete')
+        .map(([d]) => d),
+    ]),
+  ].sort();
+
+  return {
+    todayISO,
+    lastWorkoutCompletedAt,
+    lastWorkoutCompletedISO,
+    lastCheckinISO,
+    hasRecentCheckin,
+    daysWithoutProgress,
+    staleIncompleteDates,
+    incompleteHistoryDates,
+  };
+}
+
+export function buildAutoClosedIncompleteRoutine(routine, staleDates = [], todayISO = toLocalISODate(new Date())) {
+  const baseRoutine = routine && typeof routine === 'object' ? routine : {};
+  const prevCompletedDays =
+    baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
+      ? { ...baseRoutine.completedDays }
+      : {};
+  const nowIso = new Date().toISOString();
+  let changed = false;
+
+  (Array.isArray(staleDates) ? staleDates : []).forEach((d) => {
+    const cleanDate = String(d || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) || cleanDate >= todayISO) return;
+    const prevEntry = prevCompletedDays[cleanDate];
+    if (prevEntry?.status === 'completed' || prevEntry?.status === 'incomplete') return;
+    const dt = new Date(`${cleanDate}T12:00:00`);
+    const dayKey = !Number.isNaN(dt.getTime()) ? JS_DAY_TO_KEY[dt.getDay()] : 'lunes';
+    prevCompletedDays[cleanDate] = {
+      ...(prevEntry && typeof prevEntry === 'object' ? prevEntry : {}),
+      dayKey: prevEntry?.dayKey || dayKey,
+      status: 'incomplete',
+      statusLabel: 'Incompleta',
+      closedAt: nowIso,
+      autoClosedIncomplete: true,
+    };
+    changed = true;
+  });
+
+  const activeSession = String(baseRoutine.activeSessionDate || '').slice(0, 10);
+  const clearStaleSession = Boolean(activeSession && activeSession < todayISO);
+  if (clearStaleSession) changed = true;
+
+  if (!changed) return null;
+  return {
+    ...baseRoutine,
+    activeSessionDate: clearStaleSession ? null : baseRoutine.activeSessionDate || null,
+    completedDays: prevCompletedDays,
+  };
+}

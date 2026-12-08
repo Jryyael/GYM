@@ -145,6 +145,11 @@ export function sanitizeMemberForClientPortal(member = {}) {
       : [],
     streak: Number(member.streak ?? member.rachaActual ?? 0) || 0,
     last_checkin: member.last_checkin || '',
+    last_workout_completed_at:
+      member.last_workout_completed_at || member.lastWorkoutCompletedAt || '',
+    lastWorkoutCompletedAt:
+      member.last_workout_completed_at || member.lastWorkoutCompletedAt || '',
+    exerciseLogs: Array.isArray(member.exerciseLogs) ? member.exerciseLogs : [],
     updated_at: member.updated_at || '',
   };
 }
@@ -475,15 +480,21 @@ export function normalizeMachineRecord(m = {}) {
       ? totales
       : Number(m.unidadesDisponibles);
   const disponibles = Math.min(totales, Math.max(0, Number.isFinite(rawDisp) ? rawDisp : totales));
-  const estado = validStates.has(m.estado) ? m.estado : 'activa';
+  const rawEstado =
+    m.is_active === false && (!m.estado || m.estado === 'activa')
+      ? 'mantenimiento'
+      : m.estado;
+  const estado = validStates.has(rawEstado) ? rawEstado : 'activa';
+  const isActive = m.is_active === false ? false : estado === 'activa';
 
   return {
     ...m,
     unidadesTotales: totales,
-    unidadesDisponibles: estado === 'baja' ? 0 : disponibles,
+    unidadesDisponibles: estado === 'baja' || !isActive ? 0 : disponibles,
     ocupacionActual: ocupacion,
     ocupacionEstimada: ocupacion,
     estado,
+    is_active: isActive,
     estadoOcupacion: deriveMachineStatus(ocupacion),
     alternativaId: typeof m.alternativaId === 'string' ? m.alternativaId : '',
     tiempoPromedioMin: Math.max(3, Number(m.tiempoPromedioMin) || 12),
