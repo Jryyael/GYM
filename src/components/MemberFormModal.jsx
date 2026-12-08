@@ -8,6 +8,7 @@ import {
   normalizarTelefono,
   resolveMemberPortalPin,
 } from '../utils/storage';
+import { normalizeMembershipPlans } from '../utils/memberEnrich';
 import ImagePickerField from './ImagePickerField';
 import FingerprintCaptureBox from './FingerprintCaptureBox';
 import { deleteNativeMemberFingerprint } from '../services/hardwareBridge';
@@ -41,6 +42,10 @@ export default function MemberFormModal({
 }) {
   const isEditing = Boolean(member);
   const prices = planPrices || MEMBERSHIP_RATES;
+  const availablePlans = useMemo(
+    () => normalizeMembershipPlans(gymConfig?.membershipPlans, prices),
+    [gymConfig?.membershipPlans, prices]
+  );
   const [draftMemberId] = useState(() => createDraftMemberUuid());
   const effectiveMemberId = member?.id || draftMemberId;
 
@@ -70,8 +75,8 @@ export default function MemberFormModal({
   const [fechaVencimiento, setFechaVencimiento] = useState(member?.fechaVencimiento || '');
 
   const [cobrarAhora, setCobrarAhora] = useState(true);
-  const [feeType, setFeeType] = useState('Mensualidad');
-  const [amount, setAmount] = useState(prices.Mensualidad || 750);
+  const [feeType, setFeeType] = useState(availablePlans[0]?.name || 'Mensualidad');
+  const [amount, setAmount] = useState(availablePlans[0]?.price ?? prices.Mensualidad ?? 750);
   const [method, setMethod] = useState('Efectivo');
 
   const [error, setError] = useState('');
@@ -169,7 +174,16 @@ export default function MemberFormModal({
           estaturaCm.trim() !== ''
             ? Math.min(250, Math.max(100, Math.round(Number(estaturaCm))))
             : null,
-        ...(isEditing ? { fechaVencimiento } : { cobrarAhora, feeType, amount, method }),
+        ...(isEditing
+          ? { fechaVencimiento }
+          : {
+              cobrarAhora,
+              feeType,
+              durationDays:
+                availablePlans.find((p) => p.name === feeType)?.duration_days || 30,
+              amount,
+              method,
+            }),
       });
       if (result === false || result?.ok === false) {
         setError(
@@ -473,23 +487,31 @@ export default function MemberFormModal({
 
               {cobrarAhora && (
                 <>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {['Mensualidad', 'Semana', 'Visita'].map((type) => (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {availablePlans.map((plan) => (
                       <button
-                        key={type}
+                        key={plan.id || plan.name}
                         type="button"
                         onClick={() => {
-                          setFeeType(type);
-                          setAmount(prices[type]);
+                          setFeeType(plan.name);
+                          setAmount(plan.price);
                         }}
-                        style={feeType === type ? theme?.buttonStyle : undefined}
-                        className={`rounded-lg border px-2 py-1.5 text-xs font-semibold cursor-pointer ${
-                          feeType === type
+                        style={feeType === plan.name ? theme?.buttonStyle : undefined}
+                        className={`rounded-lg border px-2.5 py-2 text-left text-xs font-semibold cursor-pointer flex items-center justify-between gap-2 ${
+                          feeType === plan.name
                             ? 'border-transparent'
-                            : 'border-neutral-200 bg-white text-neutral-700'
+                            : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400'
                         }`}
                       >
-                        {type}
+                        <span className="truncate">
+                          {plan.name}{' '}
+                          <span className="opacity-75 font-mono text-[11px]">
+                            ({plan.duration_days}d)
+                          </span>
+                        </span>
+                        <span className="font-mono font-bold shrink-0">
+                          {formatMXN(plan.price)}
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -510,7 +532,13 @@ export default function MemberFormModal({
                       type="number"
                       min={10}
                       disabled={!isAdmin}
-                      value={isAdmin ? amount : prices[feeType] || amount}
+                      value={
+                        isAdmin
+                          ? amount
+                          : availablePlans.find((p) => p.name === feeType)?.price ??
+                            prices[feeType] ??
+                            amount
+                      }
                       onChange={(e) => isAdmin && setAmount(e.target.value)}
                       className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold text-neutral-950 disabled:bg-neutral-100 disabled:text-neutral-600 focus:outline-none"
                     />

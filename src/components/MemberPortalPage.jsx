@@ -39,6 +39,8 @@ import { filterCollectionByGymId } from '../services/gymApi';
 import {
   authenticateMemberPortalInSupabase,
   completeMemberDailyRoutineInCloud,
+  fetchGymSchedulesFromCloud,
+  fetchMembershipPlansFromCloud,
   isSupabaseConfigured,
   pullGymDataFromCloud,
   registerMemberQrCheckinInCloud,
@@ -64,7 +66,14 @@ import {
   buildMemberQrMatrix,
   resolveGymPortalNotices,
 } from '../utils/portalCommunity';
-import { enrichMember, toISODate } from '../utils/memberEnrich';
+import {
+  enrichMember,
+  normalizeGymSchedules,
+  normalizeMembershipPlans,
+  resolvePlanDurationDays,
+  schedulesToDiasApertura,
+  toISODate,
+} from '../utils/memberEnrich';
 import {
   WEEKDAY_LABELS,
   WEEKDAY_ORDER,
@@ -242,6 +251,12 @@ export default function MemberPortalPage({
   const [cuandoPaga, setCuandoPaga] = useState('Hoy');
   const [horaLlegada, setHoraLlegada] = useState('18:00');
   const [metodoPago, setMetodoPago] = useState('Efectivo');
+  const [gymSchedules, setGymSchedules] = useState(() =>
+    normalizeGymSchedules(gymConfig?.schedules, gymConfig?.diasApertura, gymConfig?.horarioOperacion)
+  );
+  const [membershipPlans, setMembershipPlans] = useState(() =>
+    normalizeMembershipPlans(gymConfig?.membershipPlans, gymConfig?.preciosPlanes)
+  );
   const [tarifaNotice, setTarifaNotice] = useState('Mensualidad');
   const [noticeMessage, setNoticeMessage] = useState('');
   const [noticeError, setNoticeError] = useState('');
@@ -271,6 +286,16 @@ export default function MemberPortalPage({
     if (!isOfflineEffective && isSupabaseConfigured()) {
       const targetGymId = activeSession.gym_id || gymId;
       let active = true;
+      fetchGymSchedulesFromCloud(targetGymId).then((schedRes) => {
+        if (active && schedRes?.ok && Array.isArray(schedRes.schedules)) {
+          setGymSchedules(schedRes.schedules);
+        }
+      });
+      fetchMembershipPlansFromCloud(targetGymId).then((plansRes) => {
+        if (active && plansRes?.ok && Array.isArray(plansRes.plans)) {
+          setMembershipPlans(plansRes.plans);
+        }
+      });
       pullGymDataFromCloud(targetGymId)
         .then((cloudData) => {
           if (!active || !cloudData?.ok) return;
@@ -891,9 +916,28 @@ export default function MemberPortalPage({
     onPortalSessionChange?.(null);
   };
 
+  const effectiveSchedules = useMemo(
+    () =>
+      normalizeGymSchedules(
+        gymSchedules,
+        remoteGym?.diasApertura || gymConfig?.diasApertura,
+        gymConfig?.horarioOperacion
+      ),
+    [gymSchedules, remoteGym?.diasApertura, gymConfig?.diasApertura, gymConfig?.horarioOperacion]
+  );
+
   const effectiveOpeningDays = useMemo(
-    () => normalizeOpeningDays(remoteGym?.diasApertura || gymConfig?.diasApertura),
-    [remoteGym?.diasApertura, gymConfig?.diasApertura]
+    () =>
+      normalizeOpeningDays({
+        ...schedulesToDiasApertura(effectiveSchedules),
+        ...(remoteGym?.diasApertura || {}),
+      }),
+    [effectiveSchedules, remoteGym?.diasApertura]
+  );
+
+  const activeMembershipPlans = useMemo(
+    () => normalizeMembershipPlans(membershipPlans, gymConfig?.preciosPlanes),
+    [membershipPlans, gymConfig?.preciosPlanes]
   );
 
   const attendanceStats = useMemo(() => {
@@ -1627,14 +1671,8 @@ export default function MemberPortalPage({
   // Authenticated computed values (pure JS, zero hooks below early return)
   const isExpired = member.estadoVencimiento === 'vencido';
   const isExpiring = member.estadoVencimiento === 'por_vencer';
-  const planTotalDays =
-    member.tarifaHabitual === 'Trimestral'
-      ? 90
-      : member.tarifaHabitual === 'Semana'
-      ? 7
-      : member.tarifaHabitual === 'Visita'
-      ? 1
-      : 30;
+  const activeMemberPlanName = member?.plan || member?.tarifaHabitual || 'Mensualidad';
+  const planTotalDays = resolvePlanDurationDays(activeMemberPlanName, activeMembershipPlans);
   const remainingCycleDays = isExpired ? 0 : Math.max(0, Number(member.diasRestantes) || 0);
   const membershipProgressPct = Math.min(
     100,
@@ -1752,7 +1790,7 @@ export default function MemberPortalPage({
                 Hola, {firstName}
               </div>
               <div className="text-[11px] font-mono font-semibold text-zinc-400 truncate">
-                {memberCodeLabel} · {member?.tarifaHabitual || 'Mensualidad'}
+                {memberCodeLabel} · {activeMemberPlanName}
               </div>
             </div>
           </div>
@@ -1946,7 +1984,7 @@ export default function MemberPortalPage({
                     <CreditCard className="h-3.5 w-3.5 text-zinc-300" /> Membresía
                   </div>
                   <div className="text-lg font-black text-white mt-0.5">
-                    {member?.tarifaHabitual || 'Mensualidad'}
+                    {activeMemberPlanName}
                   </div>
                 </div>
                 <span
@@ -2089,12 +2127,11 @@ export default function MemberPortalPage({
                         onChange={(e) => setTarifaNotice(e.target.value)}
                         className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-xs font-semibold text-white"
                       >
-                        <option value="Mensualidad">
-                          Mensualidad ({formatMXN(prices.Mensualidad || prices.mensualidad || 750)})
-                        </option>
-                        <option value="Semana">
-                          Semana ({formatMXN(prices.Semana || prices.semana || 260)})
-                        </option>
+                        {activeMembershipPlans.map((plan) => (
+                          <option key={plan.id || plan.name} value={plan.name}>
+                            {plan.name} · {plan.duration_days}d ({formatMXN(plan.price)})
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
@@ -2116,6 +2153,36 @@ export default function MemberPortalPage({
                   </div>
                 </form>
               )}
+            </section>
+
+            {/* Horarios del Gimnasio (public.gym_schedules ordenados Lunes a Domingo) */}
+            <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-2">
+                  <Clock className="h-4 w-4 text-emerald-400" /> Horarios de atención
+                </h2>
+                <span className="text-[11px] font-mono text-zinc-400">7 días</span>
+              </div>
+
+              <div className="divide-y divide-zinc-800/80 rounded-2xl border border-zinc-800/90 bg-zinc-900/60 overflow-hidden">
+                {effectiveSchedules.map((sched) => (
+                  <div
+                    key={`portal-sched-${sched.day_of_week}`}
+                    className="flex items-center justify-between px-3.5 py-2 text-xs"
+                  >
+                    <span className="font-bold text-zinc-200">{sched.day_name}</span>
+                    {sched.is_open ? (
+                      <span className="font-mono font-bold text-emerald-400">
+                        {sched.open_time} – {sched.close_time} hrs
+                      </span>
+                    ) : (
+                      <span className="rounded-full border border-red-500/40 bg-red-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase text-red-300">
+                        Cerrado
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
             </section>
 
             {/* Sección Inferior: Avisos y Eventos */}
@@ -3061,7 +3128,7 @@ export default function MemberPortalPage({
                   <div>
                     <div className="text-[10px] uppercase tracking-wider text-zinc-400">Plan</div>
                     <div className="font-bold text-white mt-0.5">
-                      {member?.tarifaHabitual || 'Mensualidad'}
+                      {activeMemberPlanName}
                     </div>
                   </div>
                   <div className="text-right">
@@ -3329,7 +3396,7 @@ export default function MemberPortalPage({
                   <div>
                     <div className="text-[10px] uppercase text-zinc-400">Plan y vencimiento</div>
                     <div className="font-bold text-white">
-                      {member?.tarifaHabitual || 'Mensualidad'} · {member?.fechaVencimiento || '—'}
+                      {activeMemberPlanName} · {member?.fechaVencimiento || '—'}
                     </div>
                   </div>
                 </div>

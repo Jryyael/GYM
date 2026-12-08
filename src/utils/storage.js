@@ -862,6 +862,14 @@ export function normalizeLoadedState(parsed) {
               ...fallback.gymConfig.preciosPlanes,
               ...(parsed.gymConfig.preciosPlanes || {}),
             },
+            membershipPlans:
+              Array.isArray(parsed.gymConfig.membershipPlans) && parsed.gymConfig.membershipPlans.length > 0
+                ? parsed.gymConfig.membershipPlans
+                : fallback.gymConfig.membershipPlans,
+            schedules:
+              Array.isArray(parsed.gymConfig.schedules) && parsed.gymConfig.schedules.length > 0
+                ? parsed.gymConfig.schedules
+                : fallback.gymConfig.schedules,
             horarioOperacion: {
               apertura: /^\d{2}:\d{2}$/.test(parsed.gymConfig.horarioOperacion?.apertura || '')
                 ? parsed.gymConfig.horarioOperacion.apertura

@@ -337,7 +337,8 @@ export default function CounterPOSPage({
       (firstMembership
         ? computeMembershipExpiryISO(
             firstMembership.memberData?.fechaVencimiento || toISODate(),
-            firstMembership.planName || firstMembership.planId || 'Mensualidad'
+            firstMembership.planName || firstMembership.planId || 'Mensualidad',
+            firstMembership.durationDays || null
           )
         : undefined);
     const receipt =

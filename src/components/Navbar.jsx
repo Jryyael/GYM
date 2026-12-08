@@ -39,7 +39,7 @@ import JsoLogo from './JsoLogo';
 import RoleBadge, { RoleIcon, normalizeRoleKey } from './RoleBadge';
 
 function formatOfficialNavRole(rol) {
-  if (rol === 'Admin') return 'Dueño / Admin';
+  if (rol === 'Admin') return 'Admin';
   if (rol === 'Coach') return 'Coach';
   return 'Recepcionista';
 }

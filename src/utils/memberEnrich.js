@@ -44,29 +44,159 @@ export function addMonthsAndDaysISO(baseDateStr, monthsToAdd = 1, extraDays = 1)
   return toISODate(withExtra);
 }
 
-/**
- * Calculates expiry ISO date for a plan.
- * Mensualidad grants 1 full calendar month + 1 extra courtesy day
- * so the member never loses their sign-up/renewal day.
- */
-export function computeMembershipExpiryISO(baseDateStr, feeType = 'Mensualidad') {
+export const CANONICAL_PLANS_FALLBACK = [
+  { id: 'plan-mensualidad', name: 'Mensualidad', duration_days: 30, price: 750, sort_order: 1, active: true },
+  { id: 'plan-mensualidad-estudiante', name: 'Mensualidad Estudiante', duration_days: 30, price: 600, sort_order: 2, active: true },
+  { id: 'plan-quincena', name: 'Quincena', duration_days: 15, price: 420, sort_order: 3, active: true },
+  { id: 'plan-semana', name: 'Semana', duration_days: 7, price: 260, sort_order: 4, active: true },
+  { id: 'plan-visita', name: 'Visita', duration_days: 1, price: 90, sort_order: 5, active: true },
+];
+
+export const CANONICAL_SCHEDULES_FALLBACK = [
+  { day_of_week: 1, day_name: 'Lunes', is_open: true, open_time: '06:00', close_time: '22:00' },
+  { day_of_week: 2, day_name: 'Martes', is_open: true, open_time: '06:00', close_time: '22:00' },
+  { day_of_week: 3, day_name: 'Miércoles', is_open: true, open_time: '06:00', close_time: '22:00' },
+  { day_of_week: 4, day_name: 'Jueves', is_open: true, open_time: '06:00', close_time: '22:00' },
+  { day_of_week: 5, day_name: 'Viernes', is_open: true, open_time: '06:00', close_time: '22:00' },
+  { day_of_week: 6, day_name: 'Sábado', is_open: true, open_time: '07:00', close_time: '18:00' },
+  { day_of_week: 7, day_name: 'Domingo', is_open: false, open_time: '08:00', close_time: '14:00' },
+];
+
+const SCHEDULE_DAY_KEYS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
+
+function formatTimeHHMM(raw, fallback = '06:00') {
+  const s = String(raw || '').trim();
+  const match = s.match(/^(\d{2}:\d{2})/);
+  return match ? match[1] : fallback;
+}
+
+export function normalizeGymSchedules(rawSchedules = null, fallbackOpeningDays = null, fallbackHorario = null) {
+  const arr = Array.isArray(rawSchedules) ? rawSchedules : [];
+  const byDow = new Map();
+  for (const r of arr) {
+    if (!r || typeof r !== 'object') continue;
+    const dow = Number(r.day_of_week);
+    if (dow >= 1 && dow <= 7) {
+      byDow.set(dow, r);
+    }
+  }
+  const openTimeFallback = formatTimeHHMM(fallbackHorario?.apertura, '06:00');
+  const closeTimeFallback = formatTimeHHMM(fallbackHorario?.cierre, '22:00');
+
+  return CANONICAL_SCHEDULES_FALLBACK.map((def) => {
+    const found = byDow.get(def.day_of_week);
+    const dayKey = SCHEDULE_DAY_KEYS[def.day_of_week - 1];
+    const defaultOpenFlag =
+      fallbackOpeningDays && typeof fallbackOpeningDays[dayKey] === 'boolean'
+        ? fallbackOpeningDays[dayKey]
+        : def.is_open;
+    return {
+      ...(found?.id ? { id: found.id } : {}),
+      ...(found?.gym_id ? { gym_id: found.gym_id } : {}),
+      day_of_week: def.day_of_week,
+      day_name: String(found?.day_name || def.day_name).trim() || def.day_name,
+      is_open: found && typeof found.is_open === 'boolean' ? found.is_open : Boolean(defaultOpenFlag),
+      open_time: formatTimeHHMM(found?.open_time, def.day_of_week <= 5 ? openTimeFallback : def.open_time),
+      close_time: formatTimeHHMM(found?.close_time, def.day_of_week <= 5 ? closeTimeFallback : def.close_time),
+    };
+  });
+}
+
+export function schedulesToDiasApertura(schedules = []) {
+  const normalized = normalizeGymSchedules(schedules);
+  const out = {};
+  normalized.forEach((row) => {
+    const key = SCHEDULE_DAY_KEYS[row.day_of_week - 1];
+    if (key) out[key] = Boolean(row.is_open);
+  });
+  return out;
+}
+
+export function normalizeMembershipPlans(rawPlans = null, preciosPlanes = null) {
+  const arr = Array.isArray(rawPlans) ? rawPlans : [];
+  const priceMap = preciosPlanes && typeof preciosPlanes === 'object' ? preciosPlanes : {};
+  const byName = new Map();
+  for (const p of arr) {
+    if (!p || typeof p !== 'object' || !p.name) continue;
+    if (p.active === false) continue;
+    byName.set(String(p.name).trim().toLowerCase(), p);
+  }
+  const merged = CANONICAL_PLANS_FALLBACK.map((def) => {
+    const found = byName.get(def.name.toLowerCase());
+    const overridePrice = priceMap[def.name] ?? priceMap[def.name.toLowerCase()];
+    const resolvedPrice = Number(found?.price ?? overridePrice ?? def.price);
+    const resolvedDays = Number(found?.duration_days ?? def.duration_days);
+    return {
+      id: found?.id || def.id,
+      ...(found?.gym_id ? { gym_id: found.gym_id } : {}),
+      name: found?.name || def.name,
+      duration_days: Number.isFinite(resolvedDays) && resolvedDays > 0 ? Math.round(resolvedDays) : def.duration_days,
+      price: Number.isFinite(resolvedPrice) && resolvedPrice > 0 ? resolvedPrice : def.price,
+      sort_order: Number(found?.sort_order ?? def.sort_order) || def.sort_order,
+      active: found?.active !== false,
+    };
+  });
+  return merged.sort((a, b) => a.sort_order - b.sort_order);
+}
+
+export function buildPricesMapFromPlans(plans = []) {
+  const normalized = normalizeMembershipPlans(plans);
+  const map = {};
+  normalized.forEach((p) => {
+    map[p.name] = Number(p.price) || 0;
+  });
+  return map;
+}
+
+export function resolvePlanDurationDays(feeType = 'Mensualidad', plans = null) {
   const key = String(feeType || 'Mensualidad').toLowerCase().trim();
-  if (key === 'trimestral') {
-    return addMonthsAndDaysISO(baseDateStr, 3, 1);
+  const list = Array.isArray(plans) && plans.length > 0 ? plans : CANONICAL_PLANS_FALLBACK;
+  const matched = list.find((p) => String(p?.name || '').toLowerCase().trim() === key);
+  if (matched && Number(matched.duration_days) > 0) {
+    return Math.round(Number(matched.duration_days));
   }
-  if (key === 'mensualidad') {
-    return addMonthsAndDaysISO(baseDateStr, 1, 1);
+  if (key.includes('estudiante')) return 30;
+  if (key === 'mensualidad') return 30;
+  if (key === 'quincena') return 15;
+  if (key === 'semana') return 7;
+  if (key === 'visita') return 1;
+  if (key === 'trimestral') return 90;
+  return 30;
+}
+
+/**
+ * Calculates expiry ISO date for a plan using duration_days.
+ * - Active members renewing in advance stack from baseDateStr (current expiry_date).
+ * - "Visita" (1 day) always resolves to today (toISODate()) so it expires at the end of the day.
+ */
+export function computeMembershipExpiryISO(
+  baseDateStr,
+  feeType = 'Mensualidad',
+  explicitDurationDays = null,
+  plans = null
+) {
+  const key = String(feeType || 'Mensualidad').toLowerCase().trim();
+  const days =
+    Number.isFinite(Number(explicitDurationDays)) && Number(explicitDurationDays) > 0
+      ? Math.round(Number(explicitDurationDays))
+      : resolvePlanDurationDays(feeType, plans);
+
+  if (days === 1 || key === 'visita') {
+    return toISODate();
   }
-  if (key === 'semana') {
-    return addDaysISO(baseDateStr, 7);
-  }
-  return addDaysISO(baseDateStr, 1);
+  const today = toISODate();
+  const effectiveBase =
+    baseDateStr && String(baseDateStr).slice(0, 10) > today
+      ? String(baseDateStr).slice(0, 10)
+      : today;
+  return addDaysISO(effectiveBase, days);
 }
 
 export function diffDaysFromToday(targetDateStr, now = new Date()) {
-  if (!targetDateStr) return null;
+  const cleanTarget = String(targetDateStr || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanTarget)) return null;
   const todayMidnight = new Date(`${toISODate(now)}T00:00:00`).getTime();
-  const targetMidnight = new Date(`${targetDateStr}T00:00:00`).getTime();
+  const targetMidnight = new Date(`${cleanTarget}T00:00:00`).getTime();
   if (Number.isNaN(targetMidnight)) return null;
   return Math.round((targetMidnight - todayMidnight) / MS_PER_DAY);
 }
@@ -176,9 +306,120 @@ export function appendRoutineHistoryEntry(member, newObjetivo, now = new Date())
   return currentHistory;
 }
 
+export function hasMemberRenewedAfterSignup(member, options = {}) {
+  if (!member) return false;
+  const { renewals = [], transactions = [], plans = null } = options;
+  const memberId = String(member.id || '');
+  const rawSignup = String(member.fechaInicioGym || member.created_at || '').trim().slice(0, 10);
+  const signupDate = /^\d{4}-\d{2}-\d{2}$/.test(rawSignup) ? rawSignup : '';
+
+  if (memberId && Array.isArray(renewals) && renewals.length > 0) {
+    const memberRenewals = renewals.filter((r) => String(r?.memberId || '') === memberId);
+    if (memberRenewals.length >= 2) return true;
+    if (memberRenewals.length === 1) {
+      const rDate = String(memberRenewals[0]?.fecha || '').trim().slice(0, 10);
+      if (!signupDate || (rDate && rDate > signupDate)) return true;
+    }
+  }
+
+  if (memberId && Array.isArray(transactions) && transactions.length > 0) {
+    const memberTx = transactions.filter(
+      (t) =>
+        String(t?.memberId || '') === memberId &&
+        t?.anulada !== true &&
+        t?.categoria !== 'Tienda POS'
+    );
+    if (memberTx.length >= 2) return true;
+    if (memberTx.length === 1) {
+      const tDate = String(memberTx[0]?.fecha || '').trim().slice(0, 10);
+      if (signupDate && tDate && tDate > signupDate) return true;
+    }
+  }
+
+  const totalRenov = Number(member.renovacionesTotales);
+  const lastPay = String(member.ultimoPagoFecha || '').trim().slice(0, 10);
+  if (Number.isFinite(totalRenov) && totalRenov >= 2) return true;
+  if (lastPay && /^\d{4}-\d{2}-\d{2}$/.test(lastPay)) {
+    if (signupDate && lastPay > signupDate) return true;
+    if (!signupDate && Number.isFinite(totalRenov) && totalRenov >= 1) return true;
+  }
+
+  const rawExpiry = String(member.expiry_date || member.fechaVencimiento || '').trim().slice(0, 10);
+  if (signupDate && /^\d{4}-\d{2}-\d{2}$/.test(rawExpiry)) {
+    const planDays = resolvePlanDurationDays(
+      member.plan || member.tarifaHabitual || member.tipoPlan || 'Mensualidad',
+      plans
+    );
+    const startMs = new Date(`${signupDate}T00:00:00`).getTime();
+    const expMs = new Date(`${rawExpiry}T00:00:00`).getTime();
+    if (!Number.isNaN(startMs) && !Number.isNaN(expMs)) {
+      const spanDays = Math.round((expMs - startMs) / MS_PER_DAY);
+      if (spanDays > planDays + 5) return true;
+    }
+  }
+
+  return false;
+}
+
+export function resolveAdminMemberCardStatus(member, options = {}) {
+  const { now = new Date() } = options;
+  const rawExpiry = String(member?.expiry_date || member?.fechaVencimiento || '').trim().slice(0, 10);
+  const parsedDiff = /^\d{4}-\d{2}-\d{2}$/.test(rawExpiry) ? diffDaysFromToday(rawExpiry, now) : null;
+  const daysLeft =
+    parsedDiff !== null
+      ? parsedDiff
+      : Number.isFinite(Number(member?.diasRestantes))
+      ? Number(member.diasRestantes)
+      : -999;
+
+  if (daysLeft > 5) {
+    return {
+      daysLeft,
+      expiryISO: rawExpiry,
+      isExpired: false,
+      tier: 'vigente',
+      badgeText: `Vigente · Faltan ${daysLeft}d`,
+      badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+      dateSuffixText: '· Al corriente',
+      dateSuffixClass: 'text-emerald-700 font-bold',
+      nuncaRenovoExpired: false,
+    };
+  }
+
+  if (daysLeft >= 0) {
+    return {
+      daysLeft,
+      expiryISO: rawExpiry,
+      isExpired: false,
+      tier: 'por_vencer',
+      badgeText: daysLeft === 0 ? 'Por vencer · Vence hoy' : `Por vencer · Faltan ${daysLeft}d`,
+      badgeClass: 'bg-amber-50 text-amber-900 border-amber-300',
+      dateSuffixText: '· Por vencer',
+      dateSuffixClass: 'text-amber-700 font-bold',
+      nuncaRenovoExpired: false,
+    };
+  }
+
+  const daysAgo = Math.abs(daysLeft);
+  const renewedAfterSignup = hasMemberRenewedAfterSignup(member, options);
+  return {
+    daysLeft,
+    expiryISO: rawExpiry,
+    isExpired: true,
+    tier: 'vencido',
+    badgeText: `Vencida · Venció hace ${daysAgo}d`,
+    badgeClass: 'bg-red-50 text-red-800 border-red-300',
+    dateSuffixText: renewedAfterSignup ? '· Vencida' : '· Nunca renovó',
+    dateSuffixClass: 'text-red-700 font-bold',
+    nuncaRenovoExpired: !renewedAfterSignup,
+  };
+}
+
 export function enrichMember(member, now = new Date()) {
-  const diasDiff = diffDaysFromToday(member.fechaVencimiento, now);
-  const nuncaRenovo = Boolean(!member.ultimoPagoFecha || (member.renovacionesTotales || 0) === 0);
+  const rawExpiry = String(member.fechaVencimiento || member.expiry_date || '').trim().slice(0, 10);
+  const diasDiff = diffDaysFromToday(rawExpiry, now);
+  const nuncaRenovo =
+    (diasDiff === null || diasDiff < 0) && !hasMemberRenewedAfterSignup(member);
 
   let estadoVencimiento = 'al_dia';
   let estadoEtiqueta = 'Al día';

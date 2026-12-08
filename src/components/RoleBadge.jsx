@@ -10,7 +10,7 @@ export function normalizeRoleKey(rawRol) {
 
 export function getRoleDisplayLabel(rawRol) {
   const key = normalizeRoleKey(rawRol);
-  if (key === 'Admin') return 'Dueño / Admin';
+  if (key === 'Admin') return 'Admin';
   if (key === 'Coach') return 'Coach';
   return 'Recepcionista';
 }

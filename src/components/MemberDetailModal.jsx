@@ -26,6 +26,7 @@ import {
   buildMonthlyRoutinePdfData,
   buildMonthlyRoutineTextWhatsApp,
 } from '../utils/routinePdf';
+import { normalizeMembershipPlans } from '../utils/memberEnrich';
 import FingerprintCaptureBox from './FingerprintCaptureBox';
 import SafeImage from './SafeImage';
 
@@ -429,9 +430,9 @@ export default function MemberDetailModal({
                   onChange={(e) => setTarifaHabitual(e.target.value)}
                   className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
                 >
-                  {PLANS.map((pl) => (
-                    <option key={pl} value={pl}>
-                      {pl} ({formatMXN(prices[pl])})
+                  {normalizeMembershipPlans(gymConfig?.membershipPlans, prices).map((pl) => (
+                    <option key={pl.id || pl.name} value={pl.name}>
+                      {pl.name} · {pl.duration_days}d ({formatMXN(pl.price)})
                     </option>
                   ))}
                 </select>

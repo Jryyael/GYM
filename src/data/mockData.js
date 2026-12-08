@@ -3,11 +3,31 @@ import { DEFAULT_MOTIVATIONAL_QUOTES } from '../utils/portalRecommendations.js';
 
 export const GYM_CAPACITY = 120;
 
+export const DEFAULT_MEMBERSHIP_PLANS = [
+  { id: 'plan-mensualidad', name: 'Mensualidad', duration_days: 30, price: 750, sort_order: 1, active: true },
+  { id: 'plan-mensualidad-estudiante', name: 'Mensualidad Estudiante', duration_days: 30, price: 600, sort_order: 2, active: true },
+  { id: 'plan-quincena', name: 'Quincena', duration_days: 15, price: 420, sort_order: 3, active: true },
+  { id: 'plan-semana', name: 'Semana', duration_days: 7, price: 260, sort_order: 4, active: true },
+  { id: 'plan-visita', name: 'Visita', duration_days: 1, price: 90, sort_order: 5, active: true },
+];
+
 export const MEMBERSHIP_RATES = {
   Mensualidad: 750,
+  'Mensualidad Estudiante': 600,
+  Quincena: 420,
   Semana: 260,
   Visita: 90,
 };
+
+export const DEFAULT_GYM_SCHEDULES = [
+  { day_of_week: 1, day_name: 'Lunes', is_open: true, open_time: '06:00', close_time: '22:00' },
+  { day_of_week: 2, day_name: 'Martes', is_open: true, open_time: '06:00', close_time: '22:00' },
+  { day_of_week: 3, day_name: 'Miércoles', is_open: true, open_time: '06:00', close_time: '22:00' },
+  { day_of_week: 4, day_name: 'Jueves', is_open: true, open_time: '06:00', close_time: '22:00' },
+  { day_of_week: 5, day_name: 'Viernes', is_open: true, open_time: '06:00', close_time: '22:00' },
+  { day_of_week: 6, day_name: 'Sábado', is_open: true, open_time: '07:00', close_time: '18:00' },
+  { day_of_week: 7, day_name: 'Domingo', is_open: false, open_time: '08:00', close_time: '14:00' },
+];
 
 export const PAYMENT_METHODS = ['Efectivo', 'Transferencia', 'Tarjeta'];
 
@@ -94,6 +114,7 @@ export function createDefaultGymConfig() {
       sabado: true,
       domingo: false,
     },
+    schedules: DEFAULT_GYM_SCHEDULES.map((d) => ({ ...d })),
     coloresPorZona: {
       headerBg: '#FFFFFF',
       headerText: 'auto',
@@ -112,10 +133,9 @@ export function createDefaultGymConfig() {
       autoLimpiarSegundos: 0,
     },
     preciosPlanes: {
-      Mensualidad: 750,
-      Semana: 260,
-      Visita: 90,
+      ...MEMBERSHIP_RATES,
     },
+    membershipPlans: DEFAULT_MEMBERSHIP_PLANS.map((p) => ({ ...p })),
     plantillasRutina: {
       hombre: { ...DEFAULT_WEEKLY_SPLITS.hombre },
       mujer: { ...DEFAULT_WEEKLY_SPLITS.mujer },

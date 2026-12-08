@@ -1,9 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Check, Pencil, Pipette, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, Check, Clock, Copy, Pencil, Pipette, RotateCcw, Save, X } from 'lucide-react';
 import { MEMBERSHIP_RATES } from '../data/mockData';
 import { downloadJsonBackup, parseBackupFileText } from '../utils/exportData';
 import { WEEKDAY_KEYS_ORDER, normalizeOpeningDays } from '../utils/attendanceUtils';
+import {
+  buildPricesMapFromPlans,
+  normalizeGymSchedules,
+  normalizeMembershipPlans,
+  schedulesToDiasApertura,
+} from '../utils/memberEnrich';
+import {
+  fetchGymSchedulesFromCloud,
+  fetchMembershipPlansFromCloud,
+  isSupabaseConfigured,
+  upsertGymSchedulesToCloud,
+  upsertMembershipPlansToCloud,
+} from '../services/syncEngine';
 import {
   DEFAULT_MOTIVATIONAL_QUOTES,
   normalizeMotivationalQuotes,
@@ -22,13 +35,13 @@ import LocalBridgeConnectorCard from '../components/LocalBridgeConnectorCard';
 import RoleBadge from '../components/RoleBadge';
 
 const OFFICIAL_ROLES = [
-  { id: 'Admin', label: 'Dueño / Admin' },
+  { id: 'Admin', label: 'Admin' },
   { id: 'Recepcionista', label: 'Recepcionista' },
   { id: 'Coach', label: 'Coach' },
 ];
 
 function getOfficialRoleLabel(rol) {
-  if (rol === 'Admin') return 'Dueño / Admin';
+  if (rol === 'Admin') return 'Admin';
   if (rol === 'Coach') return 'Coach';
   return 'Recepcionista';
 }
@@ -335,18 +348,18 @@ export default function SettingsPage({
     gymConfig.mostrarPantallazo !== false
   );
 
-  const [precioMensualidad, setPrecioMensualidad] = useState(initialPrices.Mensualidad ?? 750);
-  const [precioSemana, setPrecioSemana] = useState(initialPrices.Semana ?? 260);
-  const [precioVisita, setPrecioVisita] = useState(initialPrices.Visita ?? 90);
-  const [diasApertura, setDiasApertura] = useState(() =>
-    normalizeOpeningDays(gymConfig.diasApertura)
+  const [schedules, setSchedules] = useState(() =>
+    normalizeGymSchedules(gymConfig.schedules, gymConfig.diasApertura, gymConfig.horarioOperacion)
   );
-  const [horaApertura, setHoraApertura] = useState(
-    gymConfig.horarioOperacion?.apertura || '06:00'
+  const [schedulesSaving, setSchedulesSaving] = useState(false);
+  const [schedulesFeedback, setSchedulesFeedback] = useState(null);
+
+  const [membershipPlans, setMembershipPlans] = useState(() =>
+    normalizeMembershipPlans(gymConfig.membershipPlans, initialPrices)
   );
-  const [horaCierre, setHoraCierre] = useState(
-    gymConfig.horarioOperacion?.cierre || '22:00'
-  );
+  const [plansSaving, setPlansSaving] = useState(false);
+  const [plansFeedback, setPlansFeedback] = useState(null);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [isSavingM2, setIsSavingM2] = useState(false);
@@ -406,13 +419,125 @@ export default function SettingsPage({
     setCapacidadMaxima(gymConfig.capacidadMaxima || 120);
     setMostrarPantallazo(gymConfig.mostrarPantallazo !== false);
     const prices = gymConfig.preciosPlanes || MEMBERSHIP_RATES;
-    setPrecioMensualidad(prices.Mensualidad ?? 750);
-    setPrecioSemana(prices.Semana ?? 260);
-    setPrecioVisita(prices.Visita ?? 90);
-    setDiasApertura(normalizeOpeningDays(gymConfig.diasApertura));
-    setHoraApertura(gymConfig.horarioOperacion?.apertura || '06:00');
-    setHoraCierre(gymConfig.horarioOperacion?.cierre || '22:00');
+    setSchedules(
+      normalizeGymSchedules(gymConfig.schedules, gymConfig.diasApertura, gymConfig.horarioOperacion)
+    );
+    setMembershipPlans(normalizeMembershipPlans(gymConfig.membershipPlans, prices));
   }, [gymConfig]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return undefined;
+    let active = true;
+    const gymIdScope = gymConfig?.gym_id || 'default';
+    fetchGymSchedulesFromCloud(gymIdScope).then((res) => {
+      if (active && res?.ok && Array.isArray(res.schedules)) {
+        setSchedules(res.schedules);
+      }
+    });
+    fetchMembershipPlansFromCloud(gymIdScope).then((res) => {
+      if (active && res?.ok && Array.isArray(res.plans)) {
+        setMembershipPlans(res.plans);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [gymConfig?.gym_id]);
+
+  const handleCopyMondayToWeekdays = () => {
+    setSchedules((prev) => {
+      const monday = prev.find((d) => d.day_of_week === 1) || prev[0];
+      if (!monday) return prev;
+      return prev.map((d) =>
+        d.day_of_week >= 2 && d.day_of_week <= 5
+          ? {
+              ...d,
+              is_open: Boolean(monday.is_open),
+              open_time: monday.open_time || '06:00',
+              close_time: monday.close_time || '22:00',
+            }
+          : d
+      );
+    });
+    setSchedulesFeedback({ ok: true, text: 'Horario del Lunes copiado de Martes a Viernes.' });
+  };
+
+  const handleSaveSchedulesOnly = async () => {
+    if (schedulesSaving || !isAdmin) return;
+    setSchedulesSaving(true);
+    setSchedulesFeedback(null);
+    const gymIdScope = gymConfig?.gym_id || 'default';
+    const normalized = normalizeGymSchedules(schedules);
+    const nextDias = schedulesToDiasApertura(normalized);
+    const firstOpen = normalized.find((d) => d.is_open) || normalized[0];
+    try {
+      await onSaveGymConfig?.(
+        {
+          schedules: normalized,
+          diasApertura: nextDias,
+          horarioOperacion: {
+            apertura: firstOpen?.open_time || '06:00',
+            cierre: firstOpen?.close_time || '22:00',
+          },
+        },
+        { stayOnSettings: true }
+      );
+      if (isSupabaseConfigured()) {
+        const res = await upsertGymSchedulesToCloud(normalized, gymIdScope);
+        setSchedulesFeedback({
+          ok: Boolean(res?.ok),
+          text: res?.ok
+            ? res.message || 'Horarios guardados en Supabase ✓'
+            : `Error Supabase: ${res?.message || 'No se pudieron guardar los horarios.'}`,
+        });
+      } else {
+        setSchedulesFeedback({ ok: true, text: 'Horarios guardados localmente ✓' });
+      }
+    } catch (err) {
+      setSchedulesFeedback({
+        ok: false,
+        text: err?.message || 'No se pudieron guardar los horarios.',
+      });
+    } finally {
+      setSchedulesSaving(false);
+    }
+  };
+
+  const handleSavePlansOnly = async () => {
+    if (plansSaving || !isAdmin) return;
+    setPlansSaving(true);
+    setPlansFeedback(null);
+    const gymIdScope = gymConfig?.gym_id || 'default';
+    const normalizedPlans = normalizeMembershipPlans(membershipPlans);
+    const pricesMap = buildPricesMapFromPlans(normalizedPlans);
+    try {
+      await onSaveGymConfig?.(
+        {
+          membershipPlans: normalizedPlans,
+          preciosPlanes: pricesMap,
+        },
+        { stayOnSettings: true }
+      );
+      if (isSupabaseConfigured()) {
+        const res = await upsertMembershipPlansToCloud(normalizedPlans, gymIdScope);
+        setPlansFeedback({
+          ok: Boolean(res?.ok),
+          text: res?.ok
+            ? res.message || 'Precios guardados en Supabase ✓'
+            : `Error Supabase: ${res?.message || 'No se pudieron guardar los planes.'}`,
+        });
+      } else {
+        setPlansFeedback({ ok: true, text: 'Precios actualizados localmente ✓' });
+      }
+    } catch (err) {
+      setPlansFeedback({
+        ok: false,
+        text: err?.message || 'No se pudieron guardar los precios.',
+      });
+    } finally {
+      setPlansSaving(false);
+    }
+  };
 
   const handleRestoreDefaultColors = () => {
     setColoresPorZona({ ...DEFAULT_ZONE_COLORS });
@@ -426,6 +551,20 @@ export default function SettingsPage({
     setIsSubmitting(true);
 
     try {
+      const normalizedSchedules = normalizeGymSchedules(schedules);
+      const nextDiasApertura = schedulesToDiasApertura(normalizedSchedules);
+      const firstOpen = normalizedSchedules.find((d) => d.is_open) || normalizedSchedules[0];
+      const normalizedPlans = normalizeMembershipPlans(membershipPlans);
+      const nextPrecios = buildPricesMapFromPlans(normalizedPlans);
+      const gymIdScope = gymConfig?.gym_id || 'default';
+
+      if (isSupabaseConfigured()) {
+        await Promise.all([
+          upsertGymSchedulesToCloud(normalizedSchedules, gymIdScope),
+          upsertMembershipPlansToCloud(normalizedPlans, gymIdScope),
+        ]);
+      }
+
       await onSaveGymConfig?.({
         nombreGym: nombreGym.trim() || 'J$O Centro',
         logoUrl,
@@ -436,22 +575,20 @@ export default function SettingsPage({
         modoEnvioWhatsapp,
         capacidadMaxima: Math.max(10, Number(capacidadMaxima) || 120),
         mostrarPantallazo,
+        schedules: normalizedSchedules,
         horarioOperacion: {
-          apertura: /^\d{2}:\d{2}$/.test(horaApertura) ? horaApertura : '06:00',
-          cierre: /^\d{2}:\d{2}$/.test(horaCierre) ? horaCierre : '22:00',
+          apertura: firstOpen?.open_time || '06:00',
+          cierre: firstOpen?.close_time || '22:00',
         },
-        diasApertura: normalizeOpeningDays(diasApertura),
+        diasApertura: nextDiasApertura,
         frasesMotivacionales,
         recomendacionesObjetivo: {
           ...(gymConfig.recomendacionesObjetivo || {}),
           perder_grasa: recPerderGrasa.trim(),
           ganar_musculo: recGanarMusculo.trim(),
         },
-        preciosPlanes: {
-          Mensualidad: Math.max(10, Number(precioMensualidad) || 750),
-          Semana: Math.max(10, Number(precioSemana) || 260),
-          Visita: Math.max(10, Number(precioVisita) || 90),
-        },
+        membershipPlans: normalizedPlans,
+        preciosPlanes: nextPrecios,
       });
     } catch (err) {
       setSaveError(err?.message || 'No se pudieron guardar los cambios. Intenta de nuevo.');
@@ -586,7 +723,7 @@ export default function SettingsPage({
 
       {!isAdmin && (
         <div className="rounded-2xl border border-neutral-300 bg-neutral-100 px-5 py-4 text-sm font-medium text-neutral-800">
-          Solo el rol <strong>Dueño / Admin</strong> puede modificar la configuración, personal, roles y respaldos del gimnasio.
+          Solo el rol <strong>Admin</strong> puede modificar la configuración, personal, roles y respaldos del gimnasio.
         </div>
       )}
 
@@ -643,95 +780,138 @@ export default function SettingsPage({
             fallbackLabel={nombreGym}
           />
 
-          {/* Días y Horarios */}
+          {/* Horarios día por día (public.gym_schedules) */}
           <div className="pt-4 border-t border-neutral-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold uppercase tracking-wider text-neutral-950">
-                  Días de apertura y Horarios ({gymConfig?.gym_id || 'gym-centro-01'})
+                <h3 className="text-sm font-bold uppercase tracking-wider text-neutral-950 flex items-center gap-1.5">
+                  <Clock className="h-4 w-4 shrink-0" />
+                  Horarios por día de la semana ({gymConfig?.gym_id || 'gym-centro-01'})
                 </h3>
                 <p className="text-xs text-neutral-500">
-                  Días laborables y horario de operación en 24h.
+                  Configura apertura y cierre por día (Lunes a Domingo). Los días cerrados deshabilitan sus horas.
                 </p>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    setDiasApertura((prev) => ({ ...prev, sabado: !prev.sabado }))
-                  }
-                  className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                  onClick={handleCopyMondayToWeekdays}
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:border-neutral-950 cursor-pointer"
                 >
-                  {diasApertura.sabado ? 'Cerrar Sábados' : 'Abrir Sábados'}
+                  <Copy className="h-3.5 w-3.5 shrink-0" />
+                  Copiar Lunes a Viernes
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    setDiasApertura((prev) => ({ ...prev, domingo: !prev.domingo }))
-                  }
-                  className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                  disabled={schedulesSaving}
+                  onClick={handleSaveSchedulesOnly}
+                  style={theme?.buttonStyle}
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
-                  {diasApertura.domingo ? 'Cerrar Domingos' : 'Abrir Domingos'}
+                  <Save className="h-3.5 w-3.5 shrink-0" />
+                  {schedulesSaving ? 'Guardando...' : 'Guardar horarios'}
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-              {WEEKDAY_KEYS_ORDER.map((dayKey) => {
-                const isOpen = Boolean(diasApertura[dayKey]);
-                const labels = {
-                  lunes: 'Lunes',
-                  martes: 'Martes',
-                  miercoles: 'Miércoles',
-                  jueves: 'Jueves',
-                  viernes: 'Viernes',
-                  sabado: 'Sábado',
-                  domingo: 'Domingo',
-                };
-                return (
-                  <button
-                    key={dayKey}
-                    type="button"
-                    aria-pressed={isOpen}
-                    onClick={() =>
-                      setDiasApertura((prev) => ({ ...prev, [dayKey]: !prev[dayKey] }))
-                    }
-                    style={isOpen ? theme.buttonStyle : undefined}
-                    className={`rounded-xl border px-3 py-2 text-center transition cursor-pointer ${
-                      isOpen
-                        ? 'border-transparent'
-                        : 'border-neutral-200 bg-neutral-50 text-neutral-500 hover:border-neutral-400'
-                    }`}
-                  >
-                    <div className="text-xs font-bold">{labels[dayKey]}</div>
-                    <div className="text-[11px] opacity-85">{isOpen ? 'Abierto' : 'Cerrado'}</div>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-neutral-100">
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  Hora de apertura (24h)
-                </label>
-                <input
-                  type="time"
-                  value={horaApertura}
-                  onChange={(e) => setHoraApertura(e.target.value)}
-                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
-                />
+            {schedulesFeedback && (
+              <div
+                className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+                  schedulesFeedback.ok
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-red-200 bg-red-50 text-red-800'
+                }`}
+              >
+                {schedulesFeedback.text}
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  Hora de cierre (24h)
-                </label>
-                <input
-                  type="time"
-                  value={horaCierre}
-                  onChange={(e) => setHoraCierre(e.target.value)}
-                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
-                />
-              </div>
+            )}
+
+            <div className="space-y-2">
+              {schedules.map((row) => (
+                <div
+                  key={`sched-day-${row.day_of_week}`}
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition ${
+                    row.is_open
+                      ? 'border-neutral-200 bg-neutral-50'
+                      : 'border-neutral-200 bg-neutral-100/70 opacity-80'
+                  }`}
+                >
+                  <div className="flex items-center justify-between sm:justify-start gap-3 min-w-[180px]">
+                    <span className="text-sm font-bold text-neutral-950 w-24">
+                      {row.day_name}
+                    </span>
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(row.is_open)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSchedules((prev) =>
+                            prev.map((d) =>
+                              d.day_of_week === row.day_of_week
+                                ? { ...d, is_open: checked }
+                                : d
+                            )
+                          );
+                        }}
+                        className="h-4 w-4 accent-emerald-600 cursor-pointer"
+                      />
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
+                          row.is_open
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-red-200 bg-red-50 text-red-700'
+                        }`}
+                      >
+                        {row.is_open ? 'Abierto' : 'Cerrado'}
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 sm:w-auto">
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-neutral-600">
+                      <span>Abre:</span>
+                      <input
+                        type="time"
+                        disabled={!row.is_open}
+                        aria-label={`Hora apertura ${row.day_name}`}
+                        value={row.open_time || '06:00'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSchedules((prev) =>
+                            prev.map((d) =>
+                              d.day_of_week === row.day_of_week
+                                ? { ...d, open_time: val }
+                                : d
+                            )
+                          );
+                        }}
+                        className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold text-neutral-950 disabled:bg-neutral-200 disabled:text-neutral-400 disabled:cursor-not-allowed focus:border-neutral-950 focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-neutral-600">
+                      <span>Cierra:</span>
+                      <input
+                        type="time"
+                        disabled={!row.is_open}
+                        aria-label={`Hora cierre ${row.day_name}`}
+                        value={row.close_time || '22:00'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSchedules((prev) =>
+                            prev.map((d) =>
+                              d.day_of_week === row.day_of_week
+                                ? { ...d, close_time: val }
+                                : d
+                            )
+                          );
+                        }}
+                        className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-mono font-bold text-neutral-950 disabled:bg-neutral-200 disabled:text-neutral-400 disabled:cursor-not-allowed focus:border-neutral-950 focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -794,48 +974,74 @@ export default function SettingsPage({
           </div>
         </div>
 
-        {/* Precios de Planes */}
+        {/* Precios de los 5 Planes de Membresía (public.membership_plans) */}
         <div className="pt-4 border-t border-neutral-200 space-y-3">
-          <div className="text-sm font-bold uppercase tracking-wider text-neutral-950">
-            Precios de Planes (MXN)
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-bold uppercase tracking-wider text-neutral-950">
+                Precios de Planes de Membresía (MXN)
+              </div>
+              <p className="text-xs text-neutral-500">
+                Edita el precio de los 5 planes activos sincronizados con Supabase.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={plansSaving}
+              onClick={handleSavePlansOnly}
+              style={theme?.buttonStyle}
+              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            >
+              <Save className="h-3.5 w-3.5 shrink-0" />
+              {plansSaving ? 'Guardando...' : 'Guardar precios de planes'}
+            </button>
           </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-                Mensualidad
-              </label>
-              <input
-                type="number"
-                min={10}
-                value={precioMensualidad}
-                onChange={(e) => setPrecioMensualidad(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-base font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
-              />
+
+          {plansFeedback && (
+            <div
+              className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+                plansFeedback.ok
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-red-200 bg-red-50 text-red-800'
+              }`}
+            >
+              {plansFeedback.text}
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-                Semana
-              </label>
-              <input
-                type="number"
-                min={10}
-                value={precioSemana}
-                onChange={(e) => setPrecioSemana(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-base font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-                Visita
-              </label>
-              <input
-                type="number"
-                min={10}
-                value={precioVisita}
-                onChange={(e) => setPrecioVisita(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-base font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
-              />
-            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {membershipPlans.map((plan) => (
+              <div
+                key={plan.id || plan.name}
+                className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <label className="text-xs font-bold text-neutral-900 leading-tight">
+                    {plan.name}
+                  </label>
+                  <span className="rounded-md bg-neutral-200 px-1.5 py-0.5 font-mono text-[10px] font-bold text-neutral-800 shrink-0">
+                    {plan.duration_days}d
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  aria-label={`Precio ${plan.name}`}
+                  value={plan.price}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setMembershipPlans((prev) =>
+                      prev.map((p) =>
+                        p.name === plan.name
+                          ? { ...p, price: nextVal === '' ? '' : Number(nextVal) }
+                          : p
+                      )
+                    );
+                  }}
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-base font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                />
+              </div>
+            ))}
           </div>
         </div>
 
@@ -1170,7 +1376,7 @@ export default function SettingsPage({
               3. Frases de Motivación ({gymConfig?.gym_id || 'gym-centro-01'})
             </h2>
             <p className="text-xs text-neutral-600">
-              Frases propias del gimnasio mostradas en el Portal de Socios. Solo editable por Dueño / Admin.
+              Frases propias del gimnasio mostradas en el Portal de Socios. Solo editable por Admin.
             </p>
           </div>
           <span className="rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 text-xs font-bold text-neutral-800">
@@ -1345,7 +1551,7 @@ export default function SettingsPage({
               4. Gestión de Personal y Roles
             </h2>
             <p className="text-sm text-neutral-600">
-              <strong>Dueño / Admin</strong>, <strong>Recepcionista</strong> y <strong>Coach</strong>. Teléfono y PIN sincronizados con el Cambio de Operador.
+              <strong>Admin</strong>, <strong>Recepcionista</strong> y <strong>Coach</strong>. Teléfono y PIN sincronizados con el Cambio de Operador.
             </p>
           </div>
           <span className="shrink-0 rounded-full border border-neutral-950 bg-neutral-950 px-3.5 py-1 text-xs font-bold text-white self-start">
@@ -1610,7 +1816,7 @@ export default function SettingsPage({
           </form>
         )}
 
-        {/* Solo Dueño / Admin puede crear personal y asignar roles */}
+        {/* Solo Admin puede crear personal y asignar roles */}
         {isAdmin && (
           <form
             onSubmit={handleAddUser}

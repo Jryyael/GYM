@@ -15,6 +15,10 @@ import {
   resolveMemberPortalPin,
   saveGymState,
 } from '../utils/storage.js';
+import {
+  normalizeGymSchedules,
+  normalizeMembershipPlans,
+} from '../utils/memberEnrich.js';
 
 const envMeta: Record<string, any> =
   typeof import.meta !== 'undefined' && (import.meta as any).env
@@ -2627,6 +2631,324 @@ export async function updateSupportTicketReplyInCloud({
       ok: false,
       errorCode: err?.code || 'NETWORK_ERROR',
       message: err instanceof Error ? err.message : 'Error actualizando ticket.',
+    };
+  }
+}
+
+/**
+ * Lee los horarios semanales (1=Lunes .. 7=Domingo) desde `public.gym_schedules` ordenados por `day_of_week ASC`.
+ */
+export async function fetchGymSchedulesFromCloud(
+  gymId = 'default'
+): Promise<{
+  ok: boolean;
+  schedules: Record<string, any>[];
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  const fallback = normalizeGymSchedules();
+  if (!client) {
+    return { ok: false, schedules: fallback, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    let { data, error } = await client
+      .from('gym_schedules')
+      .select('id, gym_id, day_of_week, day_name, is_open, open_time, close_time')
+      .eq('gym_id', effectiveGymId)
+      .order('day_of_week', { ascending: true });
+
+    if (error && (error.code === '42703' || error.code === 'PGRST204' || /gym_id/i.test(error.message || ''))) {
+      const retry = await client
+        .from('gym_schedules')
+        .select('*')
+        .order('day_of_week', { ascending: true });
+      data = retry.data;
+      error = retry.error;
+    } else if (!error && Array.isArray(data) && data.length === 0) {
+      const anyRes = await client
+        .from('gym_schedules')
+        .select('*')
+        .order('day_of_week', { ascending: true });
+      if (!anyRes.error && Array.isArray(anyRes.data) && anyRes.data.length > 0 && effectiveGymId === 'default') {
+        data = anyRes.data;
+      }
+    }
+
+    if (error) {
+      return {
+        ok: false,
+        schedules: fallback,
+        errorCode: error.code || 'GYM_SCHEDULES_READ_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+    return {
+      ok: true,
+      schedules: normalizeGymSchedules(Array.isArray(data) ? data : []),
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error leyendo horarios en Supabase.';
+    return {
+      ok: false,
+      schedules: fallback,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Guarda los 7 días de horario en `public.gym_schedules` usando `upsert`.
+ */
+export async function upsertGymSchedulesToCloud(
+  schedules: Record<string, any>[] = [],
+  gymId = 'default'
+): Promise<{
+  ok: boolean;
+  schedules: Record<string, any>[];
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const normalized = normalizeGymSchedules(schedules);
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, schedules: normalized, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const rowsWithGym = normalized.map((row: any) => ({
+    gym_id: effectiveGymId,
+    day_of_week: row.day_of_week,
+    day_name: row.day_name,
+    is_open: Boolean(row.is_open),
+    open_time: row.open_time || '06:00',
+    close_time: row.close_time || '22:00',
+  }));
+  const rowsGlobal = normalized.map((row: any) => ({
+    day_of_week: row.day_of_week,
+    day_name: row.day_name,
+    is_open: Boolean(row.is_open),
+    open_time: row.open_time || '06:00',
+    close_time: row.close_time || '22:00',
+  }));
+
+  try {
+    let { data, error } = await client
+      .from('gym_schedules')
+      .upsert(rowsWithGym, { onConflict: 'gym_id,day_of_week' })
+      .select();
+
+    if (
+      error &&
+      (error.code === '42703' ||
+        error.code === 'PGRST204' ||
+        error.code === '42P10' ||
+        /gym_id|on conflict/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('gym_schedules')
+        .upsert(rowsGlobal, { onConflict: 'day_of_week' })
+        .select();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        ok: false,
+        schedules: normalized,
+        errorCode: error.code || 'GYM_SCHEDULES_UPSERT_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+
+    return {
+      ok: true,
+      schedules: normalizeGymSchedules(Array.isArray(data) && data.length > 0 ? data : normalized),
+      message: 'Horarios guardados en Supabase ✓',
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error guardando horarios en Supabase.';
+    return {
+      ok: false,
+      schedules: normalized,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Carga los planes activos desde `public.membership_plans` ordenados por `sort_order ASC` (con fallback local).
+ */
+export async function fetchMembershipPlansFromCloud(
+  gymId = 'default'
+): Promise<{
+  ok: boolean;
+  plans: Record<string, any>[];
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  const fallback = normalizeMembershipPlans();
+  if (!client) {
+    return { ok: false, plans: fallback, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    let { data, error } = await client
+      .from('membership_plans')
+      .select('*')
+      .eq('active', true)
+      .eq('gym_id', effectiveGymId)
+      .order('sort_order', { ascending: true });
+
+    if (error && (error.code === '42703' || error.code === 'PGRST204' || /gym_id/i.test(error.message || ''))) {
+      const retry = await client
+        .from('membership_plans')
+        .select('*')
+        .eq('active', true)
+        .order('sort_order', { ascending: true });
+      data = retry.data;
+      error = retry.error;
+    } else if (!error && Array.isArray(data) && data.length === 0) {
+      const retryGlobal = await client
+        .from('membership_plans')
+        .select('*')
+        .eq('active', true)
+        .order('sort_order', { ascending: true });
+      if (!retryGlobal.error && Array.isArray(retryGlobal.data) && retryGlobal.data.length > 0) {
+        data = retryGlobal.data;
+      }
+    }
+
+    if (error) {
+      return {
+        ok: false,
+        plans: fallback,
+        errorCode: error.code || 'MEMBERSHIP_PLANS_READ_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+
+    return {
+      ok: true,
+      plans: normalizeMembershipPlans(Array.isArray(data) ? data : []),
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error leyendo planes de membresía en Supabase.';
+    return {
+      ok: false,
+      plans: fallback,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Actualiza/guarda los precios de los 5 planes directo en `public.membership_plans`.
+ */
+export async function upsertMembershipPlansToCloud(
+  plans: Record<string, any>[] = [],
+  gymId = 'default'
+): Promise<{
+  ok: boolean;
+  plans: Record<string, any>[];
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const normalized = normalizeMembershipPlans(plans);
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, plans: normalized, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+
+  try {
+    const rows = normalized.map((p: any) => ({
+      ...(p.id && !String(p.id).startsWith('plan-') ? { id: p.id } : {}),
+      gym_id: effectiveGymId,
+      name: p.name,
+      duration_days: p.duration_days,
+      price: Number(p.price) || 0,
+      sort_order: p.sort_order,
+      active: p.active !== false,
+    }));
+
+    let { error } = await client
+      .from('membership_plans')
+      .upsert(rows, { onConflict: 'gym_id,name' });
+
+    if (
+      error &&
+      (error.code === '42703' ||
+        error.code === 'PGRST204' ||
+        error.code === '42P10' ||
+        /gym_id|on conflict/i.test(error.message || ''))
+    ) {
+      const globalRows = normalized.map((p: any) => ({
+        name: p.name,
+        duration_days: p.duration_days,
+        price: Number(p.price) || 0,
+        sort_order: p.sort_order,
+        active: p.active !== false,
+      }));
+      const retry = await client
+        .from('membership_plans')
+        .upsert(globalRows, { onConflict: 'name' });
+      error = retry.error;
+    }
+
+    if (error && (error.code === '42P10' || /on conflict/i.test(error.message || ''))) {
+      for (const p of normalized) {
+        await client
+          .from('membership_plans')
+          .update({
+            price: Number(p.price) || 0,
+            duration_days: p.duration_days,
+            sort_order: p.sort_order,
+            active: p.active !== false,
+          })
+          .eq('name', p.name);
+      }
+      error = null;
+    }
+
+    if (error) {
+      return {
+        ok: false,
+        plans: normalized,
+        errorCode: error.code || 'MEMBERSHIP_PLANS_UPSERT_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+
+    return {
+      ok: true,
+      plans: normalized,
+      message: 'Precios de membresías actualizados en Supabase ✓',
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error guardando planes en Supabase.';
+    return {
+      ok: false,
+      plans: normalized,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
     };
   }
 }

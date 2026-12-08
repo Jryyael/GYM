@@ -39,7 +39,7 @@ import {
 const OFFICIAL_STAFF_ROLES = ['Admin', 'Recepcionista', 'Coach'];
 
 function formatStaffRole(rol) {
-  if (rol === 'Admin') return 'Dueño / Admin';
+  if (rol === 'Admin') return 'Admin';
   if (rol === 'Coach') return 'Coach';
   return 'Recepcionista';
 }

@@ -14,7 +14,7 @@ import RoleBadge, { RoleIcon } from './RoleBadge';
 const OFFICIAL_ROLES = ['Admin', 'Recepcionista', 'Coach'];
 
 function formatOfficialRole(rol) {
-  if (rol === 'Admin') return 'Dueño / Admin';
+  if (rol === 'Admin') return 'Admin';
   if (rol === 'Coach') return 'Coach';
   return 'Recepcionista';
 }

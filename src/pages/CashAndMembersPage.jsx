@@ -32,9 +32,12 @@ import { loadHardwareConfig, saveHardwareConfig } from '../services/hardwareConf
 import { printThermalTicket } from '../services/thermalPrinterService';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
 import {
+  buildPricesMapFromPlans,
   computeMembershipExpiryISO,
   enrichMember,
+  normalizeMembershipPlans,
   normalizeText,
+  resolveAdminMemberCardStatus,
   sortMembersByUrgency,
   toISODate,
 } from '../utils/memberEnrich';
@@ -57,14 +60,10 @@ import ShiftAnimatedBadge from '../components/ShiftAnimatedBadge';
 import { RoleIcon, getRoleDisplayLabel } from '../components/RoleBadge';
 import { resolveAutoShiftInfo } from '../utils/shiftUtils';
 
-const FEE_OPTIONS = ['Mensualidad', 'Semana', 'Visita'];
-
 const FILTER_TABS = [
-  { id: 'urgencia', label: 'Por vencer / Activos' },
-  { id: 'vencido', label: 'Vencidos' },
-  { id: 'nunca', label: 'Nunca renovaron' },
-  { id: 'rato', label: 'Llevan rato' },
   { id: 'todos', label: 'Todos' },
+  { id: 'activos', label: 'Activos' },
+  { id: 'vencidos', label: 'Vencidos' },
 ];
 
 function urgencyLabel(member) {
@@ -124,7 +123,14 @@ export default function CashAndMembersPage({
   isSyncingMembersCloud = false,
   initialCashTab = 'movimientos',
 }) {
-  const planPrices = gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
+  const activeMembershipPlans = useMemo(
+    () => normalizeMembershipPlans(gymConfig?.membershipPlans, gymConfig?.preciosPlanes || MEMBERSHIP_RATES),
+    [gymConfig?.membershipPlans, gymConfig?.preciosPlanes]
+  );
+  const planPrices = useMemo(
+    () => ({ ...MEMBERSHIP_RATES, ...buildPricesMapFromPlans(activeMembershipPlans), ...(gymConfig?.preciosPlanes || {}) }),
+    [activeMembershipPlans, gymConfig?.preciosPlanes]
+  );
   const autoShiftInfo = resolveAutoShiftInfo({ cashShiftSession, currentShift });
   const resolvedShift = autoShiftInfo.detectedShift;
   const previousOpenShift = autoShiftInfo.previousOpenShift;
@@ -148,7 +154,7 @@ export default function CashAndMembersPage({
   );
 
   const [search, setSearch] = useState('');
-  const [listFilter, setListFilter] = useState('urgencia');
+  const [listFilter, setListFilter] = useState('todos');
   const [mainLeftTab, setMainLeftTab] = useState(
     initialCashTab === 'avisos' ? 'avisos' : 'socios'
   ); // 'socios' | 'avisos'
@@ -348,33 +354,52 @@ export default function CashAndMembersPage({
     onClearPreselectedMember?.();
   }, [preselectedMemberId, enrichedMembers, planPrices, onClearPreselectedMember]);
 
+  const isMemberExpiredToday = (m) => {
+    const expStr = String(m?.expiry_date || m?.fechaVencimiento || '').trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(expStr)) return expStr < todayISO;
+    return m?.estadoVencimiento === 'vencido';
+  };
+
   const counts = useMemo(
     () => ({
-      urgencia: enrichedMembers.filter((m) => m.estadoVencimiento !== 'vencido').length,
-      vencido: enrichedMembers.filter((m) => m.estadoVencimiento === 'vencido').length,
-      nunca: enrichedMembers.filter((m) => m.nuncaRenovo).length,
-      rato: enrichedMembers.filter((m) => m.llevaRatoSinRenovar).length,
       todos: enrichedMembers.length,
+      activos: enrichedMembers.filter((m) => !isMemberExpiredToday(m)).length,
+      vencidos: enrichedMembers.filter((m) => isMemberExpiredToday(m)).length,
     }),
-    [enrichedMembers]
+    [enrichedMembers, todayISO]
   );
 
   const filteredMembers = useMemo(() => {
     const tokens = normalizeText(search).split(/\s+/).filter(Boolean);
-    return enrichedMembers.filter((m) => {
+    const matching = enrichedMembers.filter((m) => {
       if (tokens.length > 0) {
         const haystack = normalizeText(
           `${m.nombre || ''} ${m.paterno || ''} ${m.materno || ''} ${m.id || ''} ${m.telefono || ''} ${m.huellaId || ''} ${m.email || ''}`
         );
         return tokens.every((tok) => haystack.includes(tok));
       }
-      if (listFilter === 'urgencia' && m.estadoVencimiento === 'vencido') return false;
-      if (listFilter === 'vencido' && m.estadoVencimiento !== 'vencido') return false;
-      if (listFilter === 'nunca' && !m.nuncaRenovo) return false;
-      if (listFilter === 'rato' && !m.llevaRatoSinRenovar) return false;
+      const expired = isMemberExpiredToday(m);
+      if (listFilter === 'activos' && expired) return false;
+      if (listFilter === 'vencidos' && !expired) return false;
       return true;
     });
-  }, [enrichedMembers, listFilter, search]);
+
+    if (!search && listFilter === 'activos') {
+      return [...matching].sort((a, b) => {
+        const aExp = String(a.fechaVencimiento || a.expiry_date || '9999-12-31').slice(0, 10);
+        const bExp = String(b.fechaVencimiento || b.expiry_date || '9999-12-31').slice(0, 10);
+        return aExp.localeCompare(bExp);
+      });
+    }
+    if (!search && listFilter === 'vencidos') {
+      return [...matching].sort((a, b) => {
+        const aExp = String(a.fechaVencimiento || a.expiry_date || '0000-01-01').slice(0, 10);
+        const bExp = String(b.fechaVencimiento || b.expiry_date || '0000-01-01').slice(0, 10);
+        return bExp.localeCompare(aExp);
+      });
+    }
+    return matching;
+  }, [enrichedMembers, listFilter, search, todayISO]);
 
   const isWorkerOnly = !canViewCharts && !isAdmin;
 
@@ -417,11 +442,19 @@ export default function CashAndMembersPage({
   };
 
   const buildMembershipTicketPayload = (member, planLabel, paidAmount, methodLabel) => {
+    const matchedPlan = activeMembershipPlans.find(
+      (p) => p.name.toLowerCase() === String(planLabel || 'Mensualidad').toLowerCase()
+    );
     const baseISO =
       member?.fechaVencimiento && member.fechaVencimiento >= toISODate()
         ? member.fechaVencimiento
         : toISODate();
-    const nextExpiry = computeMembershipExpiryISO(baseISO, planLabel || 'Mensualidad');
+    const nextExpiry = computeMembershipExpiryISO(
+      baseISO,
+      planLabel || 'Mensualidad',
+      matchedPlan?.duration_days || null,
+      activeMembershipPlans
+    );
     const gymTitle = gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'J$O GYM';
     return {
       type: 'membresia',
@@ -458,6 +491,9 @@ export default function CashAndMembersPage({
   const handleConfirmInlineCharge = (memberId) => {
     if (isCharging || !isCashOpen) return;
     const memberObj = enrichedMembers.find((m) => m.id === memberId) || members.find((m) => m.id === memberId);
+    const matchedPlan = activeMembershipPlans.find(
+      (p) => p.name.toLowerCase() === String(feeType || 'Mensualidad').toLowerCase()
+    );
     const finalAmt = Math.max(10, Number(amount) || planPrices[feeType]);
     const ticketSnapshot = buildMembershipTicketPayload(memberObj, feeType, finalAmt, payMethod);
     setIsCharging(true);
@@ -465,6 +501,7 @@ export default function CashAndMembersPage({
       onRegisterPayment({
         memberId,
         feeType,
+        durationDays: matchedPlan?.duration_days || null,
         amount: finalAmt,
         method: payMethod,
       });
@@ -1021,19 +1058,12 @@ export default function CashAndMembersPage({
                     const rawDigits = String(m.telefono || m.phone || '').replace(/\D/g, '');
                     const hasValidPhone = rawDigits.length >= 10;
                     const isEditingPhoneThis = inlinePhoneMemberId === m.id;
-                    const planName = m.tipoPlan || m.plan || 'Mensualidad';
-                    const stateTag =
-                      m.estadoVencimiento === 'al_dia'
-                        ? 'Vigente'
-                        : m.estadoVencimiento === 'por_vencer'
-                        ? 'Por vencer'
-                        : 'Vencida';
-                    const stateColors =
-                      m.estadoVencimiento === 'al_dia'
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                        : m.estadoVencimiento === 'por_vencer'
-                        ? 'bg-amber-50 text-amber-900 border-amber-300'
-                        : 'bg-red-50 text-red-800 border-red-300';
+                    const planName = m.plan || m.tarifaHabitual || m.tipoPlan || 'Mensualidad';
+                    const cardStatus = resolveAdminMemberCardStatus(m, {
+                      renewals,
+                      transactions,
+                      plans: activeMembershipPlans,
+                    });
 
                     return (
                       <div key={m.id} className="bg-white">
@@ -1061,9 +1091,9 @@ export default function CashAndMembersPage({
                                   {m.nombre}
                                 </span>
                                 <span
-                                  className={`rounded-full border px-3 py-0.5 text-xs sm:text-sm font-extrabold ${stateColors}`}
+                                  className={`rounded-full border px-3 py-0.5 text-xs sm:text-sm font-extrabold ${cardStatus.badgeClass}`}
                                 >
-                                  {stateTag} · {urgencyLabel(m)}
+                                  {cardStatus.badgeText}
                                 </span>
                                 <span
                                   className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
@@ -1117,15 +1147,15 @@ export default function CashAndMembersPage({
                                     Agregar WhatsApp
                                   </button>
                                 )}
-                                <span>
+                                <span className="inline-flex flex-wrap items-center gap-1">
                                   · Vence:{' '}
                                   <strong className="font-mono text-neutral-950">
-                                    {m.fechaVencimiento}
+                                    {cardStatus.expiryISO || m.fechaVencimiento || 'Sin fecha'}
                                   </strong>
+                                  <span className={cardStatus.dateSuffixClass}>
+                                    {cardStatus.dateSuffixText}
+                                  </span>
                                 </span>
-                                {m.nuncaRenovo ? (
-                                  <span className="text-red-700 font-bold">· Nunca renovó</span>
-                                ) : null}
                               </div>
                               {isEditingPhoneThis && (
                                 <div
@@ -1224,22 +1254,22 @@ export default function CashAndMembersPage({
                           <div className="border-t border-neutral-200 bg-neutral-50 px-3.5 py-3 space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap gap-1.5">
-                                {FEE_OPTIONS.map((opt) => (
+                                {activeMembershipPlans.map((plan) => (
                                   <button
-                                    key={opt}
+                                    key={plan.id || plan.name}
                                     type="button"
                                     onClick={() => {
-                                      setFeeType(opt);
-                                      setAmount(planPrices[opt]);
+                                      setFeeType(plan.name);
+                                      setAmount(plan.price);
                                     }}
-                                    style={feeType === opt ? theme?.buttonStyle : undefined}
+                                    style={feeType === plan.name ? theme?.buttonStyle : undefined}
                                     className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer ${
-                                      feeType === opt
+                                      feeType === plan.name
                                         ? 'border-transparent'
                                         : 'border-neutral-300 bg-white text-neutral-700'
                                     }`}
                                   >
-                                    {opt} ({formatMXN(planPrices[opt])})
+                                    {plan.name} · {plan.duration_days}d ({formatMXN(plan.price)})
                                   </button>
                                 ))}
                               </div>

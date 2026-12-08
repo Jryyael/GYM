@@ -40,7 +40,11 @@ import {
   verifyBridgeFingerprint,
   waitForBridgeNextScan,
 } from './services/hardwareBridge';
-import { enrichMember } from './utils/memberEnrich';
+import {
+  buildPricesMapFromPlans,
+  enrichMember,
+  schedulesToDiasApertura,
+} from './utils/memberEnrich';
 import {
   backendSync,
   checkBackendHealth,
@@ -136,6 +140,8 @@ import {
   bulkUpsertMembersToCloud,
   closeShiftResetCloudOccupancyAndRoutines,
   ensureValidUuid,
+  fetchGymSchedulesFromCloud,
+  fetchMembershipPlansFromCloud,
   flushOfflineQueueToSupabase,
   hydrateMemberFromSupabaseRow,
   insertMemberToCloud,
@@ -954,6 +960,50 @@ export default function App() {
       }
       setCloudReachable(true);
       mergeCloudDataIntoState(cloudData);
+      Promise.all([
+        fetchGymSchedulesFromCloud(activeGymId),
+        fetchMembershipPlansFromCloud(activeGymId),
+      ]).then(([schedRes, plansRes]) => {
+        if (!active) return;
+        commitGymState((prev) => {
+          const nextSchedules =
+            schedRes?.ok && Array.isArray(schedRes.schedules) && schedRes.schedules.length > 0
+              ? schedRes.schedules
+              : prev.gymConfig?.schedules;
+          const firstOpen = Array.isArray(nextSchedules)
+            ? nextSchedules.find((d) => d.is_open) || nextSchedules[0]
+            : null;
+          const nextPlans =
+            plansRes?.ok && Array.isArray(plansRes.plans) && plansRes.plans.length > 0
+              ? plansRes.plans
+              : prev.gymConfig?.membershipPlans;
+          return {
+            ...prev,
+            gymConfig: {
+              ...prev.gymConfig,
+              ...(nextSchedules
+                ? {
+                    schedules: nextSchedules,
+                    diasApertura: schedulesToDiasApertura(nextSchedules),
+                    horarioOperacion: {
+                      apertura: firstOpen?.open_time || prev.gymConfig?.horarioOperacion?.apertura || '06:00',
+                      cierre: firstOpen?.close_time || prev.gymConfig?.horarioOperacion?.cierre || '22:00',
+                    },
+                  }
+                : {}),
+              ...(nextPlans
+                ? {
+                    membershipPlans: nextPlans,
+                    preciosPlanes: {
+                      ...(prev.gymConfig?.preciosPlanes || {}),
+                      ...buildPricesMapFromPlans(nextPlans),
+                    },
+                  }
+                : {}),
+            },
+          };
+        });
+      });
       verifyCloudMembersCount(activeGymId).then((cntRes) => {
         if (!active) return;
         if (cntRes.ok) {
@@ -2821,6 +2871,7 @@ export default function App() {
     memberData = null,
     planId = 'Mensualidad',
     planName = 'Mensualidad',
+    durationDays = null,
   }) => {
     const amt = Math.max(0, Number(precioMXN) || 0);
     const pm = metodo || 'Efectivo';
@@ -2835,6 +2886,7 @@ export default function App() {
         memberData,
         planId,
         planName,
+        durationDays,
         nombre,
         amount: amt,
         precioMXN: amt,
@@ -3251,13 +3303,14 @@ export default function App() {
                 Math.max(10, Number(payload.amount) || Number(configuredPrice) || 750);
               const ticketMethod = payload.method || 'Efectivo';
               pushMembershipToTicketAndOpenCaja({
-                nombre: `Mensualidad - ${targetMember.nombre} (${ticketPlan})`,
+                nombre: `Membresía ${ticketPlan} - ${targetMember.nombre}`,
                 precioMXN: ticketAmount,
                 metodo: ticketMethod,
                 memberId: targetMember.id,
                 memberData: targetMember,
                 planId: ticketPlan,
                 planName: ticketPlan,
+                durationDays: payload.durationDays || null,
               });
             }}
             onConfirmPaymentNotice={(notice) => {
@@ -3485,13 +3538,14 @@ export default function App() {
                       Math.max(10, Number(payload.amount) || Number(configuredPrice) || 750);
                     const ticketMethod = payload.method || 'Efectivo';
                     pushMembershipToTicketAndOpenCaja({
-                      nombre: `Mensualidad - ${createdMember.nombre || payload.nombre || 'Socio'} (${ticketPlan})`,
+                      nombre: `Membresía ${ticketPlan} - ${createdMember.nombre || payload.nombre || 'Socio'}`,
                       precioMXN: ticketAmount,
                       metodo: ticketMethod,
                       memberId: createdMember.id,
                       memberData: createdMember,
                       planId: ticketPlan,
                       planName: ticketPlan,
+                      durationDays: payload.durationDays || null,
                     });
                   }
                 }
@@ -3833,7 +3887,7 @@ export default function App() {
             users={gymState.users}
             activeUser={activeUser}
             isAdmin={isAdmin}
-            onSaveGymConfig={async (patch) => {
+            onSaveGymConfig={async (patch, options = {}) => {
               const ok = applyServiceTransition(updateGymConfig, patch);
               if (!ok) {
                 throw new Error('No se pudieron validar los datos de configuración.');
@@ -3864,7 +3918,9 @@ export default function App() {
                 }
               }
               showToast('Cambios guardados correctamente');
-              handleSelectTab('membresias');
+              if (!options?.stayOnSettings) {
+                handleSelectTab('membresias');
+              }
             }}
             onSaveHardwareConfig={(hwCfg) => {
               applyServiceTransition(updateGymConfig, { hardwareConfig: hwCfg });

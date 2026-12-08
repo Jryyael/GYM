@@ -10,8 +10,13 @@ import {
   addDaysISO,
   appendRoutineHistoryEntry,
   buildCheckinWhatsApp,
+  buildPricesMapFromPlans,
   computeMembershipExpiryISO,
   enrichMember,
+  normalizeGymSchedules,
+  normalizeMembershipPlans,
+  resolvePlanDurationDays,
+  schedulesToDiasApertura,
   toISODate,
 } from '../utils/memberEnrich.js';
 import { BLOCK_TYPE_LABELS, generateSmartRoutine, resolveManualCoachRoutine } from '../utils/routineEngine.js';
@@ -226,26 +231,50 @@ export function computeCashSummary(transactions = [], expenses = []) {
 
 export function updateGymConfig(state, patch) {
   assertAdmin(state, 'cambiar precios o configuración');
-  const nextPrices = patch.preciosPlanes
+  const nextPlans = patch.membershipPlans
+    ? normalizeMembershipPlans(patch.membershipPlans, patch.preciosPlanes)
+    : patch.preciosPlanes
+    ? normalizeMembershipPlans(state.gymConfig?.membershipPlans, patch.preciosPlanes)
+    : normalizeMembershipPlans(state.gymConfig?.membershipPlans, state.gymConfig?.preciosPlanes);
+
+  const nextPrices = {
+    ...buildPricesMapFromPlans(nextPlans),
+    ...(patch.preciosPlanes || {}),
+  };
+
+  const nextSchedules = patch.schedules
+    ? normalizeGymSchedules(patch.schedules, patch.diasApertura, patch.horarioOperacion)
+    : patch.diasApertura || patch.horarioOperacion
+    ? normalizeGymSchedules(state.gymConfig?.schedules, patch.diasApertura, patch.horarioOperacion)
+    : normalizeGymSchedules(state.gymConfig?.schedules, state.gymConfig?.diasApertura, state.gymConfig?.horarioOperacion);
+
+  const firstOpenDay = nextSchedules.find((d) => d.is_open) || nextSchedules[0];
+  const nextDiasApertura = patch.diasApertura
+    ? normalizeOpeningDays({
+        ...schedulesToDiasApertura(nextSchedules),
+        ...patch.diasApertura,
+      })
+    : schedulesToDiasApertura(nextSchedules);
+
+  const nextHorario = patch.horarioOperacion
     ? {
-        Mensualidad: Math.max(
-          10,
-          Number(patch.preciosPlanes.Mensualidad) || state.gymConfig?.preciosPlanes?.Mensualidad || 750
-        ),
-        Semana: Math.max(
-          10,
-          Number(patch.preciosPlanes.Semana) || state.gymConfig?.preciosPlanes?.Semana || 260
-        ),
-        Visita: Math.max(
-          10,
-          Number(patch.preciosPlanes.Visita) || state.gymConfig?.preciosPlanes?.Visita || 90
-        ),
+        apertura: /^\d{2}:\d{2}$/.test(patch.horarioOperacion.apertura || '')
+          ? patch.horarioOperacion.apertura
+          : firstOpenDay?.open_time || state.gymConfig?.horarioOperacion?.apertura || '06:00',
+        cierre: /^\d{2}:\d{2}$/.test(patch.horarioOperacion.cierre || '')
+          ? patch.horarioOperacion.cierre
+          : firstOpenDay?.close_time || state.gymConfig?.horarioOperacion?.cierre || '22:00',
       }
-    : state.gymConfig?.preciosPlanes || { ...MEMBERSHIP_RATES };
+    : {
+        apertura: firstOpenDay?.open_time || state.gymConfig?.horarioOperacion?.apertura || '06:00',
+        cierre: firstOpenDay?.close_time || state.gymConfig?.horarioOperacion?.cierre || '22:00',
+      };
 
   const nextConfig = {
     ...state.gymConfig,
     ...patch,
+    schedules: nextSchedules,
+    membershipPlans: nextPlans,
     coloresPorZona: patch.coloresPorZona
       ? {
           ...(state.gymConfig?.coloresPorZona || {}),
@@ -270,22 +299,8 @@ export function updateGymConfig(state, patch) {
           ...patch.turnstileUsb,
         }
       : state.gymConfig?.turnstileUsb,
-    diasApertura: patch.diasApertura
-      ? normalizeOpeningDays({
-          ...(state.gymConfig?.diasApertura || {}),
-          ...patch.diasApertura,
-        })
-      : normalizeOpeningDays(state.gymConfig?.diasApertura),
-    horarioOperacion: patch.horarioOperacion
-      ? {
-          apertura: /^\d{2}:\d{2}$/.test(patch.horarioOperacion.apertura || '')
-            ? patch.horarioOperacion.apertura
-            : state.gymConfig?.horarioOperacion?.apertura || '06:00',
-          cierre: /^\d{2}:\d{2}$/.test(patch.horarioOperacion.cierre || '')
-            ? patch.horarioOperacion.cierre
-            : state.gymConfig?.horarioOperacion?.cierre || '22:00',
-        }
-      : state.gymConfig?.horarioOperacion || { apertura: '06:00', cierre: '22:00' },
+    diasApertura: nextDiasApertura,
+    horarioOperacion: nextHorario,
     plantillasManualesCoach: Array.isArray(patch.plantillasManualesCoach)
       ? patch.plantillasManualesCoach
       : state.gymConfig?.plantillasManualesCoach || [],
@@ -350,7 +365,7 @@ export function updateGymConfig(state, patch) {
 
 export function registerMemberPayment(
   state,
-  { memberId, feeType = 'Mensualidad', amount, method = 'Efectivo' }
+  { memberId, feeType = 'Mensualidad', durationDays = null, amount, method = 'Efectivo' }
 ) {
   assertCashRegisterOpen(state);
   const member = state.members.find((m) => m.id === memberId);
@@ -359,15 +374,22 @@ export function registerMemberPayment(
   }
 
   const today = toISODate();
+  const activePlans = state.gymConfig?.membershipPlans || null;
   const configuredPrices = state.gymConfig?.preciosPlanes || MEMBERSHIP_RATES;
   const basePrice = configuredPrices[feeType] || 750;
   const finalAmount = isManagerOrAdmin(state)
     ? Math.max(10, Number(amount) || basePrice)
     : basePrice;
 
+  const resolvedDays = resolvePlanDurationDays(feeType, activePlans);
+  const finalDays =
+    Number.isFinite(Number(durationDays)) && Number(durationDays) > 0
+      ? Math.round(Number(durationDays))
+      : resolvedDays;
+
   const baseDate =
-    member.fechaVencimiento && member.fechaVencimiento > today ? member.fechaVencimiento : today;
-  const expiryStr = computeMembershipExpiryISO(baseDate, feeType);
+    member.fechaVencimiento && member.fechaVencimiento >= today ? member.fechaVencimiento : today;
+  const expiryStr = computeMembershipExpiryISO(baseDate, feeType, finalDays, activePlans);
   const activeUser = getActiveUser(state);
   const turno = getActiveShiftName(state);
   const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
@@ -406,9 +428,11 @@ export function registerMemberPayment(
         m.id === memberId
           ? {
               ...m,
+              plan: feeType,
               tarifaHabitual: feeType,
               montoHabitualMXN: finalAmount,
               fechaVencimiento: expiryStr,
+              expiry_date: expiryStr,
               ultimoPagoFecha: today,
               renovacionesTotales: (m.renovacionesTotales || 0) + 1,
             }
@@ -486,6 +510,7 @@ export function saveMemberProfile(state, payload) {
         fotoUrl: payload.fotoUrl !== undefined ? payload.fotoUrl : m.fotoUrl,
         ...(cleanIncomingPin ? { pinPortal: cleanIncomingPin, pin: cleanIncomingPin } : {}),
         tarifaHabitual: payload.tarifaHabitual || m.tarifaHabitual,
+        plan: payload.tarifaHabitual || payload.plan || m.plan || m.tarifaHabitual,
         montoHabitualMXN:
           payload.tarifaHabitual && configuredPrices[payload.tarifaHabitual]
             ? configuredPrices[payload.tarifaHabitual]
@@ -650,10 +675,11 @@ export function saveMemberProfile(state, payload) {
     telefono: cleanNewPhone || rawPhoneInput,
     fotoUrl: payload.fotoUrl || '',
     tarifaHabitual: feeType,
+    plan: feeType,
     montoHabitualMXN: finalAmount,
     fechaInicioGym: today,
     fechaVencimiento: cobrarAhora
-      ? computeMembershipExpiryISO(today, feeType)
+      ? computeMembershipExpiryISO(today, feeType, payload.durationDays || null, state.gymConfig?.membershipPlans)
       : addDaysISO(today, -1),
     ultimoPagoFecha: cobrarAhora ? today : null,
     renovacionesTotales: cobrarAhora ? 1 : 0,
@@ -897,7 +923,7 @@ export function closeShiftCut(state, options = {}) {
   const skipCountAsAdmin = Boolean(closedWithoutCount);
 
   if (skipCountAsAdmin && !isAdminUser(state)) {
-    throw new Error('Permiso denegado: solo Dueño / Admin puede cerrar turno sin conteo final.');
+    throw new Error('Permiso denegado: solo Admin puede cerrar turno sin conteo final.');
   }
   if (!hasCountsDeclared && !skipCountAsAdmin && options && Object.keys(options).length > 0) {
     throw new Error(
@@ -1211,19 +1237,26 @@ export function completePosSale(state, { items, method = 'Efectivo' }) {
     }
 
     const baseDate =
-      targetMember.fechaVencimiento && targetMember.fechaVencimiento > today
+      targetMember.fechaVencimiento && targetMember.fechaVencimiento >= today
         ? targetMember.fechaVencimiento
         : today;
-    const expiryStr = computeMembershipExpiryISO(baseDate, mItem.planName);
+    const expiryStr = computeMembershipExpiryISO(
+      baseDate,
+      mItem.planName,
+      mItem.durationDays || null,
+      state.gymConfig?.membershipPlans
+    );
     membershipTotalMXN += mItem.amount;
 
     nextMembers = nextMembers.map((m) =>
       m.id === targetMember.id
         ? {
             ...m,
+            plan: mItem.planName,
             tarifaHabitual: mItem.planName,
             montoHabitualMXN: mItem.amount,
             fechaVencimiento: expiryStr,
+            expiry_date: expiryStr,
             ultimoPagoFecha: today,
             renovacionesTotales: (m.renovacionesTotales || 0) + 1,
           }
