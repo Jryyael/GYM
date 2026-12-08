@@ -7,8 +7,10 @@ $PublishDir = Join-Path $ScriptDir 'publish'
 $StageDir = Join-Path $ScriptDir 'installer_stage'
 $DistDir = Join-Path $ScriptDir 'dist'
 $WebDownloadsDir = Join-Path $RepoRoot 'public\downloads'
+$WebPublicDir = Join-Path $RepoRoot 'public'
 $ZipDist = Join-Path $DistDir 'JSO-Recepcion-Instalador.zip'
 $ZipWeb = Join-Path $WebDownloadsDir 'JSO-Recepcion-Instalador.zip'
+$ZipPublic = Join-Path $WebPublicDir 'JSO-Recepcion-Instalador.zip'
 
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 New-Item -ItemType Directory -Force -Path $WebDownloadsDir | Out-Null
@@ -152,6 +154,7 @@ if (Test-Path $ZipDist) { Remove-Item -Force $ZipDist }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory($StageDir, $ZipDist, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 Copy-Item -Force $ZipDist $ZipWeb
+Copy-Item -Force $ZipDist $ZipPublic
 
 $zipMb = [Math]::Round((Get-Item $ZipWeb).Length / 1MB, 2)
 Write-Host ("Instalador listo: " + $ZipWeb + " (" + $zipMb + " MB)") -ForegroundColor Green

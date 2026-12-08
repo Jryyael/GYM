@@ -1331,23 +1331,26 @@ export default function App() {
           });
           if (accessResult?.allowed) {
             activateNativeCheckinCooldown();
-            const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'COM5';
-            const gateRes = await openBridgeTurnstile({
-              port,
-              baudRate: 9600,
-              pulseMs: 350,
-              reason: 'native-biometric-checkin',
-            });
+            let gateRes = { ok: Boolean(evt.gateOpened) };
+            if (!evt.gateOpened) {
+              const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'COM5';
+              gateRes = await openBridgeTurnstile({
+                port,
+                baudRate: 9600,
+                pulseMs: 350,
+                reason: 'native-biometric-checkin',
+              });
+            }
             logNativeCheckinCloud({
               memberId: evt.memberId,
-              memberName: accessResult.member?.nombre || evt.memberName || 'Socio',
+              memberName: accessResult.member?.nombre || evt.memberName || evt.member?.name || 'Socio',
               gymId: activeGymId,
               method: 'fingerprint',
             });
             showToastRef.current?.(
               gateRes?.ok
-                ? `${accessResult.member?.nombre || 'Socio'}: Acceso concedido · Torniquete abierto`
-                : `${accessResult.member?.nombre || 'Socio'}: Acceso concedido${gateRes?.error ? ` (${gateRes.error})` : ''}`
+                ? `${accessResult.member?.nombre || evt.memberName || 'Socio'}: Acceso concedido · Torniquete abierto`
+                : `${accessResult.member?.nombre || evt.memberName || 'Socio'}: Acceso concedido${gateRes?.error ? ` (${gateRes.error})` : ''}`
             );
             if (typeof window !== 'undefined') {
               window.dispatchEvent(
@@ -1487,13 +1490,30 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3000);
+    const ms = Math.max(1500, Number(toast.durationMs) || 3000);
+    const t = setTimeout(() => setToast(null), ms);
     return () => clearTimeout(t);
   }, [toast]);
 
-  const showToast = (message) => {
-    if (!message) return;
-    setToast({ message, id: Date.now() });
+  const showToast = (messageOrOptions, extraOptions = {}) => {
+    if (!messageOrOptions) return;
+    if (typeof messageOrOptions === 'object') {
+      if (!messageOrOptions.message) return;
+      setToast({
+        variant: 'default',
+        durationMs: 3000,
+        ...messageOrOptions,
+        id: Date.now(),
+      });
+      return;
+    }
+    setToast({
+      message: messageOrOptions,
+      variant: 'default',
+      durationMs: 3000,
+      ...extraOptions,
+      id: Date.now(),
+    });
   };
   showToastRef.current = showToast;
 
@@ -1834,9 +1854,17 @@ export default function App() {
 
   const triggerMissingPhoneAlertIfNeeded = useCallback((memberRecord) => {
     if (!memberRecord?.id) return;
-    const digits = String(memberRecord.telefono || memberRecord.phone || '').replace(/\D/g, '');
+    const latestFromState =
+      (gymStateRef.current?.members || []).find((m) => m.id === memberRecord.id) || memberRecord;
+    const digits = String(latestFromState.telefono || latestFromState.phone || '').replace(/\D/g, '');
     if (digits.length < 10) {
-      setMissingPhoneAlertMember(memberRecord);
+      showToastRef.current?.({
+        message: `${latestFromState.nombre || latestFromState.name || 'Socio'}: sin WhatsApp registrado`,
+        variant: 'warning',
+        durationMs: 4000,
+        actionLabel: 'Agregar WhatsApp',
+        onAction: () => setMissingPhoneAlertMember(latestFromState),
+      });
     }
   }, []);
 
@@ -1981,7 +2009,11 @@ export default function App() {
               code: cloudRes?.errorCode || 'SUPABASE',
               message: cloudRes?.message || 'Error guardando WhatsApp en Supabase.',
             });
-            showToast(`Error nube [${cloudRes?.errorCode || 'SUPABASE'}]: ${cloudRes?.message}`);
+            showToast({
+              message: `Error Supabase: ${cloudRes?.message || 'No se pudo guardar WhatsApp.'}`,
+              variant: 'error',
+              durationMs: 5000,
+            });
             return { ok: false, message: cloudRes?.message };
           }
         } else {
@@ -2134,7 +2166,7 @@ export default function App() {
         () => backendSync.checkinMember(result.memberId || memberId, gymState.timeSlot)
       );
       if (nextState.gymConfig?.mostrarPantallazo !== false && result.checkinDisplay) {
-        showAutoClearingSplash(result.checkinDisplay, 4500);
+        showAutoClearingSplash(result.checkinDisplay, 4000);
       }
       triggerMissingPhoneAlertIfNeeded(resolvedMember);
     }
@@ -3174,7 +3206,11 @@ export default function App() {
                       const errMsg =
                         cloudRes?.message || 'Supabase rechazó la actualización del socio.';
                       setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
-                      showToast(`❌ Error Supabase: ${errMsg}`);
+                      showToast({
+                        message: `Error Supabase: ${errMsg}`,
+                        variant: 'error',
+                        durationMs: 5000,
+                      });
                       return { ok: false, message: errMsg };
                     }
                     setCloudSyncBanner({
@@ -3270,7 +3306,11 @@ export default function App() {
                   if (!cloudRes?.ok) {
                     const errMsg = cloudRes?.message || 'Error guardando huella en Supabase.';
                     setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
-                    showToast(`❌ Error Supabase: ${errMsg}`);
+                    showToast({
+                      message: `Error Supabase: ${errMsg}`,
+                      variant: 'error',
+                      durationMs: 5000,
+                    });
                   } else {
                     setCloudSyncBanner({
                       ok: true,
@@ -3709,7 +3749,11 @@ export default function App() {
                 ok: false,
                 message: `Error guardando huella en Supabase: ${errMsg}`,
               });
-              showToast(`⚠️ Error Supabase: ${errMsg}`);
+              showToast({
+                message: `Error Supabase: ${errMsg}`,
+                variant: 'error',
+                durationMs: 5000,
+              });
             }
             setAutoUnrecognizedAlert('');
             return cloudRes;
@@ -3861,8 +3905,30 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-neutral-800 bg-neutral-950 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
-          {toast.message}
+        <div
+          role={toast.variant === 'error' ? 'alert' : 'status'}
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg ${
+            toast.variant === 'error'
+              ? 'border-red-500 bg-red-600 text-white'
+              : toast.variant === 'warning'
+              ? 'border-amber-400 bg-neutral-950 text-white'
+              : 'border-neutral-800 bg-neutral-950 text-white'
+          }`}
+        >
+          <span>{toast.message}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toast.onAction;
+                setToast(null);
+                fn();
+              }}
+              className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-neutral-950 hover:bg-amber-300 cursor-pointer shrink-0"
+            >
+              {toast.actionLabel}
+            </button>
+          )}
         </div>
       )}
 

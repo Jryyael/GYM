@@ -26,6 +26,7 @@ namespace JsoRecepcion
         public string status { get; set; } = "active";
         public string plan { get; set; } = "Mensualidad";
         public string expiry_date { get; set; }
+        public string expires_at { get; set; } = "";
         public int streak { get; set; }
         public string fingerprint_id { get; set; } = "";
         public string fingerprint_template { get; set; } = "";

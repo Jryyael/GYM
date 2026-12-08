@@ -2,6 +2,7 @@ export const HARDWARE_BRIDGE_BASE_URL = 'http://127.0.0.1:5000';
 export const HARDWARE_BRIDGE_LOCALHOST_URL = 'http://localhost:5000';
 export const HARDWARE_BRIDGE_FALLBACK_URL = 'http://localhost:3000';
 export const CHECKIN_BROADCAST_CHANNEL = 'jso_checkin_display';
+export const JSO_CHECKIN_CHANNEL_NAME = 'jso-checkin';
 export const LAST_CHECKIN_STORAGE_KEY = 'jso_last_checkin';
 
 const STATUS_TIMEOUT_MS = 2200;
@@ -79,6 +80,19 @@ function handleNativeWebViewMessage(evt) {
   }
 
   if (msgType === 'FINGERPRINT_MATCH') {
+    if (raw.matched && (raw.memberId || raw.member?.id)) {
+      const cachedM = raw.member || {};
+      broadcastJsoCheckinDisplay({
+        memberId: raw.memberId || cachedM.id || '',
+        nombre: raw.memberName || cachedM.name || 'Socio',
+        plan: cachedM.plan || 'Mensualidad',
+        diasRestantes: 0,
+        status: raw.active === false ? 'denied' : 'granted',
+        motivo: raw.active === false ? 'Membresía vencida' : 'Acceso concedido · Puerta abierta',
+        member: cachedM,
+        timestamp: Date.now(),
+      });
+    }
     webViewSubscribers.forEach((sub) => {
       try {
         sub.onFingerprintMatch?.(raw);
@@ -86,8 +100,10 @@ function handleNativeWebViewMessage(evt) {
           mode: 'verify',
           matched: Boolean(raw.matched),
           verified: Boolean(raw.matched),
+          gateOpened: Boolean(raw.gateOpened),
           memberId: raw.memberId || '',
           memberName: raw.memberName || '',
+          member: raw.member || null,
           templateBase64: raw.templateBase64 || '',
           sample: raw.sampleBase64 || raw.templateBase64 || '',
           huellaId: raw.huellaId || '',
@@ -198,6 +214,7 @@ export function syncNativeMembersCache(gymId = 'default', members = []) {
       status: String(m.status || m.estado || 'active'),
       plan: String(m.tarifaHabitual || m.plan || 'Mensualidad'),
       expiry_date: m.fechaVencimiento || m.expiry_date || '',
+      expires_at: m.fechaVencimiento || m.expires_at || m.expiry_date || '',
       streak: Number(m.asistenciasTotales ?? m.streak ?? 0) || 0,
       fingerprint_template: String(m.huellaTemplate || m.fingerprint_template || '').trim(),
     }));
@@ -1153,6 +1170,7 @@ export function broadcastJsoCheckinDisplay({
   diasRestantes = 0,
   status = 'granted',
   motivo = '',
+  member = null,
   timestamp = Date.now(),
 } = {}) {
   const payload = {
@@ -1163,11 +1181,14 @@ export function broadcastJsoCheckinDisplay({
     diasRestantes,
     status,
     motivo,
+    ...(member ? { member } : {}),
     timestamp,
   };
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(LAST_CHECKIN_STORAGE_KEY, JSON.stringify(payload));
+      const serialized = JSON.stringify(payload);
+      window.localStorage.setItem(LAST_CHECKIN_STORAGE_KEY, serialized);
+      window.localStorage.setItem(JSO_CHECKIN_CHANNEL_NAME, serialized);
     }
   } catch {
     // ignore quota errors
@@ -1177,6 +1198,9 @@ export function broadcastJsoCheckinDisplay({
       const ch = new BroadcastChannel(CHECKIN_BROADCAST_CHANNEL);
       ch.postMessage(payload);
       ch.close();
+      const ch2 = new BroadcastChannel(JSO_CHECKIN_CHANNEL_NAME);
+      ch2.postMessage(payload);
+      ch2.close();
     }
   } catch {
     // ignore BroadcastChannel errors

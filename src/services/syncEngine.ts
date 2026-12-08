@@ -641,7 +641,7 @@ export async function updateMemberPhoneInCloud({
   }
 
   try {
-    const updateRes = await client
+    let updateRes = await client
       .from('members')
       .update({
         phone: cleanPhone,
@@ -649,8 +649,25 @@ export async function updateMemberPhoneInCloud({
         updated_at: nowIso,
       })
       .eq('id', memberId)
+      .eq('gym_id', effectiveGymId)
       .select()
       .single();
+
+    if (updateRes.error && updateRes.error.code === 'PGRST116') {
+      const retryById = await client
+        .from('members')
+        .update({
+          phone: cleanPhone,
+          pin: cleanPin,
+          updated_at: nowIso,
+        })
+        .eq('id', memberId)
+        .select()
+        .single();
+      if (!retryById.error && retryById.data) {
+        updateRes = retryById;
+      }
+    }
 
     if (updateRes.error && updateRes.error.code !== 'PGRST116') {
       const code = updateRes.error.code || 'MEMBER_PHONE_UPDATE_ERROR';
@@ -666,11 +683,18 @@ export async function updateMemberPhoneInCloud({
 
     if (!updateRes.data) {
       const fallbackUpsert = await upsertMemberToCloud(nextMember);
+      if (!fallbackUpsert.ok) {
+        return {
+          ok: false,
+          member: nextMember,
+          errorCode: fallbackUpsert.errorCode,
+          isNetworkError: fallbackUpsert.isNetworkError,
+          message: fallbackUpsert.message,
+        };
+      }
       return {
-        ok: fallbackUpsert.ok,
+        ok: true,
         member: nextMember,
-        errorCode: fallbackUpsert.errorCode,
-        isNetworkError: fallbackUpsert.isNetworkError,
         message: fallbackUpsert.message,
       };
     }

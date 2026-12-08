@@ -373,19 +373,42 @@ namespace JsoRecepcion
                     .FirstOrDefault(x => string.Equals(x.id, e.MemberId, StringComparison.OrdinalIgnoreCase));
 
                 bool isActive = IsMemberActive(m);
-                if (!webReady && isActive)
+                string resolvedName = !string.IsNullOrWhiteSpace(m?.name)
+                    ? m.name
+                    : (!string.IsNullOrWhiteSpace(e.MemberName) ? e.MemberName : "Socio");
+
+                // Apertura instantánea del torniquete directo desde C# (< 50ms) sin esperar red ni React
+                if (isActive)
                 {
                     _ = ExecuteTurnstileAsync(config.comPort, config.baudRate, config.pulseMs, config.serialCommand, "");
-                    _ = syncService.UploadCheckinAsync(e.MemberId, e.MemberName, m?.gym_id ?? config.gymId, "fingerprint");
+                    if (!webReady)
+                    {
+                        _ = syncService.UploadCheckinAsync(e.MemberId, resolvedName, m?.gym_id ?? config.gymId, "fingerprint");
+                    }
                 }
+
+                string expiresAt = !string.IsNullOrWhiteSpace(m?.expires_at)
+                    ? m.expires_at
+                    : (m?.expiry_date ?? "");
 
                 PostMessageToWeb(new
                 {
                     type = "FINGERPRINT_MATCH",
                     matched = true,
+                    gateOpened = isActive,
                     memberId = e.MemberId,
-                    memberName = e.MemberName,
+                    memberName = resolvedName,
                     active = isActive,
+                    member = new
+                    {
+                        id = e.MemberId,
+                        name = resolvedName,
+                        status = m?.status ?? "active",
+                        expires_at = expiresAt,
+                        expiry_date = expiresAt,
+                        plan = m?.plan ?? "Mensualidad",
+                        streak = m?.streak ?? 0
+                    },
                     fpHash = e.FpHash,
                     huellaId = e.HuellaId,
                     sampleBase64 = e.TemplateBase64
@@ -526,9 +549,10 @@ namespace JsoRecepcion
             if (m == null) return false;
             string s = (m.status ?? "").Trim().ToLowerInvariant();
             if (s == "inactive" || s == "inactivo" || s == "suspended" || s == "suspendido") return false;
-            if (!string.IsNullOrWhiteSpace(m.expiry_date))
+            string expRaw = !string.IsNullOrWhiteSpace(m.expires_at) ? m.expires_at : m.expiry_date;
+            if (!string.IsNullOrWhiteSpace(expRaw))
             {
-                string part = m.expiry_date.Length >= 10 ? m.expiry_date.Substring(0, 10) : m.expiry_date.Trim();
+                string part = expRaw.Length >= 10 ? expRaw.Substring(0, 10) : expRaw.Trim();
                 if (DateTime.TryParse(part, out DateTime exp))
                 {
                     return exp.Date >= DateTime.Today;

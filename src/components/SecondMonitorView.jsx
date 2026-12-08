@@ -18,6 +18,7 @@ import { DEFAULT_MONITOR2_CONFIG } from '../utils/theme.js';
 import { backendSync, subscribeAccessStream } from '../services/apiClient.js';
 import {
   CHECKIN_BROADCAST_CHANNEL,
+  JSO_CHECKIN_CHANNEL_NAME,
   LAST_CHECKIN_STORAGE_KEY,
   subscribeBridgeEvents,
 } from '../services/hardwareBridge.js';
@@ -25,6 +26,7 @@ import {
 function convertJsoCheckinToDisplay(evt) {
   if (!evt || typeof evt !== 'object') return null;
   const status = evt.status || 'granted';
+  const rawM = evt.member && typeof evt.member === 'object' ? evt.member : null;
   if (status === 'unknown') {
     return {
       allowed: false,
@@ -37,10 +39,11 @@ function convertJsoCheckinToDisplay(evt) {
     allowed: status === 'granted',
     detalle: evt.motivo || (status === 'granted' ? 'Acceso concedido' : 'Membresía vencida'),
     member: {
-      id: evt.memberId || '',
-      nombre: evt.nombre || 'Socio',
-      fotoUrl: evt.foto || '',
-      tarifaHabitual: evt.plan || 'Mensualidad',
+      id: evt.memberId || rawM?.id || '',
+      nombre: evt.nombre || rawM?.name || rawM?.nombre || 'Socio',
+      fotoUrl: evt.foto || rawM?.fotoUrl || rawM?.photo_url || '',
+      tarifaHabitual: evt.plan || rawM?.plan || 'Mensualidad',
+      fechaVencimiento: rawM?.expires_at || rawM?.expiry_date || rawM?.fechaVencimiento || '',
       diasRestantes: evt.diasRestantes ?? 0,
       estadoVencimiento: status === 'denied' ? 'vencido' : 'al_dia',
     },
@@ -234,6 +237,10 @@ export default function SecondMonitorView({
       typeof BroadcastChannel !== 'undefined'
         ? new BroadcastChannel(CHECKIN_BROADCAST_CHANNEL)
         : null;
+    const jsoCheckinAltChannel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(JSO_CHECKIN_CHANNEL_NAME)
+        : null;
 
     const applyJsoCheckinEvent = (rawEvt) => {
       if (!registroActivo) return;
@@ -250,9 +257,16 @@ export default function SecondMonitorView({
         applyJsoCheckinEvent(event?.data);
       };
     }
+    if (jsoCheckinAltChannel) {
+      jsoCheckinAltChannel.onmessage = (event) => {
+        applyJsoCheckinEvent(event?.data);
+      };
+    }
 
     try {
-      const savedLast = window.localStorage?.getItem(LAST_CHECKIN_STORAGE_KEY);
+      const savedLast =
+        window.localStorage?.getItem(LAST_CHECKIN_STORAGE_KEY) ||
+        window.localStorage?.getItem(JSO_CHECKIN_CHANNEL_NAME);
       if (savedLast) {
         const parsedLast = JSON.parse(savedLast);
         const existingTs = Number(state?.lastCheckinDisplay?.timestamp) || 0;
@@ -265,7 +279,10 @@ export default function SecondMonitorView({
     }
 
     const onStorage = (e) => {
-      if (e?.key === LAST_CHECKIN_STORAGE_KEY && e.newValue) {
+      if (
+        (e?.key === LAST_CHECKIN_STORAGE_KEY || e?.key === JSO_CHECKIN_CHANNEL_NAME) &&
+        e.newValue
+      ) {
         try {
           applyJsoCheckinEvent(JSON.parse(e.newValue));
           return;
@@ -347,6 +364,7 @@ export default function SecondMonitorView({
     return () => {
       if (channel) channel.close();
       if (jsoCheckinChannel) jsoCheckinChannel.close();
+      if (jsoCheckinAltChannel) jsoCheckinAltChannel.close();
       window.removeEventListener('storage', onStorage);
       unsubscribeStream();
       unsubscribeBridgeWs();
@@ -361,11 +379,11 @@ export default function SecondMonitorView({
     [state?.gymConfig?.monitor2Config]
   );
 
-  // Optional auto-clear back to standby mode when configured in Settings
+  // Auto-clear welcome display back to standby after 4 seconds (or configured timeout)
   const displayTimestamp = state?.lastCheckinDisplay?.timestamp;
   useEffect(() => {
-    const clearSecs = Number(m2.autoLimpiarSegundos) || 0;
-    if (!clearSecs || !displayTimestamp) return undefined;
+    const clearSecs = Number(m2.autoLimpiarSegundos) > 0 ? Number(m2.autoLimpiarSegundos) : 4;
+    if (!displayTimestamp) return undefined;
     const timeoutId = setTimeout(() => {
       setState((prev) => ({
         ...prev,

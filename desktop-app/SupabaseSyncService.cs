@@ -94,6 +94,13 @@ namespace JsoRecepcion
                 {
                     config.gymId = gymId.Trim();
                 }
+                foreach (MemberCacheEntry m in incoming)
+                {
+                    if (m == null) continue;
+                    string exp = !string.IsNullOrWhiteSpace(m.expires_at) ? m.expires_at : (m.expiry_date ?? "");
+                    m.expires_at = exp;
+                    if (string.IsNullOrWhiteSpace(m.expiry_date)) m.expiry_date = exp;
+                }
                 members = incoming;
                 SaveMembersCacheUnsafe(members);
             }
@@ -176,6 +183,14 @@ namespace JsoRecepcion
                     {
                         foreach (MemberCacheEntry incoming in pulled)
                         {
+                            if (incoming != null)
+                            {
+                                string exp = !string.IsNullOrWhiteSpace(incoming.expires_at)
+                                    ? incoming.expires_at
+                                    : (incoming.expiry_date ?? "");
+                                incoming.expires_at = exp;
+                                if (string.IsNullOrWhiteSpace(incoming.expiry_date)) incoming.expiry_date = exp;
+                            }
                             if (incoming == null || string.IsNullOrWhiteSpace(incoming.fingerprint_template))
                             {
                                 MemberCacheEntry localExisting = members.Find(m =>
