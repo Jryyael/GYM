@@ -20,9 +20,11 @@ import {
   fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
   fetchGymMachinesFromCloud,
+  fetchMemberRoutinesFromCloud,
   isSupabaseConfigured,
   pullGymDataFromCloud,
   resolveCoachRequestInCloud,
+  upsertMemberRoutineInCloud,
 } from '../services/syncEngine';
 import { analyzeWorkoutProgressAndStaleSessions } from '../utils/attendanceUtils';
 import { resolveManualCoachRoutine } from '../utils/routineEngine';
@@ -33,6 +35,7 @@ import {
   normalizarTelefono,
   saveCoachSession,
 } from '../utils/storage';
+import GuidedRoutineBuilder from './GuidedRoutineBuilder';
 import CoachRoutineBuilder from './CoachRoutineBuilder';
 import JsoLogo from './JsoLogo';
 
@@ -41,6 +44,7 @@ export default function CoachPortalPage({
   tenantSlug = 'default',
   theme,
   onSaveManualCoachRoutine,
+  onSaveMemberRoutine,
   onResolveFrequencyRequest,
   onRemoteSyncPatch,
 }) {
@@ -53,13 +57,15 @@ export default function CoachPortalPage({
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState('requests'); // 'requests' | 'routines'
+  const [activeTab, setActiveTab] = useState('requests'); // 'requests' | 'assign' | 'routines'
   const [memberSearch, setMemberSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState('');
+  const [assignMemberId, setAssignMemberId] = useState('');
   const [remoteRequests, setRemoteRequests] = useState([]);
   const [remoteMembers, setRemoteMembers] = useState([]);
   const [remoteLogs, setRemoteLogs] = useState([]);
   const [remoteMachines, setRemoteMachines] = useState([]);
+  const [remoteMemberRoutines, setRemoteMemberRoutines] = useState([]);
   const [actionFeedback, setActionFeedback] = useState('');
 
   const localCoaches = useMemo(
@@ -96,14 +102,30 @@ export default function CoachPortalPage({
     );
   }, [gymState?.machines, remoteMachines, gymId]);
 
+  const combinedMemberRoutines = useMemo(() => {
+    const localList = filterCollectionByGymId(gymState?.memberRoutines || [], gymId);
+    const merged = [];
+    const seen = new Set();
+    [...remoteMemberRoutines, ...localList].forEach((r) => {
+      if (!r) return;
+      const key = r.is_general ? 'GENERAL' : `MEM:${r.member_id || r.id}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(r);
+      }
+    });
+    return merged;
+  }, [remoteMemberRoutines, gymState?.memberRoutines, gymId]);
+
   useEffect(() => {
     if (!coachSession?.id || !isSupabaseConfigured()) return undefined;
     let active = true;
     Promise.all([
       fetchCoachRequestsFromCloud(gymId),
       fetchGymMachinesFromCloud(gymId),
+      fetchMemberRoutinesFromCloud(gymId),
       pullGymDataFromCloud(gymId, { slug: tenantSlug }),
-    ]).then(([reqRes, machinesRes, pullRes]) => {
+    ]).then(([reqRes, machinesRes, routinesRes, pullRes]) => {
       if (!active) return;
       if (reqRes?.ok && Array.isArray(reqRes.requests)) {
         setRemoteRequests(reqRes.requests);
@@ -111,11 +133,17 @@ export default function CoachPortalPage({
       if (machinesRes?.ok && Array.isArray(machinesRes.machines)) {
         setRemoteMachines(machinesRes.machines);
       }
+      if (routinesRes?.ok && Array.isArray(routinesRes.routines)) {
+        setRemoteMemberRoutines(routinesRes.routines);
+      }
       if (pullRes?.ok) {
         if (Array.isArray(pullRes.members)) setRemoteMembers(pullRes.members);
         if (Array.isArray(pullRes.accessLogs)) setRemoteLogs(pullRes.accessLogs);
         if (Array.isArray(pullRes.machines) && (!machinesRes?.ok || pullRes.machines.length > 0)) {
           setRemoteMachines(pullRes.machines);
+        }
+        if (Array.isArray(pullRes.memberRoutines) && (!routinesRes?.ok || pullRes.memberRoutines.length > 0)) {
+          setRemoteMemberRoutines(pullRes.memberRoutines);
         }
         if (Array.isArray(pullRes.coachRequests) && pullRes.coachRequests.length > 0) {
           setRemoteRequests(pullRes.coachRequests);
@@ -280,6 +308,72 @@ export default function CoachPortalPage({
         ? `Solicitud de ${req.member_name || req.memberNombre} marcada "En proceso".`
         : `Solicitud de ${req.member_name || req.memberNombre} marcada como "Atendida".`
     );
+  };
+
+  const handleSaveCoachMemberRoutine = async (payload, options = {}) => {
+    const resolveIds = Array.isArray(options?.resolveRequestIds)
+      ? options.resolveRequestIds.filter(Boolean)
+      : [];
+
+    if (resolveIds.length > 0) {
+      setRemoteRequests((prev) =>
+        prev.map((item) =>
+          resolveIds.includes(item.id)
+            ? { ...item, status: 'atendida', estado: 'atendida' }
+            : item
+        )
+      );
+    }
+
+    if (onSaveMemberRoutine) {
+      const res = await onSaveMemberRoutine(payload, options);
+      if (res?.routine) {
+        setRemoteMemberRoutines((prev) => {
+          const filtered = prev.filter((r) =>
+            res.routine.is_general
+              ? !r.is_general
+              : r.is_general || String(r.member_id || '') !== String(res.routine.member_id || '')
+          );
+          return [res.routine, ...filtered];
+        });
+      }
+      if (res?.ok !== false) {
+        setActionFeedback(res?.message || 'Rutina guardada correctamente.');
+      }
+      return res;
+    }
+
+    const savedRow = {
+      ...payload,
+      id:
+        payload.id ||
+        (payload.is_general ? `GENERAL-${gymId}` : `RTN-${payload.member_id || Date.now()}`),
+      gym_id: gymId,
+      updated_at: new Date().toISOString(),
+    };
+    setRemoteMemberRoutines((prev) => {
+      const filtered = prev.filter((r) =>
+        savedRow.is_general
+          ? !r.is_general
+          : r.is_general || String(r.member_id || '') !== String(savedRow.member_id || '')
+      );
+      return [savedRow, ...filtered];
+    });
+    if (isSupabaseConfigured()) {
+      const cloudRes = await upsertMemberRoutineInCloud(savedRow, gymId);
+      if (resolveIds.length > 0) {
+        await Promise.all(
+          resolveIds.map((rid) => resolveCoachRequestInCloud({ id: rid, status: 'atendida' }))
+        );
+      }
+      if (!cloudRes.ok) {
+        return { ok: false, message: cloudRes.message };
+      }
+      setActionFeedback(cloudRes.message);
+      return cloudRes;
+    }
+    setActionFeedback('Rutina guardada.');
+    return { ok: true, routine: savedRow };
   };
 
   const navigatePanel = (targetPath) => {
@@ -449,6 +543,16 @@ export default function CoachPortalPage({
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('assign')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  activeTab === 'assign' ? 'bg-white text-neutral-950 shadow-xs' : 'text-neutral-600'
+                }`}
+              >
+                <Dumbbell className="h-3.5 w-3.5" />
+                <span>Asignar Rutinas</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('routines')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   activeTab === 'routines' ? 'bg-white text-neutral-950 shadow-xs' : 'text-neutral-600'
@@ -597,6 +701,19 @@ export default function CoachPortalPage({
                             Atendida
                           </button>
                         )}
+                        {(req.member_id || req.memberId) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAssignMemberId(req.member_id || req.memberId);
+                              setActiveTab('assign');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                          >
+                            <Dumbbell className="h-3.5 w-3.5" />
+                            Asignar Rutina
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -604,6 +721,21 @@ export default function CoachPortalPage({
               </div>
             )}
           </section>
+        ) : activeTab === 'assign' ? (
+          <GuidedRoutineBuilder
+            mode="coach"
+            members={membersList}
+            machines={allMachines}
+            coaches={[]}
+            coachSession={coachSession}
+            activeUser={{ nombre: coachSession.name, rol: 'Coach' }}
+            memberRoutines={combinedMemberRoutines}
+            frequencyRequests={combinedRequests}
+            initialMemberId={assignMemberId}
+            gymId={gymId}
+            theme={theme}
+            onSaveMemberRoutine={handleSaveCoachMemberRoutine}
+          />
         ) : (
           <div className="space-y-4">
             <section className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">

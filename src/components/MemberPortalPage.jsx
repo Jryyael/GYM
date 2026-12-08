@@ -44,6 +44,7 @@ import {
   fetchCoachesFromCloud,
   fetchGymMachinesFromCloud,
   fetchGymSchedulesFromCloud,
+  fetchMemberEffectiveRoutineFromCloud,
   fetchMembershipPlansFromCloud,
   isSupabaseConfigured,
   pullGymDataFromCloud,
@@ -146,6 +147,7 @@ export default function MemberPortalPage({
   const gymConfig = gymState?.gymConfig || {};
   const gymId = gymConfig?.gym_id || DEFAULT_GYM_ID;
   const [remoteMachines, setRemoteMachines] = useState([]);
+  const [remoteMemberRoutine, setRemoteMemberRoutine] = useState(null);
   const membersList = useMemo(
     () => filterCollectionByGymId(gymState?.members || [], gymId),
     [gymState?.members, gymId]
@@ -1105,13 +1107,17 @@ export default function MemberPortalPage({
     Promise.all([
       fetchCoachesFromCloud(gymId, { activeOnly: true }),
       fetchGymMachinesFromCloud(gymId),
-    ]).then(([coachesRes, machinesRes]) => {
+      fetchMemberEffectiveRoutineFromCloud(member.id, gymId),
+    ]).then(([coachesRes, machinesRes, routineRes]) => {
       if (!active) return;
       if (coachesRes?.ok && Array.isArray(coachesRes.coaches)) {
         setRemoteCoaches(coachesRes.coaches);
       }
       if (machinesRes?.ok && Array.isArray(machinesRes.machines)) {
         setRemoteMachines(machinesRes.machines);
+      }
+      if (routineRes?.ok) {
+        setRemoteMemberRoutine(routineRes.routine || null);
       }
     });
     return () => {
@@ -1169,8 +1175,99 @@ export default function MemberPortalPage({
     return [...byId.values()];
   }, [remoteFrequencyRequests, gymState?.frequencyRequests, gymId, member]);
 
+  const effectiveMemberRoutine = useMemo(() => {
+    const localList = filterCollectionByGymId(gymState?.memberRoutines || [], gymId);
+    const localPersonal = member?.id
+      ? localList.find((r) => !r?.is_general && String(r?.member_id || '') === String(member.id)) || null
+      : null;
+    const localGeneral = localList.find((r) => Boolean(r?.is_general)) || null;
+    if (remoteMemberRoutine && !remoteMemberRoutine.is_general) return remoteMemberRoutine;
+    if (localPersonal) return localPersonal;
+    if (remoteMemberRoutine) return remoteMemberRoutine;
+    return localGeneral;
+  }, [remoteMemberRoutine, gymState?.memberRoutines, gymId, member?.id]);
+
+  const routineOriginBadge = useMemo(() => {
+    if (effectiveMemberRoutine && Array.isArray(effectiveMemberRoutine.days) && effectiveMemberRoutine.days.length > 0) {
+      if (!effectiveMemberRoutine.is_general) {
+        const isAssignedByAdmin =
+          effectiveMemberRoutine.assigned_by_role === 'Admin' ||
+          /^admin$/i.test(String(effectiveMemberRoutine.assigned_by_name || '').trim());
+        const cleanCoachName = String(effectiveMemberRoutine.assigned_by_name || 'Coach')
+          .replace(/^coach\s+/i, '')
+          .trim();
+        return {
+          isPersonalized: true,
+          label: isAssignedByAdmin
+            ? 'Rutina personalizada · Asignada por Admin'
+            : `Rutina personalizada · Asignada por Coach ${cleanCoachName}`,
+        };
+      }
+      return {
+        isPersonalized: false,
+        label: 'Rutina General del Gimnasio · Puedes pedir tu rutina personalizada al Coach',
+      };
+    }
+    if (rawMember?.rutinaManual && Array.isArray(rawMember.rutinaManual.bloques) && rawMember.rutinaManual.bloques.length > 0) {
+      const cleanCoach = String(rawMember.rutinaManual.coachNombre || rawMember.coachAsignado || coachNombre || 'Coach')
+        .replace(/^coach\s+/i, '')
+        .trim();
+      return {
+        isPersonalized: true,
+        label: `Rutina personalizada · Asignada por Coach ${cleanCoach}`,
+      };
+    }
+    return {
+      isPersonalized: false,
+      label: 'Rutina General del Gimnasio · Puedes pedir tu rutina personalizada al Coach',
+    };
+  }, [effectiveMemberRoutine, rawMember?.rutinaManual, rawMember?.coachAsignado, coachNombre]);
+
   const baseMonthlyDays = useMemo(() => {
     if (!rawMember) return [];
+    if (
+      effectiveMemberRoutine &&
+      Array.isArray(effectiveMemberRoutine.days) &&
+      effectiveMemberRoutine.days.length > 0
+    ) {
+      return effectiveMemberRoutine.days.map((day, dIdx) => {
+        const dayKey = `dia-${dIdx + 1}`;
+        const dayLabel = day?.label || `Día ${dIdx + 1}`;
+        return {
+          dayKey,
+          dayLabel,
+          focusLabel: day?.focus || effectiveMemberRoutine.title || 'Entrenamiento',
+          fromMemberRoutines: true,
+          exercises: (Array.isArray(day?.exercises) ? day.exercises : []).map((ex, idx) => {
+            const matchedMachine = ex?.machineId
+              ? machinesList.find((mc) => mc.id === ex.machineId)
+              : null;
+            const enMantenimiento = Boolean(
+              matchedMachine
+                ? matchedMachine.is_active === false ||
+                    (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
+                    Number(matchedMachine.unidadesDisponibles) === 0
+                : ex?.enMantenimiento || ex?.machine?.is_active === false
+            );
+            return {
+              uid: ex?.uid || `MR-${dayKey}-${idx + 1}`,
+              ejercicio: ex?.name || ex?.nombre || `Ejercicio ${idx + 1}`,
+              series: ex?.series ?? '4',
+              reps: ex?.reps || '12',
+              descansoSeg: 0,
+              notas: ex?.notes || ex?.notas || '',
+              enMantenimiento,
+              machine: {
+                id: ex?.machineId || `CAL-${dayKey}-${idx + 1}`,
+                nombre: ex?.name || ex?.nombre || `Ejercicio ${idx + 1}`,
+                zonaMuscular: ex?.category || 'Entrenamiento',
+                ...(matchedMachine || {}),
+              },
+            };
+          }),
+        };
+      });
+    }
     if (machinesList.length === 0 && Array.isArray(remotePlan?.days) && remotePlan.days.length > 0) {
       return remotePlan.days;
     }
@@ -1241,18 +1338,22 @@ export default function MemberPortalPage({
         exercises: r.exercises || [],
       };
     });
-  }, [rawMember, machinesList, remotePlan, gymState?.timeSlot, gymConfig]);
+  }, [rawMember, machinesList, remotePlan, gymState?.timeSlot, gymConfig, effectiveMemberRoutine]);
 
   const todayKey = getWeekdayKey();
   const monthlyDays = useMemo(
     () =>
-      applyMissedWorkoutAdjustment({
-        days: baseMonthlyDays,
-        todayKey,
-        missedLastWorkout: attendanceStats?.missedLastWorkout || null,
-        mode: routineAdjustmentMode,
-      }),
-    [baseMonthlyDays, todayKey, attendanceStats?.missedLastWorkout, routineAdjustmentMode]
+      effectiveMemberRoutine &&
+      Array.isArray(effectiveMemberRoutine.days) &&
+      effectiveMemberRoutine.days.length > 0
+        ? baseMonthlyDays
+        : applyMissedWorkoutAdjustment({
+            days: baseMonthlyDays,
+            todayKey,
+            missedLastWorkout: attendanceStats?.missedLastWorkout || null,
+            mode: routineAdjustmentMode,
+          }),
+    [effectiveMemberRoutine, baseMonthlyDays, todayKey, attendanceStats?.missedLastWorkout, routineAdjustmentMode]
   );
 
   const memberPendingNotices = useMemo(() => {
@@ -1929,7 +2030,7 @@ export default function MemberPortalPage({
   const realTodayKey = realWeekdayKeys[new Date().getDay()] || todayKey;
   const activeDayPlan =
     monthlyDays.find((d) => d.dayKey === selectedDayKey) || monthlyDays[0] || null;
-  const isViewingToday = activeDayPlan?.dayKey === realTodayKey;
+  const isViewingToday = Boolean(activeDayPlan?.fromMemberRoutines) || activeDayPlan?.dayKey === realTodayKey;
   const isTodayRoutineCompleted =
     localRoutineCompletedToday ||
     member?.routine?.completedDays?.[todayISO]?.status === 'completed';
@@ -2493,6 +2594,18 @@ export default function MemberPortalPage({
             {/* Sub-tab 1: Mi Rutina */}
             {routineSubTab === 'rutina' && (
               <div className="space-y-4">
+                <div
+                  role="status"
+                  className={`rounded-2xl border px-3.5 py-2.5 text-xs font-extrabold flex items-center gap-2 ${
+                    routineOriginBadge.isPersonalized
+                      ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
+                      : 'border-sky-500/40 bg-sky-950/40 text-sky-100'
+                  }`}
+                >
+                  <Sparkles className="h-4 w-4 shrink-0" />
+                  <span>{routineOriginBadge.label}</span>
+                </div>
+
                 {workoutProgressStatus?.daysWithoutProgress >= 1 && (
                   <div
                     role="status"
@@ -2570,7 +2683,7 @@ export default function MemberPortalPage({
                               : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600'
                           }`}
                         >
-                          {d.dayLabel.slice(0, 3)}
+                          {d.fromMemberRoutines ? d.dayLabel : d.dayLabel.slice(0, 3)}
                         </button>
                       );
                     })}

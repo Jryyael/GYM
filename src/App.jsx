@@ -164,6 +164,7 @@ import {
   upsertCoachInCloud,
   upsertGymMachineInCloud,
   upsertGymMasterToCloud,
+  upsertMemberRoutineInCloud,
   upsertMemberToCloud,
   verifyCloudMembersCount,
 } from './services/syncEngine';
@@ -399,6 +400,10 @@ export default function App() {
   const scopedCoaches = useMemo(
     () => filterCollectionByGymId(gymState.coaches || [], activeGymId),
     [gymState.coaches, activeGymId]
+  );
+  const scopedMemberRoutines = useMemo(
+    () => filterCollectionByGymId(gymState.memberRoutines || [], activeGymId),
+    [gymState.memberRoutines, activeGymId]
   );
 
   const theme = useMemo(
@@ -869,6 +874,9 @@ export default function App() {
         ...(Array.isArray(cloudData.machines)
           ? { machines: cloudData.machines }
           : {}),
+        ...(Array.isArray(cloudData.memberRoutines)
+          ? { memberRoutines: cloudData.memberRoutines }
+          : {}),
         ...(Array.isArray(cloudData.coachRequests) && cloudData.coachRequests.length > 0
           ? {
               frequencyRequests: (() => {
@@ -1090,7 +1098,8 @@ export default function App() {
             table === 'gyms' ||
             table === 'coach_requests' ||
             table === 'coaches' ||
-            table === 'gym_machines') &&
+            table === 'gym_machines' ||
+            table === 'member_routines') &&
           newRow
         ) {
           pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug }).then((fresh) => {
@@ -2786,6 +2795,77 @@ export default function App() {
     return Boolean(res);
   };
 
+  const handleSaveMemberRoutine = async (payload, options = {}) => {
+    const tempId =
+      payload.id ||
+      (payload.is_general
+        ? `GENERAL-${activeGymId}`
+        : `RTN-${payload.member_id || Date.now().toString(36).toUpperCase()}`);
+    const localRoutine = {
+      ...payload,
+      id: tempId,
+      gym_id: activeGymId,
+      updated_at: new Date().toISOString(),
+    };
+
+    const mergeRoutineIntoList = (list = [], nextRow) => {
+      const filtered = (Array.isArray(list) ? list : []).filter((r) => {
+        if (!r) return false;
+        if (nextRow.is_general) return !r.is_general;
+        return r.is_general || String(r.member_id || '') !== String(nextRow.member_id || '');
+      });
+      return [nextRow, ...filtered];
+    };
+
+    const resolveIds = Array.isArray(options?.resolveRequestIds)
+      ? options.resolveRequestIds.filter(Boolean)
+      : [];
+
+    commitGymState((prev) => ({
+      ...prev,
+      memberRoutines: mergeRoutineIntoList(prev.memberRoutines || [], localRoutine),
+      ...(resolveIds.length > 0
+        ? {
+            frequencyRequests: (prev.frequencyRequests || []).map((req) =>
+              resolveIds.includes(req.id)
+                ? { ...req, status: 'atendida', estado: 'atendida' }
+                : req
+            ),
+          }
+        : {}),
+    }));
+
+    let cloudMessage = '';
+    if (isSupabaseConfigured() && !isOfflineEffective) {
+      const cloudRes = await upsertMemberRoutineInCloud(localRoutine, activeGymId);
+      if (cloudRes?.routine) {
+        commitGymState((prev) => ({
+          ...prev,
+          memberRoutines: mergeRoutineIntoList(prev.memberRoutines || [], cloudRes.routine),
+        }));
+      }
+      if (!cloudRes?.ok) {
+        showToast(cloudRes?.message || 'Error guardando rutina en Supabase.');
+        return { ok: false, routine: localRoutine, message: cloudRes?.message };
+      }
+      cloudMessage = cloudRes.message || '';
+
+      if (resolveIds.length > 0) {
+        await Promise.all(
+          resolveIds.map((rid) => resolveCoachRequestInCloud({ id: rid, status: 'atendida' }))
+        );
+      }
+    }
+
+    const okMsg =
+      cloudMessage ||
+      (payload.is_general
+        ? 'Rutina General guardada correctamente.'
+        : 'Rutina personalizada guardada correctamente.');
+    showToast(okMsg);
+    return { ok: true, routine: localRoutine, message: okMsg };
+  };
+
   const handleOpenSecondMonitor = () => {
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
@@ -3275,6 +3355,7 @@ export default function App() {
         tenantSlug={activeTenantSlug}
         theme={theme}
         onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
+        onSaveMemberRoutine={handleSaveMemberRoutine}
         onResolveFrequencyRequest={handleResolveFrequencyRequest}
         onRemoteSyncPatch={(pullRes) => {
           if (pullRes?.ok) mergeCloudDataIntoState(pullRes);
@@ -3955,6 +4036,8 @@ export default function App() {
           <RoutinesPage
             machines={gymState.machines}
             members={gymState.members}
+            coaches={scopedCoaches}
+            memberRoutines={scopedMemberRoutines}
             accessLogs={scopedAccessLogs}
             frequencyRequests={scopedFrequencyRequests}
             gymConfig={gymState.gymConfig}
@@ -3991,6 +4074,7 @@ export default function App() {
               }
             }}
             onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
+            onSaveMemberRoutine={handleSaveMemberRoutine}
             onResolveFrequencyRequest={handleResolveFrequencyRequest}
           />
         )}

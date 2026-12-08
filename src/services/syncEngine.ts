@@ -2062,6 +2062,7 @@ export async function pullGymDataFromCloud(
   coachRequests?: Record<string, any>[];
   coaches?: Record<string, any>[];
   machines?: Record<string, any>[];
+  memberRoutines?: Record<string, any>[];
 } | null> {
   const client = getSupabaseClient();
   if (!client) return null;
@@ -2077,6 +2078,7 @@ export async function pullGymDataFromCloud(
       coachReqRes,
       coachesRes,
       gymMachinesRes,
+      memberRoutinesRes,
     ] = await Promise.all([
         client
           .from('members')
@@ -2100,6 +2102,7 @@ export async function pullGymDataFromCloud(
         fetchCoachRequestsFromCloud(effectiveGymId),
         fetchCoachesFromCloud(effectiveGymId),
         fetchGymMachinesFromCloud(effectiveGymId),
+        fetchMemberRoutinesFromCloud(effectiveGymId),
       ]);
 
     if (membersRes.error) {
@@ -2174,6 +2177,7 @@ export async function pullGymDataFromCloud(
       coachRequests: coachReqRes?.requests || [],
       coaches: coachesRes?.coaches || [],
       ...(gymMachinesRes?.ok ? { machines: gymMachinesRes.machines } : {}),
+      ...(memberRoutinesRes?.ok ? { memberRoutines: memberRoutinesRes.routines } : {}),
       message: `✅ Sincronizado en la nube: ${hydratedMembers.length} socios`,
     };
   } catch (err: any) {
@@ -2257,6 +2261,11 @@ export function subscribeRealtimeGym(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'gym_machines' },
         (payload: any) => notifyTableChange('gym_machines', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'member_routines' },
+        (payload: any) => notifyTableChange('member_routines', payload)
       )
       .subscribe();
 
@@ -3621,6 +3630,256 @@ export async function upsertGymMachineInCloud(
       ok: false,
       machine: normalized,
       message: err instanceof Error ? err.message : 'Error sincronizando máquina.',
+    };
+  }
+}
+
+export function hydrateMemberRoutineRow(row: Record<string, any>) {
+  let rawDays = row.days ?? row.routine_data ?? row.dias ?? [];
+  if (typeof rawDays === 'string') {
+    try {
+      rawDays = JSON.parse(rawDays);
+    } catch {
+      rawDays = [];
+    }
+  }
+  const days = Array.isArray(rawDays)
+    ? rawDays.map((d: any, dIdx: number) => ({
+        dayIndex: Number(d?.dayIndex ?? dIdx + 1) || dIdx + 1,
+        label: String(d?.label || `Día ${dIdx + 1}`).trim(),
+        focus: String(d?.focus || '').trim(),
+        exercises: Array.isArray(d?.exercises)
+          ? d.exercises.map((ex: any, eIdx: number) => ({
+              uid: String(ex?.uid || `EX-${dIdx + 1}-${eIdx + 1}`),
+              sourceType: ex?.sourceType === 'calistenia' || !ex?.machineId ? 'calistenia' : 'machine',
+              machineId: ex?.machineId ? String(ex.machineId) : null,
+              category: String(ex?.category || '').trim(),
+              name: String(ex?.name || ex?.nombre || `Ejercicio ${eIdx + 1}`).trim(),
+              series: String(ex?.series || '3').trim(),
+              reps: String(ex?.reps || '12').trim(),
+              notes: String(ex?.notes || ex?.notas || '').trim(),
+            }))
+          : [],
+      }))
+    : [];
+
+  const isGeneral = Boolean(row.is_general);
+  const assignedName = String(row.assigned_by_name || 'Admin').trim() || 'Admin';
+  const assignedRole =
+    row.assigned_by_role === 'Admin' || /^admin$/i.test(assignedName) ? 'Admin' : 'Coach';
+
+  return {
+    id: String(row.id || ''),
+    gym_id: row.gym_id || 'default',
+    member_id: isGeneral ? null : String(row.member_id || '').trim() || null,
+    is_general: isGeneral,
+    assigned_by_name: assignedName,
+    assigned_by_role: assignedRole,
+    title: String(
+      row.title || (isGeneral ? 'Rutina General del Gimnasio' : 'Rutina Personalizada')
+    ).trim(),
+    days,
+    created_at: row.created_at || new Date().toISOString(),
+    updated_at: row.updated_at || new Date().toISOString(),
+  };
+}
+
+/**
+ * Descarga todas las rutinas activas de `public.member_routines` ordenadas por `updated_at DESC`.
+ */
+export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
+  ok: boolean;
+  routines: Record<string, any>[];
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, routines: [] };
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    let { data, error } = await client
+      .from('member_routines')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .order('updated_at', { ascending: false })
+      .limit(500);
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /gym_id|updated_at/i.test(error.message || ''))
+    ) {
+      const retry = await client.from('member_routines').select('*').limit(500);
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error || !Array.isArray(data)) {
+      return { ok: false, routines: [] };
+    }
+    return {
+      ok: true,
+      routines: data.map(hydrateMemberRoutineRow),
+    };
+  } catch {
+    return { ok: false, routines: [] };
+  }
+}
+
+/**
+ * Busca primero la rutina personalizada del socio (`member_id = X` e `is_general = false`)
+ * en `public.member_routines` y, si no tiene una asignada, carga la Rutina General (`is_general = true`).
+ */
+export async function fetchMemberEffectiveRoutineFromCloud(
+  memberId: string,
+  gymId = 'default'
+): Promise<{
+  ok: boolean;
+  routine: Record<string, any> | null;
+  allRoutines: Record<string, any>[];
+}> {
+  const res = await fetchMemberRoutinesFromCloud(gymId);
+  if (!res.ok) return { ok: false, routine: null, allRoutines: [] };
+  const cleanMemberId = String(memberId || '').trim();
+  const personal = cleanMemberId
+    ? res.routines.find((r) => !r.is_general && String(r.member_id || '') === cleanMemberId) || null
+    : null;
+  const general = res.routines.find((r) => r.is_general) || null;
+  return {
+    ok: true,
+    routine: personal || general || null,
+    allRoutines: res.routines,
+  };
+}
+
+/**
+ * Crea o actualiza una rutina en `public.member_routines` (`is_general = true` o para `member_id`),
+ * reutilizando la rutina existente del socio/gimnasio para evitar duplicados.
+ */
+export async function upsertMemberRoutineInCloud(
+  routinePayload: Record<string, any>,
+  gymId = 'default'
+): Promise<{
+  ok: boolean;
+  routine: Record<string, any>;
+  errorCode?: string;
+  message: string;
+}> {
+  const nowIso = new Date().toISOString();
+  const effectiveGymId = resolveCloudGymFilterId(gymId || routinePayload.gym_id);
+  const isGeneral = Boolean(routinePayload.is_general);
+  const cleanMemberId = isGeneral ? null : String(routinePayload.member_id || '').trim() || null;
+
+  let resolvedId = String(routinePayload.id || '').trim();
+  const client = getSupabaseClient();
+
+  if (!resolvedId && client) {
+    try {
+      const existingQuery = isGeneral
+        ? client
+            .from('member_routines')
+            .select('id')
+            .eq('is_general', true)
+            .eq('gym_id', effectiveGymId)
+            .limit(1)
+        : client
+            .from('member_routines')
+            .select('id')
+            .eq('is_general', false)
+            .eq('member_id', cleanMemberId || '')
+            .limit(1);
+      const existingRes = await existingQuery;
+      if (!existingRes.error && Array.isArray(existingRes.data) && existingRes.data[0]?.id) {
+        resolvedId = String(existingRes.data[0].id);
+      }
+    } catch {
+      // fall back to deterministic id below
+    }
+  }
+
+  if (!resolvedId) {
+    resolvedId = isGeneral
+      ? `GENERAL-${effectiveGymId}`
+      : `RTN-${cleanMemberId || Date.now().toString(36).toUpperCase()}`;
+  }
+
+  const hydratedLocal = hydrateMemberRoutineRow({
+    ...routinePayload,
+    id: resolvedId,
+    gym_id: effectiveGymId,
+    member_id: cleanMemberId,
+    is_general: isGeneral,
+    updated_at: nowIso,
+  });
+
+  if (!client) {
+    return {
+      ok: false,
+      routine: hydratedLocal,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Supabase no configurado; rutina guardada solo localmente.',
+    };
+  }
+
+  const minimalRow = {
+    id: hydratedLocal.id,
+    member_id: hydratedLocal.member_id,
+    is_general: hydratedLocal.is_general,
+    assigned_by_name: hydratedLocal.assigned_by_name,
+    days: hydratedLocal.days,
+  };
+
+  const extendedRow = {
+    ...minimalRow,
+    gym_id: effectiveGymId,
+    assigned_by_role: hydratedLocal.assigned_by_role,
+    title: hydratedLocal.title,
+    updated_at: nowIso,
+  };
+
+  try {
+    let { data, error } = await client
+      .from('member_routines')
+      .upsert(extendedRow, { onConflict: 'id' })
+      .select()
+      .single();
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /gym_id|assigned_by_role|title|updated_at/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('member_routines')
+        .upsert(minimalRow, { onConflict: 'id' })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        ok: false,
+        routine: hydratedLocal,
+        errorCode: error.code || 'MEMBER_ROUTINE_UPSERT_ERROR',
+        message: error.message,
+      };
+    }
+
+    return {
+      ok: true,
+      routine: hydrateMemberRoutineRow({ ...extendedRow, ...(data || {}) }),
+      message: isGeneral
+        ? 'Rutina General guardada y sincronizada en Supabase.'
+        : 'Rutina personalizada guardada y sincronizada en Supabase.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      routine: hydratedLocal,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error sincronizando rutina.',
     };
   }
 }

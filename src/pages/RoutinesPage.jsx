@@ -46,7 +46,7 @@ import {
   downloadWeeklyRoutinePdf,
 } from '../utils/routinePdf';
 import { resolveLiveTrafficState } from '../utils/trafficMonitor';
-import CoachRoutineBuilder from '../components/CoachRoutineBuilder';
+import GuidedRoutineBuilder from '../components/GuidedRoutineBuilder';
 import MachineFormModal from '../components/MachineFormModal';
 
 const GOALS = ['Hipertrofia', 'Pérdida de peso', 'Fuerza'];
@@ -79,6 +79,8 @@ function getTrafficBadgeStyle(slotId) {
 export default function RoutinesPage({
   machines = [],
   members = [],
+  coaches = [],
+  memberRoutines = [],
   accessLogs = [],
   frequencyRequests = [],
   gymConfig,
@@ -94,6 +96,7 @@ export default function RoutinesPage({
   onSaveMember,
   onSaveGymRoutineTemplate,
   onSaveManualCoachRoutine,
+  onSaveMemberRoutine,
   onResolveFrequencyRequest,
 }) {
   const todayDayKey = getWeekdayKey();
@@ -626,7 +629,7 @@ export default function RoutinesPage({
                   : 'border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950'
               }`}
             >
-              Armar manual (Coach)
+              Asignar Rutinas
             </button>
           )}
 
@@ -770,19 +773,24 @@ export default function RoutinesPage({
       )}
 
       {viewMode === 'coach_manual' && canEditCoach ? (
-        <CoachRoutineBuilder
+        <GuidedRoutineBuilder
+          mode="admin"
           members={members}
           machines={machines}
-          gymConfig={gymConfig}
+          coaches={coaches}
           activeUser={activeUser}
+          memberRoutines={memberRoutines}
+          frequencyRequests={frequencyRequests}
+          initialMemberId={selectedMemberId && selectedMemberId !== 'custom' ? selectedMemberId : ''}
+          gymId={gymConfig?.gym_id || 'default'}
           theme={theme}
-          onSaveManualCoachRoutine={(payload) => {
-            const ok = onSaveManualCoachRoutine?.(payload);
-            if (ok && payload.memberId) {
-              setSelectedMemberId(payload.memberId);
+          onSaveMemberRoutine={async (payload, options) => {
+            const res = await onSaveMemberRoutine?.(payload, options);
+            if (res !== false && res?.ok !== false && payload.member_id) {
+              setSelectedMemberId(payload.member_id);
               setPreferAutoSplit(false);
             }
-            return ok;
+            return res;
           }}
         />
       ) : viewMode === 'auto' ? (

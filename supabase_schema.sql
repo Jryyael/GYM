@@ -256,6 +256,21 @@ CREATE TABLE IF NOT EXISTS public.routines (
 );
 CREATE INDEX IF NOT EXISTS idx_routines_gym_id ON public.routines(gym_id);
 
+-- 10b. Rutinas Guiadas y Generales por Gimnasio / Socio (public.member_routines)
+CREATE TABLE IF NOT EXISTS public.member_routines (
+  id TEXT PRIMARY KEY,
+  gym_id TEXT NOT NULL DEFAULT 'default',
+  member_id TEXT,
+  is_general BOOLEAN NOT NULL DEFAULT FALSE,
+  assigned_by_name TEXT NOT NULL DEFAULT 'Admin',
+  assigned_by_role TEXT NOT NULL DEFAULT 'Coach',
+  title TEXT NOT NULL DEFAULT 'Rutina',
+  days JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_member_routines_lookup ON public.member_routines(gym_id, is_general, member_id, updated_at DESC);
+
 -- 11. Bitácora de Accesos y Torniquete por Gimnasio
 CREATE TABLE IF NOT EXISTS public.access_logs (
   id TEXT NOT NULL,
@@ -474,7 +489,7 @@ BEGIN
   FOR tbl IN
     SELECT unnest(ARRAY[
       'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'staff',
-      'inventory', 'products', 'movements', 'shifts', 'machines', 'gym_machines', 'routines',
+      'inventory', 'products', 'movements', 'shifts', 'machines', 'gym_machines', 'routines', 'member_routines',
       'access_logs', 'checkins', 'announcements', 'coaches', 'coach_requests', 'gym_snapshots'
     ])
   LOOP
@@ -488,7 +503,7 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.gym_machines, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
+    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.gym_machines, public.member_routines, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
   END IF;
 EXCEPTION WHEN OTHERS THEN
   NULL;

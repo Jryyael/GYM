@@ -1743,6 +1743,21 @@ export const DEFAULT_COACHES = [
   },
 ];
 
+export const CALISTHENICS_CATEGORY = 'Calistenia y Funcional';
+
+export const CALISTHENICS_EXERCISES = [
+  { id: 'CAL-01', category: CALISTHENICS_CATEGORY, name: 'Lagartijas (Flexiones)', grupoMuscular: 'Pecho', notes: 'Peso corporal · Core firme' },
+  { id: 'CAL-02', category: CALISTHENICS_CATEGORY, name: 'Dominadas (Pull-ups)', grupoMuscular: 'Espalda', notes: 'Barra fija · Rango completo' },
+  { id: 'CAL-03', category: CALISTHENICS_CATEGORY, name: 'Abdominales (Crunch)', grupoMuscular: 'Abdomen', notes: 'Controlado en colchoneta' },
+  { id: 'CAL-04', category: CALISTHENICS_CATEGORY, name: 'Plancha (Plank)', grupoMuscular: 'Abdomen', notes: 'Isométrico · Core activo' },
+  { id: 'CAL-05', category: CALISTHENICS_CATEGORY, name: 'Fondos en paralelas', grupoMuscular: 'Tríceps', notes: 'Pecho y tríceps' },
+  { id: 'CAL-06', category: CALISTHENICS_CATEGORY, name: 'Sentadilla libre', grupoMuscular: 'Pierna', notes: 'Peso corporal o funcional' },
+  { id: 'CAL-07', category: CALISTHENICS_CATEGORY, name: 'Desplantes / Zancadas', grupoMuscular: 'Pierna', notes: 'Alternando piernas' },
+  { id: 'CAL-08', category: CALISTHENICS_CATEGORY, name: 'Burpees', grupoMuscular: 'Cardio', notes: 'Acondicionamiento metabólico' },
+  { id: 'CAL-09', category: CALISTHENICS_CATEGORY, name: 'Escaladores (Mountain Climbers)', grupoMuscular: 'Abdomen', notes: 'Ritmo constante' },
+  { id: 'CAL-10', category: CALISTHENICS_CATEGORY, name: 'Elevación de piernas colgado', grupoMuscular: 'Abdomen', notes: 'Sin balanceo' },
+];
+
 export const INITIAL_LIVE_OCCUPANCY_BASE = 42;
 
 export function createDefaultGymRequests(now = new Date()) {

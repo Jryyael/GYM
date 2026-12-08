@@ -744,6 +744,7 @@ export function getDefaultGymState() {
     accessLogs: [],
     paymentNotices: [],
     frequencyRequests: [],
+    memberRoutines: [],
     coaches: stampCollectionGymId(
       DEFAULT_COACHES.map((c) => ({ ...c })),
       gymId
@@ -825,6 +826,7 @@ export function getDemoGymState() {
     ),
     paymentNotices: [],
     frequencyRequests: [],
+    memberRoutines: [],
     coaches: stampCollectionGymId(
       DEFAULT_COACHES.map((c) => ({ ...c })),
       gymId
@@ -1135,6 +1137,10 @@ export function normalizeLoadedState(parsed) {
     ),
     frequencyRequests: stampCollectionGymId(
       Array.isArray(parsed.frequencyRequests) ? parsed.frequencyRequests : [],
+      activeGymId
+    ),
+    memberRoutines: stampCollectionGymId(
+      Array.isArray(parsed.memberRoutines) ? parsed.memberRoutines : [],
       activeGymId
     ),
     coaches: stampCollectionGymId(
