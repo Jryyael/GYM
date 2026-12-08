@@ -82,7 +82,7 @@ function handleNativeWebViewMessage(evt) {
   if (msgType === 'FINGERPRINT_MATCH') {
     if (raw.matched && (raw.memberId || raw.member?.id)) {
       const cachedM = raw.member || {};
-      broadcastJsoCheckinDisplay({
+      const displayPayload = {
         memberId: raw.memberId || cachedM.id || '',
         nombre: raw.memberName || cachedM.name || 'Socio',
         plan: cachedM.plan || 'Mensualidad',
@@ -91,6 +91,12 @@ function handleNativeWebViewMessage(evt) {
         motivo: raw.active === false ? 'Membresía vencida' : 'Acceso concedido · Puerta abierta',
         member: cachedM,
         timestamp: Date.now(),
+      };
+      broadcastJsoCheckinDisplay(displayPayload, { skipNativeRelay: true });
+      webViewSubscribers.forEach((sub) => {
+        try {
+          sub.onCheckinDisplay?.(displayPayload);
+        } catch {}
       });
     }
     webViewSubscribers.forEach((sub) => {
@@ -110,6 +116,15 @@ function handleNativeWebViewMessage(evt) {
           fpHash: raw.fpHash || '',
           nativeMatch: true,
         });
+      } catch {}
+    });
+    return;
+  }
+
+  if (msgType === 'CHECKIN_DISPLAY') {
+    webViewSubscribers.forEach((sub) => {
+      try {
+        sub.onCheckinDisplay?.(raw);
       } catch {}
     });
     return;
@@ -1162,17 +1177,20 @@ export async function printBridgeTicket({ printerName = '', paperWidth = '58mm',
  * Emite el resultado de check-in hacia el 2.º monitor vía BroadcastChannel('jso_checkin_display'),
  * localStorage('jso_last_checkin') y puente WebSocket/HTTP localhost:5000.
  */
-export function broadcastJsoCheckinDisplay({
-  memberId = '',
-  nombre = '',
-  foto = '',
-  plan = '',
-  diasRestantes = 0,
-  status = 'granted',
-  motivo = '',
-  member = null,
-  timestamp = Date.now(),
-} = {}) {
+export function broadcastJsoCheckinDisplay(
+  {
+    memberId = '',
+    nombre = '',
+    foto = '',
+    plan = '',
+    diasRestantes = 0,
+    status = 'granted',
+    motivo = '',
+    member = null,
+    timestamp = Date.now(),
+  } = {},
+  { skipNativeRelay = false } = {}
+) {
   const payload = {
     memberId,
     nombre,
@@ -1204,6 +1222,16 @@ export function broadcastJsoCheckinDisplay({
     }
   } catch {
     // ignore BroadcastChannel errors
+  }
+  try {
+    if (!skipNativeRelay && isNativeWebView2()) {
+      window.chrome.webview.postMessage({
+        type: 'CHECKIN_DISPLAY',
+        ...payload,
+      });
+    }
+  } catch {
+    // ignore WebView2 relay error
   }
   try {
     if (!isNativeWebView2() && typeof fetch !== 'undefined' && typeof window !== 'undefined') {

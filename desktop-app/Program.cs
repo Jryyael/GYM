@@ -1,7 +1,9 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Threading;
 using System.Windows.Forms;
@@ -13,10 +15,24 @@ namespace JsoRecepcion
         public static string ResolvedDigitalPersonaDir { get; private set; } = "";
         public static string AppInstallRoot { get; private set; } = ResolveInstallRoot();
         public static string HuellasRoot { get; private set; } = ResolveHuellasRoot();
+        public static string WebViewDataRoot { get; private set; } = ResolveWebViewDataRoot();
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
 
         [STAThread]
         private static void Main()
         {
+            using Mutex singleInstanceMutex = new Mutex(true, "Global\\JSO_Recepcion_SingleInstance", out bool isFirstInstance);
+            if (!isFirstInstance)
+            {
+                TryFocusExistingInstance();
+                return;
+            }
+
             try
             {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls13;
@@ -26,6 +42,7 @@ namespace JsoRecepcion
             try
             {
                 Directory.CreateDirectory(HuellasRoot);
+                Directory.CreateDirectory(WebViewDataRoot);
             }
             catch { }
 
@@ -77,6 +94,35 @@ namespace JsoRecepcion
             }
             catch { }
             return dir;
+        }
+
+        private static string ResolveWebViewDataRoot()
+        {
+            string dir = Path.Combine(AppInstallRoot, "webview-data");
+            try
+            {
+                Directory.CreateDirectory(dir);
+            }
+            catch { }
+            return dir;
+        }
+
+        private static void TryFocusExistingInstance()
+        {
+            try
+            {
+                Process current = Process.GetCurrentProcess();
+                foreach (Process p in Process.GetProcessesByName(current.ProcessName))
+                {
+                    if (p.Id != current.Id && p.MainWindowHandle != IntPtr.Zero)
+                    {
+                        ShowWindowAsync(p.MainWindowHandle, 9); // SW_RESTORE
+                        SetForegroundWindow(p.MainWindowHandle);
+                        break;
+                    }
+                }
+            }
+            catch { }
         }
 
         private static string[] GetCandidateSdkFolders()

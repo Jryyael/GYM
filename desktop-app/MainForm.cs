@@ -18,6 +18,8 @@ namespace JsoRecepcion
         private readonly FingerprintService fingerprint;
         private readonly AppConfig config;
         private readonly System.Windows.Forms.Timer cloudSyncTimer;
+        private CoreWebView2Environment sharedWebViewEnv;
+        private SecondMonitorForm secondMonitorForm;
         private bool webReady;
 
         public MainForm()
@@ -84,6 +86,16 @@ namespace JsoRecepcion
             FormClosing += (_, _) =>
             {
                 try { cloudSyncTimer.Stop(); } catch { }
+                try
+                {
+                    if (secondMonitorForm != null && !secondMonitorForm.IsDisposed)
+                    {
+                        secondMonitorForm.Close();
+                        secondMonitorForm.Dispose();
+                        secondMonitorForm = null;
+                    }
+                }
+                catch { }
                 try { fingerprint.Dispose(); } catch { }
                 try { webView.Dispose(); } catch { }
             };
@@ -121,19 +133,33 @@ namespace JsoRecepcion
             fingerprint.LoadAllBinaryTemplatesFromDisk();
             fingerprint.StartContinuousCapture();
 
-            // 2) Inicializar WebView2 con perfil persistente en C:\JSO-Recepcion\webview_data
+            // 2) Inicializar WebView2 con perfil persistente compartido en C:\JSO-Recepcion\webview-data
             try
             {
-                string userDataDir = Path.Combine(Program.AppInstallRoot, "webview_data");
+                string userDataDir = Program.WebViewDataRoot;
                 Directory.CreateDirectory(userDataDir);
 
-                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
-                await webView.EnsureCoreWebView2Async(env);
+                sharedWebViewEnv = await CoreWebView2Environment.CreateAsync(null, userDataDir);
+                await webView.EnsureCoreWebView2Async(sharedWebViewEnv);
 
                 webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
                 webView.CoreWebView2.Settings.AreDevToolsEnabled = true;
                 webView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = true;
                 webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+
+                webView.CoreWebView2.NewWindowRequested += (_, e) =>
+                {
+                    try
+                    {
+                        if (!string.IsNullOrWhiteSpace(e.Uri) &&
+                            e.Uri.IndexOf("view=monitor", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            e.Handled = true;
+                            OpenOrFocusSecondMonitor(e.Uri);
+                        }
+                    }
+                    catch { }
+                };
 
                 webView.CoreWebView2.WebMessageReceived += HandleWebMessageReceived;
                 webView.CoreWebView2.NavigationCompleted += (_, _) =>
@@ -312,8 +338,24 @@ namespace JsoRecepcion
                         break;
 
                     case "RESTART_READER":
-                        fingerprint.StartContinuousCapture();
+                        fingerprint.StartContinuousCapture(true);
                         PostHardwareStatus(reqId);
+                        break;
+
+                    case "OPEN_SECOND_MONITOR":
+                        {
+                            string url = root.TryGetProperty("url", out JsonElement uEl)
+                                ? (uEl.GetString() ?? "")
+                                : "";
+                            OpenOrFocusSecondMonitor(url);
+                        }
+                        break;
+
+                    case "CHECKIN_DISPLAY":
+                        {
+                            // Reenviar tarjeta de check-in (PIN / QR / manual) al segundo monitor en vivo
+                            ForwardJsonToSecondMonitor(args.WebMessageAsJson);
+                        }
                         break;
 
                     case "RELOAD_APP":
@@ -520,18 +562,121 @@ namespace JsoRecepcion
             });
         }
 
+        private void OpenOrFocusSecondMonitor(string requestedUrl = "")
+        {
+            if (IsDisposed) return;
+
+            void ExecuteOpen()
+            {
+                if (IsDisposed) return;
+                string fallbackBase = string.IsNullOrWhiteSpace(config.appUrl)
+                    ? "https://gym-tau-puce.vercel.app/admin"
+                    : config.appUrl.Trim();
+                string target = !string.IsNullOrWhiteSpace(requestedUrl)
+                    ? requestedUrl.Trim()
+                    : (fallbackBase.Contains("?") ? fallbackBase + "&view=monitor" : fallbackBase + "?view=monitor");
+
+                if (secondMonitorForm != null && !secondMonitorForm.IsDisposed)
+                {
+                    if (secondMonitorForm.WindowState == FormWindowState.Minimized)
+                    {
+                        secondMonitorForm.WindowState = FormWindowState.Normal;
+                    }
+                    if (!string.IsNullOrWhiteSpace(requestedUrl))
+                    {
+                        secondMonitorForm.NavigateTo(target);
+                    }
+                    secondMonitorForm.Show();
+                    secondMonitorForm.BringToFront();
+                    secondMonitorForm.Activate();
+                    return;
+                }
+
+                secondMonitorForm = new SecondMonitorForm(
+                    sharedWebViewEnv,
+                    target,
+                    onWebMessageCallback: msgJson => HandleSecondaryWebMessage(msgJson)
+                );
+                secondMonitorForm.FormClosed += (_, _) =>
+                {
+                    secondMonitorForm = null;
+                };
+                secondMonitorForm.Show();
+                PostHardwareStatus();
+            }
+
+            if (InvokeRequired)
+            {
+                BeginInvoke((Action)ExecuteOpen);
+            }
+            else
+            {
+                ExecuteOpen();
+            }
+        }
+
+        private void HandleSecondaryWebMessage(string rawJson)
+        {
+            if (string.IsNullOrWhiteSpace(rawJson)) return;
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(rawJson);
+                JsonElement root = doc.RootElement;
+                string msgType = root.TryGetProperty("type", out JsonElement tEl) ? (tEl.GetString() ?? "") : "";
+                if (msgType == "GET_HARDWARE_STATUS" || msgType == "DETECT_DEVICES")
+                {
+                    PostHardwareStatus();
+                }
+                else if (msgType == "OPEN_TURNSTILE")
+                {
+                    string port = root.TryGetProperty("port", out JsonElement pEl) ? (pEl.GetString() ?? config.comPort) : config.comPort;
+                    int baud = root.TryGetProperty("baudRate", out JsonElement bEl) && bEl.TryGetInt32(out int bv) ? bv : config.baudRate;
+                    int pulse = root.TryGetProperty("pulseMs", out JsonElement psEl) && psEl.TryGetInt32(out int pv) ? pv : config.pulseMs;
+                    string cmd = root.TryGetProperty("command", out JsonElement cEl) ? (cEl.GetString() ?? config.serialCommand) : config.serialCommand;
+                    _ = ExecuteTurnstileAsync(port, baud, pulse, cmd, "");
+                }
+            }
+            catch { }
+        }
+
+        private void ForwardJsonToSecondMonitor(string json)
+        {
+            if (IsDisposed || string.IsNullOrWhiteSpace(json)) return;
+            try
+            {
+                if (secondMonitorForm != null && !secondMonitorForm.IsDisposed)
+                {
+                    secondMonitorForm.PostJsonToWeb(json);
+                }
+            }
+            catch { }
+        }
+
         private void PostMessageToWeb(object payload)
         {
             if (IsDisposed) return;
+            string json = "";
+            try
+            {
+                json = JsonSerializer.Serialize(payload);
+            }
+            catch
+            {
+                return;
+            }
+
             void SendNow()
             {
-                if (!webReady || webView.CoreWebView2 == null || IsDisposed) return;
-                try
+                if (IsDisposed || string.IsNullOrWhiteSpace(json)) return;
+                if (webReady && webView.CoreWebView2 != null)
                 {
-                    string json = JsonSerializer.Serialize(payload);
-                    webView.CoreWebView2.PostWebMessageAsJson(json);
+                    try
+                    {
+                        webView.CoreWebView2.PostWebMessageAsJson(json);
+                    }
+                    catch { }
                 }
-                catch { }
+                ForwardJsonToSecondMonitor(json);
             }
 
             if (InvokeRequired)

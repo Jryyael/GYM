@@ -81,7 +81,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TargetDir = 'C:\JSO-Recepcion'
 $DataDir = Join-Path $TargetDir 'data'
 $HuellasDir = Join-Path $TargetDir 'huellas'
-$WebViewDir = Join-Path $TargetDir 'webview_data'
+$WebViewDir = Join-Path $TargetDir 'webview-data'
 
 Write-Host '[1/5] Deteniendo instancia abierta de JSO-Recepcion.exe (conservando datos y sesion)...' -ForegroundColor Cyan
 Get-Process -Name 'JSO-Recepcion' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

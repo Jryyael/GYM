@@ -2503,6 +2503,17 @@ export default function App() {
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.set('view', 'monitor');
+      if (isNativeWebView2()) {
+        try {
+          window.chrome.webview.postMessage({
+            type: 'OPEN_SECOND_MONITOR',
+            url: url.toString(),
+          });
+          return;
+        } catch {
+          // fallback below
+        }
+      }
       const popup = window.open(url.toString(), 'gymflow_second_monitor');
       if (!popup) {
         setMonitorMode(true);

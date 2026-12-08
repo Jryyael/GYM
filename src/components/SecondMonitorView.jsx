@@ -13,21 +13,33 @@ import {
 } from 'lucide-react';
 import { PUBLIC_MEMBER_PORTAL_URL, loadGymState } from '../utils/storage.js';
 import { buildGymTenantLinks } from '../utils/tenantRouting';
-import { getLocalDateString } from '../utils/memberEnrich.js';
+import { diffDaysFromToday, getLocalDateString } from '../utils/memberEnrich.js';
 import { DEFAULT_MONITOR2_CONFIG } from '../utils/theme.js';
 import { backendSync, subscribeAccessStream } from '../services/apiClient.js';
+import { getSupabaseClient } from '../services/syncEngine';
 import {
   CHECKIN_BROADCAST_CHANNEL,
   JSO_CHECKIN_CHANNEL_NAME,
   LAST_CHECKIN_STORAGE_KEY,
+  isNativeWebView2,
   subscribeBridgeEvents,
 } from '../services/hardwareBridge.js';
 
+function getMemberInitials(fullName = '') {
+  const parts = String(fullName || 'S')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'JS';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
+}
+
 function convertJsoCheckinToDisplay(evt) {
   if (!evt || typeof evt !== 'object') return null;
-  const status = evt.status || 'granted';
+  const status = evt.status || (evt.active === false ? 'denied' : 'granted');
   const rawM = evt.member && typeof evt.member === 'object' ? evt.member : null;
-  if (status === 'unknown') {
+  if (status === 'unknown' || evt.matched === false) {
     return {
       allowed: false,
       detalle: evt.motivo || 'Huella no registrada en el sistema.',
@@ -35,16 +47,22 @@ function convertJsoCheckinToDisplay(evt) {
       timestamp: evt.timestamp || Date.now(),
     };
   }
+  const expDate = rawM?.expires_at || rawM?.expiry_date || rawM?.fechaVencimiento || '';
+  const computedRemaining = expDate ? diffDaysFromToday(String(expDate).slice(0, 10)) : null;
   return {
-    allowed: status === 'granted',
-    detalle: evt.motivo || (status === 'granted' ? 'Acceso concedido' : 'Membresía vencida'),
+    allowed: status === 'granted' || evt.matched === true,
+    detalle: evt.motivo || (status === 'denied' ? 'Membresía vencida' : 'Acceso concedido'),
     member: {
       id: evt.memberId || rawM?.id || '',
-      nombre: evt.nombre || rawM?.name || rawM?.nombre || 'Socio',
+      nombre: evt.nombre || evt.memberName || rawM?.name || rawM?.nombre || 'Socio',
       fotoUrl: evt.foto || rawM?.fotoUrl || rawM?.photo_url || '',
       tarifaHabitual: evt.plan || rawM?.plan || 'Mensualidad',
-      fechaVencimiento: rawM?.expires_at || rawM?.expiry_date || rawM?.fechaVencimiento || '',
-      diasRestantes: evt.diasRestantes ?? 0,
+      fechaVencimiento: expDate,
+      streak: Number(evt.streak ?? rawM?.streak ?? rawM?.rachaActual ?? 0) || 0,
+      diasRestantes:
+        typeof evt.diasRestantes === 'number' && evt.diasRestantes !== 0
+          ? evt.diasRestantes
+          : computedRemaining ?? 0,
       estadoVencimiento: status === 'denied' ? 'vencido' : 'al_dia',
     },
     timestamp: evt.timestamp || Date.now(),
@@ -252,6 +270,76 @@ export default function SecondMonitorView({
       }));
     };
 
+    const handleDirectWebViewMessage = (event) => {
+      const msg = event?.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'FINGERPRINT_MATCH') {
+        setStreamConnected(true);
+        if (msg.matched && (msg.memberId || msg.member?.id)) {
+          applyJsoCheckinEvent({
+            ...msg,
+            status: msg.active === false ? 'denied' : 'granted',
+            motivo:
+              msg.active === false
+                ? 'Membresía vencida'
+                : 'Acceso concedido · Puerta abierta',
+            timestamp: Date.now(),
+          });
+        } else if (msg.matched === false) {
+          applyJsoCheckinEvent({
+            status: 'unknown',
+            motivo: 'Huella nueva detectada · Pendiente de vinculación',
+            timestamp: Date.now(),
+          });
+        }
+      } else if (msg.type === 'CHECKIN_DISPLAY') {
+        setStreamConnected(true);
+        applyJsoCheckinEvent(msg);
+      }
+    };
+
+    let webViewListenerBound = false;
+    if (isNativeWebView2() && typeof window.chrome?.webview?.addEventListener === 'function') {
+      try {
+        window.chrome.webview.addEventListener('message', handleDirectWebViewMessage);
+        webViewListenerBound = true;
+      } catch {
+        // ignore WebView2 attach error
+      }
+    }
+
+    let supabaseCheckinsChannel = null;
+    try {
+      const supaClient = getSupabaseClient();
+      const targetGymId = state?.gymConfig?.gym_id || 'default';
+      if (supaClient) {
+        supabaseCheckinsChannel = supaClient
+          .channel(`jso-second-monitor-checkins-${targetGymId}`)
+          .on(
+            'postgres_changes',
+            { event: 'INSERT', schema: 'public', table: 'checkins' },
+            (payload) => {
+              const row = payload?.new;
+              if (!row) return;
+              if (row.gym_id && targetGymId && row.gym_id !== targetGymId && targetGymId !== 'default') {
+                return;
+              }
+              setStreamConnected(true);
+              applyJsoCheckinEvent({
+                memberId: row.member_id || '',
+                nombre: row.member_name || row.member_nombre || 'Socio',
+                status: row.permitido === false ? 'denied' : 'granted',
+                motivo: row.motivo || 'Check-in confirmado en vivo',
+                timestamp: Date.now(),
+              });
+            }
+          )
+          .subscribe();
+      }
+    } catch {
+      // ignore Realtime fallback error
+    }
+
     if (jsoCheckinChannel) {
       jsoCheckinChannel.onmessage = (event) => {
         applyJsoCheckinEvent(event?.data);
@@ -365,6 +453,16 @@ export default function SecondMonitorView({
       if (channel) channel.close();
       if (jsoCheckinChannel) jsoCheckinChannel.close();
       if (jsoCheckinAltChannel) jsoCheckinAltChannel.close();
+      if (webViewListenerBound && typeof window.chrome?.webview?.removeEventListener === 'function') {
+        try {
+          window.chrome.webview.removeEventListener('message', handleDirectWebViewMessage);
+        } catch {}
+      }
+      if (supabaseCheckinsChannel) {
+        try {
+          getSupabaseClient()?.removeChannel?.(supabaseCheckinsChannel);
+        } catch {}
+      }
       window.removeEventListener('storage', onStorage);
       unsubscribeStream();
       unsubscribeBridgeWs();
@@ -379,10 +477,10 @@ export default function SecondMonitorView({
     [state?.gymConfig?.monitor2Config]
   );
 
-  // Auto-clear welcome display back to standby after 4 seconds (or configured timeout)
+  // Auto-clear welcome display back to standby after 5 seconds (or configured timeout)
   const displayTimestamp = state?.lastCheckinDisplay?.timestamp;
   useEffect(() => {
-    const clearSecs = Number(m2.autoLimpiarSegundos) > 0 ? Number(m2.autoLimpiarSegundos) : 4;
+    const clearSecs = Number(m2.autoLimpiarSegundos) > 0 ? Number(m2.autoLimpiarSegundos) : 5;
     if (!displayTimestamp) return undefined;
     const timeoutId = setTimeout(() => {
       setState((prev) => ({
@@ -690,13 +788,20 @@ export default function SecondMonitorView({
             </div>
 
             <div className="col-span-4 sm:col-span-3 flex justify-end">
-              <div className="w-24 h-24 sm:w-28 sm:h-28 bg-white border border-neutral-300 p-1 rounded-sm overflow-hidden flex items-center justify-center shadow-xs">
+              <div className="relative w-24 h-24 sm:w-28 sm:h-28 bg-white border border-neutral-300 p-1 rounded-sm overflow-hidden flex items-center justify-center shadow-xs">
                 {matchedMember?.fotoUrl ? (
                   <img
                     src={matchedMember.fotoUrl}
                     alt={matchedMember.nombre || 'Foto de socio'}
                     className="w-full h-full object-cover"
                   />
+                ) : display && !isUnknownFingerprint ? (
+                  <div className="w-full h-full bg-neutral-950 text-white flex flex-col items-center justify-center gap-0.5 rounded-xs">
+                    <span className="text-2xl sm:text-3xl font-black tracking-tight">
+                      {getMemberInitials(matchedMember?.nombre || 'JS')}
+                    </span>
+                    <span className="sr-only">Silueta de socio</span>
+                  </div>
                 ) : (
                   <MemberSilhouetteSvg />
                 )}
@@ -839,23 +944,35 @@ export default function SecondMonitorView({
           </div>
         </section>
 
-        {/* 4. Pie del bloque de socio (Vencimiento + Adeudo) */}
+        {/* 4. Pie del bloque de socio (Vencimiento + Racha + Días vigentes + Adeudo) */}
         <section className="shrink-0 flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex items-baseline gap-2">
-            <span className="text-lg sm:text-2xl font-extrabold text-neutral-900 tracking-tight">
-              Vencimiento:
-            </span>
-            <span
-              className={`text-xl sm:text-2xl font-black font-mono tracking-tight ${
-                !display
-                  ? 'text-neutral-600'
-                  : isExpired || isDenied
-                  ? 'text-red-600'
-                  : 'text-emerald-700'
-              }`}
-            >
-              {fechaVencimiento}
-            </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-baseline gap-2">
+              <span className="text-lg sm:text-2xl font-extrabold text-neutral-900 tracking-tight">
+                Vencimiento:
+              </span>
+              <span
+                className={`text-xl sm:text-2xl font-black font-mono tracking-tight ${
+                  !display
+                    ? 'text-neutral-600'
+                    : isExpired || isDenied
+                    ? 'text-red-600'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {fechaVencimiento}
+              </span>
+            </div>
+            {display && !isUnknownFingerprint && (
+              <div className="flex items-center gap-2">
+                <span className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs font-bold text-neutral-900 font-mono">
+                  Racha: {Number(matchedMember?.streak ?? matchedMember?.rachaActual ?? 0) || 0}d
+                </span>
+                <span className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-900 font-mono">
+                  Vigentes: {Math.max(0, Number(matchedMember?.diasRestantes ?? diffDaysFromToday(fechaVencimiento) ?? 0) || 0)}d
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5 ml-auto">

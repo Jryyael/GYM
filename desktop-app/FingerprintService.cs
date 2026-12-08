@@ -197,8 +197,15 @@ namespace JsoRecepcion
             }
         }
 
-        public bool StartContinuousCapture()
+        public bool StartContinuousCapture(bool forceRestart = false)
         {
+            lock (lockObj)
+            {
+                if (!forceRestart && capturer != null && IsReaderConnected)
+                {
+                    return true;
+                }
+            }
             StopCapture();
             try
             {
@@ -220,7 +227,8 @@ namespace JsoRecepcion
                     break;
                 }
 
-                capturer = new Capture();
+                // Priority.High evita que Windows suspenda las lecturas si la ventana pierde el foco al abrir el 2do monitor
+                capturer = new Capture(Priority.High);
                 capturer.EventHandler = this;
                 capturer.StartCapture();
                 IsReaderConnected = true;
