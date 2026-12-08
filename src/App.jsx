@@ -333,6 +333,7 @@ export default function App() {
     [gymState.members, activeGymId]
   );
   const [bridgeStatus, setBridgeStatus] = useState(null);
+  const [nativeHardwareStatus, setNativeHardwareStatus] = useState(null);
   const [autoCheckinEnabled, setAutoCheckinEnabled] = useState(false);
   const [autoListeningActive, setAutoListeningActive] = useState(false);
   const [autoUnrecognizedAlert, setAutoUnrecognizedAlert] = useState('');
@@ -913,15 +914,22 @@ export default function App() {
   }, [activeGymId, connectivityMode, mergeCloudDataIntoState]);
   runCloudQueueWorkerRef.current = runCloudQueueWorker;
 
-  // Flush queued items when internet returns (only when queue > 0, never re-queuing loops)
+  // Flush queued items immediately when online or every 5 seconds until queue empties
   useEffect(() => {
-    if (isOfflineEffective || !isSupabaseConfigured() || pendingSyncCount === 0) return undefined;
+    if (
+      connectivityMode === 'offline' ||
+      !navigatorOnline ||
+      !isSupabaseConfigured() ||
+      pendingSyncCount === 0
+    ) {
+      return undefined;
+    }
     runCloudQueueWorker({ reason: 'mount_or_online' });
     const timer = setInterval(() => {
-      runCloudQueueWorker({ reason: 'interval' });
-    }, 10000);
+      runCloudQueueWorker({ reason: 'interval_5s' });
+    }, 5000);
     return () => clearInterval(timer);
-  }, [isOfflineEffective, pendingSyncCount, runCloudQueueWorker]);
+  }, [connectivityMode, navigatorOnline, pendingSyncCount, runCloudQueueWorker]);
 
   // Real-time cloud pull on boot + Supabase Realtime subscription (members, checkins, announcements, gyms)
   useEffect(() => {
@@ -1020,33 +1028,98 @@ export default function App() {
     syncNativeMembersCache(activeGymId, scopedMembers);
   }, [activeGymId, scopedMembers, monitorMode, jriCommandMode]);
 
-  // Poll local hardware bridge status (or read native WebView2 status without HTTP polling)
+  // Poll local hardware bridge status (or subscribe to native WebView2 HARDWARE_STATUS heartbeat)
   useEffect(() => {
     if (!canUseHardwareBridge || monitorMode || jriCommandMode) {
       setBridgeStatus(null);
+      setNativeHardwareStatus(null);
       return undefined;
     }
     let mounted = true;
-    const poll = () => {
-      getBridgeStatus().then((st) => {
-        if (!mounted) return;
-        setBridgeStatus(st);
-        const lectorOn = Boolean(
-          st?.hardware?.lector === true || st?.hardware?.lector?.connected
-        );
-        if (lectorOn && !userOverrodeAutoRef.current) {
-          setAutoCheckinEnabled(true);
-        }
+    const applyBridgeSnapshot = (st) => {
+      if (!mounted || !st || typeof st !== 'object') return;
+      const isNative = Boolean(st.nativeApp || isNativeWebView2());
+      const lectorOn = Boolean(
+        st?.fingerprintConnected ?? (st?.hardware?.lector === true || st?.hardware?.lector?.connected)
+      );
+      const turnstileOn = Boolean(
+        st?.turnstileConnected ??
+          st?.hardware?.torniquete?.connected ??
+          (Array.isArray(st?.comPorts) && st.comPorts.length > 0)
+      );
+      const scannerOn = Boolean(st?.scannerConnected ?? st?.hardware?.escaner?.connected);
+      const printerOn = Boolean(
+        st?.printerConnected ??
+          st?.hardware?.impresora?.connected ??
+          (Array.isArray(st?.physicalPrinters) && st.physicalPrinters.length > 0)
+      );
+      if (isNative) {
+        setLocalBridgeOnline(true);
+        setNativeHardwareStatus({
+          ...st,
+          nativeApp: true,
+          fingerprintConnected: lectorOn,
+          turnstileConnected: turnstileOn,
+          scannerConnected: scannerOn,
+          printerConnected: printerOn,
+        });
+        saveHardwareConfig({
+          barcode: { connected: scannerOn },
+          printer: { usbConnected: printerOn },
+        });
+      }
+      setBridgeStatus({
+        ...st,
+        ok: Boolean(st.ok ?? true),
+        online: Boolean(st.online ?? true),
+        nativeApp: isNative,
+        fingerprintConnected: lectorOn,
+        turnstileConnected: turnstileOn,
+        scannerConnected: scannerOn,
+        printerConnected: printerOn,
+        hardware: {
+          ...(st.hardware || {}),
+          lector: {
+            ...(typeof st.hardware?.lector === 'object' ? st.hardware.lector : {}),
+            connected: lectorOn,
+            label: st.readerLabel || st.hardware?.lector?.label || 'DigitalPersona U.are.U 4500',
+            status: lectorOn ? 'connected' : 'standby',
+          },
+          torniquete: {
+            ...(typeof st.hardware?.torniquete === 'object' ? st.hardware.torniquete : {}),
+            connected: turnstileOn,
+            port: st.defaultPort || st.hardware?.torniquete?.port || 'COM5',
+            status: turnstileOn ? 'connected' : 'disconnected',
+          },
+          escaner: {
+            connected: scannerOn,
+            status: scannerOn ? 'connected' : 'disconnected',
+          },
+          impresora: {
+            connected: printerOn,
+            status: printerOn ? 'connected' : 'disconnected',
+          },
+        },
       });
+      if (lectorOn && !userOverrodeAutoRef.current) {
+        setAutoCheckinEnabled(true);
+      }
     };
-    poll();
+
+    getBridgeStatus().then(applyBridgeSnapshot);
     if (isNativeWebView2()) {
+      const unsubNativeStatus = subscribeBridgeEvents({
+        onStatus: applyBridgeSnapshot,
+      });
       return () => {
         mounted = false;
+        unsubNativeStatus();
       };
     }
     const pollMs = bridgeStatus?.online && bridgeLectorOnline ? 8000 : 2000;
-    const timer = setInterval(poll, pollMs);
+    const timer = setInterval(() => {
+      getBridgeStatus().then(applyBridgeSnapshot);
+    }, pollMs);
     return () => {
       mounted = false;
       clearInterval(timer);
@@ -1350,11 +1423,15 @@ export default function App() {
                 reason: 'native-biometric-checkin',
               });
             }
-            logNativeCheckinCloud({
+            const latestLog = gymStateRef.current?.accessLogs?.[0] || null;
+            syncOrQueueOperation('CHECKIN_MEMBER', {
+              id: ensureValidUuid(latestLog?.id),
               memberId: evt.memberId,
-              memberName: accessResult.member?.nombre || evt.memberName || evt.member?.name || 'Socio',
-              gymId: activeGymId,
-              method: 'fingerprint',
+              nombre: accessResult.member?.nombre || evt.memberName || evt.member?.name || 'Socio',
+              metodo: 'DigitalPersona U.are.U 4500 (Nativo)',
+              permitido: true,
+              memberSnapshot: accessResult.member || null,
+              updated_at: new Date().toISOString(),
             });
             showToastRef.current?.(
               gateRes?.ok
@@ -1657,7 +1734,7 @@ export default function App() {
           showToast(cloudRes?.message || 'Sincronizado con Supabase.');
         }
       } else {
-        showToast('Sin Wi-Fi. Las operaciones pendientes permanecen en jso_offline_queue.');
+        showToast('Sin Wi-Fi. Las operaciones pendientes permanecen en jso_sync_queue.');
       }
     } finally {
       setIsSyncing(false);
@@ -2669,15 +2746,20 @@ export default function App() {
         (it) => it?.type === 'membership' || it?.isMembership
       );
       if (catalogItems.length > 0) {
+        const nowSaleIso = new Date().toISOString();
         syncOrQueueOperation(
           'POS_SALE',
           {
+            id: ensureValidUuid(),
             items: catalogItems,
             metodo: payload.method,
             totalMXN: catalogItems.reduce(
               (s, it) => s + Number(it.subtotal || it.price * it.qty || 0),
               0
             ),
+            fecha: nowSaleIso.slice(0, 10),
+            hora: nowSaleIso.slice(11, 16),
+            updated_at: nowSaleIso,
           },
           () => backendSync.posSale(catalogItems, payload.method)
         );
@@ -2685,13 +2767,17 @@ export default function App() {
       membershipItems.forEach((mItem) => {
         if (!mItem.memberId) return;
         const updatedM = (ok.members || []).find((m) => m.id === mItem.memberId);
+        const nowRenewIso = new Date().toISOString();
         const renewPayload = {
+          id: ensureValidUuid(),
           memberId: mItem.memberId,
           feeType: mItem.planName || mItem.planId || 'Mensualidad',
           amount: Number(mItem.amount ?? mItem.precioMXN) || 0,
           method: payload.method || mItem.paymentMethod || 'Efectivo',
           memberSnapshot: updatedM || null,
-          updated_at: new Date().toISOString(),
+          fecha: nowRenewIso.slice(0, 10),
+          hora: nowRenewIso.slice(11, 16),
+          updated_at: nowRenewIso,
         };
         syncOrQueueOperation('RENEW_MEMBER', renewPayload, () =>
           backendSync.renewMember(mItem.memberId, renewPayload)
@@ -3034,6 +3120,9 @@ export default function App() {
         pendingSyncCount={pendingSyncCount}
         onChangeConnectivityMode={handleChangeConnectivityMode}
         onForceSync={handleForceSyncNow}
+        onSyncMembersToCloud={handleSyncMembersToCloud}
+        isSyncingMembersCloud={isSyncingMembersCloud}
+        hardwareStatus={nativeHardwareStatus}
         activeUser={activeUser}
         users={scopedUsers}
         isAdmin={isAdmin}
@@ -3248,20 +3337,29 @@ export default function App() {
                   if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
                     const cloudRes = await updateMemberProfileInCloud(cloudMemberPayload, ok);
                     if (!cloudRes?.ok) {
-                      const errMsg =
-                        cloudRes?.message || 'Supabase rechazó la actualización del socio.';
-                      setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
-                      showToast({
-                        message: `Error Supabase: ${errMsg}`,
-                        variant: 'error',
-                        durationMs: 5000,
+                      if (cloudRes?.isNetworkError) {
+                        setCloudReachable(false);
+                        syncOrQueueOperation('UPDATE_MEMBER', {
+                          ...cloudMemberPayload,
+                          member: cloudMemberPayload,
+                        });
+                      } else {
+                        const errMsg =
+                          cloudRes?.message || 'Supabase rechazó la actualización del socio.';
+                        setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
+                        showToast({
+                          message: `Error Supabase: ${errMsg}`,
+                          variant: 'error',
+                          durationMs: 5000,
+                        });
+                        return { ok: false, message: errMsg };
+                      }
+                    } else {
+                      setCloudSyncBanner({
+                        ok: true,
+                        message: cloudRes.message || `✅ Socio actualizado en Supabase`,
                       });
-                      return { ok: false, message: errMsg };
                     }
-                    setCloudSyncBanner({
-                      ok: true,
-                      message: cloudRes.message || `✅ Socio actualizado en Supabase`,
-                    });
                   } else {
                     syncOrQueueOperation('UPDATE_MEMBER', {
                       ...cloudMemberPayload,
@@ -3378,7 +3476,7 @@ export default function App() {
                     gymId: updatedMember?.gym_id || activeGymId,
                   });
                 }
-                if (!isOfflineEffective && isSupabaseConfigured()) {
+                if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
                   const cloudRes = await saveMemberFingerprintToCloud({
                     memberId: payload.memberId,
                     gymId: updatedMember?.gym_id || activeGymId,
@@ -3386,19 +3484,40 @@ export default function App() {
                     fingerprintId: fpId,
                   });
                   if (!cloudRes?.ok) {
-                    const errMsg = cloudRes?.message || 'Error guardando huella en Supabase.';
-                    setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
-                    showToast({
-                      message: `Error Supabase: ${errMsg}`,
-                      variant: 'error',
-                      durationMs: 5000,
-                    });
+                    if (cloudRes?.isNetworkError) {
+                      setCloudReachable(false);
+                      syncOrQueueOperation('UPDATE_FINGERPRINT', {
+                        id: payload.memberId,
+                        memberId: payload.memberId,
+                        gymId: updatedMember?.gym_id || activeGymId,
+                        fingerprintTemplate: tpl,
+                        fingerprintId: fpId || payload.memberId,
+                        memberSnapshot: updatedMember || null,
+                      });
+                    } else {
+                      const errMsg = cloudRes?.message || 'Error guardando huella en Supabase.';
+                      setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
+                      showToast({
+                        message: `Error Supabase: ${errMsg}`,
+                        variant: 'error',
+                        durationMs: 5000,
+                      });
+                    }
                   } else {
                     setCloudSyncBanner({
                       ok: true,
                       message: `✅ Huella guardada en Supabase (${updatedMember?.nombre || payload.memberId})`,
                     });
                   }
+                } else if (isSupabaseConfigured()) {
+                  syncOrQueueOperation('UPDATE_FINGERPRINT', {
+                    id: payload.memberId,
+                    memberId: payload.memberId,
+                    gymId: updatedMember?.gym_id || activeGymId,
+                    fingerprintTemplate: tpl,
+                    fingerprintId: fpId || payload.memberId,
+                    memberSnapshot: updatedMember || null,
+                  });
                 }
                 if (backendOnline && !payload?.savedToDb) {
                   backendSync.registerFingerprint(payload.memberId, {

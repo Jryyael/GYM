@@ -845,7 +845,7 @@ export default function CashAndMembersPage({
                 Búsqueda instantánea, cobro/renovación, check-in rápido y avisos del portal.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
               {sectionView === 'membresias' && (
                 <>
                   <input
@@ -874,17 +874,6 @@ export default function CashAndMembersPage({
                   </button>
                 </>
               )}
-              {sectionView === 'membresias' && onSyncMembersToCloud && (
-                <button
-                  type="button"
-                  onClick={onSyncMembersToCloud}
-                  disabled={isSyncingMembersCloud}
-                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-900 hover:border-neutral-950 disabled:opacity-50 cursor-pointer"
-                >
-                  <CloudUpload className="h-3.5 w-3.5 shrink-0" />
-                  {isSyncingMembersCloud ? 'Subiendo...' : 'Subir socios locales a la nube ahora'}
-                </button>
-              )}
               {canViewCharts && (
                 <button
                   type="button"
@@ -901,10 +890,10 @@ export default function CashAndMembersPage({
                   setShowMemberModal(true);
                 }}
                 style={theme?.buttonStyle}
-                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold hover:opacity-90 cursor-pointer"
+                className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold hover:opacity-90 cursor-pointer"
               >
                 <UserPlus className="h-3.5 w-3.5 shrink-0" />
-                Nuevo socio
+                <span>Nuevo socio</span>
               </button>
             </div>
           </div>

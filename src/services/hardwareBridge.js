@@ -46,6 +46,11 @@ function handleNativeWebViewMessage(evt) {
 
   if (msgType === 'HARDWARE_STATUS') {
     latestNativeStatus = raw;
+    try {
+      if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('jso:hardware-status', { detail: raw }));
+      }
+    } catch {}
     if (reqId) resolvePendingWebViewRequest(reqId, raw);
     webViewSubscribers.forEach((sub) => {
       try {
@@ -313,6 +318,21 @@ export function activateNativeCheckinCooldown() {
   }
 }
 
+export function getLatestNativeHardwareStatus() {
+  return latestNativeStatus;
+}
+
+export function notifyNativeScannerActivity() {
+  if (!isNativeWebView2()) return false;
+  try {
+    ensureWebViewListenerAttached();
+    window.chrome.webview.postMessage({ type: 'SCANNER_ACTIVITY' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getHardwareBridgeUrl() {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -456,11 +476,25 @@ export async function getBridgeStatus() {
     const lectorOn = Boolean(src?.fingerprintConnected);
     const readerLabel = src?.readerLabel || 'DigitalPersona U.are.U 4500';
     const defPort = src?.defaultPort || 'COM5';
+    const comPorts = Array.isArray(src?.comPorts) ? src.comPorts : [];
+    const printers = Array.isArray(src?.printers) ? src.printers : [];
+    const physicalPrinters = Array.isArray(src?.physicalPrinters) ? src.physicalPrinters : [];
+    const turnstileOn = Boolean(
+      src?.turnstileConnected ?? (comPorts.length > 0)
+    );
+    const scannerOn = Boolean(src?.scannerConnected);
+    const printerOn = Boolean(
+      src?.printerConnected ?? (physicalPrinters.length > 0)
+    );
     return {
       ok: true,
       online: true,
       nativeApp: true,
       fingerprintConnected: lectorOn,
+      turnstileConnected: turnstileOn,
+      scannerConnected: scannerOn,
+      printerConnected: printerOn,
+      physicalPrinters,
       defaultPort: defPort,
       sdkPath: src?.sdkPath || '',
       hardware: {
@@ -470,13 +504,21 @@ export async function getBridgeStatus() {
           status: lectorOn ? 'connected' : 'standby',
         },
         torniquete: {
-          connected: Array.isArray(src?.comPorts) ? src.comPorts.length > 0 : true,
+          connected: turnstileOn,
           port: defPort,
-          status: 'connected',
+          status: turnstileOn ? 'connected' : 'disconnected',
+        },
+        escaner: {
+          connected: scannerOn,
+          status: scannerOn ? 'connected' : 'disconnected',
+        },
+        impresora: {
+          connected: printerOn,
+          status: printerOn ? 'connected' : 'disconnected',
         },
       },
-      comPorts: Array.isArray(src?.comPorts) ? src.comPorts : [],
-      printers: Array.isArray(src?.printers) ? src.printers : [],
+      comPorts,
+      printers,
       biometricReaders: Array.isArray(src?.biometricReaders)
         ? src.biometricReaders
         : lectorOn

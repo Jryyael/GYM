@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { formatMXN } from '../utils/storage';
 import { loadHardwareConfig, playHardwareTone, saveHardwareConfig } from '../services/hardwareConfigStore';
+import { notifyNativeScannerActivity } from '../services/hardwareBridge';
 import { printThermalTicket } from '../services/thermalPrinterService';
 import SafeImage from './SafeImage';
 
@@ -176,6 +177,8 @@ export default function GlobalBarcodePOSListener({
 
       const minLength = Math.max(2, Number(hardwareCfg.barcode.minLength) || 4);
       if (code.length < minLength) return;
+
+      notifyNativeScannerActivity();
 
       // 1. Prioridad Check-in instantáneo si el escáner HID leyó una credencial / QR / clave de socio
       if (hardwareCfg.barcode.checkinOnMemberScan !== false && onMemberQrOrBarcodeCheckin) {

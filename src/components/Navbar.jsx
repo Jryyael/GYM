@@ -4,6 +4,7 @@ import {
   BarChart3,
   Barcode,
   ChevronDown,
+  CloudUpload,
   CreditCard,
   DoorOpen,
   Dumbbell,
@@ -24,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { getTurnstileBadgeInfo } from '../services/gymApi';
+import { getLatestNativeHardwareStatus, isNativeWebView2 } from '../services/hardwareBridge';
 import { loadHardwareConfig } from '../services/hardwareConfigStore';
 import {
   checkBluetoothAvailability,
@@ -68,6 +70,9 @@ export default function Navbar({
   pendingSyncCount = 0,
   onChangeConnectivityMode,
   onForceSync,
+  onSyncMembersToCloud,
+  isSyncingMembersCloud = false,
+  hardwareStatus = null,
   onOpenPortal,
   activeUser,
   users = [],
@@ -92,6 +97,13 @@ export default function Navbar({
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [hwRevision, setHwRevision] = useState(0);
   const [btRadioAvailable, setBtRadioAvailable] = useState(true);
+  const [liveNativeHw, setLiveNativeHw] = useState(() => hardwareStatus || getLatestNativeHardwareStatus());
+
+  useEffect(() => {
+    if (hardwareStatus) {
+      setLiveNativeHw(hardwareStatus);
+    }
+  }, [hardwareStatus]);
 
   const systemMenuRef = useRef(null);
   const userMenuRef = useRef(null);
@@ -104,6 +116,13 @@ export default function Navbar({
       }
     });
     const bump = () => setHwRevision((r) => r + 1);
+    const onNativeHwStatus = (evt) => {
+      if (!mounted) return;
+      if (evt?.detail && typeof evt.detail === 'object') {
+        setLiveNativeHw(evt.detail);
+      }
+      bump();
+    };
     const unsubBt = subscribeBluetoothAvailability((avail) => {
       if (mounted) setBtRadioAvailable(avail);
       bump();
@@ -111,6 +130,7 @@ export default function Navbar({
     const unsubSerial = subscribeSerialPortEvents({ onConnect: bump, onDisconnect: bump });
     if (typeof window !== 'undefined') {
       window.addEventListener('gymflow:hardware-status-changed', bump);
+      window.addEventListener('jso:hardware-status', onNativeHwStatus);
       window.addEventListener('storage', bump);
     }
     return () => {
@@ -119,6 +139,7 @@ export default function Navbar({
       unsubSerial();
       if (typeof window !== 'undefined') {
         window.removeEventListener('gymflow:hardware-status-changed', bump);
+        window.removeEventListener('jso:hardware-status', onNativeHwStatus);
         window.removeEventListener('storage', bump);
       }
     };
@@ -171,35 +192,70 @@ export default function Navbar({
   );
   const normalizedActiveTab = activeTab === 'turnstile' ? 'access' : activeTab;
 
+  const hasWebViewBridge = isNativeWebView2() || Boolean(liveNativeHw?.nativeApp);
+  const hasHardwareBridgeActive = hasWebViewBridge || (canUseHardwareBridge && localBridgeOnline);
+
   const usbReader = gymConfig?.usbReader || {
     puerto: 'DigitalPersona U.are.U 4500',
     conectado: false,
   };
-  const usbConnected = canUseHardwareBridge && localBridgeOnline && Boolean(usbReader.conectado);
-  const hardwareNotDetected = canUseHardwareBridge && !localBridgeOnline;
+  const usbConnected =
+    canUseHardwareBridge &&
+    hasHardwareBridgeActive &&
+    (liveNativeHw && typeof liveNativeHw.fingerprintConnected === 'boolean'
+      ? liveNativeHw.fingerprintConnected
+      : Boolean(usbReader.conectado));
+  const hardwareNotDetected = canUseHardwareBridge && !hasHardwareBridgeActive;
   const usbLabel = hardwareNotDetected
     ? 'Hardware local no detectado en este equipo'
     : usbConnected
-    ? `USB: ${usbReader.puerto || 'DigitalPersona'} ✓`
+    ? `USB: ${liveNativeHw?.readerLabel || usbReader.puerto || 'DigitalPersona U.are.U 4500'} ✓`
     : 'USB: Desconectado';
 
   const turnstileUsb = gymConfig?.turnstileUsb || {};
   const { label: rawTurnLabel, connected: rawTurnConnected } = getTurnstileBadgeInfo(turnstileUsb);
-  const turnConnected = canUseHardwareBridge && localBridgeOnline && rawTurnConnected;
+  const turnConnected =
+    canUseHardwareBridge &&
+    hasHardwareBridgeActive &&
+    (liveNativeHw && typeof liveNativeHw.turnstileConnected === 'boolean'
+      ? liveNativeHw.turnstileConnected
+      : rawTurnConnected);
   const turnLabel = hardwareNotDetected
     ? 'Hardware local no detectado en este equipo'
+    : liveNativeHw && typeof liveNativeHw.turnstileConnected === 'boolean'
+    ? liveNativeHw.turnstileConnected
+      ? `Torniquete: ${liveNativeHw.defaultPort || turnstileUsb.puerto || 'COM5'} ✓`
+      : `Torniquete: ${liveNativeHw.defaultPort || 'COM5'} desconectado`
     : rawTurnLabel;
 
   const liveHwConfig = loadHardwareConfig(gymConfig?.hardwareConfig);
   void hwRevision;
   const scannerConnected =
-    liveHwConfig.barcode.mode === 'bluetooth'
+    canUseHardwareBridge &&
+    hasHardwareBridgeActive &&
+    (liveNativeHw && typeof liveNativeHw.scannerConnected === 'boolean'
+      ? Boolean(
+          liveNativeHw.scannerConnected ||
+            (liveHwConfig.barcode.mode === 'bluetooth'
+              ? btRadioAvailable && getBluetoothScannerStatus().connected
+              : liveHwConfig.barcode.connected)
+        )
+      : liveHwConfig.barcode.mode === 'bluetooth'
       ? Boolean(btRadioAvailable && getBluetoothScannerStatus().connected)
-      : Boolean(liveHwConfig.barcode.connected);
+      : Boolean(liveHwConfig.barcode.connected));
   const printerConnected =
-    liveHwConfig.printer.mode === 'bluetooth_escpos'
+    canUseHardwareBridge &&
+    hasHardwareBridgeActive &&
+    (liveNativeHw && typeof liveNativeHw.printerConnected === 'boolean'
+      ? Boolean(
+          liveNativeHw.printerConnected ||
+            (liveHwConfig.printer.mode === 'bluetooth_escpos'
+              ? btRadioAvailable && getBluetoothPrinterStatus().connected
+              : liveHwConfig.printer.usbConnected)
+        )
+      : liveHwConfig.printer.mode === 'bluetooth_escpos'
       ? Boolean(btRadioAvailable && getBluetoothPrinterStatus().connected)
-      : Boolean(liveHwConfig.printer.usbConnected);
+      : Boolean(liveHwConfig.printer.usbConnected));
 
   const peripheralItems = [
     {
@@ -210,7 +266,7 @@ export default function Navbar({
     },
     {
       id: 'turnstile',
-      label: 'Torniquete',
+      label: 'Torniquete COM',
       connected: turnConnected,
       icon: DoorOpen,
     },
@@ -516,19 +572,32 @@ export default function Navbar({
                               </div>
                             </div>
 
-                            {onForceSync && (
-                              <button
-                                type="button"
-                                disabled={isSyncing}
-                                onClick={() => onForceSync()}
-                                className="w-full whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition cursor-pointer disabled:opacity-50"
-                              >
-                                <RefreshCw
-                                  className={`h-3.5 w-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
-                                />
-                                Forzar sincronización ahora
-                              </button>
-                            )}
+                            <div className="space-y-2">
+                              {onForceSync && (
+                                <button
+                                  type="button"
+                                  disabled={isSyncing}
+                                  onClick={() => onForceSync()}
+                                  className="w-full whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition cursor-pointer disabled:opacity-50"
+                                >
+                                  <RefreshCw
+                                    className={`h-3.5 w-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+                                  />
+                                  Forzar sincronización ahora
+                                </button>
+                              )}
+                              {onSyncMembersToCloud && (
+                                <button
+                                  type="button"
+                                  disabled={isSyncingMembersCloud}
+                                  onClick={() => onSyncMembersToCloud()}
+                                  className="w-full whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 transition cursor-pointer disabled:opacity-50"
+                                >
+                                  <CloudUpload className="h-3.5 w-3.5 shrink-0" />
+                                  {isSyncingMembersCloud ? 'Subiendo...' : 'Subir socios locales a la nube ahora'}
+                                </button>
+                              )}
+                            </div>
                           </div>
 
                           {/* Columna 2: Periféricos Completos sin Scroll */}
@@ -615,12 +684,12 @@ export default function Navbar({
                     key={hw.id}
                     type="button"
                     onClick={() => onSelectTab('access')}
-                    title={`${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`}
+                    title={`${hw.label}: ${hw.connected ? 'Conectado' : hardwareNotDetected ? 'Sin puente WebView2' : 'Desconectado'}`}
                     aria-label={`${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`}
                     className={`h-7 w-7 inline-flex items-center justify-center rounded-lg border transition cursor-pointer ${
                       hw.connected
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                        : 'border-red-300 bg-red-50 text-red-600 hover:bg-red-100'
+                        ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/30'
+                        : 'bg-rose-500/20 text-rose-400 border-rose-500/40 hover:bg-rose-500/30'
                     }`}
                   >
                     <HwIcon className="h-3.5 w-3.5 shrink-0" />

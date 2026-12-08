@@ -7,6 +7,42 @@ namespace JsoRecepcion
 {
     public static class TicketPrinterService
     {
+        private static readonly string[] VirtualPrinterKeywords = new[]
+        {
+            "microsoft print to pdf",
+            "microsoft xps document writer",
+            "onenote",
+            "send to onenote",
+            "fax",
+            "adobe pdf",
+            "cutepdf",
+            "foxit"
+        };
+
+        public static List<string> GetPhysicalTicketPrinters()
+        {
+            List<string> physical = new List<string>();
+            foreach (string name in GetInstalledPrinters())
+            {
+                string lower = (name ?? "").Trim().ToLowerInvariant();
+                if (string.IsNullOrEmpty(lower)) continue;
+                bool isVirtual = false;
+                foreach (string kw in VirtualPrinterKeywords)
+                {
+                    if (lower.Contains(kw))
+                    {
+                        isVirtual = true;
+                        break;
+                    }
+                }
+                if (!isVirtual)
+                {
+                    physical.Add(name);
+                }
+            }
+            return physical;
+        }
+
         public static List<string> GetInstalledPrinters()
         {
             List<string> list = new List<string>();

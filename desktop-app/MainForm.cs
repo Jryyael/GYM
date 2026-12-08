@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -18,9 +19,11 @@ namespace JsoRecepcion
         private readonly FingerprintService fingerprint;
         private readonly AppConfig config;
         private readonly System.Windows.Forms.Timer cloudSyncTimer;
+        private readonly System.Windows.Forms.Timer hardwareStatusTimer;
         private CoreWebView2Environment sharedWebViewEnv;
         private SecondMonitorForm secondMonitorForm;
         private bool webReady;
+        private bool hidBarcodeActivityDetected;
 
         public MainForm()
         {
@@ -49,6 +52,16 @@ namespace JsoRecepcion
                 Interval = Math.Max(5000, config.syncIntervalSeconds * 1000)
             };
             cloudSyncTimer.Tick += async (_, _) => await RunBackgroundSyncAsync();
+
+            hardwareStatusTimer = new System.Windows.Forms.Timer
+            {
+                Interval = 3000
+            };
+            hardwareStatusTimer.Tick += (_, _) =>
+            {
+                fingerprint.RefreshReaderPresence();
+                PostHardwareStatus();
+            };
 
             WireEvents();
             Load += async (_, _) => await InitializeDesktopAsync();
@@ -86,6 +99,7 @@ namespace JsoRecepcion
             FormClosing += (_, _) =>
             {
                 try { cloudSyncTimer.Stop(); } catch { }
+                try { hardwareStatusTimer.Stop(); } catch { }
                 try
                 {
                     if (secondMonitorForm != null && !secondMonitorForm.IsDisposed)
@@ -183,7 +197,8 @@ namespace JsoRecepcion
                 );
             }
 
-            // 3) Sincronizar caché de socios con Supabase en segundo plano
+            // 3) Sincronizar caché de socios con Supabase en segundo plano y emitir HARDWARE_STATUS cada 3s
+            hardwareStatusTimer.Start();
             await RunBackgroundSyncAsync();
             cloudSyncTimer.Start();
         }
@@ -339,6 +354,11 @@ namespace JsoRecepcion
 
                     case "RESTART_READER":
                         fingerprint.StartContinuousCapture(true);
+                        PostHardwareStatus(reqId);
+                        break;
+
+                    case "SCANNER_ACTIVITY":
+                        hidBarcodeActivityDetected = true;
                         PostHardwareStatus(reqId);
                         break;
 
@@ -541,9 +561,18 @@ namespace JsoRecepcion
         private void PostHardwareStatus(string reqId = "")
         {
             string[] ports = TurnstileSerialService.GetAvailablePorts();
-            List<string> printers = TicketPrinterService.GetInstalledPrinters();
+            string targetPort = string.IsNullOrWhiteSpace(config.comPort) ? "COM5" : config.comPort.Trim();
+            bool turnstileConnected = string.Equals(targetPort, "AUTO", StringComparison.OrdinalIgnoreCase)
+                ? ports.Length > 0
+                : ports.Any(p => string.Equals(p, targetPort, StringComparison.OrdinalIgnoreCase));
+
+            List<string> allPrinters = TicketPrinterService.GetInstalledPrinters();
+            List<string> physicalPrinters = TicketPrinterService.GetPhysicalTicketPrinters();
+            bool printerConnected = physicalPrinters.Count > 0;
+            bool scannerConnected = hidBarcodeActivityDetected || HasPhysicalBarcodeScanner();
+
             var comObjects = ports.Select(p => new { port = p, path = p, label = p + " - Windows Serial" }).ToArray();
-            var printerObjects = printers.Select(pr => new { name = pr, driver = pr, isDefault = false }).ToArray();
+            var printerObjects = allPrinters.Select(pr => new { name = pr, driver = pr, isDefault = false }).ToArray();
 
             PostMessageToWeb(new
             {
@@ -553,16 +582,122 @@ namespace JsoRecepcion
                 ok = true,
                 online = true,
                 fingerprintConnected = fingerprint.IsReaderConnected,
+                turnstileConnected,
+                scannerConnected,
+                printerConnected,
                 readerLabel = fingerprint.ReaderProductName,
                 sdkPath = Program.ResolvedDigitalPersonaDir,
                 defaultPort = config.comPort,
                 comPorts = comObjects,
                 printers = printerObjects,
+                physicalPrinters = physicalPrinters.ToArray(),
                 biometricReaders = fingerprint.IsReaderConnected ? new[] { fingerprint.ReaderProductName } : Array.Empty<string>(),
                 cachedMembersCount = syncService.GetCachedMembersSnapshot().Count,
                 enrolledTemplatesCount = fingerprint.EnrolledTemplatesCount,
                 huellasDir = fingerprint.HuellasFolder
             });
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RAWINPUTDEVICELIST
+        {
+            public IntPtr hDevice;
+            public uint dwType;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint GetRawInputDeviceList(
+            [Out] RAWINPUTDEVICELIST[] pRawInputDeviceList,
+            ref uint puiNumDevices,
+            uint cbSize
+        );
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetRawInputDeviceInfo(
+            IntPtr hDevice,
+            uint uiCommand,
+            IntPtr pData,
+            ref uint pcbSize
+        );
+
+        private static bool HasPhysicalBarcodeScanner()
+        {
+            const uint RIM_TYPEKEYBOARD = 1;
+            const uint RIM_TYPEHID = 2;
+            const uint RIDI_DEVICENAME = 0x20000007;
+
+            try
+            {
+                uint count = 0;
+                uint structSize = (uint)Marshal.SizeOf<RAWINPUTDEVICELIST>();
+                if (GetRawInputDeviceList(null, ref count, structSize) == uint.MaxValue || count == 0)
+                {
+                    return false;
+                }
+
+                RAWINPUTDEVICELIST[] list = new RAWINPUTDEVICELIST[count];
+                if (GetRawInputDeviceList(list, ref count, structSize) == uint.MaxValue)
+                {
+                    return false;
+                }
+
+                int usbHidKeyboards = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    var dev = list[i];
+                    if (dev.dwType != RIM_TYPEKEYBOARD && dev.dwType != RIM_TYPEHID) continue;
+
+                    uint chars = 0;
+                    GetRawInputDeviceInfo(dev.hDevice, RIDI_DEVICENAME, IntPtr.Zero, ref chars);
+                    if (chars == 0) continue;
+
+                    IntPtr buf = Marshal.AllocHGlobal((int)(chars * 2 + 4));
+                    string name = "";
+                    try
+                    {
+                        if (GetRawInputDeviceInfo(dev.hDevice, RIDI_DEVICENAME, buf, ref chars) != uint.MaxValue)
+                        {
+                            name = Marshal.PtrToStringUni(buf) ?? "";
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(buf);
+                    }
+
+                    string upper = name.ToUpperInvariant();
+                    if (string.IsNullOrEmpty(upper) || upper.Contains("RDP_KBD") || upper.Contains("ROOT#"))
+                    {
+                        continue;
+                    }
+
+                    // Bar Code Scanner HID Usage Page (0x008C) or known scanner vendor/device strings
+                    if (upper.Contains("UP:008C") ||
+                        upper.Contains("BARCODE") ||
+                        upper.Contains("SCANNER") ||
+                        upper.Contains("SYMBOL") ||
+                        upper.Contains("HONEYWELL") ||
+                        upper.Contains("ZEBRA") ||
+                        upper.Contains("DATALOGIC") ||
+                        upper.Contains("NEWLAND") ||
+                        upper.Contains("OPTICON"))
+                    {
+                        return true;
+                    }
+
+                    if (dev.dwType == RIM_TYPEKEYBOARD && upper.Contains("HID#VID_"))
+                    {
+                        usbHidKeyboards++;
+                    }
+                }
+
+                // 2+ external USB HID keyboard devices alongside main keyboard indicates HID wedge scanner
+                return usbHidKeyboards >= 2;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private void OpenOrFocusSecondMonitor(string requestedUrl = "")

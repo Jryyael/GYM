@@ -1,5 +1,7 @@
-export const OFFLINE_QUEUE_STORAGE_KEY = 'jso_offline_queue';
-const SYNC_QUEUE_KEY = OFFLINE_QUEUE_STORAGE_KEY;
+export const OFFLINE_QUEUE_STORAGE_KEY = 'jso_sync_queue';
+export const JSO_SYNC_QUEUE_KEY = 'jso_sync_queue';
+const SYNC_QUEUE_KEY = JSO_SYNC_QUEUE_KEY;
+const LEGACY_OFFLINE_QUEUE_KEY = 'jso_offline_queue';
 const LEGACY_SYNC_QUEUE_KEY = 'gymflow_sync_queue_v1';
 const CONNECTIVITY_MODE_KEY = 'gymflow_connectivity_mode_v1';
 const IDB_NAME = 'gymflow_os_db';
@@ -95,7 +97,17 @@ export function resolveQueueDedupeKey({ table, type, payload = {}, operationId =
       ? 'checkins'
       : type === 'CREATE_ANNOUNCEMENT' || type === 'SYNC_ANNOUNCEMENT'
       ? 'announcements'
+      : type === 'POS_SALE' || type === 'REGISTER_EXPENSE'
+      ? 'movements'
       : 'members');
+  if (
+    type === 'POS_SALE' ||
+    type === 'REGISTER_EXPENSE' ||
+    type === 'RENEW_MEMBER' ||
+    type === 'CREATE_PAYMENT_NOTICE'
+  ) {
+    return `${resolvedTable}:${type}:${payload?.id || operationId || 'op'}`;
+  }
   const entityId =
     payload?.id ||
     payload?.memberId ||
@@ -133,6 +145,15 @@ export function loadSyncQueue() {
     const raw = window.localStorage.getItem(SYNC_QUEUE_KEY);
     let parsed = safeParseJson(raw, []);
     if (!Array.isArray(parsed) || parsed.length === 0) {
+      const prevKeyRaw = window.localStorage.getItem(LEGACY_OFFLINE_QUEUE_KEY);
+      if (prevKeyRaw) {
+        const prevParsed = safeParseJson(prevKeyRaw, []);
+        if (Array.isArray(prevParsed) && prevParsed.length > 0) {
+          parsed = prevParsed;
+          window.localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(prevParsed));
+        }
+        window.localStorage.removeItem(LEGACY_OFFLINE_QUEUE_KEY);
+      }
       const legacyRaw = window.localStorage.getItem(LEGACY_SYNC_QUEUE_KEY);
       if (legacyRaw) {
         window.localStorage.removeItem(LEGACY_SYNC_QUEUE_KEY);
@@ -148,7 +169,10 @@ export function cleanupOfflineQueueOnBoot(maxItems = 50) {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return [];
     window.localStorage.removeItem(LEGACY_SYNC_QUEUE_KEY);
-    const raw = window.localStorage.getItem(SYNC_QUEUE_KEY);
+    const raw =
+      window.localStorage.getItem(SYNC_QUEUE_KEY) ||
+      window.localStorage.getItem(LEGACY_OFFLINE_QUEUE_KEY);
+    window.localStorage.removeItem(LEGACY_OFFLINE_QUEUE_KEY);
     if (!raw) return [];
     const parsed = safeParseJson(raw, null);
     if (!Array.isArray(parsed) || parsed.length > maxItems) {
@@ -156,9 +180,7 @@ export function cleanupOfflineQueueOnBoot(maxItems = 50) {
       return [];
     }
     const deduped = deduplicateQueueItems(parsed);
-    if (deduped.length !== parsed.length) {
-      saveSyncQueue(deduped);
-    }
+    saveSyncQueue(deduped);
     return deduped;
   } catch {
     saveSyncQueue([]);

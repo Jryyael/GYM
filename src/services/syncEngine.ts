@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
+  JSO_SYNC_QUEUE_KEY,
   OFFLINE_QUEUE_STORAGE_KEY,
   cleanupOfflineQueueOnBoot,
   clearSyncQueue,
@@ -58,7 +59,7 @@ let cachedSupabaseClient: SupabaseClient | null = null;
 let lastCloudSyncAt = '';
 let lastCloudSyncError = '';
 
-export { OFFLINE_QUEUE_STORAGE_KEY, cleanupOfflineQueueOnBoot, clearSyncQueue };
+export { JSO_SYNC_QUEUE_KEY, OFFLINE_QUEUE_STORAGE_KEY, cleanupOfflineQueueOnBoot, clearSyncQueue };
 
 export function isSupabaseConfigured(): boolean {
   return Boolean(
@@ -1379,6 +1380,71 @@ export async function saveMemberFingerprintToCloud({
 }
 
 /**
+ * Registra un movimiento de caja (venta POS, cobro o gasto) en `public.movements`.
+ * Si la tabla `movements` aún no existe en la nube (`PGRST205` / `42P01`), retorna ok gracefully para no trabar la cola.
+ */
+export async function upsertMovementToCloud(
+  movement: Record<string, any> = {},
+  gymStateOrConfig: Record<string, any> = {}
+): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const nowIso = movement?.updated_at || movement?.created_at || new Date().toISOString();
+  const effectiveGymId = resolveCloudGymFilterId(
+    movement?.gym_id || gymStateOrConfig?.gymConfig?.gym_id || 'default'
+  );
+  const row = {
+    id: ensureValidUuid(movement?.id),
+    gym_id: effectiveGymId,
+    tipo: movement?.tipo === 'gasto' ? 'gasto' : 'ingreso',
+    origen: String(movement?.origen || 'Mostrador'),
+    concepto: String(movement?.concepto || movement?.feeType || 'Movimiento de caja'),
+    metodo: String(movement?.metodo || movement?.method || 'Efectivo'),
+    monto_mxn: Number(movement?.montoMXN ?? movement?.amount ?? movement?.totalMXN ?? 0) || 0,
+    turno: String(movement?.turno || 'Matutino'),
+    operador: String(movement?.operador || movement?.trabajadorNombre || ''),
+    fecha: typeof movement?.fecha === 'string' && movement.fecha ? movement.fecha.slice(0, 10) : nowIso.slice(0, 10),
+    hora: String(movement?.hora || nowIso.slice(11, 16)),
+    anulada: Boolean(movement?.anulada),
+    payload: movement || {},
+    created_at: nowIso,
+  };
+
+  try {
+    const { error } = await client.from('movements').upsert(row, { onConflict: 'gym_id,id' });
+    if (error) {
+      const code = String(error.code || 'MOVEMENT_ERROR');
+      const msg = String(error.message || '');
+      const missingTable =
+        code === 'PGRST205' ||
+        code === '42P01' ||
+        /relation .*movements.* does not exist|could not find the table/i.test(msg);
+      if (missingTable) {
+        return { ok: true, message: 'Movimiento procesado.' };
+      }
+      if (isNetworkFailureError(code, msg)) {
+        return { ok: false, errorCode: code, isNetworkError: true, message: msg };
+      }
+      return { ok: false, errorCode: code, isNetworkError: false, message: msg };
+    }
+    lastCloudSyncAt = nowIso;
+    lastCloudSyncError = '';
+    return { ok: true, message: `Movimiento (${row.concepto}) sincronizado en Supabase.` };
+  } catch (err: any) {
+    const code = err?.code || 'NETWORK_ERROR';
+    const msg = err instanceof Error ? err.message : 'Error de red guardando movimiento.';
+    return {
+      ok: false,
+      errorCode: code,
+      isNetworkError: isNetworkFailureError(code, msg),
+      message: msg,
+    };
+  }
+}
+
+/**
  * Envía una operación individual hacia Supabase usando únicamente tablas reales.
  */
 export async function pushOperationToSupabase(
@@ -1416,6 +1482,21 @@ export async function pushOperationToSupabase(
     return { ok: true, message: 'Sin socio asociado para actualizar en Supabase.' };
   }
 
+  if (type === 'UPDATE_FINGERPRINT') {
+    const targetId = payload?.memberId || payload?.id || '';
+    if (!targetId) {
+      return { ok: true, message: 'Huella local aplicada.' };
+    }
+    return saveMemberFingerprintToCloud({
+      memberId: targetId,
+      gymId: payload?.gymId || payload?.gym_id || gymState?.gymConfig?.gym_id || 'default',
+      fingerprintTemplate:
+        payload?.fingerprintTemplate || payload?.fingerprint_template || payload?.huellaTemplate || '',
+      fingerprintId:
+        payload?.fingerprintId || payload?.fingerprint_id || payload?.huellaId || targetId,
+    });
+  }
+
   if (type === 'IMPORT_MEMBERS') {
     const list = Array.isArray(payload?.members) ? payload.members : [];
     const res = await bulkUpsertMembersToCloud(list, gymState);
@@ -1435,10 +1516,72 @@ export async function pushOperationToSupabase(
 
   if (type === 'RENEW_MEMBER') {
     const memberObj = payload?.memberSnapshot || findMember(payload?.memberId);
+    let memberRes: { ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string } = {
+      ok: true,
+      message: 'Renovación local aplicada.',
+    };
     if (memberObj?.id) {
-      return upsertMemberToCloud(memberObj, gymState);
+      memberRes = await upsertMemberToCloud(memberObj, gymState);
+      if (!memberRes.ok) return memberRes;
     }
-    return { ok: true, message: 'Renovación local aplicada.' };
+    const movRes = await upsertMovementToCloud(
+      {
+        id: payload?.id,
+        gym_id: payload?.gym_id,
+        tipo: 'ingreso',
+        origen: 'Membresía',
+        concepto: `Membresía ${payload?.feeType || payload?.tipo || ''} - ${memberObj?.nombre || memberObj?.name || ''}`.trim(),
+        metodo: payload?.method || payload?.metodo || 'Efectivo',
+        montoMXN: Number(payload?.amount ?? payload?.montoMXN ?? 0) || 0,
+        fecha: payload?.fecha,
+        hora: payload?.hora,
+        updated_at: payload?.updated_at,
+        payload,
+      },
+      gymState
+    );
+    return movRes.ok ? memberRes : movRes;
+  }
+
+  if (type === 'POS_SALE') {
+    const itemNames = Array.isArray(payload?.items)
+      ? payload.items.map((it: any) => `${it.qty || 1}x ${it.nombre || it.productId}`).join(', ')
+      : '';
+    return upsertMovementToCloud(
+      {
+        id: payload?.id,
+        gym_id: payload?.gym_id,
+        tipo: 'ingreso',
+        origen: 'Mostrador',
+        concepto: itemNames ? `Venta POS: ${itemNames}` : 'Venta POS Mostrador',
+        metodo: payload?.metodo || payload?.method || 'Efectivo',
+        montoMXN: Number(payload?.totalMXN ?? payload?.amount ?? 0) || 0,
+        fecha: payload?.fecha,
+        hora: payload?.hora,
+        updated_at: payload?.updated_at,
+        payload,
+      },
+      gymState
+    );
+  }
+
+  if (type === 'REGISTER_EXPENSE') {
+    return upsertMovementToCloud(
+      {
+        id: payload?.id,
+        gym_id: payload?.gym_id,
+        tipo: 'gasto',
+        origen: 'Caja',
+        concepto: payload?.concepto || 'Gasto / Compra Caja',
+        metodo: payload?.metodo || payload?.method || 'Efectivo',
+        montoMXN: Number(payload?.montoMXN ?? payload?.amount ?? 0) || 0,
+        fecha: payload?.fecha,
+        hora: payload?.hora,
+        updated_at: payload?.updated_at,
+        payload,
+      },
+      gymState
+    );
   }
 
   if (type === 'CREATE_ANNOUNCEMENT' || type === 'SYNC_ANNOUNCEMENT') {

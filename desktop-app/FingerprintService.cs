@@ -197,6 +197,35 @@ namespace JsoRecepcion
             }
         }
 
+        public void RefreshReaderPresence()
+        {
+            if (isEnrolling) return;
+            try
+            {
+                ReadersCollection readers = new ReadersCollection();
+                bool hasReader = readers != null && readers.Count > 0;
+                if (hasReader && !IsReaderConnected)
+                {
+                    StartContinuousCapture(false);
+                }
+                else if (!hasReader && IsReaderConnected)
+                {
+                    IsReaderConnected = false;
+                    LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado (USB).";
+                    StopCapture();
+                    ReaderStatusChanged?.Invoke(this, LastStatusMessage);
+                }
+            }
+            catch
+            {
+                if (IsReaderConnected)
+                {
+                    IsReaderConnected = false;
+                    ReaderStatusChanged?.Invoke(this, "Lector DigitalPersona desconectado.");
+                }
+            }
+        }
+
         public bool StartContinuousCapture(bool forceRestart = false)
         {
             lock (lockObj)

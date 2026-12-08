@@ -25,6 +25,7 @@ export default class ErrorBoundary extends React.Component {
     try {
       clearSyncQueue();
       if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem('jso_sync_queue');
         window.localStorage.removeItem('jso_offline_queue');
         window.localStorage.removeItem('gymflow_sync_queue_v1');
       }
