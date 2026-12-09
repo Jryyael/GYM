@@ -123,8 +123,8 @@ export function resolveTenantRoute({
     };
   }
 
-  // 4. Rutas dinámicas Multi-Tenant por slug: /gym/:slug/admin, /gym/:slug/coach y /gym/:slug/mi-gym
-  const gymSubMatch = cleanPath.match(/^\/gym\/([a-z0-9-]+)\/(mi-gym|portal|coach|admin)$/i);
+  // 4. Rutas dinámicas Multi-Tenant por slug: /gym/:slug/admin, /gym/:slug/coach, /gym/:slug/mi-gym y /gym/:slug/monitor
+  const gymSubMatch = cleanPath.match(/^\/gym\/([a-z0-9-]+)\/(mi-gym|portal|coach|admin|monitor)$/i);
   if (gymSubMatch) {
     const slug = gymSubMatch[1].toLowerCase();
     const subRoute = gymSubMatch[2].toLowerCase();
@@ -134,6 +134,8 @@ export function resolveTenantRoute({
           ? 'portal'
           : subRoute === 'coach'
           ? 'coach'
+          : subRoute === 'monitor'
+          ? 'monitor'
           : 'admin',
       gymSlug: slug,
       loginOnly: false,
@@ -146,7 +148,14 @@ export function resolveTenantRoute({
   if (gymRootMatch) {
     const slug = gymRootMatch[1].toLowerCase();
     return {
-      mode: viewParam === 'portal' ? 'portal' : viewParam === 'coach' ? 'coach' : 'admin',
+      mode:
+        viewParam === 'portal'
+          ? 'portal'
+          : viewParam === 'coach'
+          ? 'coach'
+          : viewParam === 'monitor'
+          ? 'monitor'
+          : 'admin',
       gymSlug: slug,
       loginOnly: false,
       isSuperAdmin: false,
@@ -155,6 +164,16 @@ export function resolveTenantRoute({
   }
 
   // 5. Rutas estándar del gimnasio raíz ('default')
+  if (/^\/monitor$/i.test(cleanPath) || viewParam === 'monitor') {
+    return {
+      mode: 'monitor',
+      gymSlug: 'default',
+      loginOnly: false,
+      isSuperAdmin: false,
+      redirectTo: null,
+    };
+  }
+
   if (/^\/(portal|mi-gym)$/i.test(cleanPath) || viewParam === 'portal') {
     return {
       mode: 'portal',

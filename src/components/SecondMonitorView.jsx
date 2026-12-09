@@ -22,7 +22,6 @@ import {
   JSO_CHECKIN_CHANNEL_NAME,
   LAST_CHECKIN_STORAGE_KEY,
   isNativeWebView2,
-  subscribeBridgeEvents,
 } from '../services/hardwareBridge.js';
 
 function getMemberInitials(fullName = '') {
@@ -441,14 +440,8 @@ export default function SecondMonitorView({
       },
     });
 
-    const unsubscribeBridgeWs = subscribeBridgeEvents({
-      onStatus: () => setStreamConnected(true),
-      onCheckinDisplay: (payload) => {
-        setStreamConnected(true);
-        applyJsoCheckinEvent(payload);
-      },
-    });
-
+    // El 2do Monitor es estrictamente pasivo (solo lectura en pantalla):
+    // NO inicializa ni conecta el lector U.are.U 4500 para evitar Failed to start acquisition.
     return () => {
       if (channel) channel.close();
       if (jsoCheckinChannel) jsoCheckinChannel.close();
@@ -465,7 +458,6 @@ export default function SecondMonitorView({
       }
       window.removeEventListener('storage', onStorage);
       unsubscribeStream();
-      unsubscribeBridgeWs();
     };
   }, [registroActivo]);
 

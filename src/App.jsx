@@ -215,8 +215,10 @@ function resolveCurrentRoute() {
 export default function App() {
   const initialRoute = resolveCurrentRoute();
   const isMonitorQuery =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('view') === 'monitor';
+    initialRoute.mode === 'monitor' ||
+    (typeof window !== 'undefined' &&
+      (new URLSearchParams(window.location.search).get('view') === 'monitor' ||
+        /\/monitor\/?$/i.test(window.location.pathname)));
 
   const [staffSession, setStaffSession] = useState(() => loadStaffSession());
   const [authReady, setAuthReady] = useState(false);
@@ -498,7 +500,10 @@ export default function App() {
     isStaffAuthenticated &&
     !isMemberRoleActive &&
     !portalMode &&
+    !coachMode &&
+    !monitorMode &&
     !loginRouteMode &&
+    !adminMasterRouteMode &&
     canUseLocalHardwareBridge(activeUser?.rol);
 
   // Clear web staff session when window/tab closes ("X") and resolve initial auth gate cleanly
@@ -1241,13 +1246,13 @@ export default function App() {
 
   // Synchronize member templates directly into native WebView2 C# cache (C:\JSO-Recepcion\data\members_cache.json)
   useEffect(() => {
-    if (!isNativeWebView2() || monitorMode || jriCommandMode) return;
+    if (!isNativeWebView2() || monitorMode || portalMode || coachMode || jriCommandMode) return;
     syncNativeMembersCache(activeGymId, scopedMembers);
-  }, [activeGymId, scopedMembers, monitorMode, jriCommandMode]);
+  }, [activeGymId, scopedMembers, monitorMode, portalMode, coachMode, jriCommandMode]);
 
   // Poll local hardware bridge status (or subscribe to native WebView2 HARDWARE_STATUS heartbeat)
   useEffect(() => {
-    if (!canUseHardwareBridge || monitorMode || jriCommandMode) {
+    if (!canUseHardwareBridge || monitorMode || portalMode || coachMode || jriCommandMode) {
       setBridgeStatus(null);
       setNativeHardwareStatus(null);
       return undefined;
@@ -1358,6 +1363,8 @@ export default function App() {
     const shouldListen =
       canUseHardwareBridge &&
       !monitorMode &&
+      !portalMode &&
+      !coachMode &&
       !jriCommandMode &&
       autoCheckinEnabled &&
       bridgeLectorOnline &&
@@ -3660,6 +3667,28 @@ export default function App() {
     );
   }
 
+  if (monitorMode) {
+    return (
+      <SecondMonitorView
+        initialState={gymState}
+        onExitMonitor={isStaffAuthenticated ? () => setMonitorMode(false) : null}
+        onOpenTab={isStaffAuthenticated ? (tab) => setActiveTab(tab) : null}
+        onOpenTurnstile={
+          isStaffAuthenticated
+            ? () => {
+                const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
+                const port = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
+                if (backendOnline) {
+                  backendSync.openTurnstile('manual', 'Apertura rápida desde 2do Monitor', secs, port);
+                }
+                showToast(`Torniquete abierto por ${secs}s (${port}).`);
+              }
+            : null
+        }
+      />
+    );
+  }
+
   if (!isStaffAuthenticated || loginRouteMode || adminMasterRouteMode) {
     return (
       <StaffLoginPage
@@ -3675,24 +3704,6 @@ export default function App() {
           }
         }}
         onAuthSuccess={handleStaffAuthSuccess}
-      />
-    );
-  }
-
-  if (monitorMode) {
-    return (
-      <SecondMonitorView
-        initialState={gymState}
-        onExitMonitor={() => setMonitorMode(false)}
-        onOpenTab={(tab) => setActiveTab(tab)}
-        onOpenTurnstile={() => {
-          const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
-          const port = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
-          if (backendOnline) {
-            backendSync.openTurnstile('manual', 'Apertura rápida desde 2do Monitor', secs, port);
-          }
-          showToast(`Torniquete abierto por ${secs}s (${port}).`);
-        }}
       />
     );
   }
