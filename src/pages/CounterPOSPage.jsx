@@ -513,38 +513,37 @@ export default function CounterPOSPage({
 
   return (
     <div className="w-full max-w-full overflow-x-hidden space-y-2.5">
-      {/* Barra Horizontal Uniforme de Ancho Completo (4 Acciones Parejas) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full rounded-xl border border-neutral-200 bg-neutral-100 p-1">
-        {[
-          { id: 'ventas', label: 'Mostrador' },
-          { id: 'conteo', label: 'Conteo de Cierre' },
-          { id: 'historial', label: 'Historial de Ventas' },
-          { id: 'inventario', label: 'Rellenar Inventario' },
-        ].map((t) => {
-          const isActive = posTab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setPosTab(t.id)}
-              style={isActive ? theme?.buttonStyle : undefined}
-              className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-extrabold text-center transition cursor-pointer ${
-                isActive
-                  ? 'bg-neutral-950 text-white shadow-xs'
-                  : 'bg-white text-neutral-700 hover:text-neutral-950 hover:bg-neutral-50 border border-neutral-200'
-              }`}
-            >
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
+      {/* Barra Compacta de Píldoras POS (sin ancho estirado) + Estado y Alta Rápida */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50/80 px-2.5 py-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'ventas', label: 'Mostrador' },
+            { id: 'conteo', label: 'Conteo de Cierre' },
+            { id: 'historial', label: 'Historial de Ventas' },
+            { id: 'inventario', label: 'Rellenar Inventario' },
+          ].map((t) => {
+            const isActive = posTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setPosTab(t.id)}
+                style={isActive ? theme?.buttonStyle : undefined}
+                className={`w-auto whitespace-nowrap px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  isActive
+                    ? 'bg-neutral-950 text-white shadow-xs'
+                    : 'bg-white text-neutral-700 hover:text-neutral-950 hover:bg-neutral-100 border border-neutral-200'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
 
-      {/* Compact secondary utility row */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
               isCashOpen
                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                 : 'bg-red-50 text-red-800 border border-red-200'
@@ -553,14 +552,11 @@ export default function CounterPOSPage({
             {isCashOpen ? `Caja abierta · ${currentShift}` : 'Caja cerrada'}
           </span>
           {lowStockCount > 0 && (
-            <span className="whitespace-nowrap inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+            <span className="whitespace-nowrap inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
               <AlertCircle className="h-3 w-3" />
               {lowStockCount} stock bajo
             </span>
           )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
           {isAdmin && (
             <button
               type="button"
@@ -569,7 +565,7 @@ export default function CounterPOSPage({
                 setShowProductModal(true);
               }}
               style={theme?.buttonStyle}
-              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold hover:opacity-90 cursor-pointer"
+              className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold hover:opacity-90 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
               Nueva mercancía
@@ -1288,8 +1284,8 @@ export default function CounterPOSPage({
                       category={p.categoria}
                       customImage={p.imagenUrl}
                       productName={p.nombre}
-                      className="h-24 w-full rounded-lg"
-                      iconClassName="h-14 w-14"
+                      className="h-20 w-full rounded-lg"
+                      iconClassName="h-12 w-12"
                     />
 
                     <div className="space-y-1 w-full">
@@ -1335,9 +1331,7 @@ export default function CounterPOSPage({
         {/* Fast Checkout Ticket linked to open shift */}
         <aside
           id="pos-active-ticket"
-          className={`lg:col-span-4 rounded-2xl border border-neutral-200 bg-white p-4 space-y-3.5 ${
-            embedded ? '' : 'sticky top-20'
-          }`}
+          className="lg:col-span-4 rounded-2xl border border-neutral-200 bg-white p-3.5 space-y-3 sticky top-16"
         >
           <div className="flex items-center justify-between border-b border-neutral-200 pb-2.5">
             <div className="flex items-center gap-2">

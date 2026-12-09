@@ -727,181 +727,8 @@ export default function CashAndMembersPage({
 
   return (
     <div className="w-full max-w-full overflow-x-hidden space-y-4">
-      {/* FILA 1 — En Membresías: Atención Inmediata y Métricas Compactas arriba; en Caja legacy: Barra de Turno */}
-      {sectionView === 'membresias' ? (
-        <section className="w-full rounded-2xl border border-red-200 bg-white p-3.5 sm:p-4 space-y-3 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
-                <AlertTriangle className="h-3 w-3 shrink-0" />
-                Atención Inmediata
-              </span>
-              <span className="text-xs font-semibold text-neutral-600">
-                Prioridades de cobro, inventario y avisos del día
-              </span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full lg:w-auto lg:min-w-[520px]">
-              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-amber-900 truncate">Por vencer (≤1d)</span>
-                <span className="font-mono text-base font-extrabold text-amber-950">
-                  {expiringSoon1Day.length}
-                </span>
-              </div>
-              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-red-900 truncate">Vencidos / Adeudo</span>
-                <span className="font-mono text-base font-extrabold text-red-950">
-                  {overdueOrDebtMembers.length}
-                </span>
-              </div>
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-neutral-700 truncate">Stock bajo</span>
-                <span className="font-mono text-base font-extrabold text-neutral-950">
-                  {lowStockProducts.length}
-                </span>
-              </div>
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-neutral-700 truncate">Avisos portal</span>
-                <span className="font-mono text-base font-extrabold text-neutral-950">
-                  {pendingPaymentNotices.length}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {/* Expiring Today or Next 1 Day */}
-            <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-2.5 space-y-1.5 max-h-[155px] overflow-y-auto">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-900">
-                Vencen hoy o en 1 día ({expiringSoon1Day.length})
-              </div>
-              {expiringSoon1Day.length === 0 ? (
-                <p className="text-xs text-neutral-400 py-1">Sin vencimientos en el próximo día.</p>
-              ) : (
-                expiringSoon1Day.slice(0, 4).map((m) => (
-                  <div
-                    key={`soon-${m.id}`}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-bold text-neutral-950 truncate">{m.nombre}</div>
-                      <div className="text-[10px] text-amber-900 truncate">
-                        {urgencyLabel(m)} · {m.fechaVencimiento}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!isCashOpen}
-                      onClick={() => {
-                        setMainLeftTab('socios');
-                        setSearch(m.nombre);
-                        openInlineCharge(m);
-                      }}
-                      className="whitespace-nowrap rounded-lg border border-neutral-950 bg-white px-2 py-1 text-[11px] font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-40 cursor-pointer shrink-0"
-                    >
-                      Renovar
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* Overdue / Debt */}
-            <div className="rounded-xl border border-red-200/80 bg-red-50/40 p-2.5 space-y-1.5 max-h-[155px] overflow-y-auto">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-red-900">
-                Vencidos o con adeudo ({overdueOrDebtMembers.length})
-              </div>
-              {overdueOrDebtMembers.length === 0 ? (
-                <p className="text-xs text-neutral-400 py-1">Todos los socios están al corriente.</p>
-              ) : (
-                overdueOrDebtMembers.slice(0, 4).map((m) => (
-                  <div
-                    key={`debt-${m.id}`}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-bold text-neutral-950 truncate">{m.nombre}</div>
-                      <div className="text-[10px] text-red-700 truncate">
-                        {Number(m.adeudoMXN) > 0
-                          ? `Adeudo ${formatMXN(m.adeudoMXN)}`
-                          : urgencyLabel(m)}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!isCashOpen}
-                      onClick={() => {
-                        setMainLeftTab('socios');
-                        setSearch(m.nombre);
-                        openInlineCharge(m);
-                      }}
-                      className="whitespace-nowrap rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer shrink-0"
-                    >
-                      Cobrar
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* Low Stock + Portal Notices */}
-            <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-2.5 space-y-1.5 max-h-[155px] overflow-y-auto md:col-span-2 xl:col-span-1">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-neutral-600">
-                Stock bajo ({lowStockProducts.length}) · Avisos portal ({pendingPaymentNotices.length})
-              </div>
-              {pendingPaymentNotices.slice(0, 3).map((n) => (
-                <div
-                  key={`al-not-${n.id}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="font-bold text-neutral-950 truncate">{n.memberNombre}</div>
-                    <div className="text-[10px] text-neutral-500 truncate">
-                      Aviso portal · {n.tarifa} · {formatMXN(n.montoMXN)}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!isCashOpen}
-                    onClick={() => onConfirmPaymentNotice?.(n)}
-                    style={theme?.buttonStyle}
-                    className="whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-bold disabled:opacity-40 cursor-pointer shrink-0"
-                  >
-                    Confirmar
-                  </button>
-                </div>
-              ))}
-              {lowStockProducts.slice(0, 3).map((p) => (
-                <div
-                  key={`low-${p.id}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs"
-                >
-                  <div className="min-w-0 flex items-center gap-2">
-                    <Package className="h-3.5 w-3.5 text-neutral-600 shrink-0" />
-                    <div className="min-w-0">
-                      <div className="font-bold text-neutral-950 truncate">{p.nombre}</div>
-                      <div className="text-[10px] text-neutral-500">
-                        Quedan <strong className="font-mono text-red-700">{p.stock}</strong> u.
-                      </div>
-                    </div>
-                  </div>
-                  {onGoToPos && (
-                    <button
-                      type="button"
-                      onClick={onGoToPos}
-                      className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer shrink-0"
-                    >
-                      Resurtir
-                    </button>
-                  )}
-                </div>
-              ))}
-              {pendingPaymentNotices.length === 0 && lowStockProducts.length === 0 && (
-                <p className="text-xs text-neutral-400 py-1">Sin alertas de stock ni avisos pendientes.</p>
-              )}
-            </div>
-          </div>
-        </section>
-      ) : (
+      {/* Barra superior legacy solo en vista 'cash'; en 'membresias' el bloque 50/50 arranca directo arriba */}
+      {sectionView !== 'membresias' && (
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Izquierda: TURNO (solo en vista legacy cash) */}
         <div className="lg:col-span-6 rounded-2xl border border-neutral-950 bg-neutral-950 text-white p-5 sm:p-6 flex flex-col items-center justify-center text-center gap-3.5">
@@ -1125,12 +952,18 @@ export default function CashAndMembersPage({
         </section>
       )}
 
-      {/* FILA 2 — Zona Central expandida en escritorio */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Columna Izquierda / Ancho Completo en Membresías: SOCIOS Y MENSUALIDADES */}
+      {/* FILA 2 — En Membresías: 50/50 (Izq Membresías | Der Atención Inmediata) */}
+      <div
+        className={
+          sectionView === 'membresias'
+            ? 'grid grid-cols-1 lg:grid-cols-2 gap-4 items-start'
+            : 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-start'
+        }
+      >
+        {/* Columna Izquierda: SOCIOS Y MENSUALIDADES */}
         <section
           className={`${
-            sectionView === 'membresias' ? 'lg:col-span-12' : 'lg:col-span-7'
+            sectionView === 'membresias' ? 'lg:col-span-1' : 'lg:col-span-7'
           } rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 space-y-4 min-w-0`}
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1338,13 +1171,7 @@ export default function CashAndMembersPage({
                   No se encontraron socios con ese criterio.
                 </div>
               ) : (
-                <div
-                  className={
-                    sectionView === 'membresias'
-                      ? 'grid grid-cols-1 xl:grid-cols-2 gap-3 p-3 border border-neutral-200 rounded-2xl bg-neutral-50/50 max-h-[640px] overflow-y-auto'
-                      : 'divide-y divide-neutral-200 border border-neutral-200 rounded-2xl overflow-hidden max-h-[600px] overflow-y-auto'
-                  }
-                >
+                <div className="divide-y divide-neutral-200 border border-neutral-200 rounded-2xl overflow-hidden max-h-[600px] overflow-y-auto">
                   {filteredMembers.map((m) => {
                     const isChargingThis = chargingMemberId === m.id;
                     const rawDigits = String(m.telefono || m.phone || '').replace(/\D/g, '');
@@ -1362,14 +1189,7 @@ export default function CashAndMembersPage({
                     });
 
                     return (
-                      <div
-                        key={m.id}
-                        className={
-                          sectionView === 'membresias'
-                            ? 'rounded-xl border border-neutral-200 bg-white shadow-2xs overflow-hidden'
-                            : 'bg-white'
-                        }
-                      >
+                      <div key={m.id} className="bg-white">
                         <div
                           onClick={() => setDetailMemberId(m.id)}
                           role="button"
@@ -1665,8 +1485,200 @@ export default function CashAndMembersPage({
           )}
         </section>
 
-        {/* Columna Derecha: Solo Caja & Corte cuando renderiza en vista legacy 'cash' (Membresías ya muestra Atención Inmediata arriba) */}
-        {sectionView !== 'membresias' && (
+        {/* Columna Derecha 50%: ATENCIÓN INMEDIATA (en Membresías) o Caja & Corte (en Caja legacy) */}
+        {sectionView === 'membresias' ? (
+          <aside className="lg:col-span-1 rounded-2xl border-2 border-red-200 bg-white p-4 sm:p-5 space-y-3.5 min-w-0 shadow-xs">
+            <div className="flex items-center justify-between gap-2 border-b border-red-100 pb-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                    ALERTA
+                  </span>
+                  <span className="rounded bg-red-50 border border-red-200 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-red-800">
+                    Prioridad del día
+                  </span>
+                </div>
+                <h2 className="text-base font-extrabold text-red-950 mt-1">
+                  Atención Inmediata
+                </h2>
+              </div>
+              <div className="rounded-xl bg-red-100 p-2 text-red-600 shrink-0">
+                <AlertTriangle className="h-4 w-4" />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+                <div className="text-[11px] font-bold text-amber-900">Por vencer (≤1d)</div>
+                <div className="font-mono text-lg font-extrabold text-amber-950">
+                  {expiringSoon1Day.length}
+                </div>
+              </div>
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2">
+                <div className="text-[11px] font-bold text-red-900">Vencidos / Adeudo</div>
+                <div className="font-mono text-lg font-extrabold text-red-950">
+                  {overdueOrDebtMembers.length}
+                </div>
+              </div>
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2">
+                <div className="text-[11px] font-bold text-neutral-700">Stock bajo</div>
+                <div className="font-mono text-lg font-extrabold text-neutral-950">
+                  {lowStockProducts.length}
+                </div>
+              </div>
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2">
+                <div className="text-[11px] font-bold text-neutral-700">Avisos portal</div>
+                <div className="font-mono text-lg font-extrabold text-neutral-950">
+                  {pendingPaymentNotices.length}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
+              {/* Expiring Today or Next 1 Day */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  Vencen hoy o en 1 día ({expiringSoon1Day.length})
+                </div>
+                {expiringSoon1Day.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-1.5">Sin vencimientos en el próximo día.</p>
+                ) : (
+                  expiringSoon1Day.slice(0, 6).map((m) => (
+                    <div
+                      key={`soon-${m.id}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/50 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-neutral-950 truncate">{m.nombre}</div>
+                        <div className="text-[11px] text-amber-900">
+                          {urgencyLabel(m)} · {m.fechaVencimiento}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!isCashOpen}
+                        onClick={() => {
+                          setMainLeftTab('socios');
+                          setSearch(m.nombre);
+                          openInlineCharge(m);
+                        }}
+                        className="whitespace-nowrap rounded-lg border border-neutral-950 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        Renovar
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Overdue / Debt */}
+              <div className="space-y-1.5 pt-2 border-t border-neutral-100">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  Vencidos o con adeudo ({overdueOrDebtMembers.length})
+                </div>
+                {overdueOrDebtMembers.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-1.5">Todos los socios están al corriente.</p>
+                ) : (
+                  overdueOrDebtMembers.slice(0, 6).map((m) => (
+                    <div
+                      key={`debt-${m.id}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50/40 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-neutral-950 truncate">{m.nombre}</div>
+                        <div className="text-[11px] text-red-700">
+                          {Number(m.adeudoMXN) > 0
+                            ? `Adeudo ${formatMXN(m.adeudoMXN)}`
+                            : urgencyLabel(m)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!isCashOpen}
+                        onClick={() => {
+                          setMainLeftTab('socios');
+                          setSearch(m.nombre);
+                          openInlineCharge(m);
+                        }}
+                        className="whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        Cobrar
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Low Stock Products / Supplements */}
+              <div className="space-y-1.5 pt-2 border-t border-neutral-100">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  Stock bajo en Inventario ({lowStockProducts.length})
+                </div>
+                {lowStockProducts.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-1.5">Inventario de productos saludable.</p>
+                ) : (
+                  lowStockProducts.slice(0, 5).map((p) => (
+                    <div
+                      key={`low-${p.id}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex items-center gap-2">
+                        <Package className="h-3.5 w-3.5 text-neutral-600 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-bold text-neutral-950 truncate">{p.nombre}</div>
+                          <div className="text-[11px] text-neutral-500">
+                            Quedan <strong className="font-mono text-red-700">{p.stock}</strong> u.
+                          </div>
+                        </div>
+                      </div>
+                      {onGoToPos && (
+                        <button
+                          type="button"
+                          onClick={onGoToPos}
+                          className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer shrink-0"
+                        >
+                          Resurtir
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Portal Payment Notices */}
+              {pendingPaymentNotices.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t border-neutral-100">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                    Avisos de pago por confirmar ({pendingPaymentNotices.length})
+                  </div>
+                  {pendingPaymentNotices.slice(0, 4).map((n) => (
+                    <div
+                      key={`al-not-${n.id}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-neutral-950 truncate">{n.memberNombre}</div>
+                        <div className="text-[11px] text-neutral-500">
+                          {n.tarifa} · {formatMXN(n.montoMXN)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!isCashOpen}
+                        onClick={() => onConfirmPaymentNotice?.(n)}
+                        style={theme?.buttonStyle}
+                        className="whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-40 cursor-pointer shrink-0"
+                      >
+                        Confirmar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
+        ) : (
         <div className="lg:col-span-5 min-w-0 space-y-4">
           {/* Card A: Corte de Caja (Top visible operational zone) */}
           <section className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 space-y-3 min-w-0">
