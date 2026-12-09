@@ -41,7 +41,7 @@ export function ThermalReceiptSheet({ ticket, paperWidth = '58mm' }) {
       }}
     >
       <div className="text-center font-black uppercase text-sm tracking-tight">
-        {ticket.gymName || 'J$O GYM'}
+        {ticket.gymName || 'BLACK HORSE'}
       </div>
       {ticket.subtitle && (
         <div className="text-center text-[10px]">{ticket.subtitle}</div>

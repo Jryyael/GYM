@@ -57,7 +57,7 @@ export default function StaffLoginPage({
   const [staffAuthMethod, setStaffAuthMethod] = useState('pin'); // 'pin' | 'email'
   const gymsList = Array.isArray(gymState?.gyms) && gymState.gyms.length > 0
     ? gymState.gyms
-    : [{ gym_id: gymState?.gymConfig?.gym_id || 'gym-centro-01', nombreGym: gymState?.gymConfig?.nombreGym || 'J$O Centro', activo: true }];
+    : [{ gym_id: gymState?.gymConfig?.gym_id || 'default', nombreGym: gymState?.gymConfig?.nombreGym || 'BLACK HORSE', activo: true }];
   const activeGymId = gymState?.gymConfig?.gym_id || gymsList[0]?.gym_id || 'gym-centro-01';
   const activeGymObj = gymsList.find((g) => g.gym_id === activeGymId) || gymsList[0];
   const isSelectedGymSuspended = Boolean(
@@ -498,20 +498,21 @@ export default function StaffLoginPage({
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex flex-col justify-between p-4 sm:p-6">
+    <div className="bh-dark-shell min-h-screen w-full bg-[#09090B] text-white flex flex-col justify-between p-4 sm:p-6">
       <header className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
         <BlackHorseLogo
           variant="horizontal"
           brandName={gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}
           slogan={gymState?.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
           logoUrl={gymState?.gymConfig?.logoUrl}
-          accentColor={gymState?.gymConfig?.brandAccent || '#E10600'}
-          lightText={false}
+          primaryColor={gymState?.gymConfig?.brandPrimary || '#E10600'}
+          accentColor={gymState?.gymConfig?.brandAccent || '#FFFFFF'}
+          lightText
           size="md"
         />
         <nav
           aria-label="Selector de paneles"
-          className="inline-flex rounded-xl border border-neutral-200 bg-white p-1 gap-1 shadow-2xs"
+          className="inline-flex rounded-xl border border-zinc-800 bg-[#121215] p-1 gap-1 shadow-2xs"
         >
           <a
             href="/admin"
@@ -519,7 +520,7 @@ export default function StaffLoginPage({
               e.preventDefault();
               if (typeof window !== 'undefined') window.location.href = '/admin';
             }}
-            className="rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-extrabold text-white"
+            className="rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white"
           >
             Admin
           </a>
@@ -567,14 +568,14 @@ export default function StaffLoginPage({
                 ? 'Alta Privada de Gimnasio'
                 : mode === 'forgot'
                 ? 'Recuperación de Cuenta'
-                : 'Iniciar sesión en J$O'}
+                : 'Iniciar sesión'}
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-neutral-950">
+            <h1 className="text-2xl font-extrabold tracking-tight text-white">
               {mode === 'register' && allowMasterGymRegister
                 ? 'Registrar Nuevo Gimnasio'
                 : mode === 'forgot'
                 ? '¿Olvidaste tu contraseña?'
-                : 'Acceso al Sistema J$O'}
+                : `Acceso · ${gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}`}
             </h1>
           </div>
 
@@ -1012,8 +1013,8 @@ export default function StaffLoginPage({
         </div>
       </main>
 
-      <footer className="text-center text-xs font-mono font-semibold text-neutral-500">
-        Powered by J$O
+      <footer className="text-center text-xs font-mono font-semibold text-zinc-500">
+        {gymState?.gymConfig?.nombreGym || 'BLACK HORSE'} · {gymState?.gymConfig?.eslogan || 'WE MAKE PRO ATHLETES'}
       </footer>
     </div>
   );

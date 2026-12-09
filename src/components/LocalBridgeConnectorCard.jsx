@@ -44,7 +44,7 @@ export default function LocalBridgeConnectorCard({
   );
 
   const gymId = String(gymConfig?.gym_id || 'default').trim() || 'default';
-  const gymName = String(gymConfig?.nombreGym || 'J$O GYM').trim() || 'J$O GYM';
+  const gymName = String(gymConfig?.nombreGym || 'BLACK HORSE').trim() || 'BLACK HORSE';
   const baudRate = Number(initialHw?.accessHardware?.baudRate) || 9600;
 
   useEffect(() => {

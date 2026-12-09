@@ -848,7 +848,7 @@ export default function MemberPortalPage({
         });
         if (supaRes?.gymSuspended) {
           setRemoteGym((prev) => ({ ...(prev || {}), status: 'suspended', suspended: true }));
-          setAuthError('Suscripción suspendida · Contacta a soporte J$O');
+          setAuthError('Suscripción suspendida · Contacta a administración');
           return;
         }
         if (supaRes?.ok && supaRes.member?.id) {
@@ -2082,7 +2082,7 @@ export default function MemberPortalPage({
           </form>
         </div>
         <footer className="text-center text-xs font-mono text-zinc-500 pt-4">
-          {effectiveGymName} · Powered by J$O
+          {effectiveGymName} · {effectiveGymSlogan}
         </footer>
       </div>
     );

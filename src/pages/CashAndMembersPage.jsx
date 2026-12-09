@@ -468,7 +468,7 @@ export default function CashAndMembersPage({
       matchedPlan?.duration_days || null,
       activeMembershipPlans
     );
-    const gymTitle = gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'J$O GYM';
+    const gymTitle = gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'BLACK HORSE';
     return {
       type: 'membresia',
       gymName: gymTitle,
@@ -660,7 +660,7 @@ export default function CashAndMembersPage({
           const memberDisplayName = req.memberNombre || req.member_name || 'Socio';
           const reqNotes = req.notes || req.nota || '';
           const waMsg = `Hola ${memberDisplayName}, recibimos tu solicitud "${reqTypeLabel}" en ${
-            gymConfig?.nombreGym || 'J$O'
+            gymConfig?.nombreGym || 'BLACK HORSE'
           }. Ya la estamos revisando para ajustar tu rutina.`;
           const waHref = waPhone
             ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`
@@ -2186,7 +2186,7 @@ export default function CashAndMembersPage({
                   Portal Móvil Exclusivo de Socios
                 </div>
                 <h3 className="text-base font-extrabold text-neutral-950">
-                  {gymConfig?.nombreGym || 'J$O Centro'} · /mi-gym
+                  {gymConfig?.nombreGym || 'BLACK HORSE'} · /mi-gym
                 </h3>
               </div>
               <button

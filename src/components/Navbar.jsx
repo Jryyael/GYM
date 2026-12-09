@@ -50,7 +50,7 @@ function formatOfficialNavRole(rol) {
 const UNIFIED_NAV_ITEMS = [
   { id: 'membresias', label: 'Membresías', icon: CreditCard },
   { id: 'cash', label: 'Caja', icon: Wallet },
-  { id: 'access', label: 'Acceso', icon: Fingerprint },
+  { id: 'access', label: 'Accesos', icon: Fingerprint },
   { id: 'routines', label: 'Rutinas', icon: Dumbbell },
   { id: 'machines', label: 'Máquinas', icon: Wrench },
   { id: 'coaches', label: 'Coaches', icon: Users },
@@ -368,20 +368,21 @@ export default function Navbar({
       <button
         key={item.id}
         type="button"
+        data-active={isActive ? 'true' : 'false'}
         onClick={() => onSelectTab(item.id)}
-        style={isActive ? theme?.buttonStyle : undefined}
-        className={`flex-1 whitespace-nowrap shrink-0 h-9 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+        style={isActive ? { backgroundColor: 'var(--brand-primary, #E10600)', color: '#FFFFFF', borderColor: 'var(--brand-primary, #E10600)' } : undefined}
+        className={`bh-nav-tab group flex-1 whitespace-nowrap shrink-0 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs sm:text-sm font-bold cursor-pointer ${
           isActive
-            ? 'shadow-xs'
+            ? 'shadow-md shadow-red-950/30'
             : isDarkHeader
-            ? 'text-white/85 hover:text-white hover:bg-white/10'
+            ? 'text-zinc-300 hover:text-white hover:bg-white/10'
             : 'text-neutral-700 hover:text-neutral-950 hover:bg-neutral-200/60'
         }`}
       >
-        <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+        <Icon className="bh-nav-icon h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
         <span>{item.label}</span>
         {item.id === 'routines' && pendingCoachRequestsCount > 0 && (
-          <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 font-mono text-[10px] font-extrabold text-white">
+          <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white text-[#E10600] px-1 font-mono text-[10px] font-extrabold">
             {pendingCoachRequestsCount}
           </span>
         )}
@@ -686,15 +687,6 @@ export default function Navbar({
                 })()}
             </div>
 
-            {/* Indicador decorado de turno (Sol / Luna) en formato compacto */}
-            <div className="hidden sm:inline-flex items-center shrink-0 origin-right scale-[0.92]">
-              <ShiftAnimatedBadge
-                shift={currentShift}
-                compact
-                labelPrefix="Turno"
-              />
-            </div>
-
             {onLockOrSwitchOperator && (
               <button
                 type="button"
@@ -843,10 +835,19 @@ export default function Navbar({
       <div className={`hidden md:block w-full border-t ${subtleBorder} ${subtleBg}`}>
         <nav
           aria-label="Navegación principal"
-          className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-8 py-1.5 flex items-center justify-between gap-1 overflow-x-auto"
+          className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-8 py-1.5 flex items-center justify-between gap-1.5 overflow-x-auto"
         >
           {visibleNavItems.map(renderNavButton)}
         </nav>
+      </div>
+
+      {/* Indicador de Turno (Sol / Luna) centrado justo debajo de la barra de pestañas */}
+      <div className="w-full border-t border-zinc-800/80 bg-[#09090B]/95 px-3 py-1.5 flex items-center justify-center">
+        <ShiftAnimatedBadge
+          shift={currentShift}
+          compact
+          labelPrefix="Turno"
+        />
       </div>
 
       {showPinModal && !isAdmin && (
@@ -1001,7 +1002,7 @@ export default function Navbar({
     {/* Mobile Fixed Bottom Touch Navigation Bar */}
     <nav
       aria-label="Navegación móvil"
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-neutral-200 bg-white/95 text-neutral-950 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.08)] px-1.5 py-1.5"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800 bg-[#09090B]/95 text-white backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.4)] px-1.5 py-1.5"
     >
       <div className="grid grid-flow-col auto-cols-fr gap-1">
         {visibleNavItems.map((item) => {
@@ -1011,13 +1012,14 @@ export default function Navbar({
             <button
               key={`mob-nav-${item.id}`}
               type="button"
+              data-active={isActive ? 'true' : 'false'}
               onClick={() => onSelectTab(item.id)}
-              style={isActive ? theme?.buttonStyle : undefined}
-              className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-bold transition cursor-pointer ${
-                isActive ? 'shadow-xs' : 'text-neutral-600 hover:bg-neutral-100'
+              style={isActive ? { backgroundColor: 'var(--brand-primary, #E10600)', color: '#FFFFFF' } : undefined}
+              className={`bh-nav-tab min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-bold transition cursor-pointer ${
+                isActive ? 'shadow-xs' : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'
               }`}
             >
-              <Icon className="h-4 w-4 shrink-0" />
+              <Icon className="bh-nav-icon h-4 w-4 shrink-0" />
               <span className="truncate max-w-full">{item.label}</span>
             </button>
           );

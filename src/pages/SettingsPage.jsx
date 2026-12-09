@@ -926,9 +926,9 @@ export default function SettingsPage({
                   brandAccent: '#FFFFFF',
                 })
               }
-              className="rounded-lg border border-neutral-950 bg-neutral-950 px-2.5 py-1 text-[11px] font-bold text-white hover:opacity-90 cursor-pointer"
+              className="rounded-lg border border-red-600/60 bg-[#E10600]/20 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#E10600]/40 cursor-pointer"
             >
-              BLACK HORSE (default)
+              Black Horse Rojo/Negro
             </button>
             <button
               type="button"
@@ -937,14 +937,29 @@ export default function SettingsPage({
                   gymId: 'performance',
                   nombreGym: 'Performance',
                   eslogan: 'STRENGTH & CONDITIONING',
-                  headerBg: '#111827',
-                  brandPrimary: '#2563EB',
-                  brandAccent: '#F59E0B',
+                  headerBg: '#09090B',
+                  brandPrimary: '#22C55E',
+                  brandAccent: '#FFFFFF',
                 })
               }
-              className="rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
             >
-              Performance (Multi-Gym)
+              Performance Neón/Negro
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyBrandPreset({
+                  nombreGym: nombreGym || 'BLACK HORSE',
+                  eslogan: eslogan || 'WE MAKE PRO ATHLETES',
+                  headerBg: '#18181B',
+                  brandPrimary: '#DC2626',
+                  brandAccent: '#E4E4E7',
+                })
+              }
+              className="rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-red-500 cursor-pointer"
+            >
+              Acero/Rojo
             </button>
             <button
               type="button"
@@ -963,8 +978,8 @@ export default function SettingsPage({
           <div
             className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
               brandingFeedback.ok
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-amber-200 bg-amber-50 text-amber-900'
+                ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-200'
+                : 'border-amber-500/40 bg-amber-950/50 text-amber-200'
             }`}
           >
             {brandingFeedback.text}
@@ -972,43 +987,88 @@ export default function SettingsPage({
         )}
 
         <div className="space-y-4">
-          {/* Selector de gym_id para Multi-Gym (`public.gym_branding`) + Vista Previa */}
-          <div
-            style={{ backgroundColor: isValidHex(brandingBgColor) ? brandingBgColor : '#09090B' }}
-            className="rounded-2xl border border-zinc-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-          >
-            <div className="space-y-1">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                Vista Previa de Marca Activa · public.gym_branding ({brandingGymId})
+          {/* Dual Vista Previa en Tiempo Real (Desktop Header + Vista Celular /mi-gym) */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-3.5">
+            {/* Preview Desktop */}
+            <div
+              style={{ backgroundColor: isValidHex(brandingBgColor) ? brandingBgColor : '#09090B' }}
+              className="xl:col-span-8 rounded-2xl border border-zinc-800 p-4 flex flex-col justify-between gap-3"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  Vista Desktop · public.gym_branding ({brandingGymId})
+                </span>
+                {logoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setLogoUrl('')}
+                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-zinc-800 cursor-pointer"
+                  >
+                    Restaurar SVG por defecto
+                  </button>
+                )}
               </div>
-              <BlackHorseLogo
-                variant="horizontal"
-                brandName={nombreGym || DEFAULT_BRAND_NAME}
-                slogan={eslogan}
-                logoUrl={logoUrl}
-                primaryColor={brandPrimary}
-                accentColor={brandAccent}
-                lightText
-                size="md"
-              />
+
+              <div className="flex flex-wrap items-center justify-between gap-4 py-1">
+                <BlackHorseLogo
+                  variant="horizontal"
+                  brandName={nombreGym || DEFAULT_BRAND_NAME}
+                  slogan={eslogan}
+                  logoUrl={logoUrl}
+                  primaryColor={brandPrimary}
+                  accentColor={brandAccent}
+                  lightText
+                  size="md"
+                />
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-300">
+                    Membresías
+                  </span>
+                  <span
+                    style={{ backgroundColor: brandPrimary, color: '#FFFFFF' }}
+                    className="rounded-lg px-3 py-1 text-[11px] font-extrabold shadow-xs"
+                  >
+                    Cobrar / Guardar
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1 border-t border-zinc-800/80 text-[10px] font-mono text-zinc-400">
+                <span>--brand-primary: <strong className="text-white">{brandPrimary}</strong></span>
+                <span>·</span>
+                <span>--brand-accent: <strong className="text-white">{brandAccent}</strong></span>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {logoUrl && (
-                <button
-                  type="button"
-                  onClick={() => setLogoUrl('')}
-                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-zinc-800 cursor-pointer"
-                >
-                  Usar logo vectorial por defecto
-                </button>
-              )}
-              <span
-                style={{ backgroundColor: brandPrimary }}
-                className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-white shadow-xs"
+            {/* Preview Celular (/mi-gym) */}
+            <div className="xl:col-span-4 rounded-2xl border border-zinc-800 bg-[#0c0c10] p-3 flex flex-col items-center justify-center">
+              <div
+                style={{ backgroundColor: isValidHex(brandingBgColor) ? brandingBgColor : '#09090B' }}
+                className="w-full max-w-[235px] rounded-2xl border-2 border-zinc-700 p-3 space-y-2.5 shadow-lg"
               >
-                Botón Primario
-              </span>
+                <div className="flex items-center justify-between gap-2 border-b border-zinc-800 pb-2">
+                  <span className="text-[10px] font-bold text-zinc-400">Celular (/mi-gym)</span>
+                  <BlackHorseLogo
+                    variant="compact"
+                    brandName={nombreGym || DEFAULT_BRAND_NAME}
+                    slogan={eslogan}
+                    logoUrl={logoUrl}
+                    primaryColor={brandPrimary}
+                    accentColor={brandAccent}
+                    lightText
+                    size="sm"
+                  />
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-[#121215] p-2.5 space-y-1.5">
+                  <div className="text-[11px] font-black text-white">Hola, Socio</div>
+                  <div
+                    style={{ backgroundColor: brandPrimary, color: '#FFFFFF' }}
+                    className="w-full rounded-lg py-1.5 text-center text-[10px] font-extrabold"
+                  >
+                    Ver Mi Rutina Hoy
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1176,11 +1236,12 @@ export default function SettingsPage({
           </div>
 
           <ImagePickerField
-            label="Logo Personalizado (logo_url · PNG/JPG/SVG base64 o URL; vacío usa SVG vectorial BLACK HORSE)"
+            label="Logo Personalizado (logo_url · PNG/JPG/SVG recorte/ajuste automático o URL; vacío usa SVG vectorial)"
             value={logoUrl}
             onChange={setLogoUrl}
             fallbackLabel={nombreGym}
             maxSize={320}
+            autoSquareFit
           />
 
           {/* Horarios día por día (public.gym_schedules) */}

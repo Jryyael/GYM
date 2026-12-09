@@ -541,63 +541,37 @@ export default function CajaPage({
   );
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-2.5">
-      {/* 1. Cabecera Ultra-Compacta de Caja: TOTAL + Submenús ordenados arriba para ver Productos y Ticket sin scroll */}
-      <section className="w-full rounded-2xl border border-neutral-200 bg-white px-3.5 py-2 sm:px-4 sm:py-2.5 flex flex-col gap-2 shadow-2xs">
+    <div className="w-full max-w-full overflow-x-hidden space-y-3">
+      {/* 1. Cabecera de Caja con 4 Tarjetas KPI Cuadradas y Proporcionadas (Total, Efectivo, Transferencia, Tarjeta) */}
+      <section className="w-full rounded-2xl border border-zinc-800 bg-[#121215] p-3.5 sm:p-4 flex flex-col gap-3 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <div className="inline-flex items-center gap-1 rounded-md bg-neutral-950 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
-              <Wallet className="h-3 w-3 text-emerald-300 shrink-0" />
-              <span>TOTAL</span>
-            </div>
-            <span className="font-mono text-lg sm:text-xl font-black text-neutral-950 tracking-tight leading-none">
-              {formatMXN(cashSummary.netTotal)}
-            </span>
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                 isCashOpen
-                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  : 'bg-red-50 text-red-700 border border-red-200'
+                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                  : 'bg-red-500/15 text-red-300 border border-red-500/35'
               }`}
             >
-              {isCashOpen ? <Unlock className="h-2.5 w-2.5" /> : <Lock className="h-2.5 w-2.5" />}
-              {isCashOpen ? `Abierta · ${resolvedShift}` : 'Cerrada'}
+              {isCashOpen ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+              {isCashOpen ? `Caja abierta · Turno ${resolvedShift}` : 'Caja cerrada'}
             </span>
             {activeUser?.nombre && (
-              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-neutral-600">
+              <span className="hidden sm:inline-flex items-center gap-1 text-xs text-zinc-300">
                 <RoleBadge
                   nombre={activeUser.nombre}
                   rol={activeUser.rol}
-                  className="text-neutral-950"
+                  className="text-white"
                 />
               </span>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Compact inline payment method breakdown on desktop */}
-            <div className="hidden xl:inline-flex items-center gap-1 mr-1">
-              <span className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-semibold text-neutral-700">
-                <Banknote className="h-3 w-3 text-emerald-700 shrink-0" />
-                <span>Efec:</span>
-                <strong className="font-mono text-neutral-950">{formatMXN(cashSummary.byMethod?.Efectivo || 0)}</strong>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-semibold text-neutral-700">
-                <Landmark className="h-3 w-3 text-blue-700 shrink-0" />
-                <span>Transf:</span>
-                <strong className="font-mono text-neutral-950">{formatMXN(cashSummary.byMethod?.Transferencia || 0)}</strong>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-semibold text-neutral-700">
-                <CreditCard className="h-3 w-3 text-violet-700 shrink-0" />
-                <span>Tarj:</span>
-                <strong className="font-mono text-neutral-950">{formatMXN(cashSummary.byMethod?.Tarjeta || 0)}</strong>
-              </span>
-            </div>
-
             <button
               type="button"
               onClick={() => setShowTotalTurnoDetails((v) => !v)}
-              className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-[11px] font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+              className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-[#E10600] cursor-pointer"
             >
               <Eye className="h-3 w-3" />
               <span>Movimientos ({activeShiftMovements.length})</span>
@@ -618,7 +592,7 @@ export default function CajaPage({
                     cashSummary,
                   })
                 }
-                className="w-auto whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                className="w-auto whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-[#E10600] cursor-pointer"
               >
                 Exportar CSV
               </button>
@@ -626,28 +600,72 @@ export default function CajaPage({
           </div>
         </div>
 
-        {/* Compact payment method pills on mobile/tablet (< xl) */}
-        <div className="grid grid-cols-3 gap-1.5 xl:hidden">
-          <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1 flex items-center justify-center gap-1 text-[11px]">
-            <Banknote className="h-3 w-3 text-emerald-700 shrink-0" />
-            <span className="font-semibold text-neutral-600 hidden sm:inline">Efectivo</span>
-            <strong className="font-mono font-extrabold text-neutral-950">
+        {/* 4 Tarjetas KPI Altas y Proporcionadas */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {/* TOTAL — Protagonista con acento rojo #E10600 */}
+          <div
+            style={{ borderColor: 'var(--brand-primary, #E10600)' }}
+            className="rounded-2xl border bg-gradient-to-br from-[#23090b] via-[#151215] to-[#121215] p-4 min-h-[112px] flex flex-col justify-between gap-2 shadow-sm"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-red-200">
+                Total Turno
+              </span>
+              <span
+                style={{ backgroundColor: 'var(--brand-primary, #E10600)' }}
+                className="h-8 w-8 rounded-xl text-white inline-flex items-center justify-center shrink-0 shadow-xs"
+              >
+                <Wallet className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="font-mono text-2xl sm:text-3xl font-black text-white tracking-tight leading-none">
+              {formatMXN(cashSummary.netTotal)}
+            </div>
+          </div>
+
+          {/* EFECTIVO */}
+          <div className="rounded-2xl border border-zinc-800 bg-[#16161b] p-4 min-h-[112px] flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
+                Efectivo
+              </span>
+              <span className="h-8 w-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 inline-flex items-center justify-center shrink-0">
+                <Banknote className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="font-mono text-2xl sm:text-3xl font-bold text-white tracking-tight leading-none">
               {formatMXN(cashSummary.byMethod?.Efectivo || 0)}
-            </strong>
+            </div>
           </div>
-          <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1 flex items-center justify-center gap-1 text-[11px]">
-            <Landmark className="h-3 w-3 text-blue-700 shrink-0" />
-            <span className="font-semibold text-neutral-600 hidden sm:inline">Transf.</span>
-            <strong className="font-mono font-extrabold text-neutral-950">
+
+          {/* TRANSFERENCIA */}
+          <div className="rounded-2xl border border-zinc-800 bg-[#16161b] p-4 min-h-[112px] flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
+                Transferencia
+              </span>
+              <span className="h-8 w-8 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400 inline-flex items-center justify-center shrink-0">
+                <Landmark className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="font-mono text-2xl sm:text-3xl font-bold text-white tracking-tight leading-none">
               {formatMXN(cashSummary.byMethod?.Transferencia || 0)}
-            </strong>
+            </div>
           </div>
-          <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1 flex items-center justify-center gap-1 text-[11px]">
-            <CreditCard className="h-3 w-3 text-violet-700 shrink-0" />
-            <span className="font-semibold text-neutral-600 hidden sm:inline">Tarjeta</span>
-            <strong className="font-mono font-extrabold text-neutral-950">
+
+          {/* TARJETA */}
+          <div className="rounded-2xl border border-zinc-800 bg-[#16161b] p-4 min-h-[112px] flex flex-col justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
+                Tarjeta
+              </span>
+              <span className="h-8 w-8 rounded-xl bg-violet-500/15 border border-violet-500/30 text-violet-400 inline-flex items-center justify-center shrink-0">
+                <CreditCard className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="font-mono text-2xl sm:text-3xl font-bold text-white tracking-tight leading-none">
               {formatMXN(cashSummary.byMethod?.Tarjeta || 0)}
-            </strong>
+            </div>
           </div>
         </div>
 
@@ -899,7 +917,7 @@ export default function CajaPage({
                       printThermalTicket(
                         {
                           type: 'corte',
-                          gymName: gymConfig?.nombreGym || 'J$O',
+                          gymName: gymConfig?.nombreGym || 'BLACK HORSE',
                           turno: resolvedShift,
                           operador: activeUser?.nombre || 'Recepción',
                           corteSummary: {
@@ -1649,7 +1667,7 @@ export default function CajaPage({
           {activeCajaTab === 'inventario' && (
             <CounterPOSPage
               embedded
-              gymName={gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'J$O'}
+              gymName={gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'BLACK HORSE'}
               products={products}
               inventoryMovements={inventoryMovements}
               transactions={transactions}

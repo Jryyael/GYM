@@ -388,7 +388,7 @@ export default function CoachPortalPage({
     const coachHref = tenantSlug && tenantSlug !== 'default' ? `/gym/${tenantSlug}/coach` : '/coach';
 
     return (
-      <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex flex-col justify-between p-4 sm:p-6">
+      <div className="bh-dark-shell min-h-screen w-full bg-[#09090B] text-white flex flex-col justify-between p-4 sm:p-6">
         <header className="w-full max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <BlackHorseLogo
             variant="horizontal"
@@ -510,7 +510,7 @@ export default function CoachPortalPage({
   }
 
   return (
-    <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex flex-col">
+    <div className="bh-dark-shell min-h-screen w-full bg-[#09090B] text-white flex flex-col">
       <header className="sticky top-0 z-30 border-b border-neutral-200 bg-white/95 backdrop-blur-md">
         <div className="mx-auto w-full max-w-6xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -533,7 +533,7 @@ export default function CoachPortalPage({
                 </span>
               </div>
               <div className="text-xs text-neutral-500 truncate">
-                {gymConfig?.nombreGym || 'J$O'} · {coachSession.specialty || 'Entrenamiento'}
+                {gymConfig?.nombreGym || 'BLACK HORSE'} · {coachSession.specialty || 'Entrenamiento'}
               </div>
             </div>
           </div>
@@ -639,7 +639,7 @@ export default function CoachPortalPage({
                   const waHref = phoneDigits.length === 10
                     ? `https://wa.me/52${phoneDigits}?text=${encodeURIComponent(
                         `Hola ${memberName}, soy ${coachSession.name}. Recibí tu solicitud "${reqType}" en ${
-                          gymConfig?.nombreGym || 'J$O'
+                          gymConfig?.nombreGym || 'BLACK HORSE'
                         } y ya la estoy revisando.`
                       )}`
                     : '';

@@ -39,7 +39,7 @@ export default function CounterPOSPage({
   externalCart,
   onExternalCartChange,
   theme,
-  gymName = 'J$O',
+  gymName = 'BLACK HORSE',
   embedded = false,
   currentShift = 'Matutino',
   isCashOpen = true,

@@ -608,7 +608,7 @@ export default function App() {
     const manifestLink = document.querySelector('link[rel="manifest"]');
     const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
     const slug = String(activeTenantSlug || 'default').trim().toLowerCase();
-    const gymName = String(gymState.gymConfig?.nombreGym || 'J$O Socios').trim() || 'J$O Socios';
+    const gymName = String(gymState.gymConfig?.nombreGym || 'BLACK HORSE').trim() || 'BLACK HORSE';
 
     if (appleTitle) {
       appleTitle.setAttribute('content', gymName.slice(0, 24));
@@ -3468,7 +3468,7 @@ export default function App() {
             />
           </div>
           <h1 className="text-xl font-extrabold text-red-700">
-            Suscripción suspendida · Contacta a soporte J$O
+            Suscripción suspendida · Contacta a soporte BLACK HORSE
           </h1>
           <p className="text-xs text-neutral-600 leading-relaxed">
             El acceso operativo y portal de socios para{' '}
@@ -3579,7 +3579,7 @@ export default function App() {
   return (
     <div
       style={theme?.cssVars}
-      className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#F8F9FA] text-[#0A0A0A]"
+      className="bh-dark-shell min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#09090B] text-white"
     >
       <Navbar
         activeTab={activeTab}
@@ -4408,22 +4408,22 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-neutral-200 bg-white py-4 px-4 sm:px-6">
-        <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2 text-sm text-neutral-500">
+      <footer className="border-t border-zinc-800 bg-[#09090B] py-4 px-4 sm:px-6">
+        <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2 text-sm text-zinc-400">
           <span>
-            {gymState.gymConfig.nombreGym} · J$O (
-            {backendOnline || isSupabaseConfigured() ? 'Híbrido Nube/Local' : 'Respaldo Local'})
+            {gymState.gymConfig?.nombreGym || 'BLACK HORSE'} ·{' '}
+            {backendOnline || isSupabaseConfigured() ? 'Híbrido Nube/Local' : 'Respaldo Local'}
           </span>
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={() => setSupportModalOpen(true)}
-              className="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-1 text-xs font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs font-bold text-zinc-200 hover:border-[#E10600] cursor-pointer"
             >
               Reportar falla / Sugerencia
             </button>
-            <span className="font-mono font-semibold text-neutral-700 tracking-wide">
-              Powered by J$O
+            <span className="font-mono font-bold text-zinc-300 tracking-wide">
+              BLACK HORSE · WE MAKE PRO ATHLETES
             </span>
           </div>
         </div>
@@ -4610,7 +4610,7 @@ export default function App() {
       <SupportTicketModal
         isOpen={supportModalOpen}
         gymId={activeGymId}
-        gymName={gymState.gymConfig?.nombreGym || 'J$O Gimnasio'}
+        gymName={gymState.gymConfig?.nombreGym || 'BLACK HORSE'}
         currentRoute={typeof window !== 'undefined' ? window.location.pathname : '/admin'}
         onTicketCreated={(ticket) => {
           commitGymState((prev) => ({

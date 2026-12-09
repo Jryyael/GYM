@@ -703,7 +703,7 @@ export default function RoutinesPage({
                 const memberDisplayName = req.memberNombre || req.member_name || matchedMember?.nombre || 'Socio';
                 const noteText = req.notes || req.nota || '';
                 const waMsg = `Hola ${memberDisplayName}, recibimos tu solicitud (${reqTypeText}) en ${
-                  gymConfig?.nombreGym || 'J$O'
+                  gymConfig?.nombreGym || 'BLACK HORSE'
                 }. Ya la estamos atendiendo.`;
                 const waHref = waPhone
                   ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`

@@ -101,7 +101,7 @@ export default function OperatorSwitchModal({
             </div>
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">
-                {gymConfig?.nombreGym || 'J$O'} · Terminal Bloqueada
+                {gymConfig?.nombreGym || 'BLACK HORSE'} · Terminal Bloqueada
               </p>
               <h2 className="text-base font-extrabold truncate">
                 Ingreso de Operador / Nuevo Turno

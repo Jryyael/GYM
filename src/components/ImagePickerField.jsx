@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Camera, RefreshCw, Upload, X } from 'lucide-react';
 import SafeImage from './SafeImage';
 
-function compressImageFile(file, maxSize = 240) {
+function compressImageFile(file, maxSize = 240, autoSquareFit = false) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
@@ -17,15 +17,24 @@ function compressImageFile(file, maxSize = 240) {
       img.onerror = () => reject(new Error('Formato de imagen no soportado.'));
       img.onload = () => {
         const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
+        const drawW = Math.max(1, Math.round(img.width * scale));
+        const drawH = Math.max(1, Math.round(img.height * scale));
         const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
+        if (autoSquareFit) {
+          const box = Math.max(drawW, drawH);
+          canvas.width = box;
+          canvas.height = box;
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, box, box);
+          ctx.drawImage(img, Math.round((box - drawW) / 2), Math.round((box - drawH) / 2), drawW, drawH);
+        } else {
+          canvas.width = drawW;
+          canvas.height = drawH;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, drawW, drawH);
+        }
         const outMime =
-          mime === 'image/png' || mime === 'image/webp' || nameLower.endsWith('.png')
+          mime === 'image/png' || mime === 'image/webp' || nameLower.endsWith('.png') || autoSquareFit
             ? 'image/png'
             : 'image/jpeg';
         resolve(outMime === 'image/png' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.85));
@@ -43,6 +52,7 @@ export default function ImagePickerField({
   fallbackLabel = '',
   maxSize = 240,
   enableCamera = false,
+  autoSquareFit = false,
 }) {
   const inputRef = useRef(null);
   const videoRef = useRef(null);
@@ -156,7 +166,7 @@ export default function ImagePickerField({
     if (!file) return;
     setError('');
     try {
-      const dataUrl = await compressImageFile(file, maxSize);
+      const dataUrl = await compressImageFile(file, maxSize, autoSquareFit);
       onChange(dataUrl);
     } catch (err) {
       setError(err?.message || 'Error al cargar imagen.');

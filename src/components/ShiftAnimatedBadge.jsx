@@ -17,27 +17,27 @@ export default function ShiftAnimatedBadge({
     normalized === 'Vespertino'
       ? {
           container:
-            'border-indigo-300/90 bg-gradient-to-r from-indigo-50 via-violet-50 to-slate-100 text-indigo-950',
+            'border-indigo-500/40 bg-gradient-to-r from-[#131426] via-[#19162d] to-[#121215] text-indigo-100',
           iconWrap:
-            'bg-gradient-to-br from-indigo-900 to-violet-800 text-amber-200 shadow-xs ring-2 ring-indigo-300/60',
-          accentText: 'text-indigo-700',
+            'bg-gradient-to-br from-indigo-700 to-violet-600 text-amber-200 shadow-xs ring-1 ring-indigo-400/50',
+          accentText: 'text-indigo-300',
           sublabel: 'Lun-Vie · 14:00 hrs en adelante',
         }
       : normalized === 'Fin de Semana'
       ? {
           container:
-            'border-orange-300/90 bg-gradient-to-r from-orange-50 via-amber-50 to-purple-50 text-purple-950',
+            'border-red-500/40 bg-gradient-to-r from-[#221113] via-[#1c131d] to-[#121215] text-orange-100',
           iconWrap:
-            'bg-gradient-to-b from-orange-500 via-rose-500 to-purple-700 text-amber-100 shadow-xs ring-2 ring-orange-300/60',
-          accentText: 'text-orange-800',
+            'bg-gradient-to-b from-[#E10600] via-rose-600 to-purple-700 text-amber-100 shadow-xs ring-1 ring-red-400/50',
+          accentText: 'text-red-300',
           sublabel: 'Sábado y Domingo · Todo el día',
         }
       : {
           container:
-            'border-amber-300/90 bg-gradient-to-r from-amber-50 via-yellow-50 to-orange-50 text-amber-950',
+            'border-amber-500/40 bg-gradient-to-r from-[#21190c] via-[#191510] to-[#121215] text-amber-100',
           iconWrap:
-            'bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-xs ring-2 ring-amber-300/70',
-          accentText: 'text-amber-800',
+            'bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-xs ring-1 ring-amber-400/50',
+          accentText: 'text-amber-300',
           sublabel: 'Lun-Vie · Antes de las 14:00 hrs',
         };
 
