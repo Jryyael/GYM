@@ -2066,6 +2066,7 @@ export async function pullGymDataFromCloud(
   message?: string;
   count?: number;
   gymRecord?: Record<string, any> | null;
+  branding?: Record<string, any> | null;
   members?: Record<string, any>[];
   accessLogs?: Record<string, any>[];
   announcements?: Record<string, any>[];
@@ -2085,6 +2086,7 @@ export async function pullGymDataFromCloud(
       checkinsRes,
       announcementsRes,
       gymLookupRes,
+      gymBrandingRes,
       coachReqRes,
       coachesRes,
       gymMachinesRes,
@@ -2109,6 +2111,7 @@ export async function pullGymDataFromCloud(
           .order('created_at', { ascending: false })
           .limit(50),
         resolveGymBySlugOrIdFromCloud(gymLookupKey),
+        fetchGymBrandingFromCloud(effectiveGymId),
         fetchCoachRequestsFromCloud(effectiveGymId),
         fetchCoachesFromCloud(effectiveGymId),
         fetchGymMachinesFromCloud(effectiveGymId),
@@ -2181,6 +2184,7 @@ export async function pullGymDataFromCloud(
       ok: true,
       count: hydratedMembers.length,
       gymRecord: gymLookupRes?.gym || null,
+      branding: gymBrandingRes?.branding || null,
       members: hydratedMembers,
       accessLogs,
       announcements,
@@ -2431,7 +2435,7 @@ export async function authenticateMemberPortalInSupabase({
       };
     }
 
-    const [checkinsRes, announcementsRes] = await Promise.all([
+    const [checkinsRes, announcementsRes, portalBrandingRes] = await Promise.all([
       client
         .from('checkins')
         .select('*')
@@ -2444,6 +2448,7 @@ export async function authenticateMemberPortalInSupabase({
         .eq('gym_id', effectiveGymId)
         .order('created_at', { ascending: false })
         .limit(50),
+      fetchGymBrandingFromCloud(effectiveGymId),
     ]);
 
     const logsList =
@@ -2483,7 +2488,21 @@ export async function authenticateMemberPortalInSupabase({
       gym: {
         gym_id: effectiveGymId,
         slug: resolvedGym?.slug || slug || 'default',
-        nombreGym: resolvedGym?.nombreGym || phoneMatch.branch || 'J$O Centro',
+        nombreGym:
+          portalBrandingRes?.branding?.gym_name ||
+          resolvedGym?.nombreGym ||
+          phoneMatch.branch ||
+          'BLACK HORSE',
+        eslogan:
+          portalBrandingRes?.branding?.tagline ??
+          resolvedGym?.eslogan ??
+          'WE MAKE PRO ATHLETES',
+        logoUrl: portalBrandingRes?.branding?.logo_url ?? resolvedGym?.logoUrl ?? '',
+        brandPrimary:
+          portalBrandingRes?.branding?.primary_color || resolvedGym?.brandPrimary || '#E10600',
+        brandAccent:
+          portalBrandingRes?.branding?.accent_color || resolvedGym?.brandAccent || '#FFFFFF',
+        bgColor: portalBrandingRes?.branding?.bg_color || '#09090B',
         status: resolvedGym?.status || 'active',
         suspended: Boolean(resolvedGym?.suspended),
         capacidadMaxima: 120,
@@ -2699,11 +2718,207 @@ export async function updateGymStatusAndExpiryInCloud({
 /**
  * Guarda la configuración universal de hardware en `public.gyms.hardware_config` para el gimnasio activo.
  */
+const GYM_BRANDING_CACHE_PREFIX = 'jso_gym_branding_cache_v1_';
+
+export function resolveBrandingGymId(gymId?: string | null): string {
+  const clean = String(gymId || '').trim().toLowerCase();
+  if (!clean || clean === 'default' || clean === DEFAULT_GYM_ID) return 'default';
+  return clean;
+}
+
+export function normalizeGymBrandingRow(row: Record<string, any> = {}, gymIdFallback = 'default') {
+  const gid = resolveBrandingGymId(row.gym_id || gymIdFallback);
+  return {
+    gym_id: gid,
+    gym_name: String(row.gym_name || row.nombreGym || 'BLACK HORSE').trim() || 'BLACK HORSE',
+    tagline:
+      typeof row.tagline === 'string'
+        ? row.tagline
+        : typeof row.eslogan === 'string'
+        ? row.eslogan
+        : 'WE MAKE PRO ATHLETES',
+    logo_url: String(row.logo_url ?? row.logoUrl ?? ''),
+    primary_color: String(row.primary_color || row.brandPrimary || '#E10600').toUpperCase(),
+    accent_color: String(row.accent_color || row.brandAccent || '#FFFFFF').toUpperCase(),
+    bg_color: String(row.bg_color || '#09090B').toUpperCase(),
+    updated_at: row.updated_at || '',
+  };
+}
+
+export function loadCachedGymBranding(gymId?: string | null) {
+  const gid = resolveBrandingGymId(gymId);
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw =
+      window.localStorage.getItem(`${GYM_BRANDING_CACHE_PREFIX}${gid}`) ||
+      (gid !== 'default'
+        ? null
+        : window.localStorage.getItem(`${GYM_BRANDING_CACHE_PREFIX}default`));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return normalizeGymBrandingRow(parsed, gid);
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedGymBranding(gymId: string | null | undefined, branding: Record<string, any>) {
+  const normalized = normalizeGymBrandingRow(branding, gymId || 'default');
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(
+        `${GYM_BRANDING_CACHE_PREFIX}${normalized.gym_id}`,
+        JSON.stringify(normalized)
+      );
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return normalized;
+}
+
+/**
+ * Lee directamente de `public.gym_branding` por `gym_id` (PK) con respaldo instantáneo de caché local.
+ */
+export async function fetchGymBrandingFromCloud(gymId = 'default'): Promise<{
+  ok: boolean;
+  branding: ReturnType<typeof normalizeGymBrandingRow>;
+  fromCache?: boolean;
+  errorCode?: string;
+  message?: string;
+}> {
+  const gid = resolveBrandingGymId(gymId);
+  const cached = loadCachedGymBranding(gid) || normalizeGymBrandingRow({}, gid);
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, branding: cached, fromCache: true, errorCode: 'NO_SUPABASE_CLIENT' };
+  }
+  try {
+    const { data, error } = await client
+      .from('gym_branding')
+      .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
+      .eq('gym_id', gid)
+      .maybeSingle();
+
+    if (error) {
+      return {
+        ok: false,
+        branding: cached,
+        fromCache: true,
+        errorCode: error.code || 'BRANDING_FETCH_ERROR',
+        message: error.message,
+      };
+    }
+
+    if (data) {
+      const normalized = saveCachedGymBranding(gid, data);
+      return { ok: true, branding: normalized };
+    }
+
+    return { ok: true, branding: cached, fromCache: true };
+  } catch (err: any) {
+    return {
+      ok: false,
+      branding: cached,
+      fromCache: true,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error leyendo gym_branding.',
+    };
+  }
+}
+
+/**
+ * Hace `upsert` directo sobre `public.gym_branding` y actualiza el caché instantáneo de `localStorage`.
+ */
+export async function upsertGymBrandingToCloud(brandingPayload: {
+  gym_id?: string;
+  gym_name?: string;
+  tagline?: string;
+  logo_url?: string;
+  primary_color?: string;
+  accent_color?: string;
+  bg_color?: string;
+}): Promise<{
+  ok: boolean;
+  branding: ReturnType<typeof normalizeGymBrandingRow>;
+  errorCode?: string;
+  message: string;
+}> {
+  const nowIso = new Date().toISOString();
+  const normalized = saveCachedGymBranding(brandingPayload?.gym_id || 'default', {
+    ...brandingPayload,
+    updated_at: nowIso,
+  });
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      branding: normalized,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Guardado en caché local (Supabase no configurado).',
+    };
+  }
+
+  const row = {
+    gym_id: normalized.gym_id,
+    gym_name: normalized.gym_name,
+    tagline: normalized.tagline,
+    logo_url: normalized.logo_url,
+    primary_color: normalized.primary_color,
+    accent_color: normalized.accent_color,
+    bg_color: normalized.bg_color,
+    updated_at: nowIso,
+  };
+
+  try {
+    const { data, error } = await client
+      .from('gym_branding')
+      .upsert(row, { onConflict: 'gym_id' })
+      .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
+      .single();
+
+    if (error) {
+      return {
+        ok: false,
+        branding: normalized,
+        errorCode: error.code || 'BRANDING_UPSERT_ERROR',
+        message: error.message,
+      };
+    }
+
+    const saved = saveCachedGymBranding(normalized.gym_id, data || row);
+    return {
+      ok: true,
+      branding: saved,
+      message: `Marca "${saved.gym_name}" (${saved.gym_id}) guardada en Supabase.`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      branding: normalized,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error guardando en gym_branding.',
+    };
+  }
+}
+
 export async function saveGymBrandConfigToCloud(
   gymId: string,
   brandConfig: Record<string, any>,
   existingHardwareConfig: Record<string, any> = {}
 ): Promise<{ ok: boolean; errorCode?: string; message: string }> {
+  await upsertGymBrandingToCloud({
+    gym_id: brandConfig?.gym_id || gymId || 'default',
+    gym_name: brandConfig?.nombreGym || brandConfig?.gym_name || 'BLACK HORSE',
+    tagline: brandConfig?.eslogan ?? brandConfig?.tagline ?? 'WE MAKE PRO ATHLETES',
+    logo_url: brandConfig?.logoUrl ?? brandConfig?.logo_url ?? '',
+    primary_color: brandConfig?.brandPrimary || brandConfig?.primary_color || '#E10600',
+    accent_color: brandConfig?.brandAccent || brandConfig?.accent_color || '#FFFFFF',
+    bg_color: brandConfig?.bgColor || brandConfig?.bg_color || '#09090B',
+  }).catch(() => {});
+
   const client = getSupabaseClient();
   if (!client || !gymId) {
     return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };

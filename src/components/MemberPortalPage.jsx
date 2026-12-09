@@ -42,13 +42,16 @@ import {
   completeMemberDailyRoutineInCloud,
   createCoachRequestInCloud,
   fetchCoachesFromCloud,
+  fetchGymBrandingFromCloud,
   fetchGymMachinesFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMemberEffectiveRoutineFromCloud,
   fetchMembershipPlansFromCloud,
   isSupabaseConfigured,
+  loadCachedGymBranding,
   pullGymDataFromCloud,
   registerMemberQrCheckinInCloud,
+  resolveBrandingGymId,
   saveMemberBiometricsToCloud,
   saveMemberExerciseProgressInCloud,
 } from '../services/syncEngine';
@@ -258,6 +261,9 @@ export default function MemberPortalPage({
   const [isSubmittingFreq, setIsSubmittingFreq] = useState(false);
   const [lastSubmittedCoachReq, setLastSubmittedCoachReq] = useState(null);
   const [remoteCoaches, setRemoteCoaches] = useState([]);
+  const [cloudBranding, setCloudBranding] = useState(() =>
+    loadCachedGymBranding(tenantSlug || gymConfig?.gym_id || 'default')
+  );
   const [selectedCoachId, setSelectedCoachId] = useState('');
   const [autoClosedIncompleteDate, setAutoClosedIncompleteDate] = useState('');
   const [quoteOffset, setQuoteOffset] = useState(0);
@@ -1843,13 +1849,47 @@ export default function MemberPortalPage({
   };
 
   const prices = gymConfig?.preciosPlanes || { Mensualidad: 750, Semana: 260 };
+  const brandingTargetId = useMemo(
+    () =>
+      resolveBrandingGymId(
+        remoteGym?.gym_id ||
+          (tenantSlug && tenantSlug !== 'default' ? tenantSlug : gymConfig?.gym_id || 'default')
+      ),
+    [remoteGym?.gym_id, tenantSlug, gymConfig?.gym_id]
+  );
+
+  useEffect(() => {
+    let active = true;
+    const cached = loadCachedGymBranding(brandingTargetId);
+    if (cached) setCloudBranding(cached);
+    if (!isSupabaseConfigured()) return undefined;
+    fetchGymBrandingFromCloud(brandingTargetId).then((res) => {
+      if (active && res?.branding) {
+        setCloudBranding(res.branding);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [brandingTargetId]);
+
   const portalTheme = useMemo(
     () =>
       resolveZoneTheme({
         ...(gymConfig || {}),
         ...(remoteGym || {}),
+        ...(cloudBranding
+          ? {
+              nombreGym: cloudBranding.gym_name || remoteGym?.nombreGym || gymConfig?.nombreGym,
+              eslogan: cloudBranding.tagline ?? remoteGym?.eslogan ?? gymConfig?.eslogan,
+              logoUrl: cloudBranding.logo_url ?? remoteGym?.logoUrl ?? gymConfig?.logoUrl,
+              brandPrimary: cloudBranding.primary_color || '#E10600',
+              brandAccent: cloudBranding.accent_color || '#FFFFFF',
+              bgColor: cloudBranding.bg_color || '#09090B',
+            }
+          : {}),
       }),
-    [gymConfig, remoteGym]
+    [gymConfig, remoteGym, cloudBranding]
   );
 
   useEffect(() => {
@@ -1860,15 +1900,22 @@ export default function MemberPortalPage({
     );
     document.documentElement.style.setProperty(
       '--brand-accent',
-      portalTheme.brandAccent || '#E10600'
+      portalTheme.brandAccent || '#FFFFFF'
     );
-  }, [portalTheme]);
+    document.documentElement.style.setProperty(
+      '--brand-bg',
+      cloudBranding?.bg_color || portalTheme.headerBg || '#09090B'
+    );
+  }, [portalTheme, cloudBranding?.bg_color]);
 
   const effectiveGymName =
-    String(remoteGym?.nombreGym || gymConfig?.nombreGym || '').trim() || 'BLACK HORSE';
-  const effectiveGymSlogan =
-    String(remoteGym?.eslogan ?? gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES').trim();
-  const effectiveLogoUrl = remoteGym?.logoUrl || gymConfig?.logoUrl || '';
+    String(cloudBranding?.gym_name || remoteGym?.nombreGym || gymConfig?.nombreGym || '').trim() ||
+    'BLACK HORSE';
+  const effectiveGymSlogan = String(
+    cloudBranding?.tagline ?? remoteGym?.eslogan ?? gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'
+  ).trim();
+  const effectiveLogoUrl =
+    cloudBranding?.logo_url ?? remoteGym?.logoUrl ?? gymConfig?.logoUrl ?? '';
   const effectiveExitMode = remoteGym?.modoSalida || gymConfig?.modoSalida || 'boton';
   const maxGymCapacity = Math.max(
     1,
@@ -1935,12 +1982,17 @@ export default function MemberPortalPage({
               brandName={effectiveGymName}
               slogan={effectiveGymSlogan}
               logoUrl={effectiveLogoUrl}
+              primaryColor={portalTheme.brandPrimary}
               accentColor={portalTheme.brandAccent}
               lightText
               size="md"
             />
             <span
-              style={{ borderColor: 'var(--brand-accent, #E10600)', color: 'var(--brand-accent, #E10600)' }}
+              style={{
+                borderColor: 'var(--brand-primary, #E10600)',
+                color: 'var(--brand-accent, #FFFFFF)',
+                backgroundColor: 'rgba(225, 6, 0, 0.14)',
+              }}
               className="rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider"
             >
               Socios
@@ -2174,6 +2226,7 @@ export default function MemberPortalPage({
             brandName={effectiveGymName}
             slogan={effectiveGymSlogan}
             logoUrl={effectiveLogoUrl}
+            primaryColor={portalTheme.brandPrimary}
             accentColor={portalTheme.brandAccent}
             lightText
             size="sm"

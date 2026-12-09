@@ -7,6 +7,12 @@ function compressImageFile(file, maxSize = 240) {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
     reader.onload = () => {
+      const mime = String(file?.type || '').toLowerCase();
+      const nameLower = String(file?.name || '').toLowerCase();
+      if (mime === 'image/svg+xml' || nameLower.endsWith('.svg')) {
+        resolve(String(reader.result || ''));
+        return;
+      }
       const img = new Image();
       img.onerror = () => reject(new Error('Formato de imagen no soportado.'));
       img.onload = () => {
@@ -18,7 +24,11 @@ function compressImageFile(file, maxSize = 240) {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.8));
+        const outMime =
+          mime === 'image/png' || mime === 'image/webp' || nameLower.endsWith('.png')
+            ? 'image/png'
+            : 'image/jpeg';
+        resolve(outMime === 'image/png' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.85));
       };
       img.src = reader.result;
     };
@@ -221,7 +231,7 @@ export default function ImagePickerField({
         <input
           ref={inputRef}
           type="file"
-          accept="image/*"
+          accept="image/png,image/jpeg,image/svg+xml,image/*"
           onChange={handleFileChange}
           className="hidden"
         />

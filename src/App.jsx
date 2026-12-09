@@ -146,16 +146,20 @@ import {
   closeShiftResetCloudOccupancyAndRoutines,
   createCoachRequestInCloud,
   ensureValidUuid,
+  fetchGymBrandingFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
   flushOfflineQueueToSupabase,
   hydrateMemberFromSupabaseRow,
   insertMemberToCloud,
   isSupabaseConfigured,
+  loadCachedGymBranding,
   pullGymDataFromCloud,
   pushOperationToSupabase,
+  resolveBrandingGymId,
   resolveCoachRequestInCloud,
   resolveGymBySlugOrIdFromCloud,
+  saveCachedGymBranding,
   saveGymBrandConfigToCloud,
   saveGymHardwareConfigToCloud,
   saveMemberFingerprintToCloud,
@@ -417,8 +421,49 @@ export default function App() {
   useEffect(() => {
     if (typeof document === 'undefined' || !theme?.cssVars) return;
     document.documentElement.style.setProperty('--brand-primary', theme.brandPrimary || '#E10600');
-    document.documentElement.style.setProperty('--brand-accent', theme.brandAccent || '#E10600');
+    document.documentElement.style.setProperty('--brand-accent', theme.brandAccent || '#FFFFFF');
+    document.documentElement.style.setProperty('--brand-bg', theme.headerBg || '#09090B');
   }, [theme]);
+
+  useEffect(() => {
+    let active = true;
+    const brandId = resolveBrandingGymId(activeGymId);
+    const cached = loadCachedGymBranding(brandId);
+    if (cached) {
+      commitGymState((prev) => ({
+        ...prev,
+        gymConfig: {
+          ...prev.gymConfig,
+          nombreGym: cached.gym_name || prev.gymConfig?.nombreGym,
+          eslogan: cached.tagline ?? prev.gymConfig?.eslogan,
+          logoUrl: cached.logo_url ?? prev.gymConfig?.logoUrl ?? '',
+          brandPrimary: cached.primary_color || prev.gymConfig?.brandPrimary,
+          brandAccent: cached.accent_color || prev.gymConfig?.brandAccent,
+          bgColor: cached.bg_color || prev.gymConfig?.bgColor,
+        },
+      }));
+    }
+    if (!isSupabaseConfigured()) return undefined;
+    fetchGymBrandingFromCloud(brandId).then((res) => {
+      if (!active || !res?.ok || !res?.branding) return;
+      const b = res.branding;
+      commitGymState((prev) => ({
+        ...prev,
+        gymConfig: {
+          ...prev.gymConfig,
+          nombreGym: b.gym_name || prev.gymConfig?.nombreGym,
+          eslogan: b.tagline ?? prev.gymConfig?.eslogan,
+          logoUrl: b.logo_url ?? prev.gymConfig?.logoUrl ?? '',
+          brandPrimary: b.primary_color || prev.gymConfig?.brandPrimary,
+          brandAccent: b.accent_color || prev.gymConfig?.brandAccent,
+          bgColor: b.bg_color || prev.gymConfig?.bgColor,
+        },
+      }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeGymId, commitGymState]);
 
   const activeUser = useMemo(() => {
     const baseUser = getActiveUser(gymState);
@@ -903,7 +948,7 @@ export default function App() {
               ],
             }
           : {}),
-        ...(cloudData.gymConfig || cloudGym
+        ...(cloudData.gymConfig || cloudGym || cloudData.branding
           ? {
               gymConfig: {
                 ...prev.gymConfig,
@@ -920,6 +965,16 @@ export default function App() {
                       status: cloudGym.status || 'active',
                       suspended: Boolean(cloudGym.suspended),
                       ...(cloudGym.hardwareConfig ? { hardwareConfig: cloudGym.hardwareConfig } : {}),
+                    }
+                  : {}),
+                ...(cloudData.branding
+                  ? {
+                      nombreGym: cloudData.branding.gym_name || prev.gymConfig?.nombreGym,
+                      eslogan: cloudData.branding.tagline ?? prev.gymConfig?.eslogan,
+                      logoUrl: cloudData.branding.logo_url ?? prev.gymConfig?.logoUrl ?? '',
+                      brandPrimary: cloudData.branding.primary_color || prev.gymConfig?.brandPrimary,
+                      brandAccent: cloudData.branding.accent_color || prev.gymConfig?.brandAccent,
+                      bgColor: cloudData.branding.bg_color || prev.gymConfig?.bgColor,
                     }
                   : {}),
               },
@@ -4270,6 +4325,15 @@ export default function App() {
                 });
                 setStaffSession(updatedSess);
               }
+              saveCachedGymBranding(resolveBrandingGymId(activeGymId), {
+                gym_id: resolveBrandingGymId(activeGymId),
+                gym_name: ok.gymConfig?.nombreGym || 'BLACK HORSE',
+                tagline: ok.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES',
+                logo_url: ok.gymConfig?.logoUrl || '',
+                primary_color: ok.gymConfig?.brandPrimary || '#E10600',
+                accent_color: ok.gymConfig?.brandAccent || '#FFFFFF',
+                bg_color: ok.gymConfig?.bgColor || '#09090B',
+              });
               if (!isOfflineEffective && isSupabaseConfigured()) {
                 saveGymBrandConfigToCloud(
                   activeGymId,

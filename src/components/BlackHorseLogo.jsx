@@ -173,6 +173,7 @@ export default function BlackHorseLogo({
   slogan = DEFAULT_BRAND_SLOGAN,
   logoUrl = '',
   lightText = true,
+  primaryColor = DEFAULT_BRAND_PRIMARY,
   accentColor = DEFAULT_BRAND_ACCENT,
   size = 'md',
   className = '',
@@ -180,7 +181,7 @@ export default function BlackHorseLogo({
   const [leftWord, rightWord] = splitBrandWords(brandName);
   const spacedSlogan = spaceOutSlogan(slogan);
   const textColor = lightText ? '#FFFFFF' : '#09090B';
-  const barColor = accentColor || 'var(--brand-accent, #E10600)';
+  const barColor = primaryColor || (accentColor && accentColor !== '#FFFFFF' ? accentColor : 'var(--brand-primary, #E10600)');
 
   const horizSizeClass =
     size === 'lg' ? 'h-14 w-auto' : size === 'sm' ? 'h-9 w-auto' : 'h-11 w-auto';

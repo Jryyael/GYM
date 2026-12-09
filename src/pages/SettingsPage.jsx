@@ -11,9 +11,13 @@ import {
   schedulesToDiasApertura,
 } from '../utils/memberEnrich';
 import {
+  fetchGymBrandingFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
   isSupabaseConfigured,
+  loadCachedGymBranding,
+  resolveBrandingGymId,
+  upsertGymBrandingToCloud,
   upsertGymSchedulesToCloud,
   upsertMembershipPlansToCloud,
 } from '../services/syncEngine';
@@ -337,17 +341,28 @@ export default function SettingsPage({
   const initialZones = { ...DEFAULT_ZONE_COLORS, ...(gymConfig.coloresPorZona || {}) };
   const initialM2 = { ...DEFAULT_MONITOR2_CONFIG, ...(gymConfig.monitor2Config || {}) };
 
-  const [nombreGym, setNombreGym] = useState(gymConfig.nombreGym || DEFAULT_BRAND_NAME);
-  const [eslogan, setEslogan] = useState(
-    gymConfig.eslogan !== undefined ? gymConfig.eslogan : DEFAULT_BRAND_SLOGAN
+  const [brandingGymId, setBrandingGymId] = useState(() =>
+    resolveBrandingGymId(gymConfig?.gym_id || 'default')
   );
-  const [logoUrl, setLogoUrl] = useState(gymConfig.logoUrl || '');
+  const initialCachedBrand = loadCachedGymBranding(gymConfig?.gym_id || 'default');
+  const [nombreGym, setNombreGym] = useState(
+    initialCachedBrand?.gym_name || gymConfig.nombreGym || DEFAULT_BRAND_NAME
+  );
+  const [eslogan, setEslogan] = useState(
+    initialCachedBrand?.tagline ?? (gymConfig.eslogan !== undefined ? gymConfig.eslogan : DEFAULT_BRAND_SLOGAN)
+  );
+  const [logoUrl, setLogoUrl] = useState(initialCachedBrand?.logo_url ?? gymConfig.logoUrl ?? '');
   const [brandPrimary, setBrandPrimary] = useState(
-    gymConfig.brandPrimary || initialZones.buttonBg || DEFAULT_BRAND_PRIMARY
+    initialCachedBrand?.primary_color || gymConfig.brandPrimary || initialZones.buttonBg || DEFAULT_BRAND_PRIMARY
   );
   const [brandAccent, setBrandAccent] = useState(
-    gymConfig.brandAccent || initialZones.accentColor || DEFAULT_BRAND_ACCENT
+    initialCachedBrand?.accent_color || gymConfig.brandAccent || '#FFFFFF'
   );
+  const [brandingBgColor, setBrandingBgColor] = useState(
+    initialCachedBrand?.bg_color || gymConfig.bgColor || '#09090B'
+  );
+  const [brandingSaving, setBrandingSaving] = useState(false);
+  const [brandingFeedback, setBrandingFeedback] = useState(null);
   const [coloresPorZona, setColoresPorZona] = useState(initialZones);
   const [monitor2Config, setMonitor2Config] = useState(initialM2);
   const [resetKey, setResetKey] = useState(0);
@@ -424,11 +439,15 @@ export default function SettingsPage({
   // Keep drafts synchronized if gymConfig is updated externally (restore, reset, session sync)
   useEffect(() => {
     const nextZones = { ...DEFAULT_ZONE_COLORS, ...(gymConfig.coloresPorZona || {}) };
-    setNombreGym(gymConfig.nombreGym || DEFAULT_BRAND_NAME);
-    setEslogan(gymConfig.eslogan !== undefined ? gymConfig.eslogan : DEFAULT_BRAND_SLOGAN);
-    setLogoUrl(gymConfig.logoUrl || '');
-    setBrandPrimary(gymConfig.brandPrimary || nextZones.buttonBg || DEFAULT_BRAND_PRIMARY);
-    setBrandAccent(gymConfig.brandAccent || nextZones.accentColor || DEFAULT_BRAND_ACCENT);
+    const cachedBrand = loadCachedGymBranding(brandingGymId);
+    setNombreGym(cachedBrand?.gym_name || gymConfig.nombreGym || DEFAULT_BRAND_NAME);
+    setEslogan(
+      cachedBrand?.tagline ?? (gymConfig.eslogan !== undefined ? gymConfig.eslogan : DEFAULT_BRAND_SLOGAN)
+    );
+    setLogoUrl(cachedBrand?.logo_url ?? gymConfig.logoUrl ?? '');
+    setBrandPrimary(cachedBrand?.primary_color || gymConfig.brandPrimary || nextZones.buttonBg || DEFAULT_BRAND_PRIMARY);
+    setBrandAccent(cachedBrand?.accent_color || gymConfig.brandAccent || '#FFFFFF');
+    setBrandingBgColor(cachedBrand?.bg_color || gymConfig.bgColor || '#09090B');
     setColoresPorZona(nextZones);
     setMonitor2Config({ ...DEFAULT_MONITOR2_CONFIG, ...(gymConfig.monitor2Config || {}) });
     setModoSalida(gymConfig.modoSalida || 'boton');
@@ -442,6 +461,33 @@ export default function SettingsPage({
     );
     setMembershipPlans(normalizeMembershipPlans(gymConfig.membershipPlans, prices));
   }, [gymConfig]);
+
+  useEffect(() => {
+    let active = true;
+    const cached = loadCachedGymBranding(brandingGymId);
+    if (cached) {
+      setNombreGym(cached.gym_name || DEFAULT_BRAND_NAME);
+      setEslogan(cached.tagline ?? DEFAULT_BRAND_SLOGAN);
+      setLogoUrl(cached.logo_url || '');
+      setBrandPrimary(cached.primary_color || DEFAULT_BRAND_PRIMARY);
+      setBrandAccent(cached.accent_color || '#FFFFFF');
+      setBrandingBgColor(cached.bg_color || '#09090B');
+    }
+    if (!isSupabaseConfigured()) return undefined;
+    fetchGymBrandingFromCloud(brandingGymId).then((res) => {
+      if (!active || !res?.branding) return;
+      const b = res.branding;
+      setNombreGym(b.gym_name || DEFAULT_BRAND_NAME);
+      setEslogan(b.tagline ?? DEFAULT_BRAND_SLOGAN);
+      setLogoUrl(b.logo_url || '');
+      setBrandPrimary(b.primary_color || DEFAULT_BRAND_PRIMARY);
+      setBrandAccent(b.accent_color || '#FFFFFF');
+      setBrandingBgColor(b.bg_color || '#09090B');
+    });
+    return () => {
+      active = false;
+    };
+  }, [brandingGymId]);
 
   useEffect(() => {
     if (!isSupabaseConfigured()) return undefined;
@@ -565,20 +611,78 @@ export default function SettingsPage({
   };
 
   const applyBrandPreset = (preset) => {
+    if (preset.gymId) setBrandingGymId(resolveBrandingGymId(preset.gymId));
     setNombreGym(preset.nombreGym);
     setEslogan(preset.eslogan);
     setLogoUrl('');
     setBrandPrimary(preset.brandPrimary);
     setBrandAccent(preset.brandAccent);
+    setBrandingBgColor(preset.headerBg || '#09090B');
     setColoresPorZona((prev) => ({
       ...prev,
       headerBg: preset.headerBg,
       headerText: '#FFFFFF',
       buttonBg: preset.brandPrimary,
       buttonText: '#FFFFFF',
-      accentColor: preset.brandAccent,
+      accentColor: preset.brandPrimary,
     }));
     setResetKey((k) => k + 1);
+  };
+
+  const handleSaveBrandingOnly = async () => {
+    if (brandingSaving || !isAdmin) return;
+    setBrandingSaving(true);
+    setBrandingFeedback(null);
+    const targetGymId = resolveBrandingGymId(brandingGymId || gymConfig?.gym_id || 'default');
+    const primaryHex = isValidHex(brandPrimary) ? brandPrimary.toUpperCase() : DEFAULT_BRAND_PRIMARY;
+    const accentHex = isValidHex(brandAccent) ? brandAccent.toUpperCase() : '#FFFFFF';
+    const bgHex = isValidHex(brandingBgColor) ? brandingBgColor.toUpperCase() : '#09090B';
+    try {
+      const cloudRes = await upsertGymBrandingToCloud({
+        gym_id: targetGymId,
+        gym_name: nombreGym.trim() || DEFAULT_BRAND_NAME,
+        tagline: eslogan.trim() || DEFAULT_BRAND_SLOGAN,
+        logo_url: logoUrl || '',
+        primary_color: primaryHex,
+        accent_color: accentHex,
+        bg_color: bgHex,
+      });
+
+      const activeIdNorm = resolveBrandingGymId(gymConfig?.gym_id || 'default');
+      if (targetGymId === activeIdNorm) {
+        await onSaveGymConfig?.(
+          {
+            nombreGym: cloudRes.branding.gym_name,
+            eslogan: cloudRes.branding.tagline,
+            logoUrl: cloudRes.branding.logo_url,
+            brandPrimary: primaryHex,
+            brandAccent: accentHex,
+            bgColor: bgHex,
+            coloresPorZona: {
+              ...coloresPorZona,
+              headerBg: bgHex,
+              buttonBg: primaryHex,
+              accentColor: primaryHex,
+            },
+          },
+          { stayOnSettings: true }
+        );
+      }
+
+      setBrandingFeedback({
+        ok: cloudRes.ok,
+        text: cloudRes.ok
+          ? `✅ Marca "${cloudRes.branding.gym_name}" (${targetGymId}) guardada en public.gym_branding y caché local.`
+          : cloudRes.message || 'Guardado en caché local.',
+      });
+    } catch (err) {
+      setBrandingFeedback({
+        ok: false,
+        text: err?.message || 'No se pudo guardar el branding en Supabase.',
+      });
+    } finally {
+      setBrandingSaving(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -602,16 +706,32 @@ export default function SettingsPage({
         ]);
       }
 
+      const primaryHex = isValidHex(brandPrimary) ? brandPrimary.toUpperCase() : DEFAULT_BRAND_PRIMARY;
+      const accentHex = isValidHex(brandAccent) ? brandAccent.toUpperCase() : '#FFFFFF';
+      const bgHex = isValidHex(brandingBgColor) ? brandingBgColor.toUpperCase() : '#09090B';
+
+      await upsertGymBrandingToCloud({
+        gym_id: resolveBrandingGymId(brandingGymId || gymIdScope),
+        gym_name: nombreGym.trim() || DEFAULT_BRAND_NAME,
+        tagline: eslogan.trim() || DEFAULT_BRAND_SLOGAN,
+        logo_url: logoUrl || '',
+        primary_color: primaryHex,
+        accent_color: accentHex,
+        bg_color: bgHex,
+      }).catch(() => {});
+
       await onSaveGymConfig?.({
         nombreGym: nombreGym.trim() || DEFAULT_BRAND_NAME,
         eslogan: eslogan.trim() || DEFAULT_BRAND_SLOGAN,
         logoUrl,
-        brandPrimary: isValidHex(brandPrimary) ? brandPrimary.toUpperCase() : DEFAULT_BRAND_PRIMARY,
-        brandAccent: isValidHex(brandAccent) ? brandAccent.toUpperCase() : DEFAULT_BRAND_ACCENT,
+        brandPrimary: primaryHex,
+        brandAccent: accentHex,
+        bgColor: bgHex,
         coloresPorZona: {
           ...coloresPorZona,
-          buttonBg: isValidHex(brandPrimary) ? brandPrimary.toUpperCase() : coloresPorZona.buttonBg,
-          accentColor: isValidHex(brandAccent) ? brandAccent.toUpperCase() : coloresPorZona.accentColor,
+          headerBg: bgHex,
+          buttonBg: primaryHex,
+          accentColor: primaryHex,
         },
         monitor2Config,
         modoSalida,
@@ -798,21 +918,23 @@ export default function SettingsPage({
               type="button"
               onClick={() =>
                 applyBrandPreset({
+                  gymId: 'default',
                   nombreGym: 'BLACK HORSE',
                   eslogan: 'WE MAKE PRO ATHLETES',
                   headerBg: '#09090B',
                   brandPrimary: '#E10600',
-                  brandAccent: '#E10600',
+                  brandAccent: '#FFFFFF',
                 })
               }
               className="rounded-lg border border-neutral-950 bg-neutral-950 px-2.5 py-1 text-[11px] font-bold text-white hover:opacity-90 cursor-pointer"
             >
-              Preset BLACK HORSE
+              BLACK HORSE (default)
             </button>
             <button
               type="button"
               onClick={() =>
                 applyBrandPreset({
+                  gymId: 'performance',
                   nombreGym: 'Performance',
                   eslogan: 'STRENGTH & CONDITIONING',
                   headerBg: '#111827',
@@ -822,23 +944,49 @@ export default function SettingsPage({
               }
               className="rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
             >
-              Plantilla Performance
+              Performance (Multi-Gym)
+            </button>
+            <button
+              type="button"
+              disabled={brandingSaving}
+              onClick={handleSaveBrandingOnly}
+              style={{ backgroundColor: brandPrimary, color: '#FFFFFF' }}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[11px] font-extrabold hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-2xs"
+            >
+              <Save className="h-3.5 w-3.5 shrink-0" />
+              {brandingSaving ? 'Guardando...' : 'Guardar Marca en Supabase'}
             </button>
           </div>
         </div>
 
+        {brandingFeedback && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+              brandingFeedback.ok
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+            }`}
+          >
+            {brandingFeedback.text}
+          </div>
+        )}
+
         <div className="space-y-4">
-          {/* Vista previa en vivo del branding (Negro profundo + SVG / Logo custom) */}
-          <div className="rounded-2xl border border-zinc-800 bg-[#09090B] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          {/* Selector de gym_id para Multi-Gym (`public.gym_branding`) + Vista Previa */}
+          <div
+            style={{ backgroundColor: isValidHex(brandingBgColor) ? brandingBgColor : '#09090B' }}
+            className="rounded-2xl border border-zinc-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
             <div className="space-y-1">
               <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                Vista Previa de Marca Activa
+                Vista Previa de Marca Activa · public.gym_branding ({brandingGymId})
               </div>
               <BlackHorseLogo
                 variant="horizontal"
                 brandName={nombreGym || DEFAULT_BRAND_NAME}
                 slogan={eslogan}
                 logoUrl={logoUrl}
+                primaryColor={brandPrimary}
                 accentColor={brandAccent}
                 lightText
                 size="md"
@@ -864,35 +1012,48 @@ export default function SettingsPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             <div>
-              <label className="block text-sm font-semibold text-neutral-700 mb-1.5">
-                Nombre del gimnasio
+              <label className="block text-xs font-bold uppercase tracking-wide text-neutral-600 mb-1.5">
+                ID Sucursal (gym_id)
+              </label>
+              <input
+                type="text"
+                value={brandingGymId}
+                onChange={(e) => setBrandingGymId(e.target.value.trim().toLowerCase())}
+                placeholder="default"
+                className="w-full rounded-xl border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wide text-neutral-600 mb-1.5">
+                Nombre del gimnasio (gym_name)
               </label>
               <input
                 type="text"
                 value={nombreGym}
                 onChange={(e) => setNombreGym(e.target.value)}
                 placeholder="BLACK HORSE"
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-base font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-neutral-700 mb-1.5">
-                Eslogan de marca
+              <label className="block text-xs font-bold uppercase tracking-wide text-neutral-600 mb-1.5">
+                Eslogan (tagline)
               </label>
               <input
                 type="text"
                 value={eslogan}
                 onChange={(e) => setEslogan(e.target.value)}
                 placeholder="WE MAKE PRO ATHLETES"
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-base text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-neutral-700 mb-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wide text-neutral-600 mb-1.5">
                 Capacidad máxima en piso
               </label>
               <input
@@ -900,22 +1061,22 @@ export default function SettingsPage({
                 min={10}
                 value={capacidadMaxima}
                 onChange={(e) => setCapacidadMaxima(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-base font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-extrabold text-neutral-950">
-                  Color Primario (--brand-primary)
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-neutral-950 truncate">
+                  Primario (primary_color)
                 </div>
-                <div className="text-[11px] text-neutral-500">
-                  Botones principales, CTAs y badges de acción.
+                <div className="text-[11px] text-neutral-500 font-mono">
+                  --brand-primary
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <input
                   type="color"
                   aria-label="Color primario de marca"
@@ -923,9 +1084,9 @@ export default function SettingsPage({
                   onChange={(e) => {
                     const hex = e.target.value.toUpperCase();
                     setBrandPrimary(hex);
-                    setColoresPorZona((prev) => ({ ...prev, buttonBg: hex }));
+                    setColoresPorZona((prev) => ({ ...prev, buttonBg: hex, accentColor: hex }));
                   }}
-                  className="h-9 w-10 rounded-lg border border-neutral-300 bg-white p-0.5 cursor-pointer"
+                  className="h-8 w-9 rounded-lg border border-neutral-300 bg-white p-0.5 cursor-pointer"
                 />
                 <input
                   type="text"
@@ -934,35 +1095,34 @@ export default function SettingsPage({
                     const hex = normalizeHexInput(e.target.value);
                     setBrandPrimary(hex);
                     if (isValidHex(hex)) {
-                      setColoresPorZona((prev) => ({ ...prev, buttonBg: hex }));
+                      setColoresPorZona((prev) => ({ ...prev, buttonBg: hex, accentColor: hex }));
                     }
                   }}
                   maxLength={7}
-                  className="w-24 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold uppercase text-neutral-950"
+                  className="w-20 rounded-lg border border-neutral-300 bg-white px-2 py-1 font-mono text-xs font-bold uppercase text-neutral-950"
                 />
               </div>
             </div>
 
-            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-extrabold text-neutral-950">
-                  Color de Acento (--brand-accent)
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-neutral-950 truncate">
+                  Acento (accent_color)
                 </div>
-                <div className="text-[11px] text-neutral-500">
-                  Barra del logo SVG, highlights y portal móvil.
+                <div className="text-[11px] text-neutral-500 font-mono">
+                  --brand-accent
                 </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <input
                   type="color"
                   aria-label="Color de acento de marca"
-                  value={isValidHex(brandAccent) ? brandAccent : DEFAULT_BRAND_ACCENT}
+                  value={isValidHex(brandAccent) ? brandAccent : '#FFFFFF'}
                   onChange={(e) => {
                     const hex = e.target.value.toUpperCase();
                     setBrandAccent(hex);
-                    setColoresPorZona((prev) => ({ ...prev, accentColor: hex }));
                   }}
-                  className="h-9 w-10 rounded-lg border border-neutral-300 bg-white p-0.5 cursor-pointer"
+                  className="h-8 w-9 rounded-lg border border-neutral-300 bg-white p-0.5 cursor-pointer"
                 />
                 <input
                   type="text"
@@ -970,22 +1130,57 @@ export default function SettingsPage({
                   onChange={(e) => {
                     const hex = normalizeHexInput(e.target.value);
                     setBrandAccent(hex);
+                  }}
+                  maxLength={7}
+                  className="w-20 rounded-lg border border-neutral-300 bg-white px-2 py-1 font-mono text-xs font-bold uppercase text-neutral-950"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-neutral-950 truncate">
+                  Fondo Header (bg_color)
+                </div>
+                <div className="text-[11px] text-neutral-500 font-mono">
+                  --brand-bg
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <input
+                  type="color"
+                  aria-label="Color de fondo de cabecera"
+                  value={isValidHex(brandingBgColor) ? brandingBgColor : '#09090B'}
+                  onChange={(e) => {
+                    const hex = e.target.value.toUpperCase();
+                    setBrandingBgColor(hex);
+                    setColoresPorZona((prev) => ({ ...prev, headerBg: hex }));
+                  }}
+                  className="h-8 w-9 rounded-lg border border-neutral-300 bg-white p-0.5 cursor-pointer"
+                />
+                <input
+                  type="text"
+                  value={brandingBgColor}
+                  onChange={(e) => {
+                    const hex = normalizeHexInput(e.target.value);
+                    setBrandingBgColor(hex);
                     if (isValidHex(hex)) {
-                      setColoresPorZona((prev) => ({ ...prev, accentColor: hex }));
+                      setColoresPorZona((prev) => ({ ...prev, headerBg: hex }));
                     }
                   }}
                   maxLength={7}
-                  className="w-24 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold uppercase text-neutral-950"
+                  className="w-20 rounded-lg border border-neutral-300 bg-white px-2 py-1 font-mono text-xs font-bold uppercase text-neutral-950"
                 />
               </div>
             </div>
           </div>
 
           <ImagePickerField
-            label="Subir Logo Personalizado (PNG / JPG / SVG · vacío usa SVG vectorial)"
+            label="Logo Personalizado (logo_url · PNG/JPG/SVG base64 o URL; vacío usa SVG vectorial BLACK HORSE)"
             value={logoUrl}
             onChange={setLogoUrl}
             fallbackLabel={nombreGym}
+            maxSize={320}
           />
 
           {/* Horarios día por día (public.gym_schedules) */}
