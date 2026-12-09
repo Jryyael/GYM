@@ -3579,7 +3579,7 @@ export default function App() {
   return (
     <div
       style={theme?.cssVars}
-      className="bh-dark-shell min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#09090B] text-white"
+      className="bh-light-shell min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#F8FAFC] text-[#0F172A]"
     >
       <Navbar
         activeTab={activeTab}

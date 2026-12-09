@@ -27,11 +27,13 @@ export function buildMonthlyRoutinePdfData({
   member = null,
   gymConfig = {},
   goal = 'Hipertrofia',
+  methodology = 'Hipertrofia / Weider',
   level = 'Intermedio',
   daysPerWeek = 5,
   timeSlot = 'pico',
   rotationIndex = 0,
   coachNombre = 'Coach Principal',
+  customDays = null,
 }) {
   const today = toISODate();
   const cleanDaysCount = Math.min(7, Math.max(1, Number(daysPerWeek) || 5));
@@ -55,33 +57,57 @@ export function buildMonthlyRoutinePdfData({
       })
     : null;
 
-  const activeDayKeys = WEEKDAY_ORDER.slice(0, cleanDaysCount);
-  const days = activeDayKeys.map((dayKey) => {
-    const dayRoutine = generateSmartRoutine({
-      machines,
-      timeSlot,
-      goal,
-      level,
-      daysPerWeek: cleanDaysCount,
-      memberName: memberNombre,
-      sexo,
-      dayKey,
-      plantillasRutina: gymConfig?.plantillasRutina,
-      memberSchedule: member?.rutinaSemanal,
-      rotationIndex,
-      coachNombre: resolvedCoach,
-    });
+  let days = [];
+  if (Array.isArray(customDays) && customDays.length > 0) {
+    days = customDays.slice(0, cleanDaysCount).map((d, dIdx) => ({
+      dayKey: WEEKDAY_ORDER[dIdx % WEEKDAY_ORDER.length],
+      dayLabel: d.label || `Día ${dIdx + 1}`,
+      focusLabel: d.focus || 'Entrenamiento del día',
+      exercises: (d.exercises || []).map((ex, eIdx) => {
+        const restMatch = String(ex.rest || '60').match(/(\d+)/);
+        const restSec = restMatch ? Number(restMatch[1]) : 60;
+        return {
+          uid: ex.uid || `EX-${dIdx}-${eIdx}`,
+          ejercicio: ex.name || ex.ejercicio || 'Ejercicio',
+          series: ex.series || 4,
+          reps: ex.reps || '12',
+          descansoSeg: /min/i.test(String(ex.rest || '')) ? restSec * 60 : restSec,
+          machine: {
+            nombre: ex.name || ex.ejercicio || 'Ejercicio',
+            zona: ex.category || 'Gimnasio',
+          },
+        };
+      }),
+    }));
+  } else {
+    const activeDayKeys = WEEKDAY_ORDER.slice(0, cleanDaysCount);
+    days = activeDayKeys.map((dayKey) => {
+      const dayRoutine = generateSmartRoutine({
+        machines,
+        timeSlot,
+        goal,
+        level,
+        daysPerWeek: cleanDaysCount,
+        memberName: memberNombre,
+        sexo,
+        dayKey,
+        plantillasRutina: gymConfig?.plantillasRutina,
+        memberSchedule: member?.rutinaSemanal,
+        rotationIndex,
+        coachNombre: resolvedCoach,
+      });
 
-    return {
-      dayKey,
-      dayLabel: WEEKDAY_LABELS[dayKey],
-      focusLabel: dayRoutine.dayContext?.focusLabel || 'Entrenamiento del día',
-      exercises: dayRoutine.exercises || [],
-    };
-  });
+      return {
+        dayKey,
+        dayLabel: WEEKDAY_LABELS[dayKey],
+        focusLabel: dayRoutine.dayContext?.focusLabel || 'Entrenamiento del día',
+        exercises: dayRoutine.exercises || [],
+      };
+    });
+  }
 
   return {
-    gymNombre: gymConfig?.nombreGym || 'J$O Centro',
+    gymNombre: gymConfig?.nombreGym || 'BLACK HORSE',
     gymLogoUrl: gymConfig?.logoUrl || '',
     memberNombre,
     memberId: member?.id || '',
@@ -89,15 +115,16 @@ export function buildMonthlyRoutinePdfData({
     sexo,
     sexoLabel,
     goal,
+    methodology: methodology || 'Hipertrofia / Weider',
     level,
     daysPerWeek: cleanDaysCount,
     vigenciaInicio: today,
     vigenciaFin: expiryEnd,
     vigenciaLabel: `Del ${today} al ${expiryEnd}`,
     coachNombre: manualResolved?.coachNombre || resolvedCoach,
-    manualCoachRoutine: manualResolved,
+    manualCoachRoutine: Array.isArray(customDays) && customDays.length > 0 ? null : manualResolved,
     days,
-    sello: 'Powered by J$O',
+    sello: `Powered by ${gymConfig?.nombreGym || 'BLACK HORSE'}`,
   };
 }
 
@@ -322,10 +349,10 @@ export function downloadWeeklyRoutinePdf(planData) {
 
 export function buildMonthlyPdfWhatsAppLink({ member, gymConfig }) {
   const firstName = String(member?.nombre || 'Socio').trim().split(/\s+/)[0] || 'Socio';
-  const gymName = gymConfig?.nombreGym || 'J$O Centro';
+  const gymName = gymConfig?.nombreGym || 'BLACK HORSE';
   const rawDigits = String(member?.telefono || '').replace(/\D/g, '');
   const phone = rawDigits.length === 10 ? `52${rawDigits}` : rawDigits;
-  const message = `¡Hola ${firstName}! Aquí tienes tu rutina mensual de ${gymName}. ¡A darle con todo!`;
+  const message = `¡Hola ${firstName}! Aquí tienes tu rutina de ${gymName}. ¡A darle con todo!`;
   const waLink = phone
     ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
     : `https://wa.me/?text=${encodeURIComponent(message)}`;
@@ -337,10 +364,10 @@ export function formatRoutinePlainText(planData, scope = 'mensual') {
   if (!planData) return '';
   const isWeekly = scope === 'semanal';
   const lines = [];
-  lines.push(`${isWeekly ? 'RUTINA SEMANAL' : 'RUTINA DEL MES'} — ${planData.gymNombre}`);
-  lines.push(`Socio: ${planData.memberNombre} (${planData.sexoLabel})`);
+  lines.push(`${isWeekly ? 'RUTINA SEMANAL' : 'RUTINA MENSUAL'} — ${planData.gymNombre}`);
+  lines.push(`Socio: ${planData.memberNombre}`);
   lines.push(
-    `Objetivo: ${planData.goal} · Nivel: ${planData.level} · ${planData.daysPerWeek} días/sem`
+    `Objetivo: ${planData.goal}${planData.methodology ? ` · Metodología: ${planData.methodology}` : ''} · ${planData.daysPerWeek} días/sem`
   );
   if (!isWeekly) {
     lines.push(`Vigencia: ${planData.vigenciaLabel}`);

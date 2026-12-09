@@ -17,10 +17,10 @@
 @layer base {
   html {
     font-size: 16px;
-    color-scheme: dark;
+    color-scheme: light;
     scroll-behavior: smooth;
-    background-color: #09090b;
-    color: #ffffff;
+    background-color: #f8fafc;
+    color: #0f172a;
     overflow-x: hidden;
     max-width: 100%;
   }
@@ -29,8 +29,8 @@
     font-family: var(--font-sans);
     font-size: 1rem;
     line-height: 1.5;
-    background-color: #09090b;
-    color: #ffffff;
+    background-color: #f8fafc;
+    color: #0f172a;
     min-height: 100vh;
     overflow-x: hidden;
     max-width: 100%;
@@ -42,150 +42,18 @@
   }
 }
 
-/* Global BLACK HORSE Dark UI Shell (#09090B base, #121215 cards, #27272A borders, #FFFFFF text, #E10600 primary) */
-.bh-dark-shell {
-  background-color: #09090b !important;
-  color: #ffffff !important;
+/* BLACK HORSE Inverted Shell: Black Header (#09090B) + Crisp White/Slate Content (#F8FAFC / #FFFFFF) + Red (#E10600) */
+.bh-light-shell {
+  background-color: #f8fafc;
+  color: #0f172a;
 }
 
-.bh-dark-shell .bg-white,
-.bh-dark-shell .bg-white\/95,
-.bh-dark-shell .bg-white\/90 {
-  background-color: #121215 !important;
-  color: #ffffff;
+.bh-light-shell .border-neutral-200 {
+  border-color: #e2e8f0;
 }
 
-.bh-dark-shell .bg-\[\#F8F9FA\],
-.bh-dark-shell .bg-neutral-50,
-.bh-dark-shell .bg-neutral-50\/50,
-.bh-dark-shell .bg-neutral-50\/70,
-.bh-dark-shell .bg-neutral-50\/80,
-.bh-dark-shell .bg-neutral-50\/90 {
-  background-color: #16161b !important;
-}
-
-.bh-dark-shell .bg-neutral-100,
-.bh-dark-shell .bg-neutral-100\/70,
-.bh-dark-shell .bg-neutral-100\/80,
-.bh-dark-shell .bg-neutral-200 {
-  background-color: #1c1c22 !important;
-}
-
-.bh-dark-shell .bg-neutral-950 {
-  background-color: #1f1f27 !important;
-  color: #ffffff !important;
-}
-
-.bh-dark-shell .border-neutral-100,
-.bh-dark-shell .border-neutral-200,
-.bh-dark-shell .border-neutral-300,
-.bh-dark-shell .border-neutral-200\/90,
-.bh-dark-shell .divide-neutral-100 > :not(:last-child),
-.bh-dark-shell .divide-neutral-200 > :not(:last-child) {
-  border-color: #27272a !important;
-}
-
-.bh-dark-shell .border-neutral-950 {
-  border-color: var(--brand-primary, #e10600) !important;
-}
-
-.bh-dark-shell .text-neutral-950,
-.bh-dark-shell .text-neutral-900,
-.bh-dark-shell .text-neutral-800 {
-  color: #ffffff !important;
-}
-
-.bh-dark-shell .text-neutral-700,
-.bh-dark-shell .text-neutral-600 {
-  color: #d4d4d8 !important;
-}
-
-.bh-dark-shell .text-neutral-500,
-.bh-dark-shell .text-neutral-400 {
-  color: #a1a1aa !important;
-}
-
-.bh-dark-shell input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
-.bh-dark-shell select,
-.bh-dark-shell textarea {
-  background-color: #18181b;
-  color: #ffffff;
-  border-color: #3f3f46;
-}
-
-.bh-dark-shell input::placeholder,
-.bh-dark-shell textarea::placeholder {
-  color: #71717a;
-}
-
-.bh-dark-shell .hover\:bg-neutral-50:hover,
-.bh-dark-shell .hover\:bg-neutral-100:hover,
-.bh-dark-shell .hover\:bg-neutral-50\/90:hover {
-  background-color: #1e1e26 !important;
-}
-
-.bh-dark-shell .hover\:text-neutral-950:hover {
-  color: #ffffff !important;
-}
-
-.bh-dark-shell .hover\:border-neutral-950:hover {
-  border-color: var(--brand-primary, #e10600) !important;
-}
-
-/* Dark-themed semantic banners & alert surfaces */
-.bh-dark-shell .bg-red-50,
-.bh-dark-shell .bg-red-50\/40,
-.bh-dark-shell .bg-red-50\/70,
-.bh-dark-shell .bg-red-100 {
-  background-color: rgba(225, 6, 0, 0.14) !important;
-  border-color: rgba(225, 6, 0, 0.35) !important;
-}
-
-.bh-dark-shell .text-red-950,
-.bh-dark-shell .text-red-900,
-.bh-dark-shell .text-red-800,
-.bh-dark-shell .text-red-700 {
-  color: #fca5a5 !important;
-}
-
-.bh-dark-shell .bg-amber-50,
-.bh-dark-shell .bg-amber-50\/40,
-.bh-dark-shell .bg-amber-50\/50,
-.bh-dark-shell .bg-amber-100 {
-  background-color: rgba(245, 158, 11, 0.13) !important;
-  border-color: rgba(245, 158, 11, 0.32) !important;
-}
-
-.bh-dark-shell .text-amber-950,
-.bh-dark-shell .text-amber-900,
-.bh-dark-shell .text-amber-800 {
-  color: #fde68a !important;
-}
-
-.bh-dark-shell .bg-emerald-50,
-.bh-dark-shell .bg-emerald-50\/50,
-.bh-dark-shell .bg-emerald-100 {
-  background-color: rgba(16, 185, 129, 0.13) !important;
-  border-color: rgba(16, 185, 129, 0.32) !important;
-}
-
-.bh-dark-shell .text-emerald-950,
-.bh-dark-shell .text-emerald-900,
-.bh-dark-shell .text-emerald-800,
-.bh-dark-shell .text-emerald-700 {
-  color: #6ee7b7 !important;
-}
-
-.bh-dark-shell .bg-blue-50,
-.bh-dark-shell .bg-indigo-50 {
-  background-color: rgba(59, 130, 246, 0.13) !important;
-  border-color: rgba(59, 130, 246, 0.32) !important;
-}
-
-.bh-dark-shell .text-blue-900,
-.bh-dark-shell .text-indigo-900,
-.bh-dark-shell .text-indigo-700 {
-  color: #93c5fd !important;
+.bh-light-shell .text-neutral-950 {
+  color: #0f172a;
 }
 
 /* Fluid Tab Icon Micro-Animations */

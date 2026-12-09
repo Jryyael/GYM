@@ -1,26 +1,33 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellRing,
   Check,
   Dumbbell,
   Flame,
   Globe,
+  Mic,
+  MicOff,
   Plus,
   Search,
   Sparkles,
   Trash2,
   UserCheck,
+  Wand2,
 } from 'lucide-react';
 import {
-  CALISTHENICS_CATEGORY,
-  CALISTHENICS_EXERCISES,
-  GYM_MACHINE_CATEGORIES,
-} from '../data/mockData';
+  EXERCISE_GROUPS,
+  EXERCISE_GROUP_CALISTHENICS,
+  ROUTINE_METHODOLOGIES,
+  buildGroupedExerciseCatalog,
+  buildMethodologyRoutineDays,
+  parseVoiceRoutineTranscript,
+} from '../utils/exerciseCatalog';
 import { normalizeText } from '../utils/memberEnrich';
 
 const SERIES_QUICK_OPTIONS = ['3', '4', '5'];
 const REPS_QUICK_OPTIONS = ['10', '12', '15', 'Al fallo', '15 min'];
-const BUILDER_CATEGORIES = [...GYM_MACHINE_CATEGORIES, CALISTHENICS_CATEGORY];
+const REST_QUICK_OPTIONS = ['45s', '60s', '90s', '120s'];
+const GOALS = ['Hipertrofia', 'Pérdida de grasa', 'Fuerza', 'Acondicionamiento'];
 
 function createEmptyDay(dayIndex = 1) {
   return {
@@ -48,6 +55,7 @@ function cloneDays(days = []) {
           name: ex?.name || ex?.nombre || 'Ejercicio',
           series: String(ex?.series || '4'),
           reps: String(ex?.reps || '12'),
+          rest: String(ex?.rest || ex?.descanso || '60s'),
           notes: String(ex?.notes || ex?.notas || ''),
         }))
       : [],
@@ -77,22 +85,10 @@ export default function GuidedRoutineBuilder({
 }) {
   const isCoachPanel = mode === 'coach';
 
-  const activeMachines = useMemo(
-    () =>
-      [...(machines || [])]
-        .filter(
-          (m) =>
-            m &&
-            m.is_active !== false &&
-            (!m.estado || m.estado === 'activa')
-        )
-        .sort((a, b) => Number(a?.sort_order ?? 999) - Number(b?.sort_order ?? 999)),
-    [machines]
-  );
+  const exerciseCatalog = useMemo(() => buildGroupedExerciseCatalog(machines), [machines]);
 
   const activeCoaches = useMemo(
-    () =>
-      (coaches || []).filter((c) => c && c.is_active !== false),
+    () => (coaches || []).filter((c) => c && c.is_active !== false),
     [coaches]
   );
 
@@ -139,12 +135,33 @@ export default function GuidedRoutineBuilder({
   const currentLoadedRoutine = targetType === 'general' ? existingGeneralRoutine : existingMemberRoutine;
 
   const [title, setTitle] = useState('Rutina General del Gimnasio');
+  const [goal, setGoal] = useState('Hipertrofia');
+  const [methodologyId, setMethodologyId] = useState('weider');
   const [days, setDays] = useState(() => [createEmptyDay(1)]);
   const [activeDayIdx, setActiveDayIdx] = useState(0);
-  const [selectedCategory, setSelectedCategory] = useState(BUILDER_CATEGORIES[0]);
+  const [selectedCategory, setSelectedCategory] = useState(EXERCISE_GROUPS[0]);
   const [resolveOpenRequests, setResolveOpenRequests] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
+
+  // Voice Dictation (es-MX) state
+  const recognitionRef = useRef(null);
+  const [isListeningVoice, setIsListeningVoice] = useState(false);
+  const [voiceTranscript, setVoiceTranscript] = useState('');
+  const [voiceStatus, setVoiceStatus] = useState('');
+  const [showManualVoiceBox, setShowManualVoiceBox] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (initialMemberId) {
@@ -169,6 +186,14 @@ export default function GuidedRoutineBuilder({
   useEffect(() => {
     setFeedback(null);
     if (currentLoadedRoutine) {
+      const matchedMeth =
+        ROUTINE_METHODOLOGIES.find(
+          (m) =>
+            normalizeText(m.name) === normalizeText(currentLoadedRoutine.methodology || '') ||
+            m.id === currentLoadedRoutine.methodology
+        ) || ROUTINE_METHODOLOGIES[0];
+      setMethodologyId(matchedMeth.id);
+      setGoal(currentLoadedRoutine.goal || matchedMeth.goal || 'Hipertrofia');
       setTitle(
         currentLoadedRoutine.title ||
           (targetType === 'general' ? 'Rutina General del Gimnasio' : 'Rutina Personalizada')
@@ -244,32 +269,39 @@ export default function GuidedRoutineBuilder({
     return { name: 'Admin', role: 'Admin' };
   }, [isCoachPanel, lockedCoachName, assigneeChoice, activeCoaches]);
 
+  const activeMethodology = useMemo(
+    () =>
+      ROUTINE_METHODOLOGIES.find((m) => m.id === methodologyId) || ROUTINE_METHODOLOGIES[0],
+    [methodologyId]
+  );
+
   const activeDay = days[activeDayIdx] || days[0] || createEmptyDay(1);
 
-  const visibleCatalogItems = useMemo(() => {
-    if (selectedCategory === CALISTHENICS_CATEGORY) {
-      return CALISTHENICS_EXERCISES.map((ex) => ({
-        key: ex.id,
-        sourceType: 'calistenia',
-        machineId: null,
-        category: CALISTHENICS_CATEGORY,
-        name: ex.name,
-        notes: ex.notes,
-        quantity: null,
-      }));
-    }
-    return activeMachines
-      .filter((m) => (m.category || 'Torso, espalda y abdomen') === selectedCategory)
-      .map((m) => ({
-        key: m.id,
-        sourceType: 'machine',
-        machineId: m.id,
-        category: m.category || selectedCategory,
-        name: m.name || m.nombre || 'Equipo',
-        notes: m.notes || m.notas || '',
-        quantity: Number(m.quantity ?? m.unidadesTotales ?? 1),
-      }));
-  }, [selectedCategory, activeMachines]);
+  const visibleCatalogItems = useMemo(
+    () => exerciseCatalog.byGroup[selectedCategory] || [],
+    [exerciseCatalog, selectedCategory]
+  );
+
+  const handleApplyMethodologyTemplate = (tpl) => {
+    setMethodologyId(tpl.id);
+    setGoal(tpl.goal);
+    const nextDays = buildMethodologyRoutineDays({
+      methodologyId: tpl.id,
+      daysCount: tpl.daysPerWeek,
+      catalog: exerciseCatalog,
+    });
+    setDays(nextDays);
+    setActiveDayIdx(0);
+    setTitle(
+      targetType === 'general'
+        ? `Rutina General · ${tpl.name}`
+        : `${tpl.name} · ${selectedMember?.nombre || 'Socio'}`
+    );
+    setFeedback({
+      ok: true,
+      message: `Plantilla "${tpl.name}" cargada con ${nextDays.length} días listos para editar.`,
+    });
+  };
 
   const handleAddDay = () => {
     setDays((prev) => {
@@ -292,16 +324,16 @@ export default function GuidedRoutineBuilder({
   };
 
   const handleAddCatalogItem = (item) => {
-    const defaultReps = item.category === 'Cardio' ? '15 min' : '12';
     const newExercise = {
       uid: `EX-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       sourceType: item.sourceType,
       machineId: item.machineId,
       category: item.category,
       name: item.name,
-      series: '4',
-      reps: defaultReps,
-      notes: '',
+      series: item.defaultSeries || '4',
+      reps: item.defaultReps || (/cardio/i.test(item.name) ? '15 min' : '12'),
+      rest: item.defaultRest || activeMethodology.defaultRest || '60s',
+      notes: item.notes || '',
     };
     setDays((prev) =>
       prev.map((day, idx) =>
@@ -341,6 +373,107 @@ export default function GuidedRoutineBuilder({
     );
   };
 
+  const appendParsedVoiceExercises = (spokenText) => {
+    const parsed = parseVoiceRoutineTranscript(
+      spokenText,
+      exerciseCatalog,
+      activeMethodology.defaultRest || '60s'
+    );
+    if (parsed.length === 0) {
+      setVoiceStatus(
+        'No se detectaron ejercicios claros. Ejemplo: "Press inclinado con mancuernas 4 de 10, lagartijas 3 de 15, fondos 4 de 12".'
+      );
+      return 0;
+    }
+    setDays((prev) =>
+      prev.map((day, idx) =>
+        idx === activeDayIdx
+          ? { ...day, exercises: [...(day.exercises || []), ...parsed] }
+          : day
+      )
+    );
+    setVoiceStatus(
+      `Se agregaron ${parsed.length} ejercicio(s) dictados al ${activeDay.label}. Puedes editar series, reps o descanso.`
+    );
+    return parsed.length;
+  };
+
+  const handleToggleVoiceDictation = () => {
+    if (isListeningVoice && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      setIsListeningVoice(false);
+      return;
+    }
+
+    const SpeechRecognitionCtor =
+      typeof window !== 'undefined'
+        ? window.SpeechRecognition || window.webkitSpeechRecognition
+        : null;
+
+    if (!SpeechRecognitionCtor) {
+      setShowManualVoiceBox(true);
+      setVoiceStatus(
+        'Tu navegador o WebView no expone Web Speech API (es-MX). Escribe o dicta usando el teclado abajo para convertir tu texto a filas.'
+      );
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognitionCtor();
+      recognition.lang = 'es-MX';
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+      recognitionRef.current = recognition;
+
+      let latestText = '';
+      setVoiceTranscript('');
+      setVoiceStatus(
+        'Escuchando en español (es-MX)... Di por ejemplo: "Press inclinado con mancuernas 4 de 10, lagartijas 3 de 15, fondos 4 de 12".'
+      );
+      setIsListeningVoice(true);
+
+      recognition.onresult = (event) => {
+        let combined = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          combined += event.results[i][0]?.transcript || '';
+        }
+        latestText = combined.trim();
+        setVoiceTranscript(latestText);
+      };
+
+      recognition.onerror = (ev) => {
+        setIsListeningVoice(false);
+        setShowManualVoiceBox(true);
+        const errType = ev?.error || 'error';
+        setVoiceStatus(
+          errType === 'not-allowed' || errType === 'service-not-allowed'
+            ? 'Permiso de micrófono denegado. Actívalo en Windows/navegador o usa el recuadro rápido abajo.'
+            : `No se pudo completar el dictado (${errType}). Puedes intentarlo de nuevo o escribirlo abajo.`
+        );
+      };
+
+      recognition.onend = () => {
+        setIsListeningVoice(false);
+        if (latestText) {
+          appendParsedVoiceExercises(latestText);
+        }
+      };
+
+      recognition.start();
+    } catch (err) {
+      setIsListeningVoice(false);
+      setShowManualVoiceBox(true);
+      setVoiceStatus(
+        err?.message || 'Error iniciando el micrófono (es-MX). Usa la caja de texto rápida abajo.'
+      );
+    }
+  };
+
   const handleSave = async () => {
     setFeedback(null);
     if (targetType === 'member' && !selectedMemberId) {
@@ -351,7 +484,7 @@ export default function GuidedRoutineBuilder({
     if (nonEmptyDays.length === 0) {
       setFeedback({
         ok: false,
-        message: 'Haz clic en al menos una máquina o ejercicio de calistenia para armar el día.',
+        message: 'Agrega al menos un ejercicio (por clic, plantilla o dictado por voz) antes de guardar.',
       });
       return;
     }
@@ -365,9 +498,12 @@ export default function GuidedRoutineBuilder({
         member_id: targetType === 'general' ? null : selectedMemberId,
         assigned_by_name: resolvedAssignee.name,
         assigned_by_role: resolvedAssignee.role,
+        goal,
+        methodology: activeMethodology.name,
+        days_per_week: nonEmptyDays.length,
         title:
           title.trim() ||
-          (targetType === 'general' ? 'Rutina General del Gimnasio' : 'Rutina Personalizada'),
+          (targetType === 'general' ? 'Rutina General del Gimnasio' : `${activeMethodology.name} · ${selectedMember?.nombre || 'Socio'}`),
         days: nonEmptyDays.map((d, idx) => ({
           dayIndex: idx + 1,
           label: d.label || `Día ${idx + 1}`,
@@ -383,10 +519,10 @@ export default function GuidedRoutineBuilder({
             : [],
       });
 
-      if (res === false || res?.ok === false) {
+      if (res === false) {
         setFeedback({
           ok: false,
-          message: res?.message || 'No se pudo guardar la rutina.',
+          message: 'No se pudo guardar la rutina.',
         });
       } else {
         setFeedback({
@@ -394,14 +530,14 @@ export default function GuidedRoutineBuilder({
           message:
             res?.message ||
             (targetType === 'general'
-              ? 'Rutina General guardada y visible en /mi-gym.'
-              : `Rutina de ${selectedMember?.nombre || selectedMemberId} guardada en Supabase.`),
+              ? 'Rutina General guardada en public.member_routines.'
+              : `Rutina de ${selectedMember?.nombre || selectedMemberId} guardada correctamente.`),
         });
       }
     } catch (err) {
       setFeedback({
         ok: false,
-        message: err?.message || 'Error al guardar la rutina.',
+        message: err?.message || 'Error guardando la rutina; verifica tu conexión.',
       });
     } finally {
       setIsSaving(false);
@@ -415,20 +551,20 @@ export default function GuidedRoutineBuilder({
 
   return (
     <div className="space-y-4">
-      {/* Encabezado + Selector de Modo y Firma */}
-      <section className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 space-y-4">
+      {/* Encabezado + Selector de Socio, Objetivo y Metodología */}
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-extrabold text-neutral-950 flex items-center gap-2">
-              <Dumbbell className="h-5 w-5" />
-              Asignar Rutinas (Clics Guiados)
+            <h2 className="text-lg font-black text-[#0F172A] flex items-center gap-2">
+              <Dumbbell className="h-5 w-5 text-[#E10600]" />
+              Constructor del Coach (Catálogo Limpio + Dictado por Voz)
             </h2>
-            <p className="text-xs text-neutral-500 mt-0.5">
-              Arma rutinas por días con máquinas activas reales de Supabase y ejercicios de Calistenia y Funcional.
+            <p className="text-xs text-slate-500 mt-0.5">
+              Arma paso a paso o dicta por voz rutinas con catálogo real filtrado (`Máquinas`, `Peso libre` y `Calistenia / Sin equipo`).
             </p>
           </div>
-          <span className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 font-mono text-xs font-bold text-neutral-800">
-            {activeMachines.length} máquinas disponibles · {CALISTHENICS_EXERCISES.length} calistenia
+          <span className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 font-mono text-xs font-bold text-[#0F172A]">
+            {exerciseCatalog.all.length} ejercicios filtrados
           </span>
         </div>
 
@@ -439,20 +575,16 @@ export default function GuidedRoutineBuilder({
             onClick={() => setTargetType('general')}
             className={`text-left rounded-2xl border p-3.5 transition cursor-pointer ${
               targetType === 'general'
-                ? 'border-neutral-950 bg-neutral-950 text-white shadow-xs'
-                : 'border-neutral-200 bg-neutral-50 text-neutral-900 hover:border-neutral-400'
+                ? 'border-[#E10600] bg-[#E10600] text-white shadow-xs'
+                : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-slate-300'
             }`}
           >
             <div className="flex items-center gap-2 text-sm font-extrabold">
               <Globe className="h-4 w-4" />
-              Rutina General
+              Rutina General del Gimnasio
             </div>
-            <p
-              className={`text-xs mt-1 ${
-                targetType === 'general' ? 'text-neutral-300' : 'text-neutral-500'
-              }`}
-            >
-              Rutina base que ven todos los socios en /mi-gym cuando no tienen personalizada.
+            <p className={`text-xs mt-1 ${targetType === 'general' ? 'text-red-100' : 'text-slate-500'}`}>
+              Rutina base que ven todos los socios en /mi-gym si aún no tienen personalizada.
             </p>
           </button>
 
@@ -461,45 +593,41 @@ export default function GuidedRoutineBuilder({
             onClick={() => setTargetType('member')}
             className={`text-left rounded-2xl border p-3.5 transition cursor-pointer ${
               targetType === 'member'
-                ? 'border-neutral-950 bg-neutral-950 text-white shadow-xs'
-                : 'border-neutral-200 bg-neutral-50 text-neutral-900 hover:border-neutral-400'
+                ? 'border-[#E10600] bg-[#E10600] text-white shadow-xs'
+                : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-slate-300'
             }`}
           >
             <div className="flex items-center gap-2 text-sm font-extrabold">
               <UserCheck className="h-4 w-4" />
               Socio Específico
             </div>
-            <p
-              className={`text-xs mt-1 ${
-                targetType === 'member' ? 'text-neutral-300' : 'text-neutral-500'
-              }`}
-            >
-              Busca por nombre o ID (SOC-XXX) para crear o editar su rutina personalizada.
+            <p className={`text-xs mt-1 ${targetType === 'member' ? 'text-red-100' : 'text-slate-500'}`}>
+              Busca por nombre o ID (SOC-XXX) para crear o actualizar su rutina individual.
             </p>
           </button>
         </div>
 
-        {/* Buscador de Socio + Selector de Quién Asigna */}
+        {/* Buscador de Socio + Objetivo + Coach */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1">
           {targetType === 'member' && (
-            <div className="md:col-span-6 space-y-2">
-              <label className="block text-xs font-bold text-neutral-700">
-                Buscar Socio (nombre o SOC-XXX)
+            <div className="md:col-span-5 space-y-2">
+              <label className="block text-xs font-bold text-slate-700">
+                1. Elegir Socio (nombre o SOC-XXX)
               </label>
               <div className="relative">
-                <Search className="h-4 w-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={memberSearch}
                   onChange={(e) => setMemberSearch(e.target.value)}
                   placeholder="Ej. Osvaldo o SOC-111..."
-                  className="w-full rounded-xl border border-neutral-300 bg-white pl-9 pr-3 py-2 text-sm font-semibold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                  className="w-full rounded-xl border border-[#E2E8F0] bg-white pl-9 pr-3 py-2 text-sm font-semibold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
                 />
               </div>
 
-              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pt-0.5">
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pt-0.5">
                 {filteredMembers.length === 0 ? (
-                  <span className="text-xs text-neutral-500">Sin socios que coincidan.</span>
+                  <span className="text-xs text-slate-500">Sin socios que coincidan.</span>
                 ) : (
                   filteredMembers.map((m) => {
                     const isSel = m.id === selectedMemberId;
@@ -511,18 +639,15 @@ export default function GuidedRoutineBuilder({
                         key={m.id}
                         type="button"
                         onClick={() => setSelectedMemberId(m.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
                           isSel
-                            ? 'border-neutral-950 bg-neutral-950 text-white'
-                            : 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-400'
+                            ? 'border-[#0F172A] bg-[#0F172A] text-white'
+                            : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-slate-400'
                         }`}
                       >
                         <span>{m.nombre || m.name}</span>
-                        <span className={`font-mono text-[10px] ${isSel ? 'text-neutral-300' : 'text-neutral-500'}`}>
-                          {m.id}
-                        </span>
                         {hasCustom && (
-                          <span className="rounded bg-emerald-500/20 px-1 text-[9px] font-extrabold text-emerald-600">
+                          <span className="rounded bg-emerald-500/20 px-1 text-[9px] font-extrabold text-emerald-700">
                             Personal
                           </span>
                         )}
@@ -534,12 +659,27 @@ export default function GuidedRoutineBuilder({
             </div>
           )}
 
-          <div className={targetType === 'member' ? 'md:col-span-3' : 'md:col-span-6'}>
-            <label className="block text-xs font-bold text-neutral-700 mb-1.5">
-              Quién asigna la rutina
+          <div className={targetType === 'member' ? 'md:col-span-2' : 'md:col-span-4'}>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Objetivo
+            </label>
+            <select
+              value={goal}
+              onChange={(e) => setGoal(e.target.value)}
+              className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+            >
+              {GOALS.map((g) => (
+                <option key={g} value={g}>{g}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className={targetType === 'member' ? 'md:col-span-2' : 'md:col-span-4'}>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Quién asigna
             </label>
             {isCoachPanel ? (
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm font-extrabold text-neutral-950">
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm font-extrabold text-[#0F172A] truncate">
                 Coach {resolvedAssignee.name}
               </div>
             ) : (
@@ -547,7 +687,7 @@ export default function GuidedRoutineBuilder({
                 value={assigneeChoice}
                 onChange={(e) => setAssigneeChoice(e.target.value)}
                 aria-label="Quién asigna la rutina"
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
               >
                 {activeCoaches.map((c) => (
                   <option key={c.id} value={`coach:${c.id}`}>
@@ -559,25 +699,53 @@ export default function GuidedRoutineBuilder({
             )}
           </div>
 
-          <div className={targetType === 'member' ? 'md:col-span-3' : 'md:col-span-6'}>
-            <label className="block text-xs font-bold text-neutral-700 mb-1.5">
-              Nombre del plan (opcional)
+          <div className={targetType === 'member' ? 'md:col-span-3' : 'md:col-span-4'}>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Nombre del plan
             </label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ej. Hipertrofia 4 días"
-              className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-semibold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              placeholder="Ej. Push / Pull / Legs 6 días"
+              className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-semibold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
             />
+          </div>
+        </div>
+
+        {/* Plantillas Base en 1 Clic */}
+        <div className="pt-2 border-t border-slate-100 space-y-2">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5 text-[#E10600]" />
+            Metodología Base en 1 Clic (opcional para llenar los días rápido)
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+            {ROUTINE_METHODOLOGIES.map((tpl) => {
+              const active = methodologyId === tpl.id;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => handleApplyMethodologyTemplate(tpl)}
+                  className={`text-left rounded-xl border p-2.5 transition cursor-pointer ${
+                    active
+                      ? 'border-[#E10600] bg-red-50/50 text-[#0F172A]'
+                      : 'border-[#E2E8F0] bg-[#F8FAFC] text-slate-700 hover:bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className="text-xs font-black text-[#0F172A]">{tpl.name}</div>
+                  <div className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{tpl.description}</div>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
 
-      {/* Selector de Días + Catálogo por Clics + Ejercicios del Día */}
-      <section className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 space-y-4">
-        {/* Pestañas de Días */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-200">
+      {/* Selector de Días + Dictado por Voz + Catálogo Filtrado + Filas Editables */}
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
+        {/* Días + Enfoque + Botón Micrófono ("Dictar rutina por voz") */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-200">
           <div className="flex flex-wrap items-center gap-1.5">
             {days.map((day, idx) => {
               const isCurrent = idx === activeDayIdx;
@@ -589,8 +757,8 @@ export default function GuidedRoutineBuilder({
                     onClick={() => setActiveDayIdx(idx)}
                     className={`rounded-xl border px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
                       isCurrent
-                        ? 'border-neutral-950 bg-neutral-950 text-white'
-                        : 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-400'
+                        ? 'border-[#E10600] bg-[#E10600] text-white'
+                        : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-slate-400'
                     }`}
                   >
                     {day.label} ({count})
@@ -600,7 +768,7 @@ export default function GuidedRoutineBuilder({
                       type="button"
                       title={`Quitar ${day.label}`}
                       onClick={() => handleRemoveDay(idx)}
-                      className="ml-0.5 rounded-lg p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                      className="ml-0.5 rounded-lg p-1 text-slate-400 hover:text-[#E10600] cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -611,59 +779,125 @@ export default function GuidedRoutineBuilder({
             <button
               type="button"
               onClick={handleAddDay}
-              className="inline-flex items-center gap-1 rounded-xl border border-dashed border-neutral-400 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-xl border border-dashed border-slate-400 bg-white px-3 py-1.5 text-xs font-bold text-[#0F172A] hover:border-[#0F172A] cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" /> Agregar día
             </button>
           </div>
 
-          <input
-            type="text"
-            value={activeDay.focus || ''}
-            onChange={(e) =>
-              setDays((prev) =>
-                prev.map((d, idx) => (idx === activeDayIdx ? { ...d, focus: e.target.value } : d))
-              )
-            }
-            placeholder={`Enfoque ${activeDay.label} (ej. Pecho y Tríceps)`}
-            className="w-full sm:w-64 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-900 focus:bg-white focus:border-neutral-950 focus:outline-none"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={activeDay.focus || ''}
+              onChange={(e) =>
+                setDays((prev) =>
+                  prev.map((d, idx) => (idx === activeDayIdx ? { ...d, focus: e.target.value } : d))
+                )
+              }
+              placeholder={`Enfoque ${activeDay.label} (ej. Pecho y Tríceps)`}
+              className="w-full sm:w-56 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#0F172A] focus:bg-white focus:border-[#E10600] focus:outline-none"
+            />
+
+            <button
+              type="button"
+              onClick={handleToggleVoiceDictation}
+              className={`whitespace-nowrap inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer shadow-xs ${
+                isListeningVoice
+                  ? 'bg-[#E10600] text-white animate-pulse ring-2 ring-red-300'
+                  : 'bg-[#09090B] text-white hover:bg-zinc-800'
+              }`}
+            >
+              {isListeningVoice ? (
+                <>
+                  <MicOff className="h-4 w-4 text-white shrink-0" />
+                  <span>Detener dictado</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="h-4 w-4 text-[#E10600] shrink-0" />
+                  <span>Dictar rutina por voz</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowManualVoiceBox((v) => !v)}
+              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-2 text-xs font-bold text-[#0F172A] hover:bg-slate-100 cursor-pointer"
+              title="Escribir o pegar dictado rápido"
+            >
+              <Wand2 className="h-3.5 w-3.5 text-[#E10600]" /> Texto a rutina
+            </button>
+          </div>
         </div>
 
-        {/* Categorías Clickables */}
+        {/* Estado / Transcript del Dictado por Voz */}
+        {(voiceStatus || voiceTranscript || showManualVoiceBox) && (
+          <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2.5">
+            {voiceStatus && (
+              <div className="text-xs font-semibold text-[#0F172A] flex items-center gap-2">
+                <Mic className={`h-3.5 w-3.5 shrink-0 ${isListeningVoice ? 'text-[#E10600] animate-bounce' : 'text-slate-600'}`} />
+                <span>{voiceStatus}</span>
+              </div>
+            )}
+            {(showManualVoiceBox || voiceTranscript) && (
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={voiceTranscript}
+                  onChange={(e) => setVoiceTranscript(e.target.value)}
+                  placeholder='Ej: Press inclinado con mancuernas 4 de 10, lagartijas 3 de 15, fondos 4 de 12'
+                  className="flex-1 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => appendParsedVoiceExercises(voiceTranscript)}
+                  style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
+                  className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold hover:brightness-110 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Convertir a filas en {activeDay.label}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Categorías Agrupadas: Máquinas | Peso libre | Calistenia / Sin equipo */}
         <div className="space-y-2.5">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-neutral-600 flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5" />
-            1. Elige categoría y haz clic para agregar al {activeDay.label}
+          <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5 text-[#E10600]" />
+            2. Elige grupo y haz clic para agregar a {activeDay.label} (catálogo real sin mobiliario)
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {BUILDER_CATEGORIES.map((cat) => {
+            {EXERCISE_GROUPS.map((cat) => {
               const active = selectedCategory === cat;
-              const isCal = cat === CALISTHENICS_CATEGORY;
+              const isCal = cat === EXERCISE_GROUP_CALISTHENICS;
+              const count = (exerciseCatalog.byGroup[cat] || []).length;
               return (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setSelectedCategory(cat)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-extrabold transition cursor-pointer ${
                     active
-                      ? isCal
-                        ? 'border-amber-500 bg-amber-500 text-neutral-950'
-                        : 'border-neutral-950 bg-neutral-950 text-white'
-                      : 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-400'
+                      ? 'border-[#E10600] bg-[#E10600] text-white'
+                      : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-slate-400'
                   }`}
                 >
                   {isCal && <Flame className="h-3.5 w-3.5" />}
-                  {cat}
+                  <span>{cat}</span>
+                  <span className={`font-mono text-[10px] ${active ? 'text-red-100' : 'text-slate-500'}`}>
+                    ({count})
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          {/* Chips de Máquinas / Calistenia */}
+          {/* Chips de Ejercicios */}
           {visibleCatalogItems.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-xs text-neutral-500">
-              No hay máquinas disponibles (`is_active = true`) en la categoría <strong>{selectedCategory}</strong>.
+            <div className="rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] p-4 text-xs text-slate-500">
+              No hay ejercicios disponibles en <strong>{selectedCategory}</strong>.
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -672,18 +906,18 @@ export default function GuidedRoutineBuilder({
                   key={item.key}
                   type="button"
                   onClick={() => handleAddCatalogItem(item)}
-                  className="text-left rounded-xl border border-neutral-200 bg-neutral-50 hover:border-neutral-950 hover:bg-white p-2.5 flex items-center justify-between gap-2 transition cursor-pointer group"
+                  className="text-left rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#E10600] hover:bg-white p-2.5 flex items-center justify-between gap-2 transition cursor-pointer group"
                 >
                   <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-neutral-950 truncate">
+                    <div className="text-xs font-extrabold text-[#0F172A] truncate">
                       {item.name}
                     </div>
-                    <div className="text-[11px] text-neutral-500 truncate">
-                      {item.notes || item.category}
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {item.notes || item.muscle || item.category}
                       {item.quantity ? ` · ${item.quantity} u.` : ''}
                     </div>
                   </div>
-                  <span className="shrink-0 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-neutral-950 text-white text-xs font-bold group-hover:scale-105 transition">
+                  <span className="shrink-0 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#0F172A] text-white text-xs font-bold group-hover:bg-[#E10600] transition">
                     <Plus className="h-3.5 w-3.5" />
                   </span>
                 </button>
@@ -692,97 +926,133 @@ export default function GuidedRoutineBuilder({
           )}
         </div>
 
-        {/* Lista de Ejercicios en el Día Actual */}
-        <div className="space-y-2.5 pt-2 border-t border-neutral-200">
+        {/* Lista Editable de Ejercicios en el Día Actual */}
+        <div className="space-y-2.5 pt-2 border-t border-slate-200">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-extrabold text-neutral-950">
-              2. Ejercicios en {activeDay.label} ({activeDay.exercises?.length || 0})
+            <h3 className="text-sm font-black text-[#0F172A]">
+              3. Ejercicios editables en {activeDay.label} ({activeDay.exercises?.length || 0})
             </h3>
-            <span className="text-xs text-neutral-500">
+            <span className="text-xs font-semibold text-slate-500">
               Total en rutina: {totalExercisesCount} ejercicio(s) en {days.length} día(s)
             </span>
           </div>
 
           {!activeDay.exercises || activeDay.exercises.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-neutral-300 p-6 text-center text-xs text-neutral-500">
-              Haz clic en cualquier máquina o ejercicio de <strong>Calistenia y Funcional</strong> arriba para agregarlo a {activeDay.label}.
+            <div className="rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] p-6 text-center text-xs text-slate-500">
+              Usa los botones de arriba, elige una metodología o presiona <strong>&ldquo;Dictar rutina por voz&rdquo;</strong> para llenar {activeDay.label}.
             </div>
           ) : (
             <div className="space-y-2.5">
               {activeDay.exercises.map((ex, exIdx) => (
                 <div
                   key={ex.uid}
-                  className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 space-y-2.5"
+                  className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 space-y-2.5"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-md bg-neutral-950 px-2 py-0.5 font-mono text-[10px] font-extrabold text-white">
-                          #{exIdx + 1}
-                        </span>
-                        <span className="text-sm font-extrabold text-neutral-950">{ex.name}</span>
-                        <span className="rounded-full border border-neutral-200 bg-white px-2 py-0.5 text-[10px] font-bold text-neutral-600">
-                          {ex.category || 'Ejercicio'}
-                        </span>
-                      </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                      <span className="rounded-md bg-[#0F172A] px-2 py-0.5 font-mono text-[10px] font-extrabold text-white shrink-0">
+                        #{exIdx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={ex.name}
+                        onChange={(e) => handleUpdateExercise(ex.uid, { name: e.target.value })}
+                        className="flex-1 min-w-0 rounded-lg border border-transparent hover:border-slate-300 focus:border-[#E10600] bg-transparent focus:bg-white px-2 py-0.5 text-sm font-extrabold text-[#0F172A] focus:outline-none"
+                      />
+                      <span className="hidden sm:inline rounded-full border border-[#E2E8F0] bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 shrink-0">
+                        {ex.category || 'Ejercicio'}
+                      </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => handleRemoveExercise(ex.uid)}
                       title="Quitar ejercicio"
-                      className="rounded-lg p-1.5 text-neutral-400 hover:bg-white hover:text-red-600 cursor-pointer"
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-white hover:text-[#E10600] cursor-pointer shrink-0"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
-                    {/* Selectores rápidos de Series */}
-                    <div className="md:col-span-3 flex flex-wrap items-center gap-1">
-                      <span className="text-[11px] font-bold text-neutral-600 mr-1">Series:</span>
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
+                    {/* Series */}
+                    <div className="lg:col-span-3 flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] font-bold text-slate-600 mr-1">Series:</span>
                       {SERIES_QUICK_OPTIONS.map((sVal) => (
                         <button
                           key={sVal}
                           type="button"
                           onClick={() => handleUpdateExercise(ex.uid, { series: sVal })}
-                          className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-extrabold cursor-pointer transition ${
+                          className={`rounded-lg border px-2 py-1 font-mono text-xs font-extrabold cursor-pointer transition ${
                             String(ex.series) === sVal
-                              ? 'border-neutral-950 bg-neutral-950 text-white'
-                              : 'border-neutral-300 bg-white text-neutral-800 hover:border-neutral-950'
+                              ? 'border-[#E10600] bg-[#E10600] text-white'
+                              : 'border-[#E2E8F0] bg-white text-[#0F172A] hover:border-slate-400'
                           }`}
                         >
                           {sVal}
                         </button>
                       ))}
+                      <input
+                        type="text"
+                        aria-label="Series personalizadas"
+                        value={ex.series}
+                        onChange={(e) => handleUpdateExercise(ex.uid, { series: e.target.value })}
+                        className="w-11 rounded-lg border border-[#E2E8F0] bg-white px-1.5 py-1 text-center font-mono text-xs font-bold text-[#0F172A]"
+                      />
                     </div>
 
-                    {/* Selectores rápidos de Repeticiones / Tiempo */}
-                    <div className="md:col-span-5 flex flex-wrap items-center gap-1">
-                      <span className="text-[11px] font-bold text-neutral-600 mr-1">Reps:</span>
+                    {/* Repeticiones */}
+                    <div className="lg:col-span-4 flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] font-bold text-slate-600 mr-1">Reps:</span>
                       {REPS_QUICK_OPTIONS.map((rVal) => (
                         <button
                           key={rVal}
                           type="button"
                           onClick={() => handleUpdateExercise(ex.uid, { reps: rVal })}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer transition ${
+                          className={`rounded-lg border px-2 py-1 text-xs font-bold cursor-pointer transition ${
                             String(ex.reps) === rVal
-                              ? 'border-neutral-950 bg-neutral-950 text-white'
-                              : 'border-neutral-300 bg-white text-neutral-800 hover:border-neutral-950'
+                              ? 'border-[#E10600] bg-[#E10600] text-white'
+                              : 'border-[#E2E8F0] bg-white text-[#0F172A] hover:border-slate-400'
                           }`}
                         >
                           {rVal}
                         </button>
                       ))}
+                      <input
+                        type="text"
+                        aria-label="Repeticiones personalizadas"
+                        value={ex.reps}
+                        onChange={(e) => handleUpdateExercise(ex.uid, { reps: e.target.value })}
+                        className="w-16 rounded-lg border border-[#E2E8F0] bg-white px-1.5 py-1 text-center font-mono text-xs font-bold text-[#0F172A]"
+                      />
                     </div>
 
-                    {/* Nota breve opcional */}
-                    <div className="md:col-span-4">
+                    {/* Descanso */}
+                    <div className="lg:col-span-3 flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] font-bold text-slate-600 mr-1">Descanso:</span>
+                      {REST_QUICK_OPTIONS.map((restVal) => (
+                        <button
+                          key={restVal}
+                          type="button"
+                          onClick={() => handleUpdateExercise(ex.uid, { rest: restVal })}
+                          className={`rounded-lg border px-1.5 py-1 font-mono text-[11px] font-bold cursor-pointer transition ${
+                            String(ex.rest || '60s') === restVal
+                              ? 'border-[#0F172A] bg-[#0F172A] text-white'
+                              : 'border-[#E2E8F0] bg-white text-[#0F172A] hover:border-slate-400'
+                          }`}
+                        >
+                          {restVal}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Nota breve */}
+                    <div className="lg:col-span-2">
                       <input
                         type="text"
                         value={ex.notes || ''}
                         onChange={(e) => handleUpdateExercise(ex.uid, { notes: e.target.value })}
-                        placeholder="Nota opcional (ej. pausa 2s)"
-                        className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                        placeholder="Nota..."
+                        className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs text-[#0F172A] focus:border-[#E10600] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -800,7 +1070,7 @@ export default function GuidedRoutineBuilder({
                 type="checkbox"
                 checked={resolveOpenRequests}
                 onChange={(e) => setResolveOpenRequests(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-neutral-950 cursor-pointer"
+                className="mt-0.5 h-4 w-4 accent-[#E10600] cursor-pointer"
               />
               <div>
                 <div className="flex items-center gap-1.5">
@@ -832,10 +1102,10 @@ export default function GuidedRoutineBuilder({
         )}
 
         {/* Pie: Firma + Guardar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-neutral-200">
-          <div className="text-xs font-semibold text-neutral-700">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-200">
+          <div className="text-xs font-semibold text-slate-600">
             Firma visible en /mi-gym:{' '}
-            <strong className="text-neutral-950">
+            <strong className="text-[#0F172A]">
               {targetType === 'general'
                 ? 'Rutina General del Gimnasio · Puedes pedir tu rutina personalizada al Coach'
                 : resolvedAssignee.role === 'Admin'
@@ -848,8 +1118,8 @@ export default function GuidedRoutineBuilder({
             type="button"
             disabled={isSaving}
             onClick={handleSave}
-            style={theme?.buttonStyle}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-950 text-white px-5 py-2.5 text-sm font-extrabold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
+            className="inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-extrabold hover:brightness-110 disabled:opacity-50 cursor-pointer shadow-sm"
           >
             <Check className="h-4 w-4" />
             {isSaving

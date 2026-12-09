@@ -498,58 +498,60 @@ export default function StaffLoginPage({
   };
 
   return (
-    <div className="bh-dark-shell min-h-screen w-full bg-[#09090B] text-white flex flex-col justify-between p-4 sm:p-6">
-      <header className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-        <BlackHorseLogo
-          variant="horizontal"
-          brandName={gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}
-          slogan={gymState?.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
-          logoUrl={gymState?.gymConfig?.logoUrl}
-          primaryColor={gymState?.gymConfig?.brandPrimary || '#E10600'}
-          accentColor={gymState?.gymConfig?.brandAccent || '#FFFFFF'}
-          lightText
-          size="md"
-        />
-        <nav
-          aria-label="Selector de paneles"
-          className="inline-flex rounded-xl border border-zinc-800 bg-[#121215] p-1 gap-1 shadow-2xs"
-        >
-          <a
-            href="/admin"
-            onClick={(e) => {
-              e.preventDefault();
-              if (typeof window !== 'undefined') window.location.href = '/admin';
-            }}
-            className="rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white"
+    <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col justify-between">
+      <header className="w-full bg-[#09090B] border-b border-[#27272A] px-4 sm:px-6 py-3">
+        <div className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <BlackHorseLogo
+            variant="horizontal"
+            brandName={gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}
+            slogan={gymState?.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
+            logoUrl={gymState?.gymConfig?.logoUrl}
+            primaryColor={gymState?.gymConfig?.brandPrimary || '#E10600'}
+            accentColor={gymState?.gymConfig?.brandAccent || '#FFFFFF'}
+            lightText
+            size="md"
+          />
+          <nav
+            aria-label="Selector de paneles"
+            className="inline-flex rounded-xl border border-[#27272A] bg-[#18181B] p-1 gap-1 shadow-2xs"
           >
-            Admin
-          </a>
-          <a
-            href="/coach"
-            onClick={(e) => {
-              e.preventDefault();
-              if (typeof window !== 'undefined') window.location.href = '/coach';
-            }}
-            className="rounded-lg px-3 py-1.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100"
-          >
-            Coach
-          </a>
-          <a
-            href="/mi-gym"
-            onClick={(e) => {
-              e.preventDefault();
-              if (typeof window !== 'undefined') window.location.href = '/mi-gym';
-            }}
-            className="rounded-lg px-3 py-1.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100"
-          >
-            Portal Socios
-          </a>
-        </nav>
+            <a
+              href="/admin"
+              onClick={(e) => {
+                e.preventDefault();
+                if (typeof window !== 'undefined') window.location.href = '/admin';
+              }}
+              className="rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white"
+            >
+              Admin
+            </a>
+            <a
+              href="/coach"
+              onClick={(e) => {
+                e.preventDefault();
+                if (typeof window !== 'undefined') window.location.href = '/coach';
+              }}
+              className="rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white transition"
+            >
+              Coach
+            </a>
+            <a
+              href="/mi-gym"
+              onClick={(e) => {
+                e.preventDefault();
+                if (typeof window !== 'undefined') window.location.href = '/mi-gym';
+              }}
+              className="rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white transition"
+            >
+              Portal Socios
+            </a>
+          </nav>
+        </div>
       </header>
 
       {/* Main Centered Auth Container */}
-      <main className="w-full max-w-2xl mx-auto my-8 space-y-4">
-        <div className="rounded-2xl border border-neutral-200 bg-white p-6 sm:p-7 shadow-sm space-y-5">
+      <main className="w-full max-w-2xl mx-auto my-8 px-4 space-y-4">
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 sm:p-7 shadow-sm space-y-5">
           <div className="flex flex-col items-center text-center space-y-2">
             <div className="rounded-2xl bg-[#09090B] px-5 py-3 shadow-sm">
               <BlackHorseLogo

@@ -373,16 +373,18 @@ export default function Navbar({
         style={isActive ? { backgroundColor: 'var(--brand-primary, #E10600)', color: '#FFFFFF', borderColor: 'var(--brand-primary, #E10600)' } : undefined}
         className={`bh-nav-tab group flex-1 whitespace-nowrap shrink-0 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs sm:text-sm font-bold cursor-pointer ${
           isActive
-            ? 'shadow-md shadow-red-950/30'
-            : isDarkHeader
-            ? 'text-zinc-300 hover:text-white hover:bg-white/10'
-            : 'text-neutral-700 hover:text-neutral-950 hover:bg-neutral-200/60'
+            ? 'shadow-sm shadow-red-600/20'
+            : 'text-[#0F172A] hover:bg-slate-100 hover:text-slate-950'
         }`}
       >
         <Icon className="bh-nav-icon h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
         <span>{item.label}</span>
         {item.id === 'routines' && pendingCoachRequestsCount > 0 && (
-          <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white text-[#E10600] px-1 font-mono text-[10px] font-extrabold">
+          <span
+            className={`inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-extrabold ${
+              isActive ? 'bg-white text-[#E10600]' : 'bg-[#E10600] text-white'
+            }`}
+          >
             {pendingCoachRequestsCount}
           </span>
         )}
@@ -393,119 +395,120 @@ export default function Navbar({
   return (
     <>
     <header
-      style={theme?.headerStyle}
-      className={`sticky top-0 z-40 w-full max-w-full overflow-x-hidden border-b backdrop-blur-md transition-colors ${subtleBorder}`}
+      style={{ backgroundColor: '#09090B', color: '#FFFFFF' }}
+      className="sticky top-0 z-40 w-full max-w-full overflow-x-hidden shadow-xs"
     >
-      <div className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 lg:px-8">
-        {/* Compact Single-Band Top Row */}
-        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 py-1.5 sm:py-2">
-          {/* Left: Brand Identity (BLACK HORSE SVG / Custom Multi-Gym) + Occupancy + Quick Hardware Actions */}
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => onSelectTab('membresias')}
-              className="inline-flex items-center text-left cursor-pointer group shrink-0 py-0.5"
-            >
-              <BlackHorseLogo
-                variant="auto"
-                brandName={theme?.brandName || gymConfig?.nombreGym || 'BLACK HORSE'}
-                slogan={theme?.brandSlogan || gymConfig?.eslogan || 'WE MAKE PRO ATHLETES'}
-                logoUrl={gymConfig?.logoUrl}
-                primaryColor={theme?.brandPrimary || '#E10600'}
-                accentColor={theme?.brandAccent || '#FFFFFF'}
-                lightText={isDarkHeader}
-                size="sm"
-              />
-            </button>
+      <div className="w-full bg-[#09090B] border-b border-[#27272A]">
+        <div className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 lg:px-8">
+          {/* Compact Single-Band Black Top Row */}
+          <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 py-2">
+            {/* Left: Brand Identity (BLACK HORSE SVG / Custom Multi-Gym) + Occupancy + Quick Hardware Actions */}
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => onSelectTab('membresias')}
+                className="inline-flex items-center text-left cursor-pointer group shrink-0 py-0.5"
+              >
+                <BlackHorseLogo
+                  variant="auto"
+                  brandName={theme?.brandName || gymConfig?.nombreGym || 'BLACK HORSE'}
+                  slogan={theme?.brandSlogan || gymConfig?.eslogan || 'WE MAKE PRO ATHLETES'}
+                  logoUrl={gymConfig?.logoUrl}
+                  primaryColor={theme?.brandPrimary || '#E10600'}
+                  accentColor={theme?.brandAccent || '#FFFFFF'}
+                  lightText={true}
+                  size="sm"
+                />
+              </button>
 
-            <div
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-[#18181B] px-2.5 py-1 text-[11px] text-white whitespace-nowrap shadow-2xs"
-            >
-              <span>
-                <span className="text-zinc-300 font-medium">En gym: </span>
-                <strong className="font-mono font-extrabold text-white">{liveOccupancy}</strong>
-              </span>
-              <span className="text-zinc-600">|</span>
-              <span>
-                <span className="text-zinc-300 font-medium">Socios: </span>
-                <strong className="font-mono font-extrabold text-white">{totalMembers}</strong>
-              </span>
+              <div
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#18181B] px-2.5 py-1 text-[11px] text-white whitespace-nowrap shadow-2xs"
+              >
+                <span>
+                  <span className="text-zinc-300 font-medium">En gym: </span>
+                  <strong className="font-mono font-extrabold text-white">{liveOccupancy}</strong>
+                </span>
+                <span className="text-zinc-600">|</span>
+                <span>
+                  <span className="text-zinc-300 font-medium">Socios: </span>
+                  <strong className="font-mono font-extrabold text-white">{totalMembers}</strong>
+                </span>
+              </div>
+
+              {onOpenSecondMonitor && (
+                <button
+                  type="button"
+                  onClick={onOpenSecondMonitor}
+                  title="Abrir pantalla del Segundo Monitor"
+                  className="hidden sm:inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#18181B] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-zinc-800 hover:border-zinc-600 transition cursor-pointer shrink-0 shadow-2xs"
+                >
+                  <Monitor className="h-3.5 w-3.5 text-zinc-200 shrink-0 pointer-events-none" />
+                  <span className="pointer-events-none text-white">2do Monitor</span>
+                </button>
+              )}
+
+              {onQuickOpenDoor && (
+                <button
+                  type="button"
+                  onClick={onQuickOpenDoor}
+                  style={theme?.buttonStyle}
+                  title="Enviar pulso para abrir puerta / torniquete"
+                  className="relative z-10 whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold hover:opacity-90 transition cursor-pointer select-none shrink-0"
+                >
+                  <DoorOpen className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
+                  <span className="pointer-events-none">Abrir Torniquete</span>
+                </button>
+              )}
             </div>
 
-            {onOpenSecondMonitor && (
-              <button
-                type="button"
-                onClick={onOpenSecondMonitor}
-                title="Abrir pantalla del Segundo Monitor"
-                className="hidden sm:inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg border border-zinc-700 bg-[#18181B] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-zinc-800 hover:border-zinc-500 transition cursor-pointer shrink-0 shadow-2xs"
+            {/* Right Utilities: Peripheral Strip, Discrete Sync Badge & Compact Menu */}
+            <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
+              {/* Compact 4-Peripheral Status Strip (Top/Right) */}
+              <div
+                aria-label="Estado de periféricos"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#27272A] bg-[#18181B] px-1.5 py-0.5"
               >
-                <Monitor className="h-3.5 w-3.5 text-zinc-200 shrink-0 pointer-events-none" />
-                <span className="pointer-events-none text-white">2do Monitor</span>
-              </button>
-            )}
+                {peripheralItems.map((hw) => {
+                  const HwIcon = hw.icon;
+                  return (
+                    <button
+                      key={hw.id}
+                      type="button"
+                      onClick={() => onSelectTab('access')}
+                      title={`${hw.label}: ${hw.connected ? 'Conectado' : hardwareNotDetected ? 'Sin puente WebView2' : 'Desconectado'}`}
+                      aria-label={`${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`}
+                      className={`h-6 w-6 inline-flex items-center justify-center rounded-md border transition cursor-pointer ${
+                        hw.connected
+                          ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/30'
+                          : 'bg-rose-500/20 text-rose-400 border-rose-500/40 hover:bg-rose-500/30'
+                      }`}
+                    >
+                      <HwIcon className="h-3 w-3 shrink-0 pointer-events-none" />
+                    </button>
+                  );
+                })}
+              </div>
 
-            {onQuickOpenDoor && (
-              <button
-                type="button"
-                onClick={onQuickOpenDoor}
-                style={theme?.buttonStyle}
-                title="Enviar pulso para abrir puerta / torniquete"
-                className="relative z-10 whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold hover:opacity-90 transition cursor-pointer select-none shrink-0"
-              >
-                <DoorOpen className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
-                <span className="pointer-events-none">Abrir Torniquete</span>
-              </button>
-            )}
-          </div>
-
-          {/* Right Utilities: Peripheral Strip, Discrete Sync Badge & Compact Menu */}
-          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
-            {/* Compact 4-Peripheral Status Strip (Top/Right) */}
-            <div
-              aria-label="Estado de periféricos"
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-[#18181B] px-1.5 py-0.5"
-            >
-              {peripheralItems.map((hw) => {
-                const HwIcon = hw.icon;
-                return (
-                  <button
-                    key={hw.id}
-                    type="button"
-                    onClick={() => onSelectTab('access')}
-                    title={`${hw.label}: ${hw.connected ? 'Conectado' : hardwareNotDetected ? 'Sin puente WebView2' : 'Desconectado'}`}
-                    aria-label={`${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`}
-                    className={`h-6 w-6 inline-flex items-center justify-center rounded-md border transition cursor-pointer ${
-                      hw.connected
-                        ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/30'
-                        : 'bg-rose-500/20 text-rose-400 border-rose-500/40 hover:bg-rose-500/30'
-                    }`}
-                  >
-                    <HwIcon className="h-3 w-3 shrink-0 pointer-events-none" />
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Discrete Sync Indicator Pill */}
-            <div className="relative" ref={systemMenuRef}>
-              <button
-                type="button"
-                aria-expanded={showSystemMenu}
-                onClick={() => {
-                  setShowUserMenu(false);
-                  setShowSystemMenu((prev) => !prev);
-                }}
-                title={`${syncStatusLabel} · ${usbLabel} · ${turnLabel}`}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                  isOfflineEffective
-                    ? 'border-rose-500/50 bg-rose-950/70 text-rose-200 hover:bg-rose-900/70'
-                    : 'border-zinc-700 bg-[#18181B] text-white hover:bg-zinc-800 hover:border-zinc-500'
-                }`}
-              >
-                <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${statusDotClass}`} />
-                <span>{statusPillLabel}</span>
-                <ChevronDown className="h-3 w-3 text-zinc-300 shrink-0" />
-              </button>
+              {/* Discrete Sync Indicator Pill */}
+              <div className="relative" ref={systemMenuRef}>
+                <button
+                  type="button"
+                  aria-expanded={showSystemMenu}
+                  onClick={() => {
+                    setShowUserMenu(false);
+                    setShowSystemMenu((prev) => !prev);
+                  }}
+                  title={`${syncStatusLabel} · ${usbLabel} · ${turnLabel}`}
+                  className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                    isOfflineEffective
+                      ? 'border-rose-500/50 bg-rose-950/70 text-rose-200 hover:bg-rose-900/70'
+                      : 'border-[#27272A] bg-[#18181B] text-white hover:bg-zinc-800 hover:border-zinc-600'
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${statusDotClass}`} />
+                  <span>{statusPillLabel}</span>
+                  <ChevronDown className="h-3 w-3 text-zinc-300 shrink-0" />
+                </button>
 
               {showSystemMenu &&
                 (() => {
@@ -790,12 +793,13 @@ export default function Navbar({
                 )}
               </div>
             </div>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Desktop Unified Single-Row Full-Width Horizontal Navigation Bar */}
-      <div className={`hidden md:block w-full border-t ${subtleBorder} ${subtleBg}`}>
+      {/* Desktop Unified Single-Row Full-Width Horizontal Navigation Bar (White surface below Black Header) */}
+      <div className="hidden md:block w-full border-b border-[#E2E8F0] bg-white">
         <nav
           aria-label="Navegación principal"
           className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-8 py-1.5 flex items-center justify-between gap-1.5 overflow-x-auto"
@@ -805,7 +809,7 @@ export default function Navbar({
       </div>
 
       {/* Franja Central de Turno, Rol/Operador, Cambio de Turno y Cerrar Caja debajo de pestañas */}
-      <div className="w-full border-t border-zinc-800/90 bg-[#09090B]/95 px-3 sm:px-6 py-2">
+      <div className="w-full border-b border-[#E2E8F0] bg-[#F8FAFC] px-3 sm:px-6 py-2">
         <div className="mx-auto w-full max-w-[1440px] flex flex-wrap items-center justify-center gap-2.5 sm:gap-3.5">
           <ShiftAnimatedBadge
             shift={currentShift}
@@ -814,15 +818,15 @@ export default function Navbar({
           />
 
           <div
-            className="inline-flex items-center gap-2 rounded-xl border border-zinc-700 bg-[#18181B] px-3.5 py-1.5 text-xs sm:text-sm font-black tracking-wide text-white shadow-sm"
+            className="inline-flex items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-1.5 text-xs sm:text-sm font-black tracking-wide text-[#0F172A] shadow-2xs"
             title={`Operador activo: ${activeUser?.nombre || 'Admin'} (${activeRoleLabel})`}
           >
             <RoleIcon rol={activeRole} className="h-4 w-4 text-[#E10600] shrink-0" />
             <span className="uppercase text-[#E10600] font-black">
               {String(activeRoleLabel || 'ADMIN').toUpperCase()}
             </span>
-            <span className="text-zinc-500 font-bold">·</span>
-            <span className="text-white font-extrabold truncate max-w-[200px] sm:max-w-xs">
+            <span className="text-slate-300 font-bold">·</span>
+            <span className="text-[#0F172A] font-extrabold truncate max-w-[200px] sm:max-w-xs">
               {activeUser?.nombre || 'Osvaldo Sánchez'}
             </span>
           </div>
@@ -832,9 +836,9 @@ export default function Navbar({
               type="button"
               onClick={onLockOrSwitchOperator}
               title="Cambiar turno o cambiar de operador"
-              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-600 bg-[#18181B] px-3.5 py-1.5 text-xs sm:text-sm font-bold text-zinc-100 hover:bg-zinc-800 hover:border-zinc-400 transition cursor-pointer shrink-0"
+              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs sm:text-sm font-bold text-[#0F172A] hover:bg-slate-100 hover:border-slate-400 transition cursor-pointer shrink-0 shadow-2xs"
             >
-              <RefreshCw className="h-3.5 w-3.5 text-zinc-300 shrink-0 pointer-events-none" />
+              <RefreshCw className="h-3.5 w-3.5 text-slate-600 shrink-0 pointer-events-none" />
               <span className="pointer-events-none">Cambiar turno / operador</span>
             </button>
           )}
@@ -845,10 +849,10 @@ export default function Navbar({
               onClick={onCloseCashShift}
               title={isCashOpen ? 'Ir a Cerrar Caja / Corte de Turno' : 'Caja cerrada · Ir a abrir turno'}
               style={isCashOpen ? { backgroundColor: 'var(--brand-primary, #E10600)', color: '#FFFFFF' } : undefined}
-              className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs sm:text-sm font-black transition cursor-pointer shrink-0 shadow-md ${
+              className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs sm:text-sm font-black transition cursor-pointer shrink-0 shadow-sm ${
                 isCashOpen
-                  ? 'shadow-[#E10600]/25 hover:brightness-110'
-                  : 'border border-zinc-700 bg-[#18181B] text-zinc-300 hover:bg-zinc-800'
+                  ? 'shadow-[#E10600]/20 hover:brightness-110'
+                  : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-100'
               }`}
             >
               <Lock className="h-3.5 w-3.5 shrink-0 pointer-events-none" />

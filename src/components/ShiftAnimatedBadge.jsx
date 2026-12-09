@@ -17,27 +17,27 @@ export default function ShiftAnimatedBadge({
     normalized === 'Vespertino'
       ? {
           container:
-            'border-indigo-500/40 bg-gradient-to-r from-[#131426] via-[#19162d] to-[#121215] text-indigo-100',
+            'border-indigo-200 bg-indigo-50 text-indigo-950 shadow-2xs',
           iconWrap:
-            'bg-gradient-to-br from-indigo-700 to-violet-600 text-amber-200 shadow-xs ring-1 ring-indigo-400/50',
-          accentText: 'text-indigo-300',
+            'bg-gradient-to-br from-indigo-700 to-violet-600 text-amber-200 shadow-xs ring-1 ring-indigo-300',
+          accentText: 'text-indigo-700',
           sublabel: 'Lun-Vie · 14:00 hrs en adelante',
         }
       : normalized === 'Fin de Semana'
       ? {
           container:
-            'border-red-500/40 bg-gradient-to-r from-[#221113] via-[#1c131d] to-[#121215] text-orange-100',
+            'border-red-200 bg-red-50 text-red-950 shadow-2xs',
           iconWrap:
-            'bg-gradient-to-b from-[#E10600] via-rose-600 to-purple-700 text-amber-100 shadow-xs ring-1 ring-red-400/50',
-          accentText: 'text-red-300',
+            'bg-gradient-to-b from-[#E10600] via-rose-600 to-purple-700 text-amber-100 shadow-xs ring-1 ring-red-300',
+          accentText: 'text-[#E10600]',
           sublabel: 'Sábado y Domingo · Todo el día',
         }
       : {
           container:
-            'border-amber-500/40 bg-gradient-to-r from-[#21190c] via-[#191510] to-[#121215] text-amber-100',
+            'border-amber-200 bg-amber-50 text-amber-950 shadow-2xs',
           iconWrap:
-            'bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-xs ring-1 ring-amber-400/50',
-          accentText: 'text-amber-300',
+            'bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-xs ring-1 ring-amber-300',
+          accentText: 'text-amber-800',
           sublabel: 'Lun-Vie · Antes de las 14:00 hrs',
         };
 

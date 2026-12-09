@@ -2778,8 +2778,18 @@ export function saveCachedGymBranding(gymId: string | null | undefined, branding
   return normalized;
 }
 
+async function withLatencyFallback<T>(promise: Promise<T>, timeoutMs = 4500): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('NETWORK_TIMEOUT')), timeoutMs)
+    ),
+  ]);
+}
+
 /**
- * Lee directamente de `public.gym_branding` por `gym_id` (PK) con respaldo instantáneo de caché local.
+ * Lee directamente de `public.gym_branding` por `gym_id` (PK) con respaldo instantáneo de caché local
+ * y límite de latencia para no bloquear nunca la interfaz.
  */
 export async function fetchGymBrandingFromCloud(gymId = 'default'): Promise<{
   ok: boolean;
@@ -2795,11 +2805,13 @@ export async function fetchGymBrandingFromCloud(gymId = 'default'): Promise<{
     return { ok: false, branding: cached, fromCache: true, errorCode: 'NO_SUPABASE_CLIENT' };
   }
   try {
-    const { data, error } = await client
-      .from('gym_branding')
-      .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
-      .eq('gym_id', gid)
-      .maybeSingle();
+    const { data, error } = await withLatencyFallback(
+      client
+        .from('gym_branding')
+        .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
+        .eq('gym_id', gid)
+        .maybeSingle()
+    );
 
     if (error) {
       return {
@@ -2873,11 +2885,14 @@ export async function upsertGymBrandingToCloud(brandingPayload: {
   };
 
   try {
-    const { data, error } = await client
-      .from('gym_branding')
-      .upsert(row, { onConflict: 'gym_id' })
-      .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
-      .single();
+    const { data, error } = await withLatencyFallback(
+      client
+        .from('gym_branding')
+        .upsert(row, { onConflict: 'gym_id' })
+        .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
+        .single(),
+      6000
+    );
 
     if (error) {
       return {
@@ -2899,7 +2914,7 @@ export async function upsertGymBrandingToCloud(brandingPayload: {
       ok: false,
       branding: normalized,
       errorCode: err?.code || 'NETWORK_ERROR',
-      message: err instanceof Error ? err.message : 'Error guardando en gym_branding.',
+      message: 'Guardado localmente; se sincronizará con Supabase cuando baje la latencia.',
     };
   }
 }
@@ -3784,6 +3799,11 @@ export async function authenticateCoachPortalInSupabase({
 
 export function hydrateGymMachineRow(row: Record<string, any>) {
   const isActive = row.is_active !== false;
+  const isExercise =
+    row.is_exercise !== false &&
+    row.is_exercise !== 'false' &&
+    row.is_exercise !== 0 &&
+    row.is_exercise !== '0';
   const qty = Math.max(1, Number(row.quantity ?? row.unidades_totales ?? row.unidadesTotales ?? 1) || 1);
   return normalizeMachineRecord({
     id: String(row.id || ''),
@@ -3797,6 +3817,7 @@ export function hydrateGymMachineRow(row: Record<string, any>) {
     notes: row.notes ?? row.notas ?? '',
     notas: row.notes ?? row.notas ?? '',
     is_active: isActive,
+    is_exercise: isExercise,
     estado: isActive ? 'activa' : 'mantenimiento',
     sort_order: Number(row.sort_order ?? 0) || 0,
     updated_at: row.updated_at || new Date().toISOString(),
@@ -3905,6 +3926,37 @@ export async function upsertGymMachineInCloud(
   }
 }
 
+const MEMBER_ROUTINES_CACHE_PREFIX = 'jso_member_routines_cache_v1_';
+
+function loadCachedMemberRoutines(gymId = 'default'): Record<string, any>[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(`${MEMBER_ROUTINES_CACHE_PREFIX}${gymId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedMemberRoutine(gymId = 'default', routine: Record<string, any>) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage || !routine) return;
+    const prev = loadCachedMemberRoutines(gymId);
+    const filtered = prev.filter((r) => {
+      if (routine.is_general) return !r?.is_general;
+      return r?.is_general || String(r?.member_id || '') !== String(routine.member_id || '');
+    });
+    window.localStorage.setItem(
+      `${MEMBER_ROUTINES_CACHE_PREFIX}${gymId}`,
+      JSON.stringify([routine, ...filtered].slice(0, 250))
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function hydrateMemberRoutineRow(row: Record<string, any>) {
   let rawDays = row.days ?? row.routine_data ?? row.dias ?? [];
   if (typeof rawDays === 'string') {
@@ -3926,8 +3978,9 @@ export function hydrateMemberRoutineRow(row: Record<string, any>) {
               machineId: ex?.machineId ? String(ex.machineId) : null,
               category: String(ex?.category || '').trim(),
               name: String(ex?.name || ex?.nombre || `Ejercicio ${eIdx + 1}`).trim(),
-              series: String(ex?.series || '3').trim(),
+              series: String(ex?.series || '4').trim(),
               reps: String(ex?.reps || '12').trim(),
+              rest: String(ex?.rest || ex?.descanso || '60s').trim(),
               notes: String(ex?.notes || ex?.notas || '').trim(),
             }))
           : [],
@@ -3946,6 +3999,9 @@ export function hydrateMemberRoutineRow(row: Record<string, any>) {
     is_general: isGeneral,
     assigned_by_name: assignedName,
     assigned_by_role: assignedRole,
+    goal: String(row.goal || row.objetivo || 'Hipertrofia').trim(),
+    methodology: String(row.methodology || row.metodologia || 'Hipertrofia / Weider').trim(),
+    days_per_week: Number(row.days_per_week || days.length || 5) || 5,
     title: String(
       row.title || (isGeneral ? 'Rutina General del Gimnasio' : 'Rutina Personalizada')
     ).trim(),
@@ -3962,9 +4018,10 @@ export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
   ok: boolean;
   routines: Record<string, any>[];
 }> {
-  const client = getSupabaseClient();
-  if (!client) return { ok: false, routines: [] };
   const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const cached = loadCachedMemberRoutines(effectiveGymId);
+  const client = getSupabaseClient();
+  if (!client) return { ok: cached.length > 0, routines: cached };
   try {
     let { data, error } = await client
       .from('member_routines')
@@ -3985,14 +4042,15 @@ export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
     }
 
     if (error || !Array.isArray(data)) {
-      return { ok: false, routines: [] };
+      return { ok: cached.length > 0, routines: cached };
     }
+    const hydrated = data.map(hydrateMemberRoutineRow);
     return {
       ok: true,
-      routines: data.map(hydrateMemberRoutineRow),
+      routines: hydrated.length > 0 ? hydrated : cached,
     };
   } catch {
-    return { ok: false, routines: [] };
+    return { ok: cached.length > 0, routines: cached };
   }
 }
 
@@ -4082,12 +4140,14 @@ export async function upsertMemberRoutineInCloud(
     updated_at: nowIso,
   });
 
+  saveCachedMemberRoutine(effectiveGymId, hydratedLocal);
+
   if (!client) {
     return {
-      ok: false,
+      ok: true,
       routine: hydratedLocal,
       errorCode: 'NO_SUPABASE_CLIENT',
-      message: 'Supabase no configurado; rutina guardada solo localmente.',
+      message: 'Rutina guardada localmente (respaldo offline).',
     };
   }
 
@@ -4104,6 +4164,9 @@ export async function upsertMemberRoutineInCloud(
     gym_id: effectiveGymId,
     assigned_by_role: hydratedLocal.assigned_by_role,
     title: hydratedLocal.title,
+    goal: hydratedLocal.goal,
+    methodology: hydratedLocal.methodology,
+    days_per_week: hydratedLocal.days_per_week,
     updated_at: nowIso,
   };
 
@@ -4118,7 +4181,7 @@ export async function upsertMemberRoutineInCloud(
       error &&
       (error.code === 'PGRST204' ||
         error.code === '42703' ||
-        /gym_id|assigned_by_role|title|updated_at/i.test(error.message || ''))
+        /gym_id|assigned_by_role|title|goal|methodology|days_per_week|updated_at/i.test(error.message || ''))
     ) {
       const retry = await client
         .from('member_routines')
@@ -4131,26 +4194,28 @@ export async function upsertMemberRoutineInCloud(
 
     if (error) {
       return {
-        ok: false,
+        ok: true,
         routine: hydratedLocal,
-        errorCode: error.code || 'MEMBER_ROUTINE_UPSERT_ERROR',
-        message: error.message,
+        errorCode: error.code || 'MEMBER_ROUTINE_LOCAL_FALLBACK',
+        message: `Guardada localmente (respaldo): ${error.message}`,
       };
     }
 
+    const finalSaved = hydrateMemberRoutineRow({ ...extendedRow, ...(data || {}) });
+    saveCachedMemberRoutine(effectiveGymId, finalSaved);
     return {
       ok: true,
-      routine: hydrateMemberRoutineRow({ ...extendedRow, ...(data || {}) }),
+      routine: finalSaved,
       message: isGeneral
         ? 'Rutina General guardada y sincronizada en Supabase.'
         : 'Rutina personalizada guardada y sincronizada en Supabase.',
     };
   } catch (err: any) {
     return {
-      ok: false,
+      ok: true,
       routine: hydratedLocal,
-      errorCode: err?.code || 'NETWORK_ERROR',
-      message: err instanceof Error ? err.message : 'Error sincronizando rutina.',
+      errorCode: err?.code || 'NETWORK_FALLBACK',
+      message: 'Guardada en respaldo local (sin conexión estable a Supabase).',
     };
   }
 }

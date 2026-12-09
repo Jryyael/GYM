@@ -388,59 +388,62 @@ export default function CoachPortalPage({
     const coachHref = tenantSlug && tenantSlug !== 'default' ? `/gym/${tenantSlug}/coach` : '/coach';
 
     return (
-      <div className="bh-dark-shell min-h-screen w-full bg-[#09090B] text-white flex flex-col justify-between p-4 sm:p-6">
-        <header className="w-full max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <BlackHorseLogo
-            variant="horizontal"
-            brandName={gymConfig?.nombreGym || 'BLACK HORSE'}
-            slogan={gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
-            logoUrl={gymConfig?.logoUrl}
-            accentColor={gymConfig?.brandAccent || '#E10600'}
-            lightText={false}
-            size="sm"
-          />
-          <nav aria-label="Selector de paneles" className="inline-flex rounded-xl border border-neutral-200 bg-white p-1 gap-1 shadow-2xs">
-            <a
-              href={adminHref}
-              onClick={(e) => {
-                e.preventDefault();
-                navigatePanel(adminHref);
-              }}
-              className="rounded-lg px-3 py-1.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100"
-            >
-              Admin
-            </a>
-            <a
-              href={coachHref}
-              onClick={(e) => e.preventDefault()}
-              className="rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-extrabold text-white"
-            >
-              Coach
-            </a>
-            <a
-              href={portalHref}
-              onClick={(e) => {
-                e.preventDefault();
-                navigatePanel(portalHref);
-              }}
-              className="rounded-lg px-3 py-1.5 text-xs font-bold text-neutral-700 hover:bg-neutral-100"
-            >
-              Portal Socios
-            </a>
-          </nav>
+      <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col justify-between">
+        <header className="w-full bg-[#09090B] border-b border-[#27272A] px-4 sm:px-6 py-3">
+          <div className="w-full max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <BlackHorseLogo
+              variant="horizontal"
+              brandName={gymConfig?.nombreGym || 'BLACK HORSE'}
+              slogan={gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
+              logoUrl={gymConfig?.logoUrl}
+              primaryColor={gymConfig?.brandPrimary || '#E10600'}
+              accentColor={gymConfig?.brandAccent || '#FFFFFF'}
+              lightText={true}
+              size="sm"
+            />
+            <nav aria-label="Selector de paneles" className="inline-flex rounded-xl border border-[#27272A] bg-[#18181B] p-1 gap-1 shadow-2xs">
+              <a
+                href={adminHref}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigatePanel(adminHref);
+                }}
+                className="rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white transition"
+              >
+                Admin
+              </a>
+              <a
+                href={coachHref}
+                onClick={(e) => e.preventDefault()}
+                className="rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white"
+              >
+                Coach
+              </a>
+              <a
+                href={portalHref}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigatePanel(portalHref);
+                }}
+                className="rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white transition"
+              >
+                Portal Socios
+              </a>
+            </nav>
+          </div>
         </header>
 
-        <main className="w-full max-w-md mx-auto my-8">
-          <div className="rounded-2xl border border-neutral-200 bg-white p-6 sm:p-7 shadow-sm space-y-5">
+        <main className="w-full max-w-md mx-auto my-8 px-4">
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 sm:p-7 shadow-sm space-y-5">
             <div className="text-center space-y-1.5">
-              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-neutral-950 text-white">
+              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E10600] text-white">
                 <Dumbbell className="h-6 w-6" />
               </div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 flex items-center justify-center gap-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-center gap-1">
                 <ShieldCheck className="h-3.5 w-3.5" /> Portal del Coach (/coach)
               </div>
-              <h1 className="text-2xl font-extrabold text-neutral-950">Acceso de Entrenadores</h1>
-              <p className="text-xs text-neutral-500">
+              <h1 className="text-2xl font-extrabold text-[#0F172A]">Acceso de Entrenadores</h1>
+              <p className="text-xs text-slate-500">
                 Ingresa tu WhatsApp a 10 dígitos y tu PIN asignado por Admin.
               </p>
             </div>
@@ -510,8 +513,8 @@ export default function CoachPortalPage({
   }
 
   return (
-    <div className="bh-dark-shell min-h-screen w-full bg-[#09090B] text-white flex flex-col">
-      <header className="sticky top-0 z-30 border-b border-neutral-200 bg-white/95 backdrop-blur-md">
+    <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col">
+      <header className="sticky top-0 z-30 border-b border-[#27272A] bg-[#09090B] text-white">
         <div className="mx-auto w-full max-w-6xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <BlackHorseLogo
@@ -520,37 +523,37 @@ export default function CoachPortalPage({
               slogan={gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
               logoUrl={gymConfig?.logoUrl}
               accentColor={gymConfig?.brandAccent || '#E10600'}
-              lightText={false}
+              lightText={true}
               size="sm"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-sm sm:text-base font-extrabold text-neutral-950 truncate">
+                <span className="text-sm sm:text-base font-extrabold text-white truncate">
                   {coachSession.name}
                 </span>
-                <span className="rounded-full bg-neutral-950 px-2.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                <span className="rounded-full bg-[#E10600] px-2.5 py-0.5 text-[10px] font-bold uppercase text-white">
                   Coach
                 </span>
               </div>
-              <div className="text-xs text-neutral-500 truncate">
+              <div className="text-xs text-zinc-400 truncate">
                 {gymConfig?.nombreGym || 'BLACK HORSE'} · {coachSession.specialty || 'Entrenamiento'}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-xl border border-neutral-200 bg-neutral-100 p-1 gap-1">
+            <div className="inline-flex rounded-xl border border-[#27272A] bg-[#18181B] p-1 gap-1">
               <button
                 type="button"
                 onClick={() => setActiveTab('requests')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  activeTab === 'requests' ? 'bg-white text-neutral-950 shadow-xs' : 'text-neutral-600'
+                  activeTab === 'requests' ? 'bg-[#E10600] text-white shadow-xs' : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 <BellRing className="h-3.5 w-3.5" />
                 <span>Mis Solicitudes</span>
                 {pendingCount > 0 ? (
-                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 font-mono text-[10px] font-extrabold text-white">
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 font-mono text-[10px] font-extrabold text-[#E10600]">
                     {pendingCount}
                   </span>
                 ) : (
@@ -561,7 +564,7 @@ export default function CoachPortalPage({
                 type="button"
                 onClick={() => setActiveTab('assign')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  activeTab === 'assign' ? 'bg-white text-neutral-950 shadow-xs' : 'text-neutral-600'
+                  activeTab === 'assign' ? 'bg-[#E10600] text-white shadow-xs' : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 <Dumbbell className="h-3.5 w-3.5" />
@@ -571,7 +574,7 @@ export default function CoachPortalPage({
                 type="button"
                 onClick={() => setActiveTab('routines')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  activeTab === 'routines' ? 'bg-white text-neutral-950 shadow-xs' : 'text-neutral-600'
+                  activeTab === 'routines' ? 'bg-[#E10600] text-white shadow-xs' : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 <Users className="h-3.5 w-3.5" />
@@ -582,7 +585,7 @@ export default function CoachPortalPage({
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#18181B] px-3 py-2 text-xs font-bold text-rose-400 hover:bg-zinc-800 cursor-pointer"
             >
               <LogOut className="h-3.5 w-3.5" />
               Salir
