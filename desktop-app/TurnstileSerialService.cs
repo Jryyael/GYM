@@ -1,11 +1,27 @@
 using System;
+using System.Collections.Generic;
 using System.IO.Ports;
+using System.Linq;
+using System.Management;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace JsoRecepcion
 {
     public static class TurnstileSerialService
     {
+        private static readonly Regex ComPortInParensRegex =
+            new Regex(@"\((COM\d+)\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly string[] UsbSerialKeywords =
+        {
+            "CH340",
+            "USB-SERIAL",
+            "USB SERIAL",
+            "CP210",
+            "FTDI"
+        };
+
         public static string[] GetAvailablePorts()
         {
             try
@@ -20,24 +36,109 @@ namespace JsoRecepcion
             }
         }
 
+        /// <summary>
+        /// Consulta WMI (Win32_PnPEntity) filtrando por CH340, USB-SERIAL, CP210, FTDI o USB Serial
+        /// para extraer el (COMx) real activo en ese instante, con respaldo a SerialPort.GetPortNames().
+        /// </summary>
+        public static string DetectarPuertoTorniquete()
+        {
+            string[] activePorts = GetAvailablePorts();
+            HashSet<string> activeSet = new HashSet<string>(activePorts, StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                    "SELECT Name FROM Win32_PnPEntity WHERE Name LIKE '%(COM%'"))
+                using (ManagementObjectCollection collection = searcher.Get())
+                {
+                    foreach (ManagementBaseObject item in collection)
+                    {
+                        string name = (item?["Name"]?.ToString() ?? "").Trim();
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+
+                        string upperName = name.ToUpperInvariant();
+                        bool isUsbSerial = UsbSerialKeywords.Any(kw => upperName.Contains(kw));
+                        if (!isUsbSerial) continue;
+
+                        Match match = ComPortInParensRegex.Match(name);
+                        if (!match.Success) continue;
+
+                        string candidateCom = match.Groups[1].Value.ToUpperInvariant();
+                        if (activeSet.Count == 0 || activeSet.Contains(candidateCom))
+                        {
+                            return candidateCom;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Si WMI falla o está restringido, continuar al respaldo SerialPort.GetPortNames()
+            }
+
+            if (activePorts.Length > 0)
+            {
+                return (activePorts[0] ?? "").Trim().ToUpperInvariant();
+            }
+
+            return "";
+        }
+
+        public static List<object> GetDetectedPortObjects()
+        {
+            string[] activePorts = GetAvailablePorts();
+            Dictionary<string, string> wmiLabels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                    "SELECT Name FROM Win32_PnPEntity WHERE Name LIKE '%(COM%'"))
+                using (ManagementObjectCollection collection = searcher.Get())
+                {
+                    foreach (ManagementBaseObject item in collection)
+                    {
+                        string name = (item?["Name"]?.ToString() ?? "").Trim();
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+                        Match match = ComPortInParensRegex.Match(name);
+                        if (!match.Success) continue;
+                        string com = match.Groups[1].Value.ToUpperInvariant();
+                        if (!wmiLabels.ContainsKey(com))
+                        {
+                            wmiLabels[com] = name;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            List<object> list = new List<object>();
+            foreach (string port in activePorts)
+            {
+                string label = wmiLabels.TryGetValue(port, out string friendly)
+                    ? friendly
+                    : (port + " - Windows Serial");
+                list.Add(new { port, path = port, label });
+            }
+            return list;
+        }
+
         public static string ResolveComPort(string configuredPort)
         {
-            string[] ports = GetAvailablePorts();
             string raw = (configuredPort ?? "").Trim();
-            if (!string.IsNullOrWhiteSpace(raw) && !string.Equals(raw, "AUTO", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw, "AUTO", StringComparison.OrdinalIgnoreCase))
             {
-                return raw.ToUpperInvariant();
+                return DetectarPuertoTorniquete();
             }
-            if (ports.Length == 0)
+
+            string[] activePorts = GetAvailablePorts();
+            string exact = Array.Find(activePorts, p => string.Equals(p, raw, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(exact))
             {
-                return "";
+                return exact.ToUpperInvariant();
             }
-            string com5 = Array.Find(ports, p => string.Equals(p, "COM5", StringComparison.OrdinalIgnoreCase));
-            if (!string.IsNullOrWhiteSpace(com5))
-            {
-                return com5.ToUpperInvariant();
-            }
-            return (ports[0] ?? "").Trim().ToUpperInvariant();
+
+            // Si el puerto configurado ya no existe (ej. se cambió de entrada USB), autodetección CH340 en tiempo real
+            return DetectarPuertoTorniquete();
         }
 
         public static SerialPulseResult OpenTurnstile(string portName, int baudRate = 9600, int pulseMs = 350, string command = "OPEN")
@@ -49,42 +150,48 @@ namespace JsoRecepcion
                 {
                     Ok = false,
                     PortName = "",
-                    Message = "No se encontró ningún puerto COM serial conectado en Windows."
+                    Message = "No se detectó ningún torniquete USB-Serial (CH340 / COM) conectado."
                 };
             }
+
             int safeBaud = baudRate > 0 ? baudRate : 9600;
             int safePulse = Math.Max(150, Math.Min(3000, pulseMs > 0 ? pulseMs : 350));
             string safeCmd = string.IsNullOrWhiteSpace(command) ? "OPEN" : command.Trim();
 
-            SerialPort sp = null;
             try
             {
-                sp = new SerialPort(targetPort, safeBaud);
-                sp.DtrEnable = false;
-                sp.RtsEnable = false;
-                sp.ReadTimeout = 1000;
-                sp.WriteTimeout = 1000;
-                sp.Open();
-
-                sp.DtrEnable = true;
-                sp.RtsEnable = true;
-
-                if (string.Equals(safeCmd, "BYTE_01", StringComparison.OrdinalIgnoreCase))
+                using (var port = new SerialPort(targetPort, safeBaud))
                 {
-                    sp.Write(new byte[] { 0x01 }, 0, 1);
-                }
-                else if (string.Equals(safeCmd, "RELAY_HEX", StringComparison.OrdinalIgnoreCase))
-                {
-                    sp.Write(new byte[] { 0xA0, 0x01, 0x01, 0xA2 }, 0, 4);
-                }
-                else
-                {
-                    sp.Write(safeCmd + "\r\n");
-                }
+                    port.DtrEnable = false;
+                    port.RtsEnable = false;
+                    port.ReadTimeout = 1000;
+                    port.WriteTimeout = 1000;
+                    port.Open();
 
-                Thread.Sleep(safePulse);
-                sp.DtrEnable = false;
-                sp.RtsEnable = false;
+                    port.DtrEnable = true;
+                    port.RtsEnable = true;
+
+                    if (string.Equals(safeCmd, "BYTE_01", StringComparison.OrdinalIgnoreCase))
+                    {
+                        port.Write(new byte[] { 0x01 }, 0, 1);
+                    }
+                    else if (string.Equals(safeCmd, "RELAY_HEX", StringComparison.OrdinalIgnoreCase))
+                    {
+                        port.Write(new byte[] { 0xA0, 0x01, 0x01, 0xA2 }, 0, 4);
+                    }
+                    else
+                    {
+                        port.Write(safeCmd + "\r\n");
+                    }
+
+                    Thread.Sleep(safePulse);
+                    port.DtrEnable = false;
+                    port.RtsEnable = false;
+                    if (port.IsOpen)
+                    {
+                        port.Close();
+                    }
+                }
 
                 return new SerialPulseResult
                 {
@@ -99,7 +206,7 @@ namespace JsoRecepcion
                 {
                     Ok = false,
                     PortName = targetPort,
-                    Message = "Puerto ocupado por otra aplicación (" + targetPort + "). Cierra Gimnasio.exe u otro monitor serial."
+                    Message = "Puerto ocupado por otra aplicación (" + targetPort + "). Cierra otros monitores seriales."
                 };
             }
             catch (Exception ex)
@@ -112,7 +219,7 @@ namespace JsoRecepcion
                     {
                         Ok = false,
                         PortName = targetPort,
-                        Message = "Puerto ocupado por otra aplicación (" + targetPort + "). Cierra Gimnasio.exe u otro monitor serial."
+                        Message = "Puerto ocupado por otra aplicación (" + targetPort + "). Cierra otros monitores seriales."
                     };
                 }
                 if (lower.Contains("does not exist") || lower.Contains("not found") || lower.Contains("no existe"))
@@ -130,19 +237,6 @@ namespace JsoRecepcion
                     PortName = targetPort,
                     Message = "Error en " + targetPort + ": " + raw
                 };
-            }
-            finally
-            {
-                try
-                {
-                    if (sp != null && sp.IsOpen) sp.Close();
-                }
-                catch { }
-                try
-                {
-                    sp?.Dispose();
-                }
-                catch { }
             }
         }
     }

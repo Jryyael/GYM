@@ -108,7 +108,12 @@ if (-not $hasWebView2) {
   Write-Host 'Microsoft Edge WebView2 Runtime ya esta instalado.' -ForegroundColor Green
 }
 
-Write-Host '[4/5] Copiando ejecutable actualizado en C:\JSO-Recepcion...' -ForegroundColor Cyan
+Write-Host '[4/5] Reemplazando instalacion anterior en C:\JSO-Recepcion (conservando huellas y data)...' -ForegroundColor Cyan
+Get-ChildItem -Path $TargetDir -File -ErrorAction SilentlyContinue | Where-Object {
+  $_.Name -ne 'appsettings.json'
+} | ForEach-Object {
+  Remove-Item -Force $_.FullName -ErrorAction SilentlyContinue
+}
 Copy-Item -Force (Join-Path $ScriptDir 'JSO-Recepcion.exe') (Join-Path $TargetDir 'JSO-Recepcion.exe')
 $icoSrc = Join-Path $ScriptDir 'app.ico'
 if (Test-Path $icoSrc) { Copy-Item -Force $icoSrc (Join-Path $TargetDir 'app.ico') }
@@ -117,6 +122,16 @@ $cfgDst = Join-Path $TargetDir 'appsettings.json'
 $cfgSrc = Join-Path $ScriptDir 'appsettings.json'
 if (-not (Test-Path $cfgDst) -and (Test-Path $cfgSrc)) {
   Copy-Item -Force $cfgSrc $cfgDst
+} elseif ((Test-Path $cfgDst) -and (Test-Path $cfgSrc)) {
+  try {
+    $existingCfg = Get-Content -Raw -Path $cfgDst -Encoding UTF8 | ConvertFrom-Json
+    if ($existingCfg -and ($existingCfg.comPort -eq 'COM5' -or [string]::IsNullOrWhiteSpace($existingCfg.comPort))) {
+      $existingCfg.comPort = 'AUTO'
+      $existingCfg | ConvertTo-Json -Depth 10 | Set-Content -Path $cfgDst -Encoding UTF8
+    }
+  } catch {
+    Copy-Item -Force $cfgSrc $cfgDst
+  }
 }
 
 foreach ($dll in @('DPFPDevNET.dll', 'DPFPEngNET.dll', 'DPFPVerNET.dll', 'DPFPShrNET.dll')) {

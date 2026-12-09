@@ -39,8 +39,10 @@ namespace JsoRecepcion
         private readonly object lockObj = new object();
         private Capture capturer;
         private Enrollment enroller;
+        private bool _isCapturing = false;
         private bool isEnrolling;
         private string enrollingMemberId = "";
+        private string activeReaderSerial = "";
         private DateTime verificationCooldownUntilUtc = DateTime.MinValue;
         private List<MemberCacheEntry> membersPool = new List<MemberCacheEntry>();
         private readonly ConcurrentDictionary<string, Template> binaryTemplates =
@@ -49,6 +51,16 @@ namespace JsoRecepcion
         public string HuellasFolder { get; private set; }
         public int EnrolledTemplatesCount => binaryTemplates.Count;
         public bool IsReaderConnected { get; private set; }
+        public bool IsCapturing
+        {
+            get
+            {
+                lock (lockObj)
+                {
+                    return _isCapturing;
+                }
+            }
+        }
         public string ReaderProductName { get; private set; } = "DigitalPersona U.are.U 4500";
         public string LastStatusMessage { get; private set; } = "Inicializando lector biométrico...";
 
@@ -204,20 +216,37 @@ namespace JsoRecepcion
             {
                 ReadersCollection readers = new ReadersCollection();
                 bool hasReader = readers != null && readers.Count > 0;
-                if (hasReader && !IsReaderConnected)
+                if (hasReader)
                 {
-                    StartContinuousCapture(false);
+                    bool needsStart;
+                    lock (lockObj)
+                    {
+                        needsStart = !_isCapturing || capturer == null;
+                    }
+                    if (needsStart)
+                    {
+                        StartContinuousCapture(false);
+                    }
                 }
-                else if (!hasReader && IsReaderConnected)
+                else
                 {
-                    IsReaderConnected = false;
-                    LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado (USB).";
-                    StopCapture();
-                    ReaderStatusChanged?.Invoke(this, LastStatusMessage);
+                    bool wasActive;
+                    lock (lockObj)
+                    {
+                        wasActive = IsReaderConnected || _isCapturing || capturer != null;
+                    }
+                    if (wasActive)
+                    {
+                        StopCapture();
+                        IsReaderConnected = false;
+                        LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado (USB).";
+                        ReaderStatusChanged?.Invoke(this, LastStatusMessage);
+                    }
                 }
             }
             catch
             {
+                StopCapture();
                 if (IsReaderConnected)
                 {
                     IsReaderConnected = false;
@@ -230,36 +259,72 @@ namespace JsoRecepcion
         {
             lock (lockObj)
             {
-                if (!forceRestart && capturer != null && IsReaderConnected)
+                if (!forceRestart && _isCapturing && capturer != null)
                 {
+                    IsReaderConnected = true;
                     return true;
                 }
             }
+
             StopCapture();
+
             try
             {
                 ReadersCollection readers = new ReadersCollection();
                 if (readers.Count <= 0)
                 {
+                    lock (lockObj)
+                    {
+                        _isCapturing = false;
+                        activeReaderSerial = "";
+                    }
                     IsReaderConnected = false;
                     LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado.";
                     ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                     return false;
                 }
 
+                string pickedSerial = "";
                 foreach (ReaderDescription rd in readers.Values)
                 {
                     if (!string.IsNullOrEmpty(rd.ProductName))
                     {
                         ReaderProductName = rd.ProductName;
                     }
+                    if (!string.IsNullOrWhiteSpace(rd.SerialNumber))
+                    {
+                        pickedSerial = rd.SerialNumber.Trim();
+                    }
                     break;
                 }
 
-                // Priority.High evita que Windows suspenda las lecturas si la ventana pierde el foco al abrir el 2do monitor
-                capturer = new Capture(Priority.High);
-                capturer.EventHandler = this;
-                capturer.StartCapture();
+                Capture created = null;
+                try
+                {
+                    created = !string.IsNullOrWhiteSpace(pickedSerial)
+                        ? new Capture(pickedSerial, Priority.High)
+                        : new Capture(Priority.High);
+                    created.EventHandler = this;
+                    created.StartCapture();
+                }
+                catch
+                {
+                    // Reintentar con Priority.Normal después de liberar si Priority.High falló al crear adquisición
+                    try { created?.StopCapture(); } catch { }
+                    try { created?.Dispose(); } catch { }
+                    created = !string.IsNullOrWhiteSpace(pickedSerial)
+                        ? new Capture(pickedSerial, Priority.Normal)
+                        : new Capture(Priority.Normal);
+                    created.EventHandler = this;
+                    created.StartCapture();
+                }
+
+                lock (lockObj)
+                {
+                    capturer = created;
+                    activeReaderSerial = pickedSerial;
+                    _isCapturing = true;
+                }
                 IsReaderConnected = true;
                 LastStatusMessage = "Lector conectado (" + ReaderProductName + ")";
                 ReaderStatusChanged?.Invoke(this, LastStatusMessage);
@@ -267,6 +332,7 @@ namespace JsoRecepcion
             }
             catch (Exception ex)
             {
+                StopCapture();
                 IsReaderConnected = false;
                 LastStatusMessage = "Error iniciando U.are.U 4500: " + ex.Message;
                 ReaderStatusChanged?.Invoke(this, LastStatusMessage);
@@ -277,29 +343,40 @@ namespace JsoRecepcion
 
         public void StopCapture()
         {
-            try
+            lock (lockObj)
             {
                 if (capturer != null)
                 {
-                    capturer.StopCapture();
-                    capturer.Dispose();
+                    try
+                    {
+                        capturer.StopCapture();
+                    }
+                    catch { }
+                    try
+                    {
+                        capturer.Dispose();
+                    }
+                    catch { }
                     capturer = null;
                 }
+                _isCapturing = false;
+                activeReaderSerial = "";
             }
-            catch { }
         }
 
         public void BeginEnrollment(string memberId = "")
         {
+            bool needsStart;
             lock (lockObj)
             {
                 enrollingMemberId = memberId ?? "";
                 enroller = new Enrollment();
                 isEnrolling = true;
+                needsStart = !_isCapturing || capturer == null;
             }
-            if (!IsReaderConnected)
+            if (needsStart)
             {
-                StartContinuousCapture();
+                StartContinuousCapture(false);
             }
             EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
             {
@@ -661,6 +738,46 @@ namespace JsoRecepcion
 
         public void OnReaderConnect(object CaptureObj, string ReaderSerialNumber)
         {
+            bool shouldRehook;
+            lock (lockObj)
+            {
+                bool sameLiveCapturer = _isCapturing && capturer != null && ReferenceEquals(CaptureObj, capturer);
+                bool sameSerial =
+                    string.IsNullOrWhiteSpace(activeReaderSerial) ||
+                    string.IsNullOrWhiteSpace(ReaderSerialNumber) ||
+                    string.Equals(activeReaderSerial, ReaderSerialNumber, StringComparison.OrdinalIgnoreCase);
+                shouldRehook = !sameLiveCapturer || !sameSerial;
+            }
+
+            try
+            {
+                ReadersCollection readers = new ReadersCollection();
+                foreach (ReaderDescription rd in readers.Values)
+                {
+                    if (!string.IsNullOrEmpty(rd.ProductName))
+                    {
+                        ReaderProductName = rd.ProductName;
+                    }
+                    break;
+                }
+            }
+            catch { }
+
+            if (shouldRehook)
+            {
+                // Si el lector se conectó o cambió de puerto USB, liberar primero StopCapture/Dispose y re-enganchar el primer lector disponible
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    try
+                    {
+                        StopCapture();
+                        StartContinuousCapture(false);
+                    }
+                    catch { }
+                });
+                return;
+            }
+
             IsReaderConnected = true;
             LastStatusMessage = "Lector conectado (" + ReaderProductName + ")";
             ReaderStatusChanged?.Invoke(this, LastStatusMessage);
@@ -668,6 +785,7 @@ namespace JsoRecepcion
 
         public void OnReaderDisconnect(object CaptureObj, string ReaderSerialNumber)
         {
+            StopCapture();
             IsReaderConnected = false;
             LastStatusMessage = "Lector DigitalPersona desconectado (USB).";
             ReaderStatusChanged?.Invoke(this, LastStatusMessage);

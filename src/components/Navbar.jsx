@@ -236,8 +236,8 @@ export default function Navbar({
     ? 'Hardware local no detectado en este equipo'
     : liveNativeHw && typeof liveNativeHw.turnstileConnected === 'boolean'
     ? liveNativeHw.turnstileConnected
-      ? `Torniquete: ${liveNativeHw.defaultPort || turnstileUsb.puerto || 'COM5'} ✓`
-      : `Torniquete: ${liveNativeHw.defaultPort || 'COM5'} desconectado`
+      ? `Torniquete: ${liveNativeHw.detectedComPort || liveNativeHw.defaultPort || turnstileUsb.puerto || 'USB CH340'} ✓`
+      : `Torniquete: ${liveNativeHw.detectedComPort || liveNativeHw.defaultPort || 'USB'} desconectado`
     : rawTurnLabel;
 
   const liveHwConfig = loadHardwareConfig(gymConfig?.hardwareConfig);

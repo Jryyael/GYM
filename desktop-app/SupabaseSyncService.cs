@@ -64,7 +64,7 @@ namespace JsoRecepcion
                         {
                             if (string.IsNullOrWhiteSpace(parsed.appUrl)) parsed.appUrl = "https://gym-tau-puce.vercel.app/admin";
                             if (string.IsNullOrWhiteSpace(parsed.gymId)) parsed.gymId = "default";
-                            if (string.IsNullOrWhiteSpace(parsed.comPort)) parsed.comPort = "COM5";
+                            if (string.IsNullOrWhiteSpace(parsed.comPort)) parsed.comPort = "AUTO";
                             if (parsed.baudRate <= 0) parsed.baudRate = 9600;
                             if (parsed.pulseMs <= 0) parsed.pulseMs = 350;
                             if (parsed.syncIntervalSeconds <= 0) parsed.syncIntervalSeconds = 10;

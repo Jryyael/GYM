@@ -9,7 +9,7 @@ namespace JsoRecepcion
         public string supabaseUrl { get; set; } = "https://nfuaycfauiozemhqbnhp.supabase.co";
         public string supabaseAnonKey { get; set; } = "sb_publishable_Pq2IMmkKtizi2PTqLveGEg_Jp6F9hTF";
         public string gymId { get; set; } = "default";
-        public string comPort { get; set; } = "COM5";
+        public string comPort { get; set; } = "AUTO";
         public int baudRate { get; set; } = 9600;
         public int pulseMs { get; set; } = 350;
         public string serialCommand { get; set; } = "OPEN";
@@ -49,7 +49,7 @@ namespace JsoRecepcion
     public class SerialPulseResult
     {
         public bool Ok { get; set; }
-        public string PortName { get; set; } = "COM5";
+        public string PortName { get; set; } = "";
         public string Message { get; set; } = "";
     }
 }

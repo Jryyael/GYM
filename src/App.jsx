@@ -1551,7 +1551,7 @@ export default function App() {
             activateNativeCheckinCooldown();
             let gateRes = { ok: Boolean(evt.gateOpened) };
             if (!evt.gateOpened) {
-              const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'COM5';
+              const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'AUTO';
               gateRes = await openBridgeTurnstile({
                 port,
                 baudRate: 9600,
@@ -3461,8 +3461,8 @@ export default function App() {
         onOpenSupportTicket={() => setSupportModalOpen(true)}
         onQuickOpenDoor={() => {
           const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
-          const rawPort = gymState.gymConfig?.turnstileUsb?.puerto || 'COM5';
-          const targetPort = rawPort === 'AUTO' ? 'COM5' : rawPort;
+          const rawPort = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
+          const targetPort = rawPort || 'AUTO';
           openBridgeGate({
             port: targetPort,
             reason: 'Pulso manual desde barra superior',

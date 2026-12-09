@@ -62,7 +62,7 @@ function handleNativeWebViewMessage(evt) {
     return;
   }
 
-  if (msgType === 'TURNSTILE_RESULT' || msgType === 'PRINT_RESULT') {
+  if (msgType === 'TURNSTILE_RESULT' || msgType === 'PRINT_RESULT' || msgType === 'READER_STATUS') {
     if (reqId) resolvePendingWebViewRequest(reqId, raw);
     if (msgType === 'TURNSTILE_RESULT' && raw.ok) {
       webViewSubscribers.forEach((sub) => {
@@ -490,7 +490,7 @@ export async function getBridgeStatus() {
       src?.fingerprintConnected ?? (templatesCount > 0 ? true : true)
     );
     const readerLabel = src?.readerLabel || 'DigitalPersona U.are.U 4500';
-    const defPort = src?.defaultPort || 'COM5';
+    const defPort = src?.detectedComPort || src?.defaultPort || 'AUTO';
     const comPorts = Array.isArray(src?.comPorts) ? src.comPorts : [];
     const printers = Array.isArray(src?.printers) ? src.printers : [];
     const physicalPrinters = Array.isArray(src?.physicalPrinters) ? src.physicalPrinters : [];
@@ -501,10 +501,13 @@ export async function getBridgeStatus() {
     const printerOn = Boolean(
       src?.printerConnected ?? (physicalPrinters.length > 0)
     );
+    const capturingOn = Boolean(src?.capturing ?? src?.connected ?? lectorOn);
     return {
       ok: true,
       online: true,
       nativeApp: true,
+      connected: lectorOn,
+      capturing: capturingOn,
       fingerprintConnected: lectorOn,
       turnstileConnected: turnstileOn,
       scannerConnected: scannerOn,
@@ -512,6 +515,7 @@ export async function getBridgeStatus() {
       readerLabel,
       physicalPrinters,
       defaultPort: defPort,
+      detectedComPort: src?.detectedComPort || defPort,
       sdkPath: src?.sdkPath || '',
       enrolledTemplatesCount: templatesCount,
       hardware: {
@@ -710,7 +714,7 @@ export async function getBridgeDevices() {
  */
 async function dispatchTurnstileOpen(options = {}, routeOrder = ['/open-turnstile', '/turnstile/open', '/open-gate']) {
   if (isNativeWebView2()) {
-    const port = options.port || 'COM5';
+    const port = options.port || 'AUTO';
     const res = await postNativeWebViewRequest(
       {
         type: 'OPEN_TURNSTILE',
@@ -1000,6 +1004,20 @@ export async function identifyBridgeFingerprint({
       error: msg,
     };
   }
+}
+
+export async function requestNativeReadFingerprint() {
+  if (!isNativeWebView2()) {
+    return { ok: false, unreachable: true, connected: false, capturing: false };
+  }
+  const res = await postNativeWebViewRequest({ type: 'READ_FINGERPRINT' }, { timeoutMs: 2500 });
+  return {
+    ok: Boolean(res?.ok ?? res?.connected ?? res?.capturing),
+    connected: Boolean(res?.connected ?? res?.capturing),
+    capturing: Boolean(res?.capturing),
+    readerLabel: res?.readerLabel || 'DigitalPersona U.are.U 4500',
+    message: res?.message || '',
+  };
 }
 
 export async function verifyBridgeFingerprint(options = {}) {

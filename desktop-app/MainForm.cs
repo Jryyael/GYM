@@ -238,6 +238,7 @@ namespace JsoRecepcion
                 {
                     case "GET_HARDWARE_STATUS":
                     case "DETECT_DEVICES":
+                        fingerprint.RefreshReaderPresence();
                         PostHardwareStatus(reqId);
                         break;
 
@@ -352,9 +353,40 @@ namespace JsoRecepcion
                         }
                         break;
 
+                    case "READ_FINGERPRINT":
+                    case "START_CAPTURE":
+                    case "START_READ":
                     case "RESTART_READER":
-                        fingerprint.StartContinuousCapture(true);
-                        PostHardwareStatus(reqId);
+                        {
+                            bool forceRestart = msgType == "RESTART_READER";
+                            if (!forceRestart && fingerprint.IsCapturing)
+                            {
+                                PostMessageToWeb(new
+                                {
+                                    type = "READER_STATUS",
+                                    requestId = reqId,
+                                    ok = true,
+                                    connected = true,
+                                    capturing = true,
+                                    readerLabel = fingerprint.ReaderProductName,
+                                    message = "Lector U.are.U 4500 ya activo y capturando en segundo plano."
+                                });
+                                PostHardwareStatus(reqId);
+                                break;
+                            }
+                            bool started = fingerprint.StartContinuousCapture(forceRestart);
+                            PostMessageToWeb(new
+                            {
+                                type = "READER_STATUS",
+                                requestId = reqId,
+                                ok = started,
+                                connected = fingerprint.IsReaderConnected,
+                                capturing = fingerprint.IsCapturing,
+                                readerLabel = fingerprint.ReaderProductName,
+                                message = fingerprint.LastStatusMessage
+                            });
+                            PostHardwareStatus(reqId);
+                        }
                         break;
 
                     case "SCANNER_ACTIVITY":
@@ -573,7 +605,7 @@ namespace JsoRecepcion
             bool printerConnected = physicalPrinters.Count > 0;
             bool scannerConnected = HasPhysicalBarcodeScanner();
 
-            var comObjects = ports.Select(p => new { port = p, path = p, label = p + " - Windows Serial" }).ToArray();
+            var comObjects = TurnstileSerialService.GetDetectedPortObjects().ToArray();
             var printerObjects = allPrinters.Select(pr => new { name = pr, driver = pr, isDefault = false }).ToArray();
 
             PostMessageToWeb(new
@@ -583,13 +615,16 @@ namespace JsoRecepcion
                 nativeApp = true,
                 ok = true,
                 online = true,
+                connected = fingerprint.IsReaderConnected,
+                capturing = fingerprint.IsCapturing,
                 fingerprintConnected = fingerprint.IsReaderConnected,
                 turnstileConnected,
                 scannerConnected,
                 printerConnected,
                 readerLabel = fingerprint.ReaderProductName,
                 sdkPath = Program.ResolvedDigitalPersonaDir,
-                defaultPort = !string.IsNullOrWhiteSpace(resolvedPort) ? resolvedPort : config.comPort,
+                defaultPort = !string.IsNullOrWhiteSpace(resolvedPort) ? resolvedPort : "AUTO",
+                detectedComPort = resolvedPort,
                 comPorts = comObjects,
                 printers = printerObjects,
                 physicalPrinters = physicalPrinters.ToArray(),

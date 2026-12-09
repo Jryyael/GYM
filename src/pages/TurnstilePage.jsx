@@ -47,6 +47,7 @@ import {
   identifyBridgeFingerprint,
   isNativeWebView2,
   openBridgeTurnstile,
+  requestNativeReadFingerprint,
 } from '../services/hardwareBridge';
 
 function formatLiveDateShort(date = new Date()) {
@@ -571,15 +572,20 @@ export default function TurnstilePage({
       } else {
         setAutoCheckinEnabled(true);
       }
+      const readRes = isNativeWebView2() ? await requestNativeReadFingerprint() : null;
       const nativeSt = await getBridgeStatus();
       if (nativeSt) setBridgeStatus(nativeSt);
       const readerOn = Boolean(
-        nativeSt?.fingerprintConnected ??
+        readRes?.connected ??
+          readRes?.capturing ??
+          nativeSt?.fingerprintConnected ??
           nativeSt?.hardware?.lector?.connected ??
           (isNativeWebView2() || nativeSt?.nativeApp)
       );
       const msg = readerOn
-        ? 'Lector DigitalPersona U.are.U 4500 activo en Windows · Coloca el dedo en el sensor para lectura continua.'
+        ? readRes?.capturing
+          ? 'Lector DigitalPersona U.are.U 4500 capturando en vivo ✓ · Coloca el dedo en el sensor.'
+          : 'Lector DigitalPersona U.are.U 4500 activo en Windows · Coloca el dedo en el sensor para lectura continua.'
         : 'Puente Windows activo · Conecta el lector DigitalPersona U.are.U 4500 por USB.';
       setPhysicalScanError(readerOn ? '' : msg);
       setHardwareNote(msg);
@@ -718,7 +724,7 @@ export default function TurnstilePage({
     const targetPort =
       turnstilePort && turnstilePort !== 'AUTO'
         ? turnstilePort
-        : bridgeStatus?.hardware?.torniquete?.port || 'COM5';
+        : bridgeStatus?.detectedComPort || bridgeStatus?.hardware?.torniquete?.port || 'AUTO';
     onManualOpenTurnstile?.({
       pulseMs: 600,
       puertoUsb: targetPort,
@@ -994,7 +1000,7 @@ export default function TurnstilePage({
           <div className="text-[11px] opacity-85 truncate">
             Puerto:{' '}
             <strong className="font-mono">
-              {bridgeStatus?.hardware?.torniquete?.port || detectedPortsLabel || turnstileBadge}
+              {bridgeStatus?.detectedComPort || bridgeStatus?.hardware?.torniquete?.port || detectedPortsLabel || turnstileBadge}
             </strong>{' '}
             · {turnstileState}
           </div>
