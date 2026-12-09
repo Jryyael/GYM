@@ -15,6 +15,7 @@ import {
   FileSpreadsheet,
   Landmark,
   Lock,
+  MessageSquare,
   MinusCircle,
   Package,
   Pencil,
@@ -26,11 +27,19 @@ import {
   UserCheck,
   UserPlus,
   Wallet,
+  Wrench,
   X,
 } from 'lucide-react';
 import { MEMBERSHIP_RATES, PAYMENT_METHODS } from '../data/mockData';
 import { computeCashSummary, isWithinGymHours } from '../services/gymApi';
 import { loadHardwareConfig, saveHardwareConfig } from '../services/hardwareConfigStore';
+import {
+  fetchGymFeedbackFromCloud,
+  fetchGymMachinesFromCloud,
+  isSupabaseConfigured,
+  markMachineRepairedInCloud,
+  resolveGymFeedbackInCloud,
+} from '../services/syncEngine';
 import { printThermalTicket } from '../services/thermalPrinterService';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
 import {
@@ -126,6 +135,7 @@ export default function CashAndMembersPage({
   onImportExcelMembers,
   onQuickSaveMemberPhone,
   onResolveFrequencyRequest,
+  onSaveMachine,
   isSyncingMembersCloud = false,
   initialCashTab = 'movimientos',
 }) {
@@ -187,6 +197,149 @@ export default function CashAndMembersPage({
       ),
     [frequencyRequests]
   );
+
+  const gymId = gymConfig?.gym_id || 'default';
+  const [cloudFeedbackItems, setCloudFeedbackItems] = useState([]);
+  const [cloudMachinesForAlerts, setCloudMachinesForAlerts] = useState([]);
+  const [resolvingFeedbackId, setResolvingFeedbackId] = useState('');
+
+  useEffect(() => {
+    if (sectionView !== 'membresias') return undefined;
+    let active = true;
+    const loadFeedbackAndMachines = () => {
+      fetchGymFeedbackFromCloud(gymId).then((res) => {
+        if (active && Array.isArray(res?.items)) {
+          setCloudFeedbackItems(res.items);
+        }
+      });
+      if (isSupabaseConfigured()) {
+        fetchGymMachinesFromCloud(gymId).then((res) => {
+          if (active && res?.ok && Array.isArray(res.machines)) {
+            setCloudMachinesForAlerts(res.machines);
+          }
+        });
+      }
+    };
+    loadFeedbackAndMachines();
+    const timer = setInterval(loadFeedbackAndMachines, 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [sectionView, gymId]);
+
+  const effectiveAlertMachines = useMemo(() => {
+    const byId = new Map();
+    (machines || []).forEach((m) => {
+      if (m?.id) byId.set(m.id, m);
+    });
+    (cloudMachinesForAlerts || []).forEach((m) => {
+      if (m?.id) byId.set(m.id, { ...(byId.get(m.id) || {}), ...m });
+    });
+    return Array.from(byId.values());
+  }, [machines, cloudMachinesForAlerts]);
+
+  const reportedCoachMachines = useMemo(() => {
+    const list = [];
+    const seenMachineIds = new Set();
+    const pendingCoachFeedbacks = cloudFeedbackItems.filter(
+      (f) =>
+        String(f.status || 'pendiente').toLowerCase() === 'pendiente' &&
+        (f.sender_role === 'coach' || /fallo/i.test(String(f.category || '')))
+    );
+
+    effectiveAlertMachines.forEach((m) => {
+      const hasStatusIssue =
+        m.is_active === false ||
+        /mantenimiento|fuera de servicio/i.test(String(m.status || '')) ||
+        Boolean(String(m.issue_note || '').trim());
+      if (!hasStatusIssue) return;
+      seenMachineIds.add(m.id);
+      const matchingFb = pendingCoachFeedbacks.find((f) => f.machine_id === m.id) || null;
+      list.push({
+        key: `mac-${m.id}`,
+        machine: m,
+        feedbackId: matchingFb?.id || '',
+        machineName: m.name || m.nombre || 'Máquina',
+        severity: m.status && m.status !== 'operativa' ? m.status : 'Mantenimiento',
+        issueNote: m.issue_note || matchingFb?.message || 'Equipo marcado en mantenimiento',
+        reportedBy: m.reported_by || matchingFb?.sender_name || 'Coach',
+      });
+    });
+
+    pendingCoachFeedbacks.forEach((f) => {
+      if (f.machine_id && seenMachineIds.has(f.machine_id)) return;
+      const targetMac = effectiveAlertMachines.find((m) => m.id === f.machine_id) || null;
+      list.push({
+        key: `fb-mac-${f.id}`,
+        machine: targetMac || (f.machine_id ? { id: f.machine_id, name: f.machine_name } : null),
+        feedbackId: f.id,
+        machineName: f.machine_name || targetMac?.name || 'Máquina reportada',
+        severity: f.severity || f.feedback_type || 'Fallo reportado',
+        issueNote: f.message || '',
+        reportedBy: f.sender_name || 'Coach',
+      });
+    });
+
+    return list;
+  }, [effectiveAlertMachines, cloudFeedbackItems]);
+
+  const pendingMemberFeedback = useMemo(
+    () =>
+      cloudFeedbackItems.filter(
+        (f) =>
+          String(f.status || 'pendiente').toLowerCase() === 'pendiente' &&
+          f.sender_role !== 'coach' &&
+          !/fallo de m[aá]quina/i.test(String(f.category || ''))
+      ),
+    [cloudFeedbackItems]
+  );
+
+  const handleMarkMachineRepaired = async (entry) => {
+    if (resolvingFeedbackId) return;
+    setResolvingFeedbackId(entry.key);
+    try {
+      const res = await markMachineRepairedInCloud({
+        machine: entry.machine,
+        feedbackId: entry.feedbackId,
+        gymId,
+      });
+      if (res?.machine && onSaveMachine) {
+        onSaveMachine(res.machine);
+      }
+      if (entry.machine?.id) {
+        setCloudMachinesForAlerts((prev) =>
+          prev.map((m) =>
+            m.id === entry.machine.id
+              ? { ...m, is_active: true, estado: 'activa', status: 'operativa', issue_note: '' }
+              : m
+          )
+        );
+      }
+      setCloudFeedbackItems((prev) =>
+        prev.map((f) =>
+          f.id === entry.feedbackId || (entry.machine?.id && f.machine_id === entry.machine.id)
+            ? { ...f, status: 'reparada' }
+            : f
+        )
+      );
+    } finally {
+      setResolvingFeedbackId('');
+    }
+  };
+
+  const handleResolveMemberFeedback = async (item) => {
+    if (resolvingFeedbackId || !item?.id) return;
+    setResolvingFeedbackId(item.id);
+    try {
+      await resolveGymFeedbackInCloud(item.id, gymId, 'resuelta');
+      setCloudFeedbackItems((prev) =>
+        prev.map((f) => (f.id === item.id ? { ...f, status: 'resuelta' } : f))
+      );
+    } finally {
+      setResolvingFeedbackId('');
+    }
+  };
   const [detailMemberId, setDetailMemberId] = useState(null);
   const [editingMember, setEditingMember] = useState(null);
   const [showMemberModal, setShowMemberModal] = useState(false);
@@ -1643,6 +1796,103 @@ export default function CashAndMembersPage({
                       )}
                     </div>
                   ))
+                )}
+              </div>
+
+              {/* Máquinas reportadas por Coaches */}
+              <div className="space-y-1.5 pt-2 border-t border-neutral-100">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 flex items-center gap-1.5">
+                  <Wrench className="h-3.5 w-3.5 text-[#E10600]" />
+                  Máquinas reportadas por Coaches ({reportedCoachMachines.length})
+                </div>
+                {reportedCoachMachines.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-1.5">
+                    Sin fallos de máquinas reportados por Coaches.
+                  </p>
+                ) : (
+                  reportedCoachMachines.map((entry) => (
+                    <div
+                      key={entry.key}
+                      className="rounded-xl border border-amber-300 bg-amber-50/70 px-3 py-2.5 text-xs space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-extrabold text-neutral-950 truncate">
+                            {entry.machineName}
+                          </div>
+                          <div className="text-[11px] font-bold text-amber-900">
+                            Reportó: {entry.reportedBy} ·{' '}
+                            <span className="text-[#E10600]">{entry.severity}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={resolvingFeedbackId === entry.key}
+                          onClick={() => handleMarkMachineRepaired(entry)}
+                          className="whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                          {resolvingFeedbackId === entry.key ? '...' : 'Marcar reparada'}
+                        </button>
+                      </div>
+                      {entry.issueNote && (
+                        <p className="text-[11px] text-neutral-700 bg-white/80 rounded-lg px-2.5 py-1.5 border border-amber-200">
+                          {entry.issueNote}
+                        </p>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Quejas y Sugerencias de Socios */}
+              <div className="space-y-1.5 pt-2 border-t border-neutral-100">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 flex items-center gap-1.5">
+                  <MessageSquare className="h-3.5 w-3.5 text-[#E10600]" />
+                  Quejas y Sugerencias de Socios ({pendingMemberFeedback.length})
+                </div>
+                {pendingMemberFeedback.length === 0 ? (
+                  <p className="text-xs text-neutral-400 py-1.5">
+                    Sin quejas ni sugerencias pendientes de socios.
+                  </p>
+                ) : (
+                  pendingMemberFeedback.map((fb) => {
+                    const isQueja = /queja/i.test(String(fb.category || fb.feedback_type || ''));
+                    const senderLabel = fb.is_anonymous ? 'Anónimo' : fb.sender_name || 'Socio';
+                    return (
+                      <div
+                        key={fb.id}
+                        className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-xs space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
+                                isQueja
+                                  ? 'bg-red-100 text-red-800 border border-red-200'
+                                  : 'bg-sky-100 text-sky-900 border border-sky-200'
+                              }`}
+                            >
+                              {isQueja ? 'Queja' : 'Sugerencia'}
+                            </span>
+                            <span className="font-bold text-neutral-950 truncate">
+                              {senderLabel}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={resolvingFeedbackId === fb.id}
+                            onClick={() => handleResolveMemberFeedback(fb)}
+                            className="whitespace-nowrap rounded-lg bg-[#09090B] px-2.5 py-1 text-[11px] font-bold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0"
+                          >
+                            {resolvingFeedbackId === fb.id ? '...' : 'Marcar resuelta'}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-neutral-700 bg-white rounded-lg px-2.5 py-1.5 border border-neutral-200">
+                          {fb.message}
+                        </p>
+                      </div>
+                    );
+                  })
                 )}
               </div>
 

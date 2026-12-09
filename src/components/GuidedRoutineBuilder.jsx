@@ -801,9 +801,11 @@ export default function GuidedRoutineBuilder({
             <button
               type="button"
               onClick={handleToggleVoiceDictation}
-              className={`whitespace-nowrap inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer shadow-xs ${
+              className={`w-full sm:w-auto justify-center whitespace-nowrap inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-extrabold transition cursor-pointer shadow-sm ${
                 isListeningVoice
                   ? 'bg-[#E10600] text-white animate-pulse ring-2 ring-red-300'
+                  : isCoachPanel
+                  ? 'bg-[#E10600] text-white hover:brightness-110'
                   : 'bg-[#09090B] text-white hover:bg-zinc-800'
               }`}
             >
@@ -814,7 +816,7 @@ export default function GuidedRoutineBuilder({
                 </>
               ) : (
                 <>
-                  <Mic className="h-4 w-4 text-[#E10600] shrink-0" />
+                  <Mic className={`h-4 w-4 shrink-0 ${isCoachPanel ? 'text-white' : 'text-[#E10600]'}`} />
                   <span>Dictar rutina por voz</span>
                 </>
               )}

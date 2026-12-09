@@ -3861,6 +3861,7 @@ function hydrateCoachRow(row: Record<string, any>) {
     specialty: String(row.specialty || row.especialidad || 'General').trim(),
     active: resolvedActive,
     is_active: resolvedActive,
+    first_login_at: row.first_login_at || null,
     created_at: row.created_at || new Date().toISOString(),
     updated_at: row.updated_at || new Date().toISOString(),
   };
@@ -4205,6 +4206,11 @@ export function hydrateGymMachineRow(row: Record<string, any>) {
     is_active: isActive,
     is_exercise: isExercise,
     estado: isActive ? 'activa' : 'mantenimiento',
+    equipment_type: String(row.equipment_type || '').trim(),
+    status: String(row.status || (isActive ? 'operativa' : 'mantenimiento')).trim(),
+    issue_note: String(row.issue_note || '').trim(),
+    reported_by: String(row.reported_by || '').trim(),
+    reported_at: row.reported_at || null,
     sort_order: Number(row.sort_order ?? 0) || 0,
     updated_at: row.updated_at || new Date().toISOString(),
   });
@@ -4604,4 +4610,501 @@ export async function upsertMemberRoutineInCloud(
       message: 'Guardada en respaldo local (sin conexión estable a Supabase).',
     };
   }
+}
+
+const COACH_FIRST_LOGIN_CACHE_PREFIX = 'jso_coach_first_login_v1_';
+const GYM_FEEDBACK_CACHE_PREFIX = 'jso_gym_feedback_cache_v1_';
+
+function loadCachedCoachFirstLogin(coachId = ''): string | null {
+  try {
+    if (!coachId || typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(`${COACH_FIRST_LOGIN_CACHE_PREFIX}${coachId}`);
+    return raw && !Number.isNaN(Date.parse(raw)) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedCoachFirstLogin(coachId = '', isoDate = '') {
+  try {
+    if (!coachId || !isoDate || typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(`${COACH_FIRST_LOGIN_CACHE_PREFIX}${coachId}`, isoDate);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function computeCoachTutorialVisibility(firstLoginIso?: string | null) {
+  if (!firstLoginIso || Number.isNaN(Date.parse(firstLoginIso))) {
+    return { first_login_at: null, daysElapsed: 0, showTutorialButton: true };
+  }
+  const diffMs = Math.max(0, Date.now() - Date.parse(firstLoginIso));
+  const daysElapsed = diffMs / (1000 * 60 * 60 * 24);
+  return {
+    first_login_at: firstLoginIso,
+    daysElapsed,
+    showTutorialButton: daysElapsed < 30,
+  };
+}
+
+/**
+ * Registra `first_login_at` en `public.gym_coaches` y respaldo en `localStorage`
+ * la primera vez que entra el Coach, y evalúa si ya pasaron 30 días para ocultar el tutorial.
+ */
+export async function touchCoachFirstLoginInCloud(
+  coach: Record<string, any> | null,
+  gymId = 'default'
+): Promise<{ first_login_at: string; daysElapsed: number; showTutorialButton: boolean }> {
+  const coachId = String(coach?.id || '').trim();
+  const cachedLocal = loadCachedCoachFirstLogin(coachId);
+  const existingIso = coach?.first_login_at && !Number.isNaN(Date.parse(coach.first_login_at))
+    ? coach.first_login_at
+    : cachedLocal;
+
+  if (existingIso) {
+    saveCachedCoachFirstLogin(coachId, existingIso);
+    const computed = computeCoachTutorialVisibility(existingIso);
+    return {
+      first_login_at: existingIso,
+      daysElapsed: computed.daysElapsed,
+      showTutorialButton: computed.showTutorialButton,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  saveCachedCoachFirstLogin(coachId, nowIso);
+
+  const client = getSupabaseClient();
+  if (client && coachId && !/^COACH-/i.test(coachId)) {
+    try {
+      const checkRes = await client
+        .from('gym_coaches')
+        .select('id, first_login_at')
+        .eq('id', coachId)
+        .maybeSingle();
+      const cloudExisting = checkRes.data?.first_login_at;
+      if (cloudExisting && !Number.isNaN(Date.parse(cloudExisting))) {
+        saveCachedCoachFirstLogin(coachId, cloudExisting);
+        const computed = computeCoachTutorialVisibility(cloudExisting);
+        return {
+          first_login_at: cloudExisting,
+          daysElapsed: computed.daysElapsed,
+          showTutorialButton: computed.showTutorialButton,
+        };
+      }
+      if (!checkRes.error) {
+        await client
+          .from('gym_coaches')
+          .update({ first_login_at: nowIso })
+          .eq('id', coachId);
+      }
+    } catch {
+      // keep localStorage fallback cleanly if column doesn't exist
+    }
+  }
+
+  return { first_login_at: nowIso, daysElapsed: 0, showTutorialButton: true };
+}
+
+function hydrateGymFeedbackRow(row: Record<string, any>) {
+  const senderRole = String(row.sender_role || row.role || 'socio').toLowerCase() === 'coach' ? 'coach' : 'socio';
+  const isAnon = Boolean(row.is_anonymous);
+  const rawName = String(row.sender_name || row.member_name || row.reported_by || '').trim();
+  return {
+    id: String(row.id || `FB-${Date.now()}`),
+    gym_id: row.gym_id || 'default',
+    sender_role: senderRole,
+    sender_name: isAnon ? 'Anónimo' : rawName || (senderRole === 'coach' ? 'Coach' : 'Socio'),
+    member_id: row.member_id || null,
+    is_anonymous: isAnon,
+    category: String(row.category || (senderRole === 'coach' ? 'Fallo de máquina' : 'Sugerencia')).trim(),
+    feedback_type: String(row.feedback_type || row.category || 'Sugerencia').trim(),
+    machine_id: row.machine_id || null,
+    machine_name: String(row.machine_name || '').trim(),
+    severity: String(row.severity || '').trim(),
+    message: String(row.message || row.issue_note || row.notes || '').trim(),
+    status: String(row.status || 'pendiente').trim().toLowerCase(),
+    created_at: row.created_at || new Date().toISOString(),
+    resolved_at: row.resolved_at || null,
+  };
+}
+
+function loadCachedGymFeedback(gymId = 'default'): Record<string, any>[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(`${GYM_FEEDBACK_CACHE_PREFIX}${gymId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(hydrateGymFeedbackRow) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedGymFeedbackList(gymId = 'default', items: Record<string, any>[]) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      `${GYM_FEEDBACK_CACHE_PREFIX}${gymId}`,
+      JSON.stringify(items.slice(0, 120))
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function upsertCachedGymFeedbackItem(gymId = 'default', item: Record<string, any>) {
+  const existing = loadCachedGymFeedback(gymId);
+  const hydrated = hydrateGymFeedbackRow(item);
+  const next = [hydrated, ...existing.filter((x) => x.id !== hydrated.id)];
+  saveCachedGymFeedbackList(gymId, next);
+  return hydrated;
+}
+
+export async function fetchGymFeedbackFromCloud(gymId = 'default'): Promise<{
+  ok: boolean;
+  items: Record<string, any>[];
+}> {
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const cached = loadCachedGymFeedback(effectiveGymId);
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: true, items: cached };
+  }
+  try {
+    let { data, error } = await client
+      .from('gym_feedback')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .order('created_at', { ascending: false })
+      .limit(120);
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /gym_id/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('gym_feedback')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(120);
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error || !Array.isArray(data)) {
+      return { ok: false, items: cached };
+    }
+
+    const hydrated = data.map(hydrateGymFeedbackRow);
+    const byId = new Map();
+    hydrated.forEach((item) => byId.set(item.id, item));
+    cached.forEach((c) => {
+      if (!byId.has(c.id)) byId.set(c.id, c);
+    });
+    const merged = Array.from(byId.values()).sort((a, b) =>
+      String(b.created_at || '').localeCompare(String(a.created_at || ''))
+    );
+    saveCachedGymFeedbackList(effectiveGymId, merged);
+    return { ok: true, items: merged };
+  } catch {
+    return { ok: false, items: cached };
+  }
+}
+
+export async function createGymFeedbackInCloud(payload: Record<string, any>): Promise<{
+  ok: boolean;
+  item: Record<string, any>;
+  message: string;
+}> {
+  const effectiveGymId = resolveCloudGymFilterId(payload.gym_id || 'default');
+  const nowIso = new Date().toISOString();
+  const isAnon = Boolean(payload.is_anonymous);
+  const cleanMsg = String(payload.message || '').trim();
+  const senderRole = String(payload.sender_role || 'socio').toLowerCase() === 'coach' ? 'coach' : 'socio';
+  const senderName = isAnon
+    ? 'Anónimo'
+    : String(payload.sender_name || (senderRole === 'coach' ? 'Coach' : 'Socio')).trim();
+  const localId = String(payload.id || `FB-${Date.now().toString(36).toUpperCase()}`);
+
+  const fullRow: Record<string, any> = {
+    gym_id: effectiveGymId,
+    sender_role: senderRole,
+    sender_name: senderName,
+    member_id: isAnon ? null : payload.member_id || null,
+    is_anonymous: isAnon,
+    category: String(payload.category || 'Sugerencia').trim(),
+    feedback_type: String(payload.feedback_type || payload.category || 'Sugerencia').trim(),
+    machine_id: payload.machine_id || null,
+    machine_name: payload.machine_name || null,
+    severity: payload.severity || null,
+    message: cleanMsg,
+    status: 'pendiente',
+    created_at: nowIso,
+  };
+
+  const cachedItem = upsertCachedGymFeedbackItem(effectiveGymId, { ...fullRow, id: localId });
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: true,
+      item: cachedItem,
+      message: 'Guardado localmente en el dispositivo.',
+    };
+  }
+
+  try {
+    let { data, error } = await client
+      .from('gym_feedback')
+      .insert(fullRow)
+      .select()
+      .single();
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703')
+    ) {
+      const compactRow = {
+        gym_id: effectiveGymId,
+        sender_role: senderRole,
+        sender_name: senderName,
+        is_anonymous: isAnon,
+        category: fullRow.category,
+        message: cleanMsg,
+        status: 'pendiente',
+      };
+      const retry = await client
+        .from('gym_feedback')
+        .insert(compactRow)
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        ok: true,
+        item: cachedItem,
+        message: 'Enviado y respaldado localmente.',
+      };
+    }
+
+    const cloudItem = hydrateGymFeedbackRow(data || fullRow);
+    const listWithoutTemp = loadCachedGymFeedback(effectiveGymId).filter((x) => x.id !== localId);
+    saveCachedGymFeedbackList(effectiveGymId, [cloudItem, ...listWithoutTemp]);
+    return {
+      ok: true,
+      item: cloudItem,
+      message: 'Enviado correctamente a administración.',
+    };
+  } catch {
+    return {
+      ok: true,
+      item: cachedItem,
+      message: 'Guardado en respaldo local.',
+    };
+  }
+}
+
+export async function resolveGymFeedbackInCloud(
+  feedbackId: string,
+  gymId = 'default',
+  nextStatus = 'resuelta'
+): Promise<{ ok: boolean }> {
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const nowIso = new Date().toISOString();
+  const cached = loadCachedGymFeedback(effectiveGymId).map((x) =>
+    x.id === feedbackId ? { ...x, status: nextStatus, resolved_at: nowIso } : x
+  );
+  saveCachedGymFeedbackList(effectiveGymId, cached);
+
+  const client = getSupabaseClient();
+  if (!client || !feedbackId || /^FB-/i.test(feedbackId)) {
+    return { ok: true };
+  }
+
+  try {
+    let { error } = await client
+      .from('gym_feedback')
+      .update({ status: nextStatus, resolved_at: nowIso })
+      .eq('id', feedbackId);
+
+    if (error && (error.code === 'PGRST204' || error.code === '42703')) {
+      await client.from('gym_feedback').update({ status: nextStatus }).eq('id', feedbackId);
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/**
+ * Reporte exclusivo de Coaches: actualiza estado en `public.gym_machines`
+ * (`status`, `issue_note`, `reported_by`, `reported_at`) y registra aviso en `public.gym_feedback`.
+ */
+export async function reportMachineFaultInCloud({
+  machine,
+  severity = 'Mantenimiento preventivo',
+  issueNote = '',
+  coachName = 'Coach',
+  gymId = 'default',
+}: {
+  machine: Record<string, any>;
+  severity: 'Mantenimiento preventivo' | 'Fuera de servicio' | string;
+  issueNote: string;
+  coachName: string;
+  gymId?: string;
+}): Promise<{ ok: boolean; machine: Record<string, any>; feedback: Record<string, any>; message: string }> {
+  const effectiveGymId = resolveCloudGymFilterId(gymId || machine?.gym_id || 'default');
+  const nowIso = new Date().toISOString();
+  const cleanNote = String(issueNote || '').trim();
+  const cleanCoach = String(coachName || 'Coach').trim();
+  const isOutOfService = /fuera de servicio/i.test(severity);
+  const machineId = String(machine?.id || '');
+  const machineName = String(machine?.name || machine?.nombre || 'Máquina').trim();
+
+  const updatedMachineLocal = normalizeMachineRecord({
+    ...machine,
+    status: severity,
+    issue_note: cleanNote,
+    reported_by: cleanCoach,
+    reported_at: nowIso,
+    is_active: isOutOfService ? false : machine?.is_active !== false,
+    estado: isOutOfService ? 'mantenimiento' : machine?.estado || 'activa',
+    updated_at: nowIso,
+  });
+
+  const client = getSupabaseClient();
+  if (client && machineId) {
+    try {
+      const machineUpdateFull: Record<string, any> = {
+        status: severity,
+        issue_note: cleanNote,
+        reported_by: cleanCoach,
+        reported_at: nowIso,
+        is_active: isOutOfService ? false : machine?.is_active !== false,
+        updated_at: nowIso,
+      };
+      let { error } = await client
+        .from('gym_machines')
+        .update(machineUpdateFull)
+        .eq('id', machineId);
+
+      if (
+        error &&
+        (error.code === 'PGRST204' ||
+          error.code === '42703' ||
+          /status|issue_note|reported_by|reported_at|updated_at/i.test(error.message || ''))
+      ) {
+        await client
+          .from('gym_machines')
+          .update({
+            is_active: isOutOfService ? false : machine?.is_active !== false,
+            notes: `${severity}: ${cleanNote}`.slice(0, 240),
+          })
+          .eq('id', machineId);
+      }
+    } catch {
+      // continue to feedback log cleanly
+    }
+  }
+
+  const fbRes = await createGymFeedbackInCloud({
+    gym_id: effectiveGymId,
+    sender_role: 'coach',
+    sender_name: cleanCoach,
+    is_anonymous: false,
+    category: 'Fallo de máquina',
+    feedback_type: severity,
+    machine_id: machineId || null,
+    machine_name: machineName,
+    severity,
+    message: `[${severity}] ${machineName}: ${cleanNote}`,
+  });
+
+  return {
+    ok: true,
+    machine: updatedMachineLocal,
+    feedback: fbRes.item,
+    message: `Falla reportada en "${machineName}" (${severity}) y enviada a Atención Inmediata.`,
+  };
+}
+
+/**
+ * Marca una máquina reportada como reparada en `public.gym_machines` y resuelve su aviso en `public.gym_feedback`.
+ */
+export async function markMachineRepairedInCloud({
+  machine,
+  feedbackId = '',
+  gymId = 'default',
+}: {
+  machine?: Record<string, any> | null;
+  feedbackId?: string;
+  gymId?: string;
+}): Promise<{ ok: boolean; machine?: Record<string, any> }> {
+  const effectiveGymId = resolveCloudGymFilterId(gymId || machine?.gym_id || 'default');
+  const nowIso = new Date().toISOString();
+  const machineId = String(machine?.id || '');
+  const client = getSupabaseClient();
+
+  let repairedMachine = machine
+    ? normalizeMachineRecord({
+        ...machine,
+        status: 'operativa',
+        issue_note: '',
+        reported_by: '',
+        reported_at: null,
+        is_active: true,
+        estado: 'activa',
+        unidadesDisponibles: Math.max(1, Number(machine.quantity ?? machine.unidadesTotales ?? 1) || 1),
+        updated_at: nowIso,
+      })
+    : undefined;
+
+  if (client && machineId) {
+    try {
+      const clearFull = {
+        status: 'operativa',
+        issue_note: null,
+        reported_by: null,
+        reported_at: null,
+        is_active: true,
+        updated_at: nowIso,
+      };
+      const { error } = await client
+        .from('gym_machines')
+        .update(clearFull)
+        .eq('id', machineId);
+
+      if (error && (error.code === 'PGRST204' || error.code === '42703')) {
+        await client
+          .from('gym_machines')
+          .update({ is_active: true })
+          .eq('id', machineId);
+      }
+    } catch {
+      // keep local state updated
+    }
+  }
+
+  if (feedbackId) {
+    await resolveGymFeedbackInCloud(feedbackId, effectiveGymId, 'reparada');
+  }
+  if (client && machineId) {
+    try {
+      await client
+        .from('gym_feedback')
+        .update({ status: 'reparada', resolved_at: nowIso })
+        .eq('machine_id', machineId)
+        .eq('status', 'pendiente');
+    } catch {
+      // ignore
+    }
+  }
+
+  return { ok: true, machine: repairedMachine };
 }

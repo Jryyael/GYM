@@ -382,6 +382,7 @@ export function loadCoachSession() {
       phone: normalizarTelefono(parsed.phone || parsed.telefono || ''),
       specialty: String(parsed.specialty || 'General'),
       is_active: parsed.is_active !== false,
+      first_login_at: parsed.first_login_at || null,
       role: 'coach',
       loggedInAt: parsed.loggedInAt || new Date().toISOString(),
     };
@@ -398,6 +399,7 @@ export function saveCoachSession(coach = {}) {
     phone: normalizarTelefono(coach.phone || coach.telefono || ''),
     specialty: String(coach.specialty || 'General'),
     is_active: coach.is_active !== false,
+    first_login_at: coach.first_login_at || null,
     role: 'coach',
     loggedInAt: coach.loggedInAt || new Date().toISOString(),
   };
@@ -649,6 +651,11 @@ export function normalizeMachineRecord(m = {}) {
     ocupacionEstimada: ocupacion,
     estado,
     is_active: isActive,
+    equipment_type: String(m.equipment_type || m.equipmentType || '').trim(),
+    status: String(m.status || (isActive ? 'operativa' : 'mantenimiento')).trim(),
+    issue_note: String(m.issue_note || m.issueNote || '').trim(),
+    reported_by: String(m.reported_by || m.reportedBy || '').trim(),
+    reported_at: m.reported_at || m.reportedAt || null,
     estadoOcupacion: deriveMachineStatus(ocupacion),
     alternativaId: typeof m.alternativaId === 'string' ? m.alternativaId : '',
     tiempoPromedioMin: Math.max(3, Number(m.tiempoPromedioMin) || 12),

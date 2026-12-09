@@ -4,10 +4,15 @@ import {
   Award,
   BellRing,
   Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Dumbbell,
   ExternalLink,
+  FileDown,
   Flame,
+  HelpCircle,
   KeyRound,
   LogOut,
   Phone,
@@ -16,17 +21,22 @@ import {
   ShieldCheck,
   UserCheck,
   Users,
+  Wrench,
+  X,
 } from 'lucide-react';
 import { filterCollectionByGymId } from '../services/gymApi';
 import {
   authenticateCoachPortalInSupabase,
+  computeCoachTutorialVisibility,
   fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
   fetchGymMachinesFromCloud,
   fetchMemberRoutinesFromCloud,
   isSupabaseConfigured,
   pullGymDataFromCloud,
+  reportMachineFaultInCloud,
   resolveCoachRequestInCloud,
+  touchCoachFirstLoginInCloud,
   upsertMemberRoutineInCloud,
 } from '../services/syncEngine';
 import {
@@ -36,6 +46,11 @@ import {
 } from '../utils/attendanceUtils';
 import { normalizeText } from '../utils/memberEnrich';
 import { resolveManualCoachRoutine } from '../utils/routineEngine';
+import {
+  buildMonthlyRoutinePdfData,
+  buildWeeklyRoutineTextWhatsApp,
+  downloadWeeklyRoutinePdf,
+} from '../utils/routinePdf';
 import {
   DEFAULT_GYM_ID,
   clearCoachSession,
@@ -74,7 +89,7 @@ export default function CoachPortalPage({
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState('requests'); // 'requests' | 'assign' | 'routines'
+  const [activeTab, setActiveTab] = useState('requests'); // 'requests' | 'assign' | 'routines' | 'machines'
   const [memberSearch, setMemberSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState('');
   const [assignMemberId, setAssignMemberId] = useState('');
@@ -84,6 +99,32 @@ export default function CoachPortalPage({
   const [remoteMachines, setRemoteMachines] = useState([]);
   const [remoteMemberRoutines, setRemoteMemberRoutines] = useState([]);
   const [actionFeedback, setActionFeedback] = useState('');
+  const [showTutorialButton, setShowTutorialButton] = useState(() =>
+    computeCoachTutorialVisibility(coachSession?.first_login_at).showTutorialButton
+  );
+  const [showTutorialModal, setShowTutorialModal] = useState(false);
+  const [tutorialStep, setTutorialStep] = useState(0);
+
+  // Reportar falla de máquina (solo Coach)
+  const [reportMachineId, setReportMachineId] = useState('');
+  const [reportSeverity, setReportSeverity] = useState('Mantenimiento preventivo');
+  const [reportIssueNote, setReportIssueNote] = useState('');
+  const [isSubmittingFault, setIsSubmittingFault] = useState(false);
+  const [faultSuccessMsg, setFaultSuccessMsg] = useState('');
+  const [faultErrorMsg, setFaultErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!coachSession?.id) return undefined;
+    let active = true;
+    touchCoachFirstLoginInCloud(coachSession, gymId).then((res) => {
+      if (active) {
+        setShowTutorialButton(Boolean(res.showTutorialButton));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [coachSession?.id, coachSession?.first_login_at, gymId]);
 
   const localCoaches = useMemo(
     () => filterCollectionByGymId(gymState?.coaches || [], gymId),
@@ -275,6 +316,105 @@ export default function CoachPortalPage({
     () => membersList.find((m) => m.id === selectedMemberId) || filteredMembers[0] || null,
     [membersList, selectedMemberId, filteredMembers]
   );
+
+  const reportableMachines = useMemo(
+    () =>
+      allMachines.filter(
+        (m) => String(m?.equipment_type || '').trim().toLowerCase() !== 'mobiliario'
+      ),
+    [allMachines]
+  );
+
+  const selectedReportMachine = useMemo(
+    () =>
+      reportableMachines.find((m) => m.id === reportMachineId) || reportableMachines[0] || null,
+    [reportableMachines, reportMachineId]
+  );
+
+  const reportedMachinesActive = useMemo(
+    () =>
+      reportableMachines.filter(
+        (m) =>
+          m?.is_active === false ||
+          /mantenimiento|fuera de servicio/i.test(String(m?.status || '')) ||
+          Boolean(String(m?.issue_note || '').trim())
+      ),
+    [reportableMachines]
+  );
+
+  const selectedMemberCloudRoutine = useMemo(() => {
+    if (!selectedMember?.id) return null;
+    return (
+      combinedMemberRoutines.find((r) => !r.is_general && r.member_id === selectedMember.id) ||
+      combinedMemberRoutines.find((r) => r.is_general) ||
+      null
+    );
+  }, [combinedMemberRoutines, selectedMember]);
+
+  const selectedMemberExportBundle = useMemo(() => {
+    if (!selectedMember) return null;
+    const customDays =
+      selectedMemberCloudRoutine && Array.isArray(selectedMemberCloudRoutine.days)
+        ? selectedMemberCloudRoutine.days
+        : null;
+    const planData = buildMonthlyRoutinePdfData({
+      machines: allMachines,
+      member: selectedMember,
+      gymConfig,
+      goal: selectedMemberCloudRoutine?.goal || selectedMember.objetivo || 'Hipertrofia',
+      methodology: selectedMemberCloudRoutine?.methodology || 'Plan Personalizado',
+      daysPerWeek:
+        selectedMemberCloudRoutine?.days_per_week ||
+        customDays?.length ||
+        selectedMember.diasPorSemana ||
+        5,
+      coachNombre:
+        selectedMemberCloudRoutine?.assigned_by_name || coachSession?.name || 'Coach Black Horse',
+      customDays,
+    });
+    const waBundle = buildWeeklyRoutineTextWhatsApp({
+      planData,
+      member: selectedMember,
+    });
+    return { planData, waBundle };
+  }, [selectedMember, selectedMemberCloudRoutine, allMachines, gymConfig, coachSession?.name]);
+
+  const handleSubmitMachineFault = async (e) => {
+    e.preventDefault();
+    if (isSubmittingFault || !selectedReportMachine) return;
+    setFaultErrorMsg('');
+    setFaultSuccessMsg('');
+    const cleanNote = String(reportIssueNote || '').trim();
+    if (cleanNote.length < 4) {
+      setFaultErrorMsg('Describe brevemente qué falla presenta el equipo.');
+      return;
+    }
+
+    setIsSubmittingFault(true);
+    try {
+      const res = await reportMachineFaultInCloud({
+        machine: selectedReportMachine,
+        severity: reportSeverity,
+        issueNote: cleanNote,
+        coachName: coachSession?.name || 'Coach',
+        gymId,
+      });
+      if (res?.machine) {
+        setRemoteMachines((prev) => {
+          const baseList = prev.length > 0 ? prev : allMachines;
+          return baseList.map((m) => (m.id === res.machine.id ? res.machine : m));
+        });
+      }
+      setReportIssueNote('');
+      setFaultSuccessMsg(
+        res?.message || 'Falla reportada correctamente a Atención Inmediata de Admin.'
+      );
+    } catch (err) {
+      setFaultErrorMsg(err?.message || 'No se pudo enviar el reporte de máquina.');
+    } finally {
+      setIsSubmittingFault(false);
+    }
+  };
 
   const selectedMemberManualResolved = useMemo(() => {
     if (!selectedMember?.rutinaManual) return null;
@@ -586,9 +726,10 @@ export default function CoachPortalPage({
 
   return (
     <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col">
+      {/* Header limpio en 1 sola fila: Logo | Nombre Coach | Mi Entreno (si es socio) | Salir */}
       <header className="sticky top-0 z-30 border-b border-[#27272A] bg-[#09090B] text-white">
-        <div className="mx-auto w-full max-w-6xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="mx-auto w-full max-w-5xl px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
             <BlackHorseLogo
               variant="compact"
               brandName={gymConfig?.nombreGym || 'BLACK HORSE'}
@@ -599,147 +740,95 @@ export default function CoachPortalPage({
               size="sm"
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-sm sm:text-base font-extrabold text-white truncate">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs sm:text-sm font-black text-white truncate">
                   {coachSession.name}
                 </span>
-                <span className="rounded-full bg-[#E10600] px-2.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                <span className="hidden xs:inline-block rounded-full bg-[#E10600] px-2 py-0.5 text-[9px] font-black uppercase text-white shrink-0">
                   Coach
                 </span>
-              </div>
-              <div className="text-xs text-zinc-400 truncate">
-                {gymConfig?.nombreGym || 'BLACK HORSE'} · {coachSession.specialty || 'Entrenamiento'}
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             {hasMemberRole && typeof onSwitchToMemberView === 'function' && (
-              <div className="inline-flex rounded-xl border border-[#E10600]/60 bg-[#18181B] p-1 gap-1">
-                <button
-                  type="button"
-                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs cursor-default"
-                >
-                  <Dumbbell className="h-3.5 w-3.5" />
-                  <span>Panel Coach</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onSwitchToMemberView}
-                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white transition cursor-pointer"
-                >
-                  <QrCode className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Mi Entreno / QR</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={onSwitchToMemberView}
+                className="whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-300 hover:bg-emerald-500/25 transition cursor-pointer"
+              >
+                <QrCode className="h-3.5 w-3.5 shrink-0" />
+                <span>Mi Entreno</span>
+              </button>
             )}
-            <div className="inline-flex flex-wrap rounded-xl border border-[#27272A] bg-[#18181B] p-1 gap-1">
-              <button
-                type="button"
-                onClick={() => setActiveTab('requests')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  activeTab === 'requests' ? 'bg-[#E10600] text-white shadow-xs' : 'text-zinc-300 hover:text-white'
-                }`}
-              >
-                <BellRing className="h-3.5 w-3.5" />
-                <span>Mis Solicitudes</span>
-                {pendingCount > 0 ? (
-                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 font-mono text-[10px] font-extrabold text-[#E10600]">
-                    {pendingCount}
-                  </span>
-                ) : (
-                  <span>(0)</span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('assign')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  activeTab === 'assign' ? 'bg-[#E10600] text-white shadow-xs' : 'text-zinc-300 hover:text-white'
-                }`}
-              >
-                <Dumbbell className="h-3.5 w-3.5" />
-                <span>Asignar Rutinas</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('routines')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  activeTab === 'routines' ? 'bg-[#E10600] text-white shadow-xs' : 'text-zinc-300 hover:text-white'
-                }`}
-              >
-                <Users className="h-3.5 w-3.5" />
-                <span>Rutinas / Socios</span>
-              </button>
-            </div>
 
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#18181B] px-3 py-2 text-xs font-bold text-rose-400 hover:bg-zinc-800 cursor-pointer"
+              className="whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-[#27272A] bg-[#18181B] px-2.5 py-1.5 text-[11px] font-bold text-rose-400 hover:bg-zinc-800 cursor-pointer"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              Salir
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
+              <span>Salir</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 space-y-4">
-        {/* Vista Móvil Dedicada: Badge Coach Activo + Actividad / Racha del Mes */}
-        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-2xs space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="h-10 w-10 rounded-xl bg-[#E10600] text-white flex items-center justify-center shrink-0 shadow-xs">
-                <Award className="h-5 w-5" />
+      <main className="mx-auto w-full max-w-5xl flex-1 px-3 sm:px-4 pt-4 pb-28 space-y-4">
+        {/* Tarjeta compacta de actividad + botón ? ¿Cómo usar? (se oculta automáticamente a los 30 días) */}
+        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-3.5 sm:p-4 shadow-2xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="h-9 w-9 rounded-xl bg-[#E10600] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Award className="h-4.5 w-4.5" />
               </span>
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-full bg-[#09090B] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
-                    Coach Activo
-                  </span>
-                  <span className="text-sm sm:text-base font-black text-[#0F172A] truncate">
-                    {coachSession.name}
-                  </span>
+                <div className="text-xs sm:text-sm font-black text-[#0F172A] truncate">
+                  {coachSession.name}
                 </div>
-                <div className="text-xs text-slate-500 mt-0.5 truncate">
+                <div className="text-[11px] text-slate-500 truncate">
                   {coachSession.specialty || 'Entrenamiento Black Horse'}
                 </div>
               </div>
             </div>
 
-            {matchingCoachMember && (
-              <a
-                href={tenantSlug && tenantSlug !== 'default' ? `/gym/${tenantSlug}/mi-gym` : '/mi-gym'}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs font-extrabold text-[#0F172A] hover:border-[#E10600] transition"
+            {showTutorialButton && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTutorialStep(0);
+                  setShowTutorialModal(true);
+                }}
+                className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-[#E10600]/40 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-[#E10600] hover:bg-red-100 transition cursor-pointer"
               >
-                <Flame className="h-3.5 w-3.5 text-[#E10600]" />
-                Mi perfil de entreno (/mi-gym)
-              </a>
+                <HelpCircle className="h-3.5 w-3.5" />
+                <span>¿Cómo usar?</span>
+              </button>
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5 pt-1">
-            <div className="rounded-xl border border-red-200 bg-red-50/60 p-2.5 text-center">
-              <div className="font-mono text-xl font-black text-[#E10600]">{pendingCount}</div>
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-xl border border-red-200 bg-red-50/60 p-2 text-center">
+              <div className="font-mono text-lg sm:text-xl font-black text-[#E10600]">{pendingCount}</div>
               <div className="text-[10px] font-extrabold uppercase tracking-wider text-red-900">
-                Pendientes
+                Solicitudes
               </div>
             </div>
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-center">
-              <div className="font-mono text-xl font-black text-[#0F172A]">
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-center">
+              <div className="font-mono text-lg sm:text-xl font-black text-[#0F172A]">
                 {attendedRequests.length + coachAssignedRoutinesCount}
               </div>
               <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                Atenciones / Rutinas
+                Rutinas
               </div>
             </div>
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 text-center">
-              <div className="font-mono text-xl font-black text-emerald-700">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2 text-center">
+              <div className="font-mono text-lg sm:text-xl font-black text-emerald-700">
                 {coachMemberStats ? `${coachMemberStats.rachaActual}d` : `${membersList.length}`}
               </div>
               <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">
-                {coachMemberStats ? 'Racha del mes' : 'Alumnos activos'}
+                {coachMemberStats ? 'Racha mes' : 'Alumnos'}
               </div>
             </div>
           </div>
@@ -920,29 +1009,30 @@ export default function CoachPortalPage({
             activeUser={{ nombre: coachSession.name, rol: 'Coach' }}
             memberRoutines={combinedMemberRoutines}
             frequencyRequests={combinedRequests}
+            initialMode={assignMemberId ? 'member' : 'general'}
             initialMemberId={assignMemberId}
             gymId={gymId}
             theme={theme}
             onSaveMemberRoutine={handleSaveCoachMemberRoutine}
           />
-        ) : (
+        ) : activeTab === 'routines' ? (
           <div className="space-y-4">
-            <section className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">
+            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h1 className="text-lg font-extrabold text-neutral-950">Rutinas / Socios</h1>
-                  <p className="text-xs text-neutral-500">
-                    Busca un socio para revisar su progreso o asignarle rutina con máquinas activas.
+                  <h1 className="text-lg font-extrabold text-[#0F172A]">Alumnos y Rutinas</h1>
+                  <p className="text-xs text-slate-500">
+                    Revisa su rutina asignada, envíala por WhatsApp o descárgala en PDF.
                   </p>
                 </div>
                 <div className="relative w-full sm:w-72">
-                  <Search className="h-4 w-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={memberSearch}
                     onChange={(e) => setMemberSearch(e.target.value)}
-                    placeholder="Buscar socio por nombre o teléfono..."
-                    className="w-full rounded-xl border border-neutral-300 bg-white pl-9 pr-3 py-2 text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                    placeholder="Buscar alumno por nombre o teléfono..."
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-9 pr-3 py-2 text-xs text-[#0F172A] focus:bg-white focus:border-[#E10600] focus:outline-none"
                   />
                 </div>
               </div>
@@ -954,6 +1044,9 @@ export default function CoachPortalPage({
                     accessLogs: accessLogsList,
                   });
                   const isSel = selectedMember?.id === m.id;
+                  const hasCustomRoutine = combinedMemberRoutines.some(
+                    (r) => !r.is_general && r.member_id === m.id
+                  );
                   return (
                     <button
                       key={m.id}
@@ -961,17 +1054,25 @@ export default function CoachPortalPage({
                       onClick={() => setSelectedMemberId(m.id)}
                       className={`text-left rounded-xl border p-3 transition cursor-pointer ${
                         isSel
-                          ? 'border-neutral-950 bg-neutral-50 ring-1 ring-neutral-950'
-                          : 'border-neutral-200 bg-white hover:border-neutral-400'
+                          ? 'border-[#E10600] bg-red-50/40 ring-1 ring-[#E10600]'
+                          : 'border-[#E2E8F0] bg-white hover:border-slate-400'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold text-neutral-950 truncate">
+                        <span className="text-xs font-extrabold text-[#0F172A] truncate">
                           {m.nombre || m.name}
                         </span>
-                        <UserCheck className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[9px] font-black uppercase ${
+                            hasCustomRoutine || m.rutinaManual
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {hasCustomRoutine || m.rutinaManual ? 'Personalizada' : 'General'}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-neutral-500 mt-0.5">
+                      <div className="text-[11px] text-slate-500 mt-0.5">
                         {m.objetivo || 'Hipertrofia'} · {m.diasPorSemana || 5}d/sem
                       </div>
                       {prog.daysWithoutProgress >= 1 && (
@@ -987,10 +1088,87 @@ export default function CoachPortalPage({
               </div>
             </section>
 
+            {selectedMember && selectedMemberExportBundle && (
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-3 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="text-sm sm:text-base font-black text-[#0F172A] truncate">
+                      {selectedMember.nombre || selectedMember.name}
+                    </h2>
+                    <div className="text-xs text-slate-500">
+                      {selectedMemberCloudRoutine?.title ||
+                        selectedMemberManualResolved?.titulo ||
+                        'Rutina General del Gimnasio'}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssignMemberId(selectedMember.id);
+                        setActiveTab('assign');
+                      }}
+                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-3 py-2 text-xs font-extrabold text-white hover:brightness-110 cursor-pointer"
+                    >
+                      <Dumbbell className="h-3.5 w-3.5" /> Editar Rutina
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const { fileName } = downloadWeeklyRoutinePdf(
+                          selectedMemberExportBundle.planData
+                        );
+                        setActionFeedback(`PDF generado: ${fileName}`);
+                      }}
+                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-[#0F172A] bg-white px-3 py-2 text-xs font-extrabold text-[#0F172A] hover:bg-[#0F172A] hover:text-white transition cursor-pointer"
+                    >
+                      <FileDown className="h-3.5 w-3.5" /> PDF
+                    </button>
+                    <a
+                      href={selectedMemberExportBundle.waBundle.waLink}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-100 transition"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" /> WhatsApp
+                    </a>
+                  </div>
+                </div>
+
+                {selectedMemberCloudRoutine?.days?.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    {selectedMemberCloudRoutine.days.map((day, dIdx) => (
+                      <div
+                        key={`day-prev-${dIdx}`}
+                        className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-1.5"
+                      >
+                        <div className="text-xs font-black text-[#0F172A]">
+                          {day.label || `Día ${dIdx + 1}`}
+                          {day.focus ? ` · ${day.focus}` : ''}
+                        </div>
+                        <ul className="space-y-1 text-[11px] text-slate-700">
+                          {(day.exercises || []).map((ex, eIdx) => (
+                            <li key={ex.uid || eIdx} className="flex justify-between gap-2">
+                              <span className="truncate font-semibold">
+                                • {ex.name || ex.ejercicio}
+                              </span>
+                              <span className="font-mono text-slate-500 shrink-0">
+                                {ex.series}×{ex.reps}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
             {selectedMemberManualResolved && (
               <section className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-3">
                 <h2 className="text-sm font-extrabold text-neutral-950">
-                  Rutina actual asignada a {selectedMember?.nombre}: {selectedMemberManualResolved.titulo}
+                  Rutina manual previa asignada a {selectedMember?.nombre}: {selectedMemberManualResolved.titulo}
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {selectedMemberManualResolved.exercises.map((ex) => (
@@ -1016,28 +1194,327 @@ export default function CoachPortalPage({
                 </div>
               </section>
             )}
+          </div>
+        ) : (
+          /* ==================== TAB 4: REPORTAR MÁQUINA (SOLO COACH) ==================== */
+          <div className="space-y-4">
+            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
+              <div>
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-900">
+                  <Wrench className="h-3 w-3" /> Exclusivo Coaches
+                </div>
+                <h1 className="text-lg font-black text-[#0F172A] mt-1">
+                  Reportar falla o mantenimiento de máquina
+                </h1>
+                <p className="text-xs text-slate-500">
+                  El aviso actualiza el equipo y llega directo a <strong>Atención Inmediata</strong> en Administración.
+                </p>
+              </div>
 
-            <CoachRoutineBuilder
-              members={membersList}
-              machines={allMachines}
-              gymConfig={gymConfig}
-              activeUser={{ nombre: coachSession.name, rol: 'Coach' }}
-              theme={theme}
-              onSaveManualCoachRoutine={(payload) => {
-                const ok = onSaveManualCoachRoutine?.({
-                  ...payload,
-                  authorizedCoachSession: coachSession,
-                });
-                if (ok && payload.memberId) {
-                  setSelectedMemberId(payload.memberId);
-                  setActionFeedback('Rutina asignada y guardada correctamente.');
-                }
-                return ok;
-              }}
-            />
+              {faultSuccessMsg && (
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-900 flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span>{faultSuccessMsg}</span>
+                </div>
+              )}
+              {faultErrorMsg && (
+                <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
+                  {faultErrorMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmitMachineFault} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    1. Selecciona la máquina o aparato
+                  </label>
+                  <select
+                    value={selectedReportMachine?.id || ''}
+                    onChange={(e) => setReportMachineId(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-sm font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+                  >
+                    {reportableMachines.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name || m.nombre} · {m.category || 'Equipo'}
+                        {m.is_active === false ? ' (Fuera de servicio)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    2. Gravedad del reporte
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {[
+                      {
+                        id: 'Mantenimiento preventivo',
+                        desc: 'Sigue operable pero requiere ajuste, cable o lubricación.',
+                      },
+                      {
+                        id: 'Fuera de servicio',
+                        desc: 'No debe usarse; oculta el aparato de rutinas nuevas.',
+                      },
+                    ].map((opt) => {
+                      const active = reportSeverity === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setReportSeverity(opt.id)}
+                          className={`text-left rounded-xl border-2 p-3 transition cursor-pointer ${
+                            active
+                              ? opt.id === 'Fuera de servicio'
+                                ? 'border-[#E10600] bg-red-50/70'
+                                : 'border-amber-500 bg-amber-50/70'
+                              : 'border-[#E2E8F0] bg-[#F8FAFC] hover:bg-white'
+                          }`}
+                        >
+                          <div className="text-xs font-black text-[#0F172A]">{opt.id}</div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    3. Describe la falla detectada
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={reportIssueNote}
+                    onChange={(e) => setReportIssueNote(e.target.value)}
+                    placeholder="Ej. Cable deshilachado en polea derecha, hace ruido el balero, falta pasador de placas..."
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-sm text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmittingFault || !selectedReportMachine}
+                  style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
+                  className="w-full sm:w-auto rounded-xl px-5 py-3 text-xs sm:text-sm font-black hover:brightness-110 disabled:opacity-50 transition cursor-pointer shadow-sm inline-flex items-center justify-center gap-2"
+                >
+                  <Wrench className="h-4 w-4" />
+                  {isSubmittingFault ? 'Enviando reporte...' : 'Enviar reporte de máquina'}
+                </button>
+              </form>
+            </section>
+
+            {reportedMachinesActive.length > 0 && (
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-3 shadow-2xs">
+                <h2 className="text-sm font-black text-[#0F172A]">
+                  Equipos con reporte abierto ({reportedMachinesActive.length})
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {reportedMachinesActive.map((m) => (
+                    <div
+                      key={`rep-${m.id}`}
+                      className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 space-y-1 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-black text-[#0F172A] truncate">
+                          {m.name || m.nombre}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
+                            m.is_active === false || /fuera/i.test(m.status || '')
+                              ? 'bg-[#E10600] text-white'
+                              : 'bg-amber-200 text-amber-950'
+                          }`}
+                        >
+                          {m.status || 'Mantenimiento'}
+                        </span>
+                      </div>
+                      {m.issue_note && <p className="text-slate-700">{m.issue_note}</p>}
+                      {m.reported_by && (
+                        <div className="text-[10px] font-bold text-slate-500">
+                          Reportó: {m.reported_by}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
       </main>
+
+      {/* Modal Tutorial Guiado de 4 pasos (auto-ocultado a los 30 días desde first_login_at) */}
+      {showTutorialModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl border border-[#E2E8F0] bg-white p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 text-[10px] font-black uppercase text-[#E10600]">
+                Guía Rápida Coach · Paso {tutorialStep + 1} de 4
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTutorialModal(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                aria-label="Cerrar tutorial"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const stepsInfo = [
+                {
+                  title: '1. Bandeja de Solicitudes',
+                  icon: BellRing,
+                  body: 'En el botón Solicitudes ves en tiempo real cuando un socio pide rutina o cambio de objetivo. Puedes abrir su WhatsApp en 1 toque o pasar directo a armar su rutina.',
+                },
+                {
+                  title: '2. Crear Rutina (Plantillas y Voz)',
+                  icon: Dumbbell,
+                  body: 'Usa el botón rojo central Crear Rutina. Elige una plantilla de 1 clic (Push/Pull/Legs, Weider, Torso/Pierna) o presiona el micrófono para dictar ejercicios por voz en español.',
+                },
+                {
+                  title: '3. Alumnos, WhatsApp y PDF',
+                  icon: Users,
+                  body: 'En Alumnos puedes consultar cualquier socio, ver si lleva días sin registrar su progreso, descargar su rutina semanal en PDF o mandársela lista por WhatsApp.',
+                },
+                {
+                  title: '4. Reportar Máquina',
+                  icon: Wrench,
+                  body: 'Si detectas cables dañados, poleas o aparatos fallando, repórtalo en Reportar Máquina como preventivo o fuera de servicio para avisar de inmediato a Admin.',
+                },
+              ];
+              const curr = stepsInfo[tutorialStep] || stepsInfo[0];
+              const StepIcon = curr.icon;
+              return (
+                <div className="space-y-3">
+                  <div className="h-12 w-12 rounded-2xl bg-[#09090B] text-white flex items-center justify-center">
+                    <StepIcon className="h-6 w-6 text-[#E10600]" />
+                  </div>
+                  <h2 className="text-lg font-black text-[#0F172A]">{curr.title}</h2>
+                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{curr.body}</p>
+                </div>
+              );
+            })()}
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={tutorialStep === 0}
+                onClick={() => setTutorialStep((s) => Math.max(0, s - 1))}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold text-[#0F172A] disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" /> Anterior
+              </button>
+              <div className="flex items-center gap-1">
+                {[0, 1, 2, 3].map((idx) => (
+                  <span
+                    key={idx}
+                    className={`h-1.5 rounded-full transition-all ${
+                      idx === tutorialStep ? 'w-5 bg-[#E10600]' : 'w-1.5 bg-slate-300'
+                    }`}
+                  />
+                ))}
+              </div>
+              {tutorialStep < 3 ? (
+                <button
+                  type="button"
+                  onClick={() => setTutorialStep((s) => Math.min(3, s + 1))}
+                  style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
+                  className="inline-flex items-center gap-1 rounded-xl px-4 py-2 text-xs font-extrabold cursor-pointer"
+                >
+                  Siguiente <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowTutorialModal(false)}
+                  className="inline-flex items-center gap-1 rounded-xl bg-[#09090B] px-4 py-2 text-xs font-extrabold text-white cursor-pointer"
+                >
+                  ¡Entendido!
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Barra de navegación inferior fija estilo app nativa (4 botones con safe-area iPhone) */}
+      <nav
+        aria-label="Navegación Móvil de Coach"
+        className="fixed bottom-0 inset-x-0 z-40 border-t border-[#27272A] bg-[#09090B]/95 backdrop-blur-md pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+      >
+        <div className="mx-auto max-w-3xl px-2 pt-1.5 grid grid-cols-4 items-end gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('requests')}
+            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+              activeTab === 'requests' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <div className="relative">
+              <BellRing className={`h-5 w-5 ${activeTab === 'requests' ? 'text-[#E10600]' : ''}`} />
+              {pendingCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#E10600] px-1 font-mono text-[9px] font-black text-white ring-2 ring-[#09090B]">
+                  {pendingCount}
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] font-extrabold leading-none">Solicitudes</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('assign')}
+            className="flex flex-col items-center justify-center gap-1 -mt-4 cursor-pointer group"
+          >
+            <span
+              className={`h-12 w-14 rounded-2xl flex items-center justify-center shadow-lg transition ${
+                activeTab === 'assign'
+                  ? 'bg-[#E10600] text-white ring-2 ring-white scale-105'
+                  : 'bg-[#E10600] text-white/95 hover:brightness-110'
+              }`}
+            >
+              <Dumbbell className="h-5 w-5" />
+            </span>
+            <span
+              className={`text-[10px] font-black leading-none ${
+                activeTab === 'assign' ? 'text-white' : 'text-zinc-300'
+              }`}
+            >
+              Crear Rutina
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('routines')}
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+              activeTab === 'routines' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <Users className={`h-5 w-5 ${activeTab === 'routines' ? 'text-[#E10600]' : ''}`} />
+            <span className="text-[10px] font-extrabold leading-none">Alumnos</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('machines')}
+            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+              activeTab === 'machines' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <div className="relative">
+              <Wrench className={`h-5 w-5 ${activeTab === 'machines' ? 'text-[#E10600]' : ''}`} />
+              {reportedMachinesActive.length > 0 && (
+                <span className="absolute -top-1 -right-2 inline-flex h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-[#09090B]" />
+              )}
+            </div>
+            <span className="text-[10px] font-extrabold leading-none text-center">Reportar Máq.</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }

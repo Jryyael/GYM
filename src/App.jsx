@@ -3780,6 +3780,7 @@ export default function App() {
             sectionView="membresias"
             members={scopedMembers}
             machines={scopedMachines}
+            onSaveMachine={handleSaveMachine}
             products={gymState.products}
             timeSlot={gymState.timeSlot}
             renewals={scopedRenewals}

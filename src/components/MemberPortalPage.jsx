@@ -21,6 +21,7 @@ import {
   Home,
   Lock,
   LogOut,
+  MessageSquare,
   Phone,
   QrCode,
   RefreshCw,
@@ -44,6 +45,7 @@ import {
   authenticateMemberPortalInSupabase,
   autoCloseStaleMemberRoutineInCloud,
   createCoachRequestInCloud,
+  createGymFeedbackInCloud,
   completeMemberDailyRoutineInCloud,
   evaluateCoachRequestCooldown,
   fetchCoachRequestsFromCloud,
@@ -335,6 +337,14 @@ export default function MemberPortalPage({
   const [weightMessage, setWeightMessage] = useState('');
   const [weightError, setWeightError] = useState('');
   const [isSavingWeight, setIsSavingWeight] = useState(false);
+
+  // Buzón de Quejas y Sugerencias (solo socios, sin reporte de máquinas)
+  const [feedbackCategory, setFeedbackCategory] = useState('Sugerencia');
+  const [feedbackAnonymous, setFeedbackAnonymous] = useState(false);
+  const [feedbackMessage, setFeedbackMessage] = useState('');
+  const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
+  const [feedbackStatusMsg, setFeedbackStatusMsg] = useState('');
+  const [feedbackErrorMsg, setFeedbackErrorMsg] = useState('');
 
   // Mantener sesión del socio persistente durante recargas y actualizaciones Realtime (solo cerrar en Cerrar sesión)
   useEffect(() => {
@@ -2150,6 +2160,43 @@ export default function MemberPortalPage({
       }
     } catch {
       setExitFeedback('No se pudo registrar tu salida en este momento.');
+    }
+  };
+
+  const handleSubmitMemberFeedback = async (e) => {
+    e.preventDefault();
+    if (isSubmittingFeedback || !member?.id) return;
+    setFeedbackErrorMsg('');
+    setFeedbackStatusMsg('');
+    const cleanMessage = String(feedbackMessage || '').trim();
+    if (cleanMessage.length < 4) {
+      setFeedbackErrorMsg('Escribe tu queja o sugerencia antes de enviarla.');
+      return;
+    }
+
+    setIsSubmittingFeedback(true);
+    try {
+      const safeType = feedbackCategory === 'Queja' ? 'Queja' : 'Sugerencia';
+      await createGymFeedbackInCloud({
+        gym_id: gymId,
+        sender_role: 'socio',
+        sender_name: feedbackAnonymous ? 'Anónimo' : member?.nombre || 'Socio',
+        member_id: feedbackAnonymous ? null : member.id,
+        is_anonymous: feedbackAnonymous,
+        category: safeType,
+        feedback_type: safeType,
+        message: cleanMessage,
+      });
+      setFeedbackMessage('');
+      setFeedbackStatusMsg(
+        `Tu ${safeType.toLowerCase()} se envió correctamente${
+          feedbackAnonymous ? ' de forma anónima' : ''
+        } a Administración.`
+      );
+    } catch (err) {
+      setFeedbackErrorMsg(err?.message || 'No se pudo enviar tu mensaje en este momento.');
+    } finally {
+      setIsSubmittingFeedback(false);
     }
   };
 
@@ -4401,6 +4448,80 @@ export default function MemberPortalPage({
                   ))}
                 </div>
               )}
+            </section>
+
+            {/* Quejas y Sugerencias (Solo Socios - sin reporte de máquinas) */}
+            <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-3.5">
+              <div>
+                <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                  <MessageSquare className="h-4 w-4 text-[#E10600]" /> Quejas y Sugerencias
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Ayúdanos a mejorar el gimnasio. Tu mensaje llega directo a Administración.
+                </p>
+              </div>
+
+              {feedbackStatusMsg && (
+                <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/60 px-3.5 py-2.5 text-xs font-bold text-emerald-200">
+                  {feedbackStatusMsg}
+                </div>
+              )}
+              {feedbackErrorMsg && (
+                <div className="rounded-2xl border border-red-500/50 bg-red-950/60 px-3.5 py-2.5 text-xs font-bold text-red-200">
+                  {feedbackErrorMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmitMemberFeedback} className="space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  {['Sugerencia', 'Queja'].map((tipo) => {
+                    const selected = feedbackCategory === tipo;
+                    return (
+                      <button
+                        key={tipo}
+                        type="button"
+                        onClick={() => setFeedbackCategory(tipo)}
+                        className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
+                          selected
+                            ? 'border-[#E10600] bg-[#E10600] text-white'
+                            : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {tipo}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <label className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 cursor-pointer">
+                  <span className="text-xs font-bold text-zinc-200">
+                    Enviar de forma anónima
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={feedbackAnonymous}
+                    onChange={(e) => setFeedbackAnonymous(e.target.checked)}
+                    className="h-4 w-4 accent-[#E10600] cursor-pointer"
+                  />
+                </label>
+
+                <textarea
+                  rows={3}
+                  value={feedbackMessage}
+                  onChange={(e) => setFeedbackMessage(e.target.value)}
+                  placeholder={`Escribe tu ${feedbackCategory.toLowerCase()} para Administración...`}
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
+                />
+
+                <button
+                  type="submit"
+                  disabled={isSubmittingFeedback}
+                  className="w-full rounded-xl bg-[#E10600] py-2.5 px-4 text-xs sm:text-sm font-black text-white hover:brightness-110 disabled:opacity-50 transition inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {isSubmittingFeedback ? 'Enviando...' : `Enviar ${feedbackCategory}`}
+                </button>
+              </form>
             </section>
 
             <button
