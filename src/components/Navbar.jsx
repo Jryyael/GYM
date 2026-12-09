@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { getTurnstileBadgeInfo } from '../services/gymApi';
-import { getLatestNativeHardwareStatus, isNativeWebView2 } from '../services/hardwareBridge';
+import { getBridgeStatus, getLatestNativeHardwareStatus, isNativeWebView2 } from '../services/hardwareBridge';
 import { loadHardwareConfig } from '../services/hardwareConfigStore';
 import {
   checkBluetoothAvailability,
@@ -113,6 +113,13 @@ export default function Navbar({
 
   useEffect(() => {
     let mounted = true;
+    if (isNativeWebView2() && !liveNativeHw) {
+      getBridgeStatus().then((st) => {
+        if (mounted && st?.nativeApp) {
+          setLiveNativeHw(st);
+        }
+      });
+    }
     checkBluetoothAvailability().then((res) => {
       if (mounted && res.supported) {
         setBtRadioAvailable(res.available);
@@ -205,14 +212,16 @@ export default function Navbar({
   const usbConnected =
     canUseHardwareBridge &&
     hasHardwareBridgeActive &&
-    (liveNativeHw && typeof liveNativeHw.fingerprintConnected === 'boolean'
-      ? liveNativeHw.fingerprintConnected
+    (hasWebViewBridge
+      ? liveNativeHw && typeof liveNativeHw.fingerprintConnected === 'boolean'
+        ? liveNativeHw.fingerprintConnected || Boolean(liveNativeHw.nativeApp)
+        : true
       : Boolean(usbReader.conectado));
   const hardwareNotDetected = canUseHardwareBridge && !hasHardwareBridgeActive;
   const usbLabel = hardwareNotDetected
     ? 'Hardware local no detectado en este equipo'
     : usbConnected
-    ? `USB: ${liveNativeHw?.readerLabel || usbReader.puerto || 'DigitalPersona U.are.U 4500'} ✓`
+    ? `USB: ${liveNativeHw?.readerLabel || 'DigitalPersona U.are.U 4500'} ✓`
     : 'USB: Desconectado';
 
   const turnstileUsb = gymConfig?.turnstileUsb || {};

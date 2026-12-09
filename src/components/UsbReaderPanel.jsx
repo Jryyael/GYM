@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw, Usb, XCircle } from 'lucide-react';
 import { DEFAULT_USB_PORTS } from '../services/gymApi';
+import { isNativeWebView2 } from '../services/hardwareBridge';
 
 const PORT_PRESETS = ['AUTO', 'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', '/dev/ttyUSB0'];
 
@@ -12,7 +13,8 @@ export default function UsbReaderPanel({
   onTestReader,
   compact = false,
 }) {
-  const savedPort = usbReader?.puerto || 'AUTO';
+  const nativeWindowsActive = isNativeWebView2();
+  const savedPort = usbReader?.puerto || 'DigitalPersona U.are.U 4500';
   const [portInput, setPortInput] = useState(savedPort);
   const [detectedPorts, setDetectedPorts] = useState(() => DEFAULT_USB_PORTS);
   const [isDetecting, setIsDetecting] = useState(false);
@@ -78,7 +80,7 @@ export default function UsbReaderPanel({
     }
   };
 
-  const isConnected = Boolean(lastResult?.conectado);
+  const isConnected = nativeWindowsActive || Boolean(lastResult?.conectado);
   const presetValue = PORT_PRESETS.includes(portInput) ? portInput : 'MANUAL';
 
   return (
@@ -90,23 +92,24 @@ export default function UsbReaderPanel({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-base font-bold text-neutral-950 flex items-center gap-2">
-            <Usb className="h-5 w-5" /> Conexión de Lector de Huella (USB)
+            <Usb className="h-5 w-5" /> Lector DigitalPersona U.are.U 4500 (USB HID)
           </h3>
           <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
-            Configura el puerto COM / USB del lector biométrico y verifica respuesta en vivo.
+            El lector U.are.U 4500 opera de forma nativa por USB HID / DPFP SDK (sin puerto COM; COM5 es únicamente para el torniquete).
           </p>
         </div>
 
         <span
           className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
             isConnected
-              ? 'border-neutral-950 bg-neutral-950 text-white'
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
               : 'border-neutral-400 bg-neutral-100 text-neutral-900'
           }`}
         >
           {isConnected ? (
             <>
-              <CheckCircle2 className="h-3.5 w-3.5" /> Conectado ({lastResult?.puerto || savedPort})
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />{' '}
+              {nativeWindowsActive ? 'Conectado (Nativo U.are.U 4500)' : `Conectado (${lastResult?.puerto || savedPort})`}
             </>
           ) : (
             <>

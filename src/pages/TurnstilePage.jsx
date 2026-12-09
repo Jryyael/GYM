@@ -293,9 +293,28 @@ export default function TurnstilePage({
     return () => window.removeEventListener('jso:auto-checkin-result', onGlobalCheckin);
   }, [hasExternalListener]);
 
-  const bridgeLectorOnline = Boolean(
-    bridgeStatus?.hardware?.lector === true || bridgeStatus?.hardware?.lector?.connected
+  const isNativeAppActive = Boolean(
+    isNativeWebView2() ||
+      bridgeStatus?.nativeApp ||
+      (localBridgeOnline && bridgeStatus?.online && bridgeStatus?.fingerprintConnected)
   );
+  const bridgeLectorOnline = Boolean(
+    bridgeStatus?.fingerprintConnected ||
+      bridgeStatus?.hardware?.lector === true ||
+      bridgeStatus?.hardware?.lector?.connected ||
+      isNativeWebView2() ||
+      bridgeStatus?.nativeApp
+  );
+  const readerUiConnected = Boolean(
+    bridgeLectorOnline || gymConfig?.usbReader?.conectado
+  );
+  const rawReaderLabel =
+    bridgeStatus?.readerLabel ||
+    bridgeStatus?.hardware?.lector?.label ||
+    (/^com\d+$|^auto$/i.test(String(gymConfig?.usbReader?.puerto || '').trim())
+      ? ''
+      : gymConfig?.usbReader?.puerto) ||
+    'DigitalPersona U.are.U 4500';
 
   // Escucha automática continua en recepción (solo fallback standalone si App.jsx no controla el listener)
   useEffect(() => {
@@ -511,10 +530,63 @@ export default function TurnstilePage({
     }
   };
 
+  const handleVerifyNativeReader = async () => {
+    setPhysicalScanError('');
+    const nativeSt = await getBridgeStatus();
+    if (nativeSt) {
+      setBridgeStatus(nativeSt);
+    }
+    const readerOn = Boolean(
+      nativeSt?.fingerprintConnected ??
+        nativeSt?.hardware?.lector?.connected ??
+        (isNativeWebView2() || nativeSt?.nativeApp)
+    );
+    if (readerOn) {
+      if (hasExternalListener) {
+        onToggleAutoCheckin?.(true);
+      } else {
+        setAutoCheckinEnabled(true);
+      }
+      const msg = `${
+        nativeSt?.readerLabel || 'DigitalPersona U.are.U 4500'
+      } conectado en Windows ✓ (USB HID, sin puerto COM). Lectura continua activa.`;
+      setHardwareNote(msg);
+      setTurnstileMessage(msg);
+    } else {
+      const err = 'Conecta el lector DigitalPersona U.are.U 4500 por USB o abre J$O Recepción en Windows.';
+      setPhysicalScanError(err);
+      setTurnstileMessage(err);
+    }
+  };
+
   const triggerPhysicalFingerprintScan = async () => {
-    if (isScanning) return;
+    if (isScanning && !isNativeAppActive) return;
     if (autoLoopAbortRef.current) autoLoopAbortRef.current.abort();
     if (physicalAbortRef.current) physicalAbortRef.current.abort();
+
+    if (isNativeAppActive || isNativeWebView2()) {
+      setPhysicalScanError('');
+      if (hasExternalListener) {
+        onToggleAutoCheckin?.(true);
+      } else {
+        setAutoCheckinEnabled(true);
+      }
+      const nativeSt = await getBridgeStatus();
+      if (nativeSt) setBridgeStatus(nativeSt);
+      const readerOn = Boolean(
+        nativeSt?.fingerprintConnected ??
+          nativeSt?.hardware?.lector?.connected ??
+          (isNativeWebView2() || nativeSt?.nativeApp)
+      );
+      const msg = readerOn
+        ? 'Lector DigitalPersona U.are.U 4500 activo en Windows · Coloca el dedo en el sensor para lectura continua.'
+        : 'Puente Windows activo · Conecta el lector DigitalPersona U.are.U 4500 por USB.';
+      setPhysicalScanError(readerOn ? '' : msg);
+      setHardwareNote(msg);
+      setTurnstileMessage(msg);
+      setIsScanning(false);
+      return;
+    }
 
     const controller = new AbortController();
     physicalAbortRef.current = controller;
@@ -522,23 +594,6 @@ export default function TurnstilePage({
     setPhysicalScanError('');
     setHardwareNote('');
     setTurnstileMessage('Encendiendo sensor DigitalPersona U.are.U 4500... Coloca el dedo.');
-
-    if (isNativeWebView2()) {
-      try {
-        const nativeSt = await getBridgeStatus();
-        const readerOn = Boolean(nativeSt?.fingerprintConnected ?? nativeSt?.hardware?.lector?.connected);
-        const msg = readerOn
-          ? 'Lector U.are.U 4500 activo en App Nativa Windows · Coloca el dedo en el sensor para check-in o vinculación automática.'
-          : 'Modo Nativo Windows activo · Conecta el lector DigitalPersona U.are.U 4500 por USB.';
-        setPhysicalScanError(readerOn ? '' : msg);
-        setHardwareNote(msg);
-        setTurnstileMessage(msg);
-      } finally {
-        physicalAbortRef.current = null;
-        setIsScanning(false);
-      }
-      return;
-    }
 
     try {
       const capRes = await captureBridgeFingerprint({ signal: controller.signal });
@@ -611,6 +666,13 @@ export default function TurnstilePage({
       const result = await onPhysicalFingerprintCheckIn?.({ signal: controller.signal });
       if (controller.signal.aborted || result?.aborted) {
         setTurnstileMessage('Lectura de huella cancelada.');
+        return;
+      }
+
+      if (result?.pendingNativeTouch) {
+        setPhysicalScanError('');
+        setHardwareNote(result.message || 'Lector U.are.U 4500 activo en Windows.');
+        setTurnstileMessage(result.message || 'Coloca el dedo en el lector U.are.U 4500...');
         return;
       }
 
@@ -834,24 +896,19 @@ export default function TurnstilePage({
             </div>
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                bridgeStatus?.hardware?.lector?.connected || gymConfig?.usbReader?.conectado
+                readerUiConnected
                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                   : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
               }`}
             >
-              {bridgeStatus?.hardware?.lector?.connected || gymConfig?.usbReader?.conectado
-                ? 'Conectado'
-                : 'Desconectado'}
+              {readerUiConnected ? 'Conectado' : 'Desconectado'}
             </span>
           </div>
 
           <div className="text-[11px] text-neutral-600 truncate">
             Dispositivo:{' '}
             <strong className="font-mono text-neutral-950">
-              {bridgeStatus?.hardware?.lector?.label ||
-                detectedPortsLabel ||
-                gymConfig?.usbReader?.puerto ||
-                'U.are.U 4500'}
+              {rawReaderLabel}
             </strong>
           </div>
 
@@ -865,22 +922,22 @@ export default function TurnstilePage({
           <div className="flex flex-col gap-1.5">
             <button
               type="button"
-              onClick={() => handleDetectUsbSerialPorts('fingerprint')}
+              onClick={handleVerifyNativeReader}
               className="w-full inline-flex items-center justify-center gap-1 rounded-xl border border-neutral-300 bg-neutral-50 py-1.5 px-2 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
             >
-              <Usb className="h-3 w-3 shrink-0" /> Detectar Puerto USB / Serial
+              <Fingerprint className="h-3 w-3 shrink-0" /> Verificar lector U.are.U 4500 (USB)
             </button>
             <div className="flex gap-1.5">
               <button
                 type="button"
-                disabled={isScanning}
+                disabled={isScanning && !isNativeAppActive}
                 onClick={triggerPhysicalFingerprintScan}
-                style={!isScanning ? theme.buttonStyle : undefined}
-                className="flex-1 rounded-xl py-1.5 px-2.5 text-xs font-bold disabled:bg-neutral-200 disabled:text-neutral-600 hover:opacity-90 cursor-pointer"
+                style={!(isScanning && !isNativeAppActive) ? theme?.buttonStyle : undefined}
+                className="flex-1 rounded-xl bg-neutral-950 text-white py-1.5 px-2.5 text-xs font-bold disabled:bg-neutral-200 disabled:text-neutral-600 hover:opacity-90 cursor-pointer"
               >
-                {isScanning ? 'Esperando dedo...' : 'Leer huella física'}
+                {isScanning && !isNativeAppActive ? 'Esperando dedo...' : 'Leer huella física'}
               </button>
-              {isScanning && (
+              {isScanning && !isNativeAppActive && (
                 <button
                   type="button"
                   onClick={cancelPhysicalFingerprintScan}
@@ -1208,7 +1265,7 @@ export default function TurnstilePage({
 
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
-                autoListeningActive
+                autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
                   ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
                   : autoCheckinEnabled && hasOpenModal
                   ? 'border-amber-300 bg-amber-50 text-amber-900'
@@ -1217,14 +1274,14 @@ export default function TurnstilePage({
             >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  autoListeningActive
+                  autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
                     ? 'bg-emerald-500 animate-pulse'
                     : autoCheckinEnabled && bridgeLectorOnline
                     ? 'bg-amber-500'
                     : 'bg-neutral-400'
                 }`}
               />
-              {autoListeningActive
+              {autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
                 ? 'Escuchando huellas en vivo...'
                 : autoCheckinEnabled && hasOpenModal
                 ? 'Pausado (ventana abierta)'

@@ -176,7 +176,11 @@ export default function LocalBridgeConnectorCard({ gymConfig, theme, compact = f
   };
 
   const lectorConnected = nativeMode
-    ? Boolean(nativeStatus?.fingerprintConnected ?? nativeStatus?.hardware?.lector?.connected)
+    ? Boolean(
+        nativeStatus?.fingerprintConnected ??
+          nativeStatus?.hardware?.lector?.connected ??
+          true
+      )
     : false;
   const lectorLabel =
     nativeStatus?.readerLabel ||

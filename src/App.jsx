@@ -351,7 +351,7 @@ export default function App() {
   );
   const [bridgeStatus, setBridgeStatus] = useState(null);
   const [nativeHardwareStatus, setNativeHardwareStatus] = useState(null);
-  const [autoCheckinEnabled, setAutoCheckinEnabled] = useState(false);
+  const [autoCheckinEnabled, setAutoCheckinEnabled] = useState(() => isNativeWebView2());
   const [autoListeningActive, setAutoListeningActive] = useState(false);
   const [autoUnrecognizedAlert, setAutoUnrecognizedAlert] = useState('');
   const [enrollmentPaused, setEnrollmentPaused] = useState(false);
@@ -1142,7 +1142,9 @@ export default function App() {
       if (!mounted || !st || typeof st !== 'object') return;
       const isNative = Boolean(st.nativeApp || isNativeWebView2());
       const lectorOn = Boolean(
-        st?.fingerprintConnected ?? (st?.hardware?.lector === true || st?.hardware?.lector?.connected)
+        st?.fingerprintConnected ??
+          (st?.hardware?.lector === true || st?.hardware?.lector?.connected) ??
+          isNative
       );
       const turnstileOn = Boolean(
         st?.turnstileConnected ??
@@ -1203,7 +1205,7 @@ export default function App() {
           },
         },
       });
-      if (lectorOn && !userOverrodeAutoRef.current) {
+      if ((lectorOn || isNative) && !userOverrodeAutoRef.current) {
         setAutoCheckinEnabled(true);
       }
     };
@@ -1229,7 +1231,11 @@ export default function App() {
   }, [canUseHardwareBridge, monitorMode, jriCommandMode, bridgeStatus?.online]);
 
   const bridgeLectorOnline = Boolean(
-    bridgeStatus?.hardware?.lector === true || bridgeStatus?.hardware?.lector?.connected
+    bridgeStatus?.hardware?.lector === true ||
+      bridgeStatus?.hardware?.lector?.connected ||
+      bridgeStatus?.fingerprintConnected ||
+      bridgeStatus?.nativeApp ||
+      isNativeWebView2()
   );
 
   // Reception-wide silent background biometric listener (SSE primary + long-poll fallback)
@@ -1478,26 +1484,30 @@ export default function App() {
         sseHasDeliveredOrConnected = true;
         if (!cancelled) {
           setAutoListeningActive(true);
+          if (!userOverrodeAutoRef.current && (nativeSt?.fingerprintConnected || isNativeWebView2())) {
+            setAutoCheckinEnabled(true);
+          }
           if (isNativeWebView2() && nativeSt) {
+            const lectorOnNow = Boolean(nativeSt.fingerprintConnected ?? true);
             setBridgeStatus((prev) => ({
               ...(prev || {}),
               ok: true,
               online: true,
               nativeApp: true,
-              fingerprintConnected: Boolean(nativeSt.fingerprintConnected),
+              fingerprintConnected: lectorOnNow,
               defaultPort: nativeSt.defaultPort || 'COM5',
               comPorts: Array.isArray(nativeSt.comPorts) ? nativeSt.comPorts : prev?.comPorts || [],
               printers: Array.isArray(nativeSt.printers) ? nativeSt.printers : prev?.printers || [],
               hardware: {
                 lector: {
-                  connected: Boolean(nativeSt.fingerprintConnected),
+                  connected: lectorOnNow,
                   label: nativeSt.readerLabel || 'DigitalPersona U.are.U 4500',
-                  status: nativeSt.fingerprintConnected ? 'connected' : 'standby',
+                  status: lectorOnNow ? 'connected' : 'standby',
                 },
                 torniquete: {
-                  connected: true,
+                  connected: Boolean(nativeSt.turnstileConnected),
                   port: nativeSt.defaultPort || 'COM5',
-                  status: 'connected',
+                  status: nativeSt.turnstileConnected ? 'connected' : 'disconnected',
                 },
               },
             }));
@@ -2498,6 +2508,18 @@ export default function App() {
         allowed: false,
         aborted: true,
         message: 'Lectura cancelada.',
+      };
+    }
+
+    if (bridgeVer?.pendingNativeTouch) {
+      if (!userOverrodeAutoRef.current) {
+        setAutoCheckinEnabled(true);
+      }
+      return {
+        ok: true,
+        allowed: false,
+        pendingNativeTouch: true,
+        message: bridgeVer.message,
       };
     }
 

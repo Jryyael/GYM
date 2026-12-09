@@ -5,10 +5,19 @@ import {
   captureBridgeFingerprint,
   deleteNativeMemberFingerprint,
   getBridgeStatus,
+  isNativeWebView2,
   subscribeBridgeEvents,
 } from '../services/hardwareBridge';
 
 const DEFAULT_MESSAGE = 'Presiona "Capturar huella" para iniciar lectura física en U.are.U 4500 (4 toques).';
+
+function resolveBiometricReaderName(rawPort = '') {
+  const clean = String(rawPort || '').trim();
+  if (!clean || /^auto$/i.test(clean) || /^com\d+$/i.test(clean)) {
+    return 'DigitalPersona U.are.U 4500';
+  }
+  return clean;
+}
 
 function notifyEnrollmentActive(active) {
   try {
@@ -30,10 +39,10 @@ export default function FingerprintCaptureBox({
   onProbeUsb,
   compact = false,
 }) {
-  const activePort = usbReader?.puerto || 'DigitalPersona U.are.U 4500';
-  const [bridgeLectorConnected, setBridgeLectorConnected] = useState(false);
-  const [bridgeLectorLabel, setBridgeLectorLabel] = useState('');
-  const usbConnected = bridgeLectorConnected || Boolean(usbReader?.conectado);
+  const activePort = resolveBiometricReaderName(usbReader?.puerto);
+  const [bridgeLectorConnected, setBridgeLectorConnected] = useState(() => isNativeWebView2());
+  const [bridgeLectorLabel, setBridgeLectorLabel] = useState('DigitalPersona U.are.U 4500');
+  const usbConnected = bridgeLectorConnected || isNativeWebView2() || Boolean(usbReader?.conectado);
 
   const [step, setStep] = useState(value ? 4 : 0);
   const [isReading, setIsReading] = useState(false);

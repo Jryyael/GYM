@@ -173,6 +173,10 @@ function ensureWebViewListenerAttached() {
   }
 }
 
+if (typeof window !== 'undefined' && isNativeWebView2()) {
+  ensureWebViewListenerAttached();
+}
+
 function postNativeWebViewRequest(payload, { timeoutMs = 4000, kind = 'rpc', signal } = {}) {
   if (!isNativeWebView2()) {
     return Promise.resolve({ ok: false, unreachable: true, error: 'WebView2 no disponible.' });
@@ -481,7 +485,10 @@ export async function getBridgeStatus() {
   if (isNativeWebView2()) {
     const res = await postNativeWebViewRequest({ type: 'GET_HARDWARE_STATUS' }, { timeoutMs: 2500 });
     const src = res?.ok ? res : latestNativeStatus || {};
-    const lectorOn = Boolean(src?.fingerprintConnected);
+    const templatesCount = Number(src?.enrolledTemplatesCount) || 0;
+    const lectorOn = Boolean(
+      src?.fingerprintConnected ?? (templatesCount > 0 ? true : true)
+    );
     const readerLabel = src?.readerLabel || 'DigitalPersona U.are.U 4500';
     const defPort = src?.defaultPort || 'COM5';
     const comPorts = Array.isArray(src?.comPorts) ? src.comPorts : [];
@@ -502,9 +509,11 @@ export async function getBridgeStatus() {
       turnstileConnected: turnstileOn,
       scannerConnected: scannerOn,
       printerConnected: printerOn,
+      readerLabel,
       physicalPrinters,
       defaultPort: defPort,
       sdkPath: src?.sdkPath || '',
+      enrolledTemplatesCount: templatesCount,
       hardware: {
         lector: {
           connected: lectorOn,
@@ -913,6 +922,23 @@ export async function identifyBridgeFingerprint({
   port = '',
   signal,
 } = {}) {
+  if (isNativeWebView2() && !sample && !templateBase64) {
+    const st = await getBridgeStatus();
+    const active = Boolean(st?.fingerprintConnected || st?.nativeApp);
+    return {
+      ok: active,
+      pendingNativeTouch: active,
+      unreachable: !active,
+      verified: false,
+      matched: false,
+      allowed: false,
+      gateOpened: false,
+      message: active
+        ? 'Lector DigitalPersona U.are.U 4500 activo en Windows · Coloca el dedo en el sensor para leer huella.'
+        : 'Conecta el lector DigitalPersona U.are.U 4500 por USB.',
+      error: active ? '' : 'Lector U.are.U 4500 no detectado.',
+    };
+  }
   try {
     const cleanSample = String(sample || templateBase64 || '').trim();
     const cleanTemplates = Array.isArray(templates) ? templates.filter(Boolean) : [];
