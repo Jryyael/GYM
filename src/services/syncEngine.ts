@@ -2269,6 +2269,11 @@ export function subscribeRealtimeGym(
       )
       .on(
         'postgres_changes',
+        { event: '*', schema: 'public', table: 'gym_coaches' },
+        (payload: any) => notifyTableChange('gym_coaches', payload)
+      )
+      .on(
+        'postgres_changes',
         { event: '*', schema: 'public', table: 'coaches' },
         (payload: any) => notifyTableChange('coaches', payload)
       )
@@ -3659,6 +3664,10 @@ export async function resolveCoachRequestInCloud({
 
 function hydrateCoachRow(row: Record<string, any>) {
   const cleanDigits = String(row.phone || row.telefono || '').replace(/\D/g, '');
+  const resolvedActive =
+    row.active !== undefined && row.active !== null
+      ? Boolean(row.active)
+      : row.is_active !== false;
   return {
     id: String(row.id || ''),
     gym_id: row.gym_id || 'default',
@@ -3666,149 +3675,276 @@ function hydrateCoachRow(row: Record<string, any>) {
     phone: cleanDigits.length >= 10 ? cleanDigits.slice(-10) : cleanDigits,
     pin: String(row.pin || '1234').trim(),
     specialty: String(row.specialty || row.especialidad || 'General').trim(),
-    is_active: row.is_active !== false,
+    active: resolvedActive,
+    is_active: resolvedActive,
     created_at: row.created_at || new Date().toISOString(),
     updated_at: row.updated_at || new Date().toISOString(),
   };
 }
 
-async function queryCoachesTable(
-  client: SupabaseClient,
-  tableName: 'gym_coaches' | 'coaches',
-  effectiveGymId: string,
-  activeOnly = false
-) {
-  let query = client.from(tableName).select('*').eq('gym_id', effectiveGymId);
-  if (activeOnly) query = query.eq('is_active', true);
-  let { data, error } = await query.order('created_at', { ascending: true });
-
-  if (
-    error &&
-    (error.code === 'PGRST204' ||
-      error.code === '42703' ||
-      /gym_id|created_at/i.test(error.message || ''))
-  ) {
-    let fallbackQ = client.from(tableName).select('*');
-    if (activeOnly) fallbackQ = fallbackQ.eq('is_active', true);
-    const retry = await fallbackQ;
-    data = retry.data;
-    error = retry.error;
-  }
-
-  return { data, error };
+function isValidUuidFormat(val: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    String(val || '').trim()
+  );
 }
 
 /**
- * Lista coaches activos desde `public.gym_coaches` (con respaldo a `coaches` y defaults de Black Horse: Osvaldo Sánchez y Jesús Vilchis).
+ * Lista coaches directamente desde `public.gym_coaches WHERE gym_id = 'default' ORDER BY created_at ASC`
+ * sin sobrescribirlos con datos hardcodeados cuando Supabase devuelve filas reales.
  */
 export async function fetchCoachesFromCloud(
   gymId = 'default',
-  options: { activeOnly?: boolean } = {}
-): Promise<{ ok: boolean; coaches: Record<string, any>[] }> {
+  options: { activeOnly?: boolean; strictCloud?: boolean } = {}
+): Promise<{ ok: boolean; fromCloud?: boolean; coaches: Record<string, any>[]; message?: string }> {
   const effectiveGymId = resolveCloudGymFilterId(gymId);
   const defaultList = DEFAULT_COACHES.map(hydrateCoachRow).filter(
-    (c) => !options.activeOnly || c.is_active !== false
+    (c) => !options.activeOnly || c.active !== false
   );
   const client = getSupabaseClient();
-  if (!client) return { ok: true, coaches: defaultList };
+  if (!client) {
+    return {
+      ok: !options.strictCloud,
+      fromCloud: false,
+      coaches: options.strictCloud ? [] : defaultList,
+      message: 'Supabase no configurado.',
+    };
+  }
 
   try {
-    let { data, error } = await queryCoachesTable(
-      client,
-      'gym_coaches',
-      effectiveGymId,
-      Boolean(options.activeOnly)
-    );
+    let { data, error } = await client
+      .from('gym_coaches')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .order('created_at', { ascending: true });
 
-    if (error || !Array.isArray(data) || data.length === 0) {
-      const legacy = await queryCoachesTable(
-        client,
-        'coaches',
-        effectiveGymId,
-        Boolean(options.activeOnly)
-      );
-      if (!legacy.error && Array.isArray(legacy.data) && legacy.data.length > 0) {
-        data = legacy.data;
-        error = null;
-      }
+    if (error && (error.code === 'PGRST204' || error.code === '42703') && /created_at/i.test(error.message || '')) {
+      const retry = await client
+        .from('gym_coaches')
+        .select('*')
+        .eq('gym_id', effectiveGymId);
+      data = retry.data;
+      error = retry.error;
     }
 
-    if (error || !Array.isArray(data) || data.length === 0) {
-      return { ok: true, coaches: defaultList };
+    if (error) {
+      return {
+        ok: false,
+        fromCloud: false,
+        coaches: options.strictCloud ? [] : defaultList,
+        message: error.message || 'Error consultando public.gym_coaches.',
+      };
     }
-    return { ok: true, coaches: data.map(hydrateCoachRow) };
-  } catch {
-    return { ok: true, coaches: defaultList };
+
+    const hydrated = (Array.isArray(data) ? data : []).map(hydrateCoachRow);
+    const filtered = options.activeOnly
+      ? hydrated.filter((c) => c.active !== false)
+      : hydrated;
+
+    if (filtered.length > 0 || options.strictCloud) {
+      return { ok: true, fromCloud: true, coaches: filtered };
+    }
+
+    return { ok: true, fromCloud: true, coaches: defaultList };
+  } catch (err: any) {
+    return {
+      ok: false,
+      fromCloud: false,
+      coaches: options.strictCloud ? [] : defaultList,
+      message: err instanceof Error ? err.message : 'Error consultando public.gym_coaches.',
+    };
   }
 }
 
 /**
- * Crea o actualiza un coach en `public.gym_coaches` (`id`, `name`, `phone`, `pin`, `specialty`, `is_active`).
+ * Crea o actualiza un coach directamente en `public.gym_coaches`
+ * guardando `name`, `phone`, `specialty`, `active` y `gym_id`.
  */
 export async function upsertCoachInCloud(
   coach: Record<string, any>,
   gymId = 'default'
-): Promise<{ ok: boolean; coach: Record<string, any>; message?: string }> {
+): Promise<{ ok: boolean; coach: Record<string, any>; errorCode?: string; message: string }> {
   const nowIso = new Date().toISOString();
   const effectiveGymId = resolveCloudGymFilterId(gymId || coach.gym_id);
-  const minimalRow = {
-    id: String(coach.id || `COACH-${Date.now()}`),
-    name: String(coach.name || coach.nombre || 'Coach').trim(),
-    phone: String(coach.phone || coach.telefono || '').replace(/\D/g, '').slice(-10),
-    pin: String(coach.pin || '1234').replace(/\D/g, '').slice(0, 4).padStart(4, '0'),
-    specialty: String(coach.specialty || coach.especialidad || 'Hipertrofia y Fuerza').trim(),
-    is_active: coach.is_active !== false,
+  const cleanName = String(coach.name || coach.nombre || 'Coach').trim();
+  const cleanPhone = String(coach.phone || coach.telefono || '').replace(/\D/g, '').slice(-10);
+  const cleanPin = String(coach.pin || '1234').replace(/\D/g, '').slice(0, 4).padStart(4, '0');
+  const cleanSpecialty = String(coach.specialty || coach.especialidad || 'Hipertrofia y Fuerza').trim();
+  const resolvedActive =
+    coach.active !== undefined && coach.active !== null
+      ? Boolean(coach.active)
+      : coach.is_active !== false;
+
+  const baseFields = {
+    gym_id: effectiveGymId,
+    name: cleanName,
+    phone: cleanPhone,
+    specialty: cleanSpecialty,
+    active: resolvedActive,
   };
-  const hydrated = hydrateCoachRow({ ...minimalRow, gym_id: effectiveGymId });
+
+  const hydrated = hydrateCoachRow({ ...baseFields, id: coach.id || '', pin: cleanPin });
   const client = getSupabaseClient();
-  if (!client) return { ok: false, coach: hydrated, message: 'Supabase no configurado.' };
+  if (!client) {
+    return {
+      ok: false,
+      coach: hydrated,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Supabase no configurado en este entorno.',
+    };
+  }
 
-  const attemptUpsert = async (tableName: 'gym_coaches' | 'coaches') => {
-    let { data, error } = await client
-      .from(tableName)
-      .upsert({ ...minimalRow, gym_id: effectiveGymId, updated_at: nowIso }, { onConflict: 'id' })
-      .select()
-      .single();
+  const runWriteWithColumnFallback = async (
+    mode: 'update' | 'upsert' | 'insert',
+    targetId?: string
+  ) => {
+    const buildPayload = (withExtended: boolean, activeCol: 'active' | 'is_active') => {
+      const p: Record<string, any> = {
+        gym_id: effectiveGymId,
+        name: cleanName,
+        phone: cleanPhone,
+        specialty: cleanSpecialty,
+        [activeCol]: resolvedActive,
+      };
+      if (withExtended) {
+        p.pin = cleanPin;
+        p.updated_at = nowIso;
+      }
+      if ((mode === 'upsert' || (mode === 'insert' && targetId)) && targetId) {
+        p.id = targetId;
+      }
+      return p;
+    };
 
-    if (
-      error &&
-      (error.code === 'PGRST204' ||
-        error.code === '42703' ||
-        /gym_id|updated_at/i.test(error.message || ''))
-    ) {
-      const retry = await client
-        .from(tableName)
-        .upsert(minimalRow, { onConflict: 'id' })
-        .select()
+    const exec = async (withExtended: boolean, activeCol: 'active' | 'is_active') => {
+      const payload = buildPayload(withExtended, activeCol);
+      if (mode === 'update' && targetId) {
+        return client
+          .from('gym_coaches')
+          .update(payload)
+          .eq('id', targetId)
+          .select('*')
+          .maybeSingle();
+      }
+      if (mode === 'upsert') {
+        return client
+          .from('gym_coaches')
+          .upsert(payload, { onConflict: 'id' })
+          .select('*')
+          .single();
+      }
+      return client
+        .from('gym_coaches')
+        .insert(payload)
+        .select('*')
         .single();
-      data = retry.data;
-      error = retry.error;
+    };
+
+    let res = await exec(true, 'active');
+    if (
+      res.error &&
+      (res.error.code === 'PGRST204' || res.error.code === '42703') &&
+      /pin|updated_at/i.test(res.error.message || '')
+    ) {
+      res = await exec(false, 'active');
     }
-    return { data, error };
+    if (
+      res.error &&
+      (res.error.code === 'PGRST204' || res.error.code === '42703') &&
+      /\bactive\b/i.test(res.error.message || '')
+    ) {
+      res = await exec(false, 'is_active');
+    }
+    return res;
   };
 
   try {
-    let res = await attemptUpsert('gym_coaches');
-    if (res.error) {
-      const legacyRes = await attemptUpsert('coaches');
-      if (!legacyRes.error) {
-        res = legacyRes;
+    const incomingId = String(coach.id || '').trim();
+    const isLocalSyntheticId = /^COACH-/i.test(incomingId);
+
+    // 1. Si trae ID real, actualizar directamente por ID
+    if (incomingId && !isLocalSyntheticId) {
+      let updateRes = await runWriteWithColumnFallback('update', incomingId);
+      if (!updateRes.error && updateRes.data) {
+        return {
+          ok: true,
+          coach: hydrateCoachRow(updateRes.data),
+          message: 'Coach actualizado en la nube',
+        };
+      }
+      if (updateRes.error && updateRes.error.code !== '22P02') {
+        return {
+          ok: false,
+          coach: hydrated,
+          errorCode: updateRes.error.code,
+          message: updateRes.error.message || 'Error actualizando coach en public.gym_coaches.',
+        };
       }
     }
 
-    if (res.error) {
-      return { ok: false, coach: hydrated, message: res.error.message };
+    // 2. Si es un coach semilla (ej. Osvaldo Sánchez / Jesús Vilchis con ID local) buscar su fila real en la nube por nombre
+    if (isLocalSyntheticId || !incomingId) {
+      const existingByName = await client
+        .from('gym_coaches')
+        .select('id')
+        .eq('gym_id', effectiveGymId)
+        .ilike('name', cleanName)
+        .limit(1);
+
+      const matchedCloudId = existingByName.data?.[0]?.id;
+      if (matchedCloudId) {
+        const patchRes = await runWriteWithColumnFallback('update', String(matchedCloudId));
+        if (!patchRes.error && patchRes.data) {
+          return {
+            ok: true,
+            coach: hydrateCoachRow(patchRes.data),
+            message: 'Coach actualizado en la nube',
+          };
+        }
+        if (patchRes.error) {
+          return {
+            ok: false,
+            coach: hydrated,
+            errorCode: patchRes.error.code,
+            message: patchRes.error.message || 'Error actualizando coach en public.gym_coaches.',
+          };
+        }
+      }
     }
+
+    // 3. Alta nueva o upsert limpio (dejando a Postgres generar UUID o usando UUID generado si se requiere)
+    let writeRes = incomingId && isValidUuidFormat(incomingId)
+      ? await runWriteWithColumnFallback('upsert', incomingId)
+      : await runWriteWithColumnFallback('insert');
+
+    if (
+      writeRes.error &&
+      (/null value in column "id"/i.test(writeRes.error.message || '') ||
+        writeRes.error.code === '23502')
+    ) {
+      const generatedUuid = ensureValidUuid();
+      writeRes = await runWriteWithColumnFallback('upsert', generatedUuid);
+    }
+
+    if (writeRes.error || !writeRes.data) {
+      return {
+        ok: false,
+        coach: hydrated,
+        errorCode: writeRes.error?.code || 'GYM_COACHES_UPSERT_ERROR',
+        message: writeRes.error?.message || 'Supabase rechazó el guardado en public.gym_coaches.',
+      };
+    }
+
     return {
       ok: true,
-      coach: hydrateCoachRow(res.data || minimalRow),
-      message: 'Coach guardado en public.gym_coaches.',
+      coach: hydrateCoachRow(writeRes.data),
+      message: 'Coach actualizado en la nube',
     };
   } catch (err: any) {
     return {
       ok: false,
       coach: hydrated,
-      message: err instanceof Error ? err.message : 'Error guardando coach.',
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error de red guardando en public.gym_coaches.',
     };
   }
 }

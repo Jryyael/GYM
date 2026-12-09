@@ -1,12 +1,21 @@
-import React, { useState } from 'react';
-import { Check, Dumbbell, KeyRound, Pencil, Phone, Plus, UserCheck, X } from 'lucide-react';
-import { formatMXN, normalizarTelefono } from '../utils/storage';
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  Dumbbell,
+  KeyRound,
+  Pencil,
+  Phone,
+  Plus,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import { normalizarTelefono } from '../utils/storage';
 
 const SPECIALTY_SUGGESTIONS = [
-  'Hipertrofia y Fuerza',
+  'Hipertrofia, Fuerza y Recomposición',
+  'Acondicionamiento Deportivo y Fuerza',
   'Pérdida de grasa / Recomposición',
   'Fuerza y Powerlifting',
-  'Funcional y Acondicionamiento',
   'Glúteo y Pierna',
 ];
 
@@ -19,22 +28,45 @@ export default function CoachesManagerSection({
   theme,
   onSaveCoach,
   onToggleCoachActive,
+  onRefreshCoaches,
 }) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [specialty, setSpecialty] = useState('Hipertrofia y Fuerza');
+  const [specialty, setSpecialty] = useState('Hipertrofia, Fuerza y Recomposición');
   const [pin, setPin] = useState(() => generate4DigitPin());
+  const [activeField, setActiveField] = useState(true);
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [togglingId, setTogglingId] = useState('');
+
+  const handleLoadFromCloud = async () => {
+    if (!onRefreshCoaches || isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      const res = await onRefreshCoaches();
+      if (res && res.ok === false && res.message) {
+        setFormError(res.message);
+      }
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    handleLoadFromCloud();
+  }, []);
 
   const resetForm = () => {
     setEditingId(null);
     setName('');
     setPhone('');
-    setSpecialty('Hipertrofia y Fuerza');
+    setSpecialty('Hipertrofia, Fuerza y Recomposición');
     setPin(generate4DigitPin());
+    setActiveField(true);
     setFormError('');
   };
 
@@ -45,18 +77,21 @@ export default function CoachesManagerSection({
   };
 
   const openEditForm = (coach) => {
+    const isAct = coach.active !== undefined ? Boolean(coach.active) : coach.is_active !== false;
     setEditingId(coach.id);
     setName(coach.name || '');
     setPhone(normalizarTelefono(coach.phone || ''));
-    setSpecialty(coach.specialty || 'Hipertrofia y Fuerza');
+    setSpecialty(coach.specialty || 'Hipertrofia, Fuerza y Recomposición');
     setPin(String(coach.pin || generate4DigitPin()).slice(0, 4));
+    setActiveField(isAct);
     setFormError('');
     setFormSuccess('');
     setShowForm(true);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSaving) return;
     setFormError('');
     setFormSuccess('');
     const cleanName = String(name || '').trim();
@@ -74,55 +109,105 @@ export default function CoachesManagerSection({
       setFormError('El PIN debe ser de 4 dígitos numéricos.');
       return;
     }
+
+    setIsSaving(true);
     try {
-      const res = onSaveCoach?.({
+      const res = await onSaveCoach?.({
         id: editingId || undefined,
         name: cleanName,
         phone: cleanPhone,
         specialty: String(specialty || 'General').trim(),
         pin: cleanPin,
-        is_active: true,
+        active: activeField,
+        is_active: activeField,
       });
-      setFormSuccess(
-        res?.message || `Coach ${cleanName} guardado (PIN de acceso: ${cleanPin}).`
-      );
+
+      if (res && res.ok === false) {
+        setFormError(res.message || 'Supabase rechazó el guardado del coach.');
+        return;
+      }
+
+      setFormSuccess(res?.message || 'Coach actualizado en la nube');
       setShowForm(false);
       resetForm();
     } catch (err) {
       setFormError(err?.message || 'No se pudo guardar el coach.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const activeCount = (coaches || []).filter((c) => c.is_active !== false).length;
+  const handleToggle = async (coachId) => {
+    if (!onToggleCoachActive || togglingId) return;
+    setFormError('');
+    setFormSuccess('');
+    setTogglingId(coachId);
+    try {
+      const res = await onToggleCoachActive(coachId);
+      if (res && res.ok === false) {
+        setFormError(res.message || 'No se pudo actualizar el estado en Supabase.');
+      } else {
+        setFormSuccess(res?.message || 'Coach actualizado en la nube');
+      }
+    } catch (err) {
+      setFormError(err?.message || 'Error actualizando estado en Supabase.');
+    } finally {
+      setTogglingId('');
+    }
+  };
+
+  const activeCount = (coaches || []).filter(
+    (c) => (c.active !== undefined ? Boolean(c.active) : c.is_active !== false)
+  ).length;
 
   return (
-    <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6 space-y-5">
+    <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6 space-y-5 shadow-2xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="inline-flex items-center gap-1.5 rounded bg-neutral-950 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
-            COACHES · /coach
+          <div className="inline-flex items-center gap-1.5 rounded bg-[#09090B] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+            COACHES · public.gym_coaches
           </div>
-          <h1 className="text-lg sm:text-xl font-extrabold text-neutral-950 mt-1">
+          <h1 className="text-lg sm:text-xl font-black text-[#0F172A] mt-1">
             Gestión de Coaches ({activeCount} activos / {coaches.length} total)
           </h1>
-          <p className="text-xs text-neutral-500">
-            Administra coaches de Black Horse conectados a <span className="font-mono">public.gym_coaches</span> (como Osvaldo Sánchez y Jesús Vilchis) para asignar rutinas, recibir solicitudes y acceder a <span className="font-mono">/coach</span>.
+          <p className="text-xs text-slate-500">
+            Sincronización real con <span className="font-mono">public.gym_coaches</span> (Black Horse: Osvaldo Sánchez, Jesús Vilchis y equipo).
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openNewForm}
-          style={theme?.buttonStyle}
-          className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold hover:opacity-90 cursor-pointer"
-        >
-          <Plus className="h-4 w-4" />
-          + Agregar Coach
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onRefreshCoaches && (
+            <button
+              type="button"
+              disabled={isRefreshing}
+              onClick={handleLoadFromCloud}
+              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs font-bold text-[#0F172A] hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              {isRefreshing ? 'Cargando...' : 'Recargar Supabase'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={openNewForm}
+            style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
+            className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold hover:brightness-110 cursor-pointer shadow-xs"
+          >
+            <Plus className="h-4 w-4" />
+            Agregar Coach
+          </button>
+        </div>
       </div>
 
+      {formError && !showForm && (
+        <div role="alert" className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-800">
+          {formError}
+        </div>
+      )}
+
       {formSuccess && (
-        <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
+        <div role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-900">
           {formSuccess}
         </div>
       )}
@@ -130,11 +215,11 @@ export default function CoachesManagerSection({
       {showForm && (
         <form
           onSubmit={handleSubmit}
-          className="rounded-2xl border border-neutral-300 bg-neutral-50 p-4 space-y-3"
+          className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3"
         >
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-extrabold text-neutral-950">
-              {editingId ? 'Editar Coach' : 'Nuevo Coach'}
+            <h2 className="text-sm font-black text-[#0F172A]">
+              {editingId ? 'Editar Coach en Supabase' : 'Nuevo Coach en Supabase'}
             </h2>
             <button
               type="button"
@@ -142,7 +227,7 @@ export default function CoachesManagerSection({
                 setShowForm(false);
                 resetForm();
               }}
-              className="rounded-lg p-1 text-neutral-500 hover:bg-white hover:text-neutral-950 cursor-pointer"
+              className="rounded-lg p-1 text-slate-500 hover:bg-white hover:text-[#0F172A] cursor-pointer"
               aria-label="Cerrar formulario de coach"
             >
               <X className="h-4 w-4" />
@@ -150,28 +235,28 @@ export default function CoachesManagerSection({
           </div>
 
           {formError && (
-            <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+            <div role="alert" className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
               {formError}
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 mb-1">
                 Nombre completo *
               </label>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Ej. Roberto Méndez"
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                placeholder="Ej. Osvaldo Sánchez"
+                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#E10600] focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                WhatsApp (10 dígitos) *
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Teléfono WhatsApp (10 dígitos) *
               </label>
               <input
                 type="tel"
@@ -179,12 +264,12 @@ export default function CoachesManagerSection({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value.replace(/[^\d\s+-]/g, ''))}
                 placeholder="9711234567"
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-mono text-[#0F172A] focus:border-[#E10600] focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 mb-1">
                 Especialidad
               </label>
               <input
@@ -193,7 +278,7 @@ export default function CoachesManagerSection({
                 value={specialty}
                 onChange={(e) => setSpecialty(e.target.value)}
                 placeholder="Hipertrofia y Fuerza"
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#E10600] focus:outline-none"
               />
               <datalist id="jso-coach-specialties">
                 {SPECIALTY_SUGGESTIONS.map((s) => (
@@ -203,7 +288,7 @@ export default function CoachesManagerSection({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 mb-1">
                 PIN de acceso (4 dígitos)
               </label>
               <div className="flex items-center gap-1.5">
@@ -213,16 +298,33 @@ export default function CoachesManagerSection({
                   maxLength={4}
                   value={pin}
                   onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                  className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-mono font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setPin(generate4DigitPin())}
-                  className="shrink-0 rounded-xl border border-neutral-300 bg-white px-2.5 py-2 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                  className="shrink-0 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-2 text-[11px] font-bold text-[#0F172A] hover:border-slate-400 cursor-pointer"
                 >
                   Auto
                 </button>
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Estado (active)
+              </label>
+              <button
+                type="button"
+                onClick={() => setActiveField((prev) => !prev)}
+                className={`w-full rounded-xl border px-3 py-2 text-sm font-extrabold transition cursor-pointer ${
+                  activeField
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                    : 'border-slate-300 bg-white text-slate-600'
+                }`}
+              >
+                {activeField ? 'Activo' : 'Inactivo'}
+              </button>
             </div>
           </div>
 
@@ -233,48 +335,50 @@ export default function CoachesManagerSection({
                 setShowForm(false);
                 resetForm();
               }}
-              className="rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-xs font-semibold text-neutral-700 hover:border-neutral-950 cursor-pointer"
+              className="rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-slate-400 cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              style={theme?.buttonStyle}
-              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold hover:opacity-90 cursor-pointer"
+              disabled={isSaving}
+              style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
+              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold hover:brightness-110 disabled:opacity-50 cursor-pointer"
             >
               <Check className="h-3.5 w-3.5" />
-              {editingId ? 'Guardar cambios' : 'Guardar Coach'}
+              {isSaving ? 'Guardando en Supabase...' : 'Guardar'}
             </button>
           </div>
         </form>
       )}
 
       {coaches.length === 0 ? (
-        <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-8 text-center text-sm text-neutral-500">
-          No hay coaches registrados aún. Usa "+ Agregar Coach" para dar de alta al primero.
+        <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-8 text-center text-sm text-slate-500">
+          No hay coaches registrados en <span className="font-mono">public.gym_coaches</span>. Usa &ldquo;Agregar Coach&rdquo; para dar de alta al primero.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
           {coaches.map((c) => {
-            const isActive = c.is_active !== false;
+            const isActive = c.active !== undefined ? Boolean(c.active) : c.is_active !== false;
+            const busy = togglingId === c.id;
             return (
               <div
                 key={c.id}
                 className={`rounded-2xl border p-4 space-y-3 transition ${
                   isActive
-                    ? 'border-neutral-200 bg-white'
-                    : 'border-neutral-200 bg-neutral-50 opacity-75'
+                    ? 'border-[#E2E8F0] bg-white'
+                    : 'border-[#E2E8F0] bg-[#F8FAFC] opacity-75'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <Dumbbell className="h-4 w-4 text-neutral-700 shrink-0" />
-                      <h3 className="text-sm sm:text-base font-extrabold text-neutral-950 truncate">
+                      <Dumbbell className="h-4 w-4 text-[#E10600] shrink-0" />
+                      <h3 className="text-sm sm:text-base font-black text-[#0F172A] truncate">
                         {c.name}
                       </h3>
                     </div>
-                    <p className="text-xs text-neutral-600 mt-0.5 truncate">
+                    <p className="text-xs text-slate-600 mt-0.5 truncate">
                       {c.specialty || 'Entrenador General'}
                     </p>
                   </div>
@@ -282,25 +386,26 @@ export default function CoachesManagerSection({
                   <button
                     type="button"
                     role="switch"
+                    disabled={busy}
                     aria-checked={isActive}
-                    onClick={() => onToggleCoachActive?.(c.id)}
-                    className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
+                    onClick={() => handleToggle(c.id)}
+                    className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer disabled:opacity-50 ${
                       isActive
                         ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                        : 'border-neutral-300 bg-white text-neutral-600 hover:border-neutral-950'
+                        : 'border-slate-300 bg-white text-slate-600 hover:border-slate-500'
                     }`}
                   >
-                    {isActive ? 'Activo' : 'Inactivo'}
+                    {busy ? '...' : isActive ? 'Activo' : 'Inactivo'}
                   </button>
                 </div>
 
-                <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1 font-mono font-semibold text-neutral-800">
-                    <Phone className="h-3.5 w-3.5 text-neutral-500" />
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F172A]">
+                    <Phone className="h-3.5 w-3.5 text-slate-500" />
                     {c.phone || 'Sin teléfono'}
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-md border border-neutral-300 bg-white px-2 py-0.5 font-mono font-extrabold text-neutral-950">
-                    <KeyRound className="h-3 w-3 text-neutral-500" />
+                  <span className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-0.5 font-mono font-extrabold text-[#0F172A]">
+                    <KeyRound className="h-3 w-3 text-slate-500" />
                     PIN {c.pin || '----'}
                   </span>
                 </div>
@@ -309,17 +414,18 @@ export default function CoachesManagerSection({
                   <button
                     type="button"
                     onClick={() => openEditForm(c)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-bold text-[#0F172A] hover:border-[#0F172A] cursor-pointer"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                     Editar
                   </button>
                   <button
                     type="button"
-                    onClick={() => onToggleCoachActive?.(c.id)}
-                    className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:border-neutral-950 cursor-pointer"
+                    disabled={busy}
+                    onClick={() => handleToggle(c.id)}
+                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0F172A] disabled:opacity-50 cursor-pointer"
                   >
-                    {isActive ? 'Desactivar' : 'Activar'}
+                    {busy ? 'Guardando...' : isActive ? 'Desactivar' : 'Activar'}
                   </button>
                 </div>
               </div>

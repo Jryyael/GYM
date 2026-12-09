@@ -4264,6 +4264,13 @@ export function saveCoachProfile(state, payload = {}) {
     throw new Error(`El WhatsApp ${cleanPhone} ya está asignado a ${duplicatePhone.name}.`);
   }
 
+  const resolvedActive =
+    payload.active !== undefined
+      ? Boolean(payload.active)
+      : payload.is_active !== undefined
+      ? Boolean(payload.is_active)
+      : true;
+
   const record = {
     id: existing?.id || payload.id || `COACH-${Date.now().toString().slice(-5)}`,
     gym_id: gymId,
@@ -4271,7 +4278,8 @@ export function saveCoachProfile(state, payload = {}) {
     phone: cleanPhone,
     pin: cleanPin,
     specialty: cleanSpecialty || 'General',
-    is_active: payload.is_active !== undefined ? Boolean(payload.is_active) : true,
+    active: resolvedActive,
+    is_active: resolvedActive,
     created_at: existing?.created_at || nowIso,
     updated_at: nowIso,
   };
@@ -4303,9 +4311,9 @@ export function toggleCoachActiveStatus(state, coachId) {
   if (!target) {
     throw new Error('Coach no encontrado.');
   }
-  const nextActive = target.is_active === false;
+  const nextActive = !(target.active !== undefined ? Boolean(target.active) : target.is_active !== false);
   const nowIso = new Date().toISOString();
-  const updated = { ...target, is_active: nextActive, updated_at: nowIso };
+  const updated = { ...target, active: nextActive, is_active: nextActive, updated_at: nowIso };
   return {
     state: {
       ...state,

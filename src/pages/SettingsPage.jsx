@@ -39,6 +39,7 @@ import {
   normalizeHexInput,
 } from '../utils/theme';
 import BlackHorseLogo from '../components/BlackHorseLogo';
+import CoachesManagerSection from '../components/CoachesManagerSection';
 import ImagePickerField from '../components/ImagePickerField';
 import LocalBridgeConnectorCard from '../components/LocalBridgeConnectorCard';
 import RoleBadge from '../components/RoleBadge';
@@ -322,8 +323,12 @@ export default function SettingsPage({
   theme,
   backendOnline,
   users = [],
+  coaches = [],
   activeUser,
   isAdmin = true,
+  onSaveCoach,
+  onToggleCoachActive,
+  onRefreshCoaches,
   onSaveGymConfig,
   onSaveHardwareConfig,
   onOpenSecondMonitor,
@@ -2382,6 +2387,17 @@ export default function SettingsPage({
           </form>
         )}
       </section>
+
+      {/* GESTIÓN REAL DE COACHES EN SUPABASE (public.gym_coaches) */}
+      {isAdmin && onSaveCoach && (
+        <CoachesManagerSection
+          coaches={coaches}
+          theme={theme}
+          onSaveCoach={onSaveCoach}
+          onToggleCoachActive={onToggleCoachActive}
+          onRefreshCoaches={onRefreshCoaches}
+        />
+      )}
 
       {/* PRIORIDAD #5: IMPORTAR DATOS (EXCEL / CSV) Y RESPALDO DEL SISTEMA */}
       <DataMigrationWizard

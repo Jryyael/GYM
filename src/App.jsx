@@ -146,6 +146,7 @@ import {
   closeShiftResetCloudOccupancyAndRoutines,
   createCoachRequestInCloud,
   ensureValidUuid,
+  fetchCoachesFromCloud,
   fetchGymBrandingFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
@@ -998,15 +999,7 @@ export default function App() {
             }
           : {}),
         ...(Array.isArray(cloudData.coaches) && cloudData.coaches.length > 0
-          ? {
-              coaches: (() => {
-                const byId = new Map(cloudData.coaches.map((c) => [c.id, c]));
-                for (const lc of prev.coaches || []) {
-                  if (lc?.id && !byId.has(lc.id)) byId.set(lc.id, lc);
-                }
-                return Array.from(byId.values());
-              })(),
-            }
+          ? { coaches: cloudData.coaches }
           : {}),
         accessLogs: nextLogs,
       };
@@ -1206,6 +1199,7 @@ export default function App() {
           (table === 'announcements' ||
             table === 'gyms' ||
             table === 'coach_requests' ||
+            table === 'gym_coaches' ||
             table === 'coaches' ||
             table === 'gym_machines' ||
             table === 'member_routines') &&
@@ -2192,24 +2186,114 @@ export default function App() {
     }
   };
 
-  const handleSaveCoach = (payload) => {
-    const res = saveCoachProfile(gymStateRef.current, payload);
-    commitGymState(res.state);
-    if (res.message) showToast(res.message);
-    if (res.coach && isSupabaseConfigured() && !isOfflineEffective) {
-      upsertCoachInCloud(res.coach, activeGymId).catch(() => {});
+  const handleRefreshCoaches = useCallback(async () => {
+    if (!isSupabaseConfigured() || isOfflineEffective) {
+      return {
+        ok: true,
+        coaches: gymStateRef.current?.coaches || [],
+        fromCloud: false,
+      };
+    }
+    const res = await fetchCoachesFromCloud(activeGymId, { strictCloud: true });
+    if (res.ok && Array.isArray(res.coaches) && res.coaches.length > 0) {
+      commitGymState((prev) => ({
+        ...prev,
+        coaches: res.coaches,
+      }));
     }
     return res;
+  }, [activeGymId, isOfflineEffective, commitGymState]);
+
+  const handleSaveCoach = async (payload) => {
+    const res = saveCoachProfile(gymStateRef.current, payload);
+    if (isSupabaseConfigured() && !isOfflineEffective) {
+      const cloudRes = await upsertCoachInCloud(
+        {
+          ...res.coach,
+          id: payload?.id || res.coach?.id || '',
+          active:
+            payload?.active !== undefined
+              ? Boolean(payload.active)
+              : res.coach?.active !== false,
+        },
+        activeGymId
+      );
+      if (!cloudRes.ok) {
+        showToast(cloudRes.message || 'Error guardando coach en Supabase.');
+        return {
+          ok: false,
+          message: cloudRes.message || 'Error guardando coach en Supabase.',
+        };
+      }
+      const refreshRes = await fetchCoachesFromCloud(activeGymId, { strictCloud: true });
+      const finalCoaches =
+        refreshRes.ok && Array.isArray(refreshRes.coaches) && refreshRes.coaches.length > 0
+          ? refreshRes.coaches
+          : [
+              cloudRes.coach,
+              ...(gymStateRef.current.coaches || []).filter(
+                (c) => c.id !== cloudRes.coach.id && c.id !== res.coach.id
+              ),
+            ];
+      commitGymState({
+        ...res.state,
+        coaches: finalCoaches,
+      });
+      showToast('Coach actualizado en la nube');
+      return {
+        ok: true,
+        coach: cloudRes.coach,
+        coaches: finalCoaches,
+        message: 'Coach actualizado en la nube',
+      };
+    }
+
+    commitGymState(res.state);
+    if (res.message) showToast(res.message);
+    return { ok: true, ...res };
   };
 
-  const handleToggleCoachActive = (coachId) => {
+  const handleToggleCoachActive = async (coachId) => {
     const res = toggleCoachActiveStatus(gymStateRef.current, coachId);
+    if (isSupabaseConfigured() && !isOfflineEffective) {
+      const cloudRes = await upsertCoachInCloud(
+        {
+          ...res.coach,
+          active: res.coach.active !== false,
+          is_active: res.coach.active !== false,
+        },
+        activeGymId
+      );
+      if (!cloudRes.ok) {
+        showToast(cloudRes.message || 'Error actualizando estado en Supabase.');
+        return {
+          ok: false,
+          message: cloudRes.message || 'Error actualizando estado en Supabase.',
+        };
+      }
+      const refreshRes = await fetchCoachesFromCloud(activeGymId, { strictCloud: true });
+      const finalCoaches =
+        refreshRes.ok && Array.isArray(refreshRes.coaches) && refreshRes.coaches.length > 0
+          ? refreshRes.coaches
+          : (gymStateRef.current.coaches || []).map((c) =>
+              c.id === coachId ? cloudRes.coach : c
+            );
+      commitGymState({
+        ...res.state,
+        coaches: finalCoaches,
+      });
+      showToast('Coach actualizado en la nube');
+      return {
+        ok: true,
+        coach: cloudRes.coach,
+        coaches: finalCoaches,
+        message: 'Coach actualizado en la nube',
+      };
+    }
+
     commitGymState(res.state);
     if (res.message) showToast(res.message);
-    if (res.coach && isSupabaseConfigured() && !isOfflineEffective) {
-      upsertCoachInCloud(res.coach, activeGymId).catch(() => {});
-    }
-    return res;
+    return { ok: true, ...res };
   };
 
   const handleOpenCashShift = (payload = {}) => {
@@ -4282,6 +4366,7 @@ export default function App() {
             theme={theme}
             onSaveCoach={handleSaveCoach}
             onToggleCoachActive={handleToggleCoachActive}
+            onRefreshCoaches={handleRefreshCoaches}
           />
         )}
 
@@ -4311,8 +4396,12 @@ export default function App() {
             theme={theme}
             backendOnline={backendOnline}
             users={gymState.users}
+            coaches={scopedCoaches}
             activeUser={activeUser}
             isAdmin={isAdmin}
+            onSaveCoach={handleSaveCoach}
+            onToggleCoachActive={handleToggleCoachActive}
+            onRefreshCoaches={handleRefreshCoaches}
             onSaveGymConfig={async (patch, options = {}) => {
               const ok = applyServiceTransition(updateGymConfig, patch);
               if (!ok) {
