@@ -2119,25 +2119,37 @@ export default function App() {
 
   const handleSubmitPortalFrequencyRequest = async (payload, portalToken = '') => {
     try {
+      const generatedId = `CREQ-${Date.now()}`;
+      if (isSupabaseConfigured() && !isOfflineEffective) {
+        const cloudReqRes = await createCoachRequestInCloud({
+          id: generatedId,
+          gymId: activeGymId,
+          memberId: payload.memberId,
+          memberName: payload.memberName,
+          memberPhone: payload.memberPhone || '',
+          coachId: payload.coachId || '',
+          coachName: payload.coachName || '',
+          requestType:
+            payload.requestType ||
+            `Asesoría · ${payload.muscle || 'Hipertrofia'}`,
+          notes: payload.nota || '',
+        });
+        if (!cloudReqRes.ok && cloudReqRes.blockedByCooldown) {
+          showToast(cloudReqRes.message);
+          return {
+            ok: false,
+            blockedByCooldown: true,
+            daysRemaining: cloudReqRes.daysRemaining,
+            nextAllowedAt: cloudReqRes.nextAllowedAt,
+            request: cloudReqRes.request,
+            error: cloudReqRes.message,
+          };
+        }
+      }
+
       const res = submitMemberFrequencyRequest(gymStateRef.current, payload);
       commitGymState(res.state);
       if (res.message) showToast(res.message);
-      if (!res.autoApplied && res.request && isSupabaseConfigured() && !isOfflineEffective) {
-        createCoachRequestInCloud({
-          id: res.request.id,
-          gymId: activeGymId,
-          memberId: res.request.memberId,
-          memberName: res.request.memberNombre,
-          memberPhone: res.request.memberPhone || payload.memberPhone || '',
-          coachId: res.request.coachId || payload.coachId || '',
-          coachName: res.request.coachName || payload.coachName || '',
-          requestType:
-            res.request.request_type ||
-            payload.requestType ||
-            `Frecuencia ${res.request.frequency} · ${res.request.muscle}`,
-          notes: res.request.nota || payload.nota || '',
-        }).catch(() => {});
-      }
       const syncRes = await syncOrQueueOperation(
         'CREATE_FREQUENCY_REQUEST',
         payload,
@@ -2151,7 +2163,7 @@ export default function App() {
         message: res.message,
       };
     } catch (err) {
-      const errMsg = err?.message || 'No se pudo procesar la solicitud de frecuencia.';
+      const errMsg = err?.message || 'No se pudo procesar la solicitud.';
       showToast(errMsg);
       return { ok: false, error: errMsg };
     }

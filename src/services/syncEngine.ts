@@ -3446,12 +3446,84 @@ export async function upsertMembershipPlansToCloud(
   }
 }
 
+const COACH_REQUEST_COOLDOWN_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function computeNextAllowedAtISO(createdAtIso: string, existingNextAllowedAt?: string | null): string {
+  if (existingNextAllowedAt && !Number.isNaN(Date.parse(existingNextAllowedAt))) {
+    return new Date(existingNextAllowedAt).toISOString();
+  }
+  const baseMs = Date.parse(createdAtIso || '');
+  const safeBase = Number.isNaN(baseMs) ? Date.now() : baseMs;
+  return new Date(safeBase + COACH_REQUEST_COOLDOWN_DAYS * DAY_MS).toISOString();
+}
+
+export function evaluateCoachRequestCooldown(
+  requests: Record<string, any>[] = [],
+  memberId = '',
+  memberName = ''
+): {
+  isLocked: boolean;
+  daysRemaining: number;
+  latestRequest: Record<string, any> | null;
+  nextAllowedAt: string | null;
+} {
+  const cleanId = String(memberId || '').trim();
+  const cleanName = String(memberName || '').trim().toLowerCase();
+  const matching = (Array.isArray(requests) ? requests : []).filter((r) => {
+    if (!r) return false;
+    const rid = String(r.member_id || r.memberId || '').trim();
+    const rname = String(r.member_name || r.memberNombre || '').trim().toLowerCase();
+    if (cleanId && rid && rid === cleanId) return true;
+    if (cleanName && rname && rname === cleanName) return true;
+    return false;
+  });
+
+  if (matching.length === 0) {
+    return { isLocked: false, daysRemaining: 0, latestRequest: null, nextAllowedAt: null };
+  }
+
+  const sorted = [...matching].sort((a, b) =>
+    String(b.created_at || b.createdAt || '').localeCompare(String(a.created_at || a.createdAt || ''))
+  );
+  const latest = sorted[0];
+  const nowMs = Date.now();
+  const createdMs = Date.parse(latest.created_at || latest.createdAt || '');
+  const nextAllowedMs = Date.parse(latest.next_allowed_at || '');
+  const unlockFromCreated = Number.isFinite(createdMs)
+    ? createdMs + COACH_REQUEST_COOLDOWN_DAYS * DAY_MS
+    : 0;
+  const effectiveUnlockMs = Math.max(
+    Number.isFinite(nextAllowedMs) ? nextAllowedMs : 0,
+    unlockFromCreated
+  );
+
+  if (effectiveUnlockMs > nowMs) {
+    const daysRemaining = Math.max(1, Math.ceil((effectiveUnlockMs - nowMs) / DAY_MS));
+    return {
+      isLocked: true,
+      daysRemaining,
+      latestRequest: latest,
+      nextAllowedAt: new Date(effectiveUnlockMs).toISOString(),
+    };
+  }
+
+  return {
+    isLocked: false,
+    daysRemaining: 0,
+    latestRequest: latest,
+    nextAllowedAt: effectiveUnlockMs ? new Date(effectiveUnlockMs).toISOString() : null,
+  };
+}
+
 function hydrateCoachRequestRow(row: Record<string, any>) {
   const rawType = String(row.request_type || row.requestType || 'Frecuencia 2').trim();
   const typeMatch = rawType.match(/Frecuencia\s+(\d+)\s*(?:[·:-]\s*(.+))?/i);
   const parsedFreq = typeMatch ? Number(typeMatch[1]) || 2 : Number(row.frequency) || 2;
   const parsedMuscle = typeMatch && typeMatch[2] ? typeMatch[2].trim() : String(row.muscle || '').trim();
   const statusRaw = String(row.status || row.estado || 'pendiente').trim().toLowerCase();
+  const createdAt = row.created_at || row.createdAt || new Date().toISOString();
+  const nextAllowedAt = computeNextAllowedAtISO(createdAt, row.next_allowed_at);
   return {
     id: String(row.id || `COACH-${Date.now()}`),
     gym_id: row.gym_id || 'default',
@@ -3473,13 +3545,70 @@ function hydrateCoachRequestRow(row: Record<string, any>) {
     notes: String(row.notes ?? row.nota ?? '').trim(),
     status: statusRaw,
     estado: statusRaw,
-    created_at: row.created_at || row.createdAt || new Date().toISOString(),
-    createdAt: row.created_at || row.createdAt || new Date().toISOString(),
+    created_at: createdAt,
+    createdAt,
+    next_allowed_at: nextAllowedAt,
   };
 }
 
 /**
- * Crea una solicitud al coach en `public.coach_requests` (ej. Frecuencia 2 / Cambio de rutina).
+ * Consulta la última solicitud de un socio en `public.coach_requests` (por `member_id` o `member_name`).
+ */
+export async function fetchLatestMemberCoachRequestFromCloud({
+  memberId = '',
+  memberName = '',
+  gymId = 'default',
+}: {
+  memberId?: string;
+  memberName?: string;
+  gymId?: string;
+}): Promise<{ ok: boolean; latestRequest: Record<string, any> | null }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, latestRequest: null };
+  const cleanMemberId = String(memberId || '').trim();
+  const cleanMemberName = String(memberName || '').trim();
+  if (!cleanMemberId && !cleanMemberName) {
+    return { ok: true, latestRequest: null };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+
+  try {
+    let rows: Record<string, any>[] = [];
+    if (cleanMemberId) {
+      const byIdRes = await client
+        .from('coach_requests')
+        .select('*')
+        .eq('member_id', cleanMemberId)
+        .order('created_at', { ascending: false })
+        .limit(5);
+      if (!byIdRes.error && Array.isArray(byIdRes.data)) {
+        rows = byIdRes.data;
+      }
+    }
+
+    if (rows.length === 0 && cleanMemberName) {
+      const byNameRes = await client
+        .from('coach_requests')
+        .select('*')
+        .ilike('member_name', cleanMemberName)
+        .eq('gym_id', effectiveGymId)
+        .order('created_at', { ascending: false })
+        .limit(5);
+      if (!byNameRes.error && Array.isArray(byNameRes.data)) {
+        rows = byNameRes.data;
+      }
+    }
+
+    const latest = rows[0] ? hydrateCoachRequestRow(rows[0]) : null;
+    return { ok: true, latestRequest: latest };
+  } catch {
+    return { ok: false, latestRequest: null };
+  }
+}
+
+/**
+ * Crea una solicitud al coach en `public.coach_requests` guardando `next_allowed_at = now() + 30 días`
+ * y validando el candado de 30 días contra cambios seguidos.
  */
 export async function createCoachRequestInCloud({
   id,
@@ -3489,7 +3618,7 @@ export async function createCoachRequestInCloud({
   memberPhone = '',
   coachId = '',
   coachName = '',
-  requestType = 'Frecuencia 2',
+  requestType = 'Asesoría',
   notes = '',
 }: {
   id?: string;
@@ -3504,10 +3633,14 @@ export async function createCoachRequestInCloud({
 }): Promise<{
   ok: boolean;
   request: Record<string, any>;
+  blockedByCooldown?: boolean;
+  daysRemaining?: number;
+  nextAllowedAt?: string;
   errorCode?: string;
   message: string;
 }> {
   const nowIso = new Date().toISOString();
+  const nextAllowedAt = new Date(Date.now() + COACH_REQUEST_COOLDOWN_DAYS * DAY_MS).toISOString();
   const cleanId = String(id || `CREQ-${Date.now()}`);
   const effectiveGymId = resolveCloudGymFilterId(gymId);
   const minimalPayload = {
@@ -3515,7 +3648,7 @@ export async function createCoachRequestInCloud({
     member_id: String(memberId || ''),
     member_name: String(memberName || 'Socio').trim(),
     member_phone: String(memberPhone || '').trim(),
-    request_type: String(requestType || 'Frecuencia 2').trim(),
+    request_type: String(requestType || 'Asesoría').trim(),
     notes: String(notes || '').trim(),
     status: 'pendiente',
     created_at: nowIso,
@@ -3525,6 +3658,7 @@ export async function createCoachRequestInCloud({
     gym_id: effectiveGymId,
     coach_id: String(coachId || '').trim(),
     coach_name: String(coachName || '').trim(),
+    next_allowed_at: nextAllowedAt,
     updated_at: nowIso,
   };
   const hydrated = hydrateCoachRequestRow(extendedPayload);
@@ -3534,6 +3668,29 @@ export async function createCoachRequestInCloud({
   }
 
   try {
+    const latestRes = await fetchLatestMemberCoachRequestFromCloud({
+      memberId,
+      memberName,
+      gymId: effectiveGymId,
+    });
+    if (latestRes.latestRequest) {
+      const cooldown = evaluateCoachRequestCooldown([latestRes.latestRequest], memberId, memberName);
+      if (cooldown.isLocked) {
+        const msg = `Coach solicitado · Podrás pedir un nuevo cambio en ${cooldown.daysRemaining} ${
+          cooldown.daysRemaining === 1 ? 'día' : 'días'
+        }`;
+        return {
+          ok: false,
+          request: latestRes.latestRequest,
+          blockedByCooldown: true,
+          daysRemaining: cooldown.daysRemaining,
+          nextAllowedAt: cooldown.nextAllowedAt || undefined,
+          errorCode: 'COACH_REQUEST_COOLDOWN',
+          message: msg,
+        };
+      }
+    }
+
     let { data, error } = await client
       .from('coach_requests')
       .upsert(extendedPayload, { onConflict: 'id' })
@@ -3544,15 +3701,37 @@ export async function createCoachRequestInCloud({
       error &&
       (error.code === 'PGRST204' ||
         error.code === '42703' ||
-        /gym_id|updated_at|coach_id|coach_name/i.test(error.message || ''))
+        /gym_id|updated_at|coach_id|coach_name|next_allowed_at/i.test(error.message || ''))
     ) {
-      const retry = await client
+      const noNextAllowedPayload = {
+        ...minimalPayload,
+        gym_id: effectiveGymId,
+        coach_id: String(coachId || '').trim(),
+        coach_name: String(coachName || '').trim(),
+        updated_at: nowIso,
+      };
+      const firstRetry = await client
         .from('coach_requests')
-        .upsert(minimalPayload, { onConflict: 'id' })
+        .upsert(noNextAllowedPayload, { onConflict: 'id' })
         .select()
         .single();
-      data = retry.data;
-      error = retry.error;
+      data = firstRetry.data;
+      error = firstRetry.error;
+
+      if (
+        error &&
+        (error.code === 'PGRST204' ||
+          error.code === '42703' ||
+          /gym_id|updated_at|coach_id|coach_name/i.test(error.message || ''))
+      ) {
+        const secondRetry = await client
+          .from('coach_requests')
+          .upsert(minimalPayload, { onConflict: 'id' })
+          .select()
+          .single();
+        data = secondRetry.data;
+        error = secondRetry.error;
+      }
     }
 
     if (error) {
@@ -3564,9 +3743,11 @@ export async function createCoachRequestInCloud({
       };
     }
 
+    const saved = hydrateCoachRequestRow({ ...extendedPayload, ...(data || {}) });
     return {
       ok: true,
-      request: hydrateCoachRequestRow({ ...extendedPayload, ...(data || {}) }),
+      request: saved,
+      nextAllowedAt: saved.next_allowed_at,
       message: 'Tu solicitud ya está en la bandeja del coach.',
     };
   } catch (err: any) {
