@@ -21,7 +21,12 @@ import { printThermalTicket } from '../services/thermalPrinterService';
 export const DESKTOP_APP_ZIP_URL = '/downloads/JSO-Recepcion-Instalador.zip';
 export const DESKTOP_APP_ZIP_FILENAME = 'JSO-Recepcion-Instalador.zip';
 
-export default function LocalBridgeConnectorCard({ gymConfig, theme, compact = false }) {
+export default function LocalBridgeConnectorCard({
+  gymConfig,
+  theme,
+  compact = false,
+  compactInstallerOnly = false,
+}) {
   const nativeMode = isNativeWebView2();
   const [nativeStatus, setNativeStatus] = useState(null);
   const [actionNote, setActionNote] = useState('');
@@ -211,7 +216,8 @@ export default function LocalBridgeConnectorCard({ gymConfig, theme, compact = f
         </span>
       </div>
 
-      {/* 1. Estado de Hardware en Tiempo Real */}
+      {/* 1. Estado de Hardware en Tiempo Real (oculto en Turnstile para evitar tarjetas duplicadas) */}
+      {!compactInstallerOnly && (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {/* Lector Biométrico */}
         <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex items-center justify-between gap-3">
@@ -345,6 +351,7 @@ export default function LocalBridgeConnectorCard({ gymConfig, theme, compact = f
           </button>
         </div>
       </div>
+      )}
 
       {actionNote && (
         <div
@@ -374,14 +381,16 @@ export default function LocalBridgeConnectorCard({ gymConfig, theme, compact = f
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleDownloadCustomizedConfig}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 transition cursor-pointer"
-          >
-            <FileCode2 className="h-3.5 w-3.5 shrink-0" />
-            Config sucursal (.json)
-          </button>
+          {!compactInstallerOnly && (
+            <button
+              type="button"
+              onClick={handleDownloadCustomizedConfig}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 transition cursor-pointer"
+            >
+              <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+              Config sucursal (.json)
+            </button>
+          )}
 
           <a
             href={DESKTOP_APP_ZIP_URL}

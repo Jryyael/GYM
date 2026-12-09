@@ -320,12 +320,12 @@ export default function Navbar({
       : 'Automático';
 
   const statusPillLabel = isSyncing
-    ? `Sincronizando (${pendingSyncCount})...`
+    ? `Sync (${pendingSyncCount})`
     : isOfflineEffective
-    ? `Sin Wi-Fi · Pendiente de subir (${pendingSyncCount})`
+    ? `Offline (${pendingSyncCount})`
     : pendingSyncCount > 0
-    ? `Pendiente de subir (${pendingSyncCount})`
-    : 'En línea · Sincronizado';
+    ? `Subir (${pendingSyncCount})`
+    : 'En línea';
 
   const statusDotClass = isSyncing
     ? 'bg-amber-500 animate-pulse'
@@ -390,13 +390,39 @@ export default function Navbar({
       style={theme?.headerStyle}
       className={`sticky top-0 z-40 w-full max-w-full overflow-x-hidden border-b backdrop-blur-md transition-colors ${subtleBorder}`}
     >
-      <div className="mx-auto w-full max-w-7xl px-3 sm:px-6">
-        {/* Top Row: Left Occupancy/Exit | Center Fixed Logo + Gym Name | Right System & Operator Controls */}
-        <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-2.5 sm:gap-3 py-2.5 sm:py-3">
-          {/* Mobile Compact Occupancy Pill */}
-          <div className="flex md:hidden items-center justify-center gap-2 text-[11px]">
+      <div className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 lg:px-8">
+        {/* Compact Single-Band Top Row */}
+        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 py-1.5 sm:py-2">
+          {/* Left: Compact Brand + Occupancy + Quick Hardware Actions */}
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => onSelectTab('membresias')}
+              className="inline-flex items-center gap-2 text-left cursor-pointer group shrink-0"
+            >
+              {gymConfig?.logoUrl ? (
+                <SafeImage
+                  src={gymConfig.logoUrl}
+                  fallbackLabel={gymConfig?.nombreGym || 'J$O'}
+                  className="h-8 w-8 rounded-lg shrink-0"
+                />
+              ) : (
+                <JsoLogo size="sm" className="shrink-0" />
+              )}
+              <div className="min-w-0 leading-tight">
+                <div className="flex items-center gap-1">
+                  <span className="text-sm sm:text-base font-extrabold tracking-tight truncate max-w-[160px] sm:max-w-[200px]">
+                    {gymConfig?.nombreGym || 'J$O'}
+                  </span>
+                </div>
+                <div className={`text-[9px] font-bold uppercase tracking-wider ${mutedText}`}>
+                  J$O
+                </div>
+              </div>
+            </button>
+
             <div
-              className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1 whitespace-nowrap ${subtleBorder} ${subtleBg}`}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] whitespace-nowrap ${subtleBorder} ${subtleBg}`}
             >
               <span>
                 <span className={mutedText}>En gym: </span>
@@ -408,33 +434,16 @@ export default function Navbar({
                 <strong className="font-mono font-bold">{totalMembers}</strong>
               </span>
             </div>
-          </div>
-
-          {/* Left Utilities (Desktop) */}
-          <div className="hidden md:flex items-center gap-2 justify-start min-w-0">
-            <div
-              className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs whitespace-nowrap ${subtleBorder} ${subtleBg}`}
-            >
-              <span>
-                <span className={mutedText}>En gym: </span>
-                <strong className="font-mono font-bold">{liveOccupancy}</strong>
-              </span>
-              <span className={mutedText}>|</span>
-              <span>
-                <span className={mutedText}>Miembros: </span>
-                <strong className="font-mono font-bold">{totalMembers}</strong>
-              </span>
-            </div>
 
             {onOpenSecondMonitor && (
               <button
                 type="button"
                 onClick={onOpenSecondMonitor}
                 title="Abrir pantalla del Segundo Monitor"
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold hover:opacity-90 transition cursor-pointer shrink-0 ${subtleBorder} ${subtleBg}`}
+                className={`hidden sm:inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold hover:opacity-90 transition cursor-pointer shrink-0 ${subtleBorder} ${subtleBg}`}
               >
-                <Monitor className="h-3.5 w-3.5 shrink-0" />
-                <span>Segundo Monitor</span>
+                <Monitor className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
+                <span className="pointer-events-none">2do Monitor</span>
               </button>
             )}
 
@@ -444,51 +453,43 @@ export default function Navbar({
                 onClick={onQuickOpenDoor}
                 style={theme?.buttonStyle}
                 title="Enviar pulso para abrir puerta / torniquete"
-                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold hover:opacity-90 transition cursor-pointer shrink-0"
+                className="relative z-10 whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold hover:opacity-90 transition cursor-pointer select-none shrink-0"
               >
-                <DoorOpen className="h-3.5 w-3.5 shrink-0" />
-                <span>Pulso Abrir Puerta</span>
+                <DoorOpen className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
+                <span className="pointer-events-none">Abrir Torniquete</span>
               </button>
             )}
           </div>
 
-          {/* Centered Brand Identity: LOGO above + NOMBRE DEL GIMNASIO below */}
-          <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={() => onSelectTab('membresias')}
-              className="flex flex-col items-center justify-center text-center cursor-pointer group"
+          {/* Right Utilities: Peripheral Strip, Discrete Sync Badge, Compact Turno & User Menu */}
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
+            {/* Compact 4-Peripheral Status Strip (Top/Right) */}
+            <div
+              aria-label="Estado de periféricos"
+              className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-0.5 ${subtleBorder} ${subtleBg}`}
             >
-              {gymConfig?.logoUrl ? (
-                <SafeImage
-                  src={gymConfig.logoUrl}
-                  fallbackLabel={gymConfig?.nombreGym || 'J$O'}
-                  className="h-11 w-11 rounded-xl shrink-0 mx-auto"
-                />
-              ) : (
-                <JsoLogo size="md" className="mx-auto" />
-              )}
-              <div className="mt-1 flex items-center justify-center gap-1.5">
-                <span className="text-base sm:text-lg font-extrabold tracking-tight truncate max-w-[240px]">
-                  {gymConfig?.nombreGym || 'J$O'}
-                </span>
-                {backendOnline && !isOfflineEffective && (
-                  <span
-                    title="Sincronización Activa"
-                    style={{ backgroundColor: theme?.accentColor }}
-                    className="inline-block h-2 w-2 rounded-full shrink-0"
-                  />
-                )}
-              </div>
-              <div className={`text-[10px] font-semibold uppercase tracking-wider ${mutedText}`}>
-                J$O
-              </div>
-            </button>
-          </div>
+              {peripheralItems.map((hw) => {
+                const HwIcon = hw.icon;
+                return (
+                  <button
+                    key={hw.id}
+                    type="button"
+                    onClick={() => onSelectTab('access')}
+                    title={`${hw.label}: ${hw.connected ? 'Conectado' : hardwareNotDetected ? 'Sin puente WebView2' : 'Desconectado'}`}
+                    aria-label={`${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`}
+                    className={`h-6 w-6 inline-flex items-center justify-center rounded-md border transition cursor-pointer ${
+                      hw.connected
+                        ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/30'
+                        : 'bg-rose-500/20 text-rose-400 border-rose-500/40 hover:bg-rose-500/30'
+                    }`}
+                  >
+                    <HwIcon className="h-3 w-3 shrink-0 pointer-events-none" />
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* Right Utilities: System Pill, Turno/Operator Switch & Menu */}
-          <div className="flex flex-wrap items-center justify-center md:justify-end gap-2">
-            {/* Single System Status Pill */}
+            {/* Discrete Sync Indicator Pill */}
             <div className="relative" ref={systemMenuRef}>
               <button
                 type="button"
@@ -498,15 +499,15 @@ export default function Navbar({
                   setShowSystemMenu((prev) => !prev);
                 }}
                 title={`${syncStatusLabel} · ${usbLabel} · ${turnLabel}`}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                className={`whitespace-nowrap inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition cursor-pointer ${
                   isOfflineEffective
                     ? 'border-red-300 bg-red-50 text-red-800'
                     : `${subtleBorder} ${subtleBg}`
                 }`}
               >
-                <span className={`h-2 w-2 rounded-full shrink-0 ${statusDotClass}`} />
+                <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${statusDotClass}`} />
                 <span>{statusPillLabel}</span>
-                <ChevronDown className="h-3.5 w-3.5 opacity-70 shrink-0" />
+                <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
               </button>
 
               {showSystemMenu &&
@@ -689,46 +690,21 @@ export default function Navbar({
                 })()}
             </div>
 
-            {/* Cápsula Visual de los 4 Periféricos */}
-            <div
-              aria-label="Estado de periféricos"
-              className={`inline-flex items-center gap-1 rounded-xl border px-1.5 py-1 ${subtleBorder} ${subtleBg}`}
-            >
-              {peripheralItems.map((hw) => {
-                const HwIcon = hw.icon;
-                return (
-                  <button
-                    key={hw.id}
-                    type="button"
-                    onClick={() => onSelectTab('access')}
-                    title={`${hw.label}: ${hw.connected ? 'Conectado' : hardwareNotDetected ? 'Sin puente WebView2' : 'Desconectado'}`}
-                    aria-label={`${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`}
-                    className={`h-7 w-7 inline-flex items-center justify-center rounded-lg border transition cursor-pointer ${
-                      hw.connected
-                        ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/30'
-                        : 'bg-rose-500/20 text-rose-400 border-rose-500/40 hover:bg-rose-500/30'
-                    }`}
-                  >
-                    <HwIcon className="h-3.5 w-3.5 shrink-0" />
-                  </button>
-                );
-              })}
-            </div>
-
             {onLockOrSwitchOperator && (
               <button
                 type="button"
                 onClick={onLockOrSwitchOperator}
                 title={`Turno: ${activeUser?.nombre || 'Admin'} (${activeRoleLabel}) — Cerrar Turno / Cambiar Operador`}
-                className={`min-h-[40px] sm:min-h-0 whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer shrink-0 max-w-full ${subtleBorder} ${subtleBg} hover:border-neutral-950`}
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer shrink-0 ${subtleBorder} ${subtleBg} hover:border-neutral-950`}
               >
-                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0" />
-                <span className="max-w-[165px] sm:max-w-[180px] truncate">
-                  Turno: {activeUser?.nombre || 'Admin'} ({activeRoleLabel})
+                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
+                <span className="max-w-[110px] sm:max-w-[140px] truncate pointer-events-none">
+                  {activeUser?.nombre || 'Admin'}
                 </span>
-                <span className="opacity-40">·</span>
-                <span className="hidden xl:inline">Cerrar Turno / Cambiar Operador</span>
-                <span className="xl:hidden">Cambiar</span>
+                <span className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold pointer-events-none ${isDarkHeader ? 'bg-white/10 text-white' : 'bg-neutral-200/80 text-neutral-800'}`}>
+                  {activeRoleLabel}
+                </span>
+                <span className={`text-[10px] opacity-75 pointer-events-none hidden sm:inline`}>· Cambiar</span>
               </button>
             )}
 
@@ -741,13 +717,13 @@ export default function Navbar({
                   setShowUserMenu((prev) => !prev);
                 }}
                 title={`Turno: ${activeUser?.nombre || 'Admin'} (${activeRoleLabel})`}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${subtleBorder} ${subtleBg}`}
+                className={`whitespace-nowrap inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition cursor-pointer ${subtleBorder} ${subtleBg}`}
               >
-                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0" />
+                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
                 {!onLockOrSwitchOperator && (
-                  <span className="hidden sm:inline">{activeUser?.nombre || activeRoleLabel}</span>
+                  <span className="hidden sm:inline pointer-events-none">{activeUser?.nombre || activeRoleLabel}</span>
                 )}
-                <ChevronDown className="h-3.5 w-3.5 opacity-70 shrink-0" />
+                <ChevronDown className="h-3 w-3 opacity-70 shrink-0 pointer-events-none" />
               </button>
 
               <div
@@ -845,7 +821,7 @@ export default function Navbar({
       <div className={`hidden md:block w-full border-t ${subtleBorder} ${subtleBg}`}>
         <nav
           aria-label="Navegación principal"
-          className="mx-auto w-full max-w-7xl px-4 sm:px-6 py-2 flex items-center justify-between gap-1.5 overflow-x-auto"
+          className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-8 py-1.5 flex items-center justify-between gap-1 overflow-x-auto"
         >
           {visibleNavItems.map(renderNavButton)}
         </nav>

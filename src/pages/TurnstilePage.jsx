@@ -1021,9 +1021,9 @@ export default function TurnstilePage({
               <button
                 type="button"
                 onClick={handleManualOpen}
-                className="flex-1 rounded-xl border border-neutral-950 bg-white py-1.5 px-2.5 text-xs font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white transition cursor-pointer"
+                className="relative z-10 flex-1 inline-flex items-center justify-center rounded-xl border border-neutral-950 bg-white py-1.5 px-2.5 text-xs font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white transition cursor-pointer select-none"
               >
-                Probar Pulso
+                <span className="pointer-events-none">Probar Pulso</span>
               </button>
               {deniedMemberId && (
                 <button
@@ -1219,311 +1219,9 @@ export default function TurnstilePage({
         </article>
       </section>
 
-      <LocalBridgeConnectorCard compact gymConfig={gymConfig} theme={theme} />
+      <LocalBridgeConnectorCard compact compactInstallerOnly gymConfig={gymConfig} theme={theme} />
 
-      {/* 2. Zona Principal: Checador (Izq) + Recepción Respaldo & Conexión USB (Arriba Derecha) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Izquierda: Checador en Recepción */}
-        <section className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white overflow-hidden">
-          <div className="border-b border-neutral-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
-                Checador en Recepción · Aforo: {liveOccupancy}/{gymConfig.capacidadMaxima}
-              </div>
-              <div className="text-base font-extrabold text-neutral-950">
-                {checadorMember
-                  ? lastCheckinDisplay.allowed === false
-                    ? 'Último registro: Acceso denegado'
-                    : 'Último registro: Acceso permitido'
-                  : 'En espera de lectura de huella o respaldo'}
-              </div>
-            </div>
-
-            <div className="font-mono text-xs sm:text-sm font-bold text-neutral-800 capitalize">
-              {dateNow} · {clockNow}
-            </div>
-          </div>
-
-          {/* Interruptor Lector Biométrico Activo (Auto Check-in) */}
-          <div className="border-b border-neutral-100 bg-neutral-50/80 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={autoCheckinEnabled}
-                onChange={(e) => {
-                  userOverrodeAutoRef.current = true;
-                  const next = e.target.checked;
-                  if (hasExternalListener) {
-                    onToggleAutoCheckin(next);
-                  } else {
-                    setAutoCheckinEnabled(next);
-                    if (!next && autoLoopAbortRef.current) {
-                      autoLoopAbortRef.current.abort();
-                    }
-                  }
-                }}
-                className="h-4 w-4 accent-emerald-600 cursor-pointer"
-              />
-              <span className="text-xs font-extrabold text-neutral-900">
-                Lector Biométrico Activo (Auto Check-in)
-              </span>
-            </label>
-
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
-                autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                  : autoCheckinEnabled && hasOpenModal
-                  ? 'border-amber-300 bg-amber-50 text-amber-900'
-                  : 'border-neutral-200 bg-white text-neutral-600'
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
-                    ? 'bg-emerald-500 animate-pulse'
-                    : autoCheckinEnabled && bridgeLectorOnline
-                    ? 'bg-amber-500'
-                    : 'bg-neutral-400'
-                }`}
-              />
-              {autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
-                ? 'Escuchando huellas en vivo...'
-                : autoCheckinEnabled && hasOpenModal
-                ? 'Pausado (ventana abierta)'
-                : autoCheckinEnabled && !bridgeLectorOnline
-                ? 'Esperando U.are.U 4500'
-                : 'Apagado'}
-            </span>
-          </div>
-
-          {autoUnrecognizedAlert && (
-            <div
-              role="alert"
-              className="mx-5 mt-4 rounded-xl border border-red-400 bg-red-50 px-3.5 py-2.5 text-xs font-extrabold text-red-700 flex items-center gap-2"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-              <span>{autoUnrecognizedAlert}</span>
-            </div>
-          )}
-
-          {checadorMember ? (
-            <div className="p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <SafeImage
-                    src={checadorMember.fotoUrl}
-                    fallbackLabel={checadorMember.nombre}
-                    className="h-16 w-16 rounded-2xl border border-neutral-300 text-xl shrink-0"
-                  />
-                  <div className="min-w-0 space-y-0.5">
-                    <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-950 truncate">
-                      {checadorMember.nombre}
-                    </h2>
-                    <p className="text-xs sm:text-sm text-neutral-600">
-                      {checadorMember.estadoEtiqueta} · Lleva{' '}
-                      <strong className="text-neutral-950">{checadorMember.mesesEnGym || 1}</strong>{' '}
-                      {(checadorMember.mesesEnGym || 1) === 1 ? 'mes' : 'meses'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5 shrink-0">
-                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
-                      Vencimiento
-                    </div>
-                    <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
-                      {checadorMember.fechaVencimiento}
-                    </div>
-                  </div>
-                  <div
-                    className={`rounded-xl border px-3.5 py-2.5 ${
-                      (checadorMember.adeudoMXN || 0) > 0
-                        ? 'border-neutral-950 bg-neutral-950 text-white'
-                        : 'border-neutral-200 bg-neutral-50 text-neutral-950'
-                    }`}
-                  >
-                    <div className="text-[11px] font-semibold uppercase tracking-wide opacity-70">
-                      Adeudo
-                    </div>
-                    <div className="font-mono text-sm sm:text-base font-extrabold">
-                      {(checadorMember.adeudoMXN || 0) > 0
-                        ? formatMXN(checadorMember.adeudoMXN)
-                        : '$0'}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="p-8 text-center text-sm text-neutral-500">
-              Coloca el dedo en el lector o usa el buscador de la derecha para registrar entrada.
-            </div>
-          )}
-        </section>
-
-        {/* Derecha Arriba: Recepción / Respaldo Huella + Conexión USB */}
-        <section className="lg:col-span-5 space-y-4">
-          <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm sm:text-base font-extrabold text-neutral-950 flex items-center gap-2">
-                <Fingerprint className="h-4 w-4" /> Recepción (Respaldo Huella)
-              </h2>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={isScanning}
-                  onClick={triggerBiometricAccessVerify}
-                  style={!isScanning ? theme.buttonStyle : undefined}
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-50 hover:opacity-90 cursor-pointer"
-                >
-                  <Fingerprint className="h-3.5 w-3.5" />
-                  {isScanning ? 'Leyendo...' : 'Validar Acceso (Huella)'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowUsbPanel((prev) => !prev)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                  {showUsbPanel ? 'Ocultar USB' : 'Conexión USB'}
-                </button>
-              </div>
-            </div>
-
-            <div className="relative">
-              <Search className="h-4 w-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar socio por nombre o ID de huella..."
-                className="w-full rounded-xl border border-neutral-300 bg-white pl-10 pr-3 py-2 text-sm text-neutral-950 placeholder-neutral-400 focus:border-neutral-950 focus:outline-none"
-              />
-            </div>
-
-            {searchQuery.trim() !== '' && (
-              <div className="divide-y divide-neutral-200 border border-neutral-200 rounded-xl overflow-hidden">
-                {searchMatches.length === 0 ? (
-                  <div className="p-4 text-xs text-neutral-500 text-center">Sin coincidencias.</div>
-                ) : (
-                  searchMatches.map((m) => (
-                    <div
-                      key={m.id}
-                      className="p-3 bg-white flex items-center justify-between gap-2.5"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <SafeImage
-                          src={m.fotoUrl}
-                          fallbackLabel={m.nombre}
-                          className="h-9 w-9 rounded-lg shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-neutral-950 truncate">
-                            {m.nombre}
-                          </div>
-                          <div className="text-[11px] text-neutral-500">
-                            Vence {m.fechaVencimiento} ·{' '}
-                            {m.adeudoMXN > 0 ? `Debe ${formatMXN(m.adeudoMXN)}` : 'Sin adeudo'}
-                          </div>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={isScanning}
-                        onClick={() => triggerCheckInForMember(m.id, 'Respaldo recepción')}
-                        style={theme.buttonStyle}
-                        className="shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold hover:opacity-90 cursor-pointer"
-                      >
-                        Checar entrada
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-              <label className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 px-3 py-2.5 cursor-pointer text-xs">
-                <span className="font-semibold text-neutral-900">Pantallazo al entrar</span>
-                <input
-                  type="checkbox"
-                  checked={gymConfig.mostrarPantallazo !== false}
-                  onChange={() => onToggleSplash?.()}
-                  className="h-4 w-4 accent-neutral-950 cursor-pointer"
-                />
-              </label>
-
-              <label className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 px-3 py-2.5 cursor-pointer text-xs">
-                <span className="font-semibold text-neutral-900">
-                  Tolerancia ({graceDaysLimit || 1} día)
-                </span>
-                <input
-                  type="checkbox"
-                  checked={graceRuleEnabled}
-                  onChange={() => onToggleGraceRule?.()}
-                  className="h-4 w-4 accent-neutral-950 cursor-pointer"
-                />
-              </label>
-            </div>
-          </div>
-
-          {showUsbPanel && (
-            <div className="space-y-3">
-              <HardwarePeripheralsPanel
-                gymConfig={gymConfig}
-                products={products}
-                theme={theme}
-                onSaveHardwareConfig={onSaveHardwareConfig}
-                onSimulateFingerprint={triggerSimulatedFingerprintRead}
-              />
-              <UsbReaderPanel
-                compact
-                usbReader={gymConfig?.usbReader}
-                theme={theme}
-                onDetectPorts={onDetectUsbPorts}
-                onSavePort={onSaveUsbPort}
-                onTestReader={onTestUsbReader}
-              />
-              <TurnstileUsbPanel
-                compact
-                turnstileUsb={gymConfig?.turnstileUsb}
-                theme={theme}
-                onDetectPorts={onDetectUsbPorts}
-                onSaveConfig={onSaveTurnstileUsbConfig}
-                onTestTurnstile={async (payload) => {
-                  const res = await onTestTurnstileUsb?.(payload);
-                  if (res?.conectado) {
-                    startTurnstileOpen(res.mensaje);
-                  } else if (res?.mensaje) {
-                    setTurnstileState(
-                      classifyComOpenError(res.mensaje, payload?.puerto || turnstilePort)
-                    );
-                    setTurnstileMessage(res.mensaje);
-                  }
-                  return res;
-                }}
-              />
-              {isAdmin && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setShowGuide((prev) => !prev)}
-                    className="text-xs font-semibold text-neutral-600 underline cursor-pointer"
-                  >
-                    {showGuide ? 'Ocultar guía API local' : 'Ver guía API local'}
-                  </button>
-                </div>
-              )}
-              {showGuide && isAdmin && <HardwareGuidePanel />}
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* 2.5 Control Híbrido de Salidas y Socios Actualmente Dentro */}
+      {/* 2. Control Híbrido de Salidas (1 clic) y Aforo en Vivo (Zona visible superior) */}
       <section className="w-full rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-100 pb-3">
           <div className="space-y-0.5">
@@ -1660,84 +1358,242 @@ export default function TurnstilePage({
         </div>
       </section>
 
-      {/* 3. Log en Tiempo Real de Accesos (Entradas y Salidas) */}
-      <section className="w-full rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm sm:text-base font-extrabold text-neutral-950">
-            Log en tiempo real de accesos
-          </h3>
-          <span className="font-mono text-xs text-neutral-500">{accessLogs.length} eventos</span>
-        </div>
+      {/* 3. Checador en Recepción + Ajustes Rápidos de Hardware */}
+      <div className="space-y-4">
+        <section className="w-full rounded-2xl border border-neutral-200 bg-white overflow-hidden">
+          <div className="border-b border-neutral-200 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                Checador en Recepción · Aforo: {liveOccupancy}/{gymConfig.capacidadMaxima}
+              </div>
+              <div className="text-base font-extrabold text-neutral-950">
+                {checadorMember
+                  ? lastCheckinDisplay.allowed === false
+                    ? 'Último registro: Acceso denegado'
+                    : 'Último registro: Acceso permitido'
+                  : 'Listo para lectura biométrica'}
+              </div>
+            </div>
 
-        {accessLogs.length === 0 ? (
-          <p className="text-xs text-neutral-400 py-6 text-center border border-neutral-200 rounded-xl">
-            Aún no hay entradas registradas hoy.
-          </p>
-        ) : (
-          <>
-            {/* Vista Tarjetas Móvil */}
-            <div className="sm:hidden space-y-2.5 max-h-80 overflow-y-auto">
-              {accessLogs.map((log) => (
-                <div
-                  key={`mob-${log.id}`}
-                  className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex items-center justify-between gap-2.5"
-                >
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={triggerBiometricAccessVerify}
+                style={!isScanning ? theme.buttonStyle : undefined}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold disabled:opacity-50 hover:opacity-90 cursor-pointer"
+              >
+                <Fingerprint className="h-3.5 w-3.5" />
+                {isScanning ? 'Leyendo...' : 'Validar Acceso (Huella)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUsbPanel((prev) => !prev)}
+                className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 py-1.5 text-xs font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                {showUsbPanel ? 'Ocultar USB' : 'Conexión USB'}
+              </button>
+              <span className="font-mono text-xs sm:text-sm font-bold text-neutral-800 capitalize ml-1">
+                {dateNow} · {clockNow}
+              </span>
+            </div>
+          </div>
+
+          {/* Interruptor Lector Biométrico Activo (Auto Check-in) */}
+          <div className="border-b border-neutral-100 bg-neutral-50/80 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoCheckinEnabled}
+                onChange={(e) => {
+                  userOverrodeAutoRef.current = true;
+                  const next = e.target.checked;
+                  if (hasExternalListener) {
+                    onToggleAutoCheckin(next);
+                  } else {
+                    setAutoCheckinEnabled(next);
+                    if (!next && autoLoopAbortRef.current) {
+                      autoLoopAbortRef.current.abort();
+                    }
+                  }
+                }}
+                className="h-4 w-4 accent-emerald-600 cursor-pointer"
+              />
+              <span className="text-xs font-extrabold text-neutral-900">
+                Lector Biométrico Activo (Auto Check-in)
+              </span>
+            </label>
+
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
+                autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  : autoCheckinEnabled && hasOpenModal
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-neutral-200 bg-white text-neutral-600'
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
+                    ? 'bg-emerald-500 animate-pulse'
+                    : autoCheckinEnabled && bridgeLectorOnline
+                    ? 'bg-amber-500'
+                    : 'bg-neutral-400'
+                }`}
+              />
+              {autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
+                ? 'Escuchando huellas en vivo...'
+                : autoCheckinEnabled && hasOpenModal
+                ? 'Pausado (ventana abierta)'
+                : autoCheckinEnabled && !bridgeLectorOnline
+                ? 'Esperando U.are.U 4500'
+                : 'Apagado'}
+            </span>
+          </div>
+
+          {autoUnrecognizedAlert && (
+            <div
+              role="alert"
+              className="mx-5 mt-4 rounded-xl border border-red-400 bg-red-50 px-3.5 py-2.5 text-xs font-extrabold text-red-700 flex items-center gap-2"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+              <span>{autoUnrecognizedAlert}</span>
+            </div>
+          )}
+
+          {checadorMember ? (
+            <div className="p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <SafeImage
+                    src={checadorMember.fotoUrl}
+                    fallbackLabel={checadorMember.nombre}
+                    className="h-16 w-16 rounded-2xl border border-neutral-300 text-xl shrink-0"
+                  />
                   <div className="min-w-0 space-y-0.5">
-                    <div className="text-xs font-extrabold text-neutral-950 truncate">
-                      {log.socioNombre}
-                    </div>
-                    <div className="text-[11px] text-neutral-500 truncate">
-                      {log.metodo || log.estadoMembresia || 'Registro'}
-                      {log.tiempoEstancia ? ` · Estancia ${log.tiempoEstancia}` : ''}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right space-y-1">
-                    <div className="font-mono text-xs font-bold text-neutral-700">{log.hora}</div>
-                    {log.tipoEvento === 'salida' && (
-                      <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                        Salida
-                      </span>
-                    )}
+                    <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-950 truncate">
+                      {checadorMember.nombre}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-neutral-600">
+                      {checadorMember.estadoEtiqueta} · Lleva{' '}
+                      <strong className="text-neutral-950">{checadorMember.mesesEnGym || 1}</strong>{' '}
+                      {(checadorMember.mesesEnGym || 1) === 1 ? 'mes' : 'meses'}
+                    </p>
                   </div>
                 </div>
-              ))}
-            </div>
 
-            {/* Tabla Escritorio */}
-            <div className="hidden sm:block w-full overflow-x-auto rounded-xl border border-neutral-200 max-h-80 overflow-y-auto">
-              <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                <thead>
-                  <tr className="border-b border-neutral-200 bg-neutral-50 text-[11px] font-bold uppercase tracking-wider text-neutral-500">
-                    <th className="py-2.5 px-4 w-36">Hora</th>
-                    <th className="py-2.5 px-4">Nombre del socio / Evento</th>
-                    <th className="py-2.5 px-4">Detalle</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-100 bg-white">
-                  {accessLogs.map((log) => (
-                    <tr key={log.id} className="hover:bg-neutral-50">
-                      <td className="py-2.5 px-4 font-mono font-bold text-neutral-700 whitespace-nowrap">
-                        {log.hora}
-                      </td>
-                      <td className="py-2.5 px-4 font-bold text-neutral-950">
-                        <span>{log.socioNombre}</span>
-                        {log.tipoEvento === 'salida' && (
-                          <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
-                            Salida{log.tiempoEstancia ? ` · ${log.tiempoEstancia}` : ''}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4 text-xs text-neutral-600">
-                        {log.detalle || log.metodo || 'Acceso'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                <div className="grid grid-cols-2 gap-2.5 shrink-0">
+                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
+                      Vencimiento
+                    </div>
+                    <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
+                      {checadorMember.fechaVencimiento}
+                    </div>
+                  </div>
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 ${
+                      (checadorMember.adeudoMXN || 0) > 0
+                        ? 'border-neutral-950 bg-neutral-950 text-white'
+                        : 'border-neutral-200 bg-neutral-50 text-neutral-950'
+                    }`}
+                  >
+                    <div className="text-[11px] font-semibold uppercase tracking-wide opacity-70">
+                      Adeudo
+                    </div>
+                    <div className="font-mono text-sm sm:text-base font-extrabold">
+                      {(checadorMember.adeudoMXN || 0) > 0
+                        ? formatMXN(checadorMember.adeudoMXN)
+                        : '$0'}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-          </>
+          ) : (
+            <div className="p-6 text-center text-sm text-neutral-500">
+              Coloca el dedo en el lector biométrico U.are.U 4500 para registrar acceso automático.
+            </div>
+          )}
+
+          <div className="border-t border-neutral-100 bg-neutral-50/70 px-5 py-2.5 flex flex-wrap items-center justify-end gap-3 text-xs">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <span className="font-semibold text-neutral-800">Pantallazo al entrar</span>
+              <input
+                type="checkbox"
+                checked={gymConfig.mostrarPantallazo !== false}
+                onChange={() => onToggleSplash?.()}
+                className="h-4 w-4 accent-neutral-950 cursor-pointer"
+              />
+            </label>
+
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <span className="font-semibold text-neutral-800">
+                Tolerancia ({graceDaysLimit || 1} día)
+              </span>
+              <input
+                type="checkbox"
+                checked={graceRuleEnabled}
+                onChange={() => onToggleGraceRule?.()}
+                className="h-4 w-4 accent-neutral-950 cursor-pointer"
+              />
+            </label>
+          </div>
+        </section>
+
+        {showUsbPanel && (
+          <div className="space-y-3">
+            <HardwarePeripheralsPanel
+              gymConfig={gymConfig}
+              products={products}
+              theme={theme}
+              onSaveHardwareConfig={onSaveHardwareConfig}
+              onSimulateFingerprint={triggerSimulatedFingerprintRead}
+            />
+            <UsbReaderPanel
+              compact
+              usbReader={gymConfig?.usbReader}
+              theme={theme}
+              onDetectPorts={onDetectUsbPorts}
+              onSavePort={onSaveUsbPort}
+              onTestReader={onTestUsbReader}
+            />
+            <TurnstileUsbPanel
+              compact
+              turnstileUsb={gymConfig?.turnstileUsb}
+              theme={theme}
+              onDetectPorts={onDetectUsbPorts}
+              onSaveConfig={onSaveTurnstileUsbConfig}
+              onTestTurnstile={async (payload) => {
+                const res = await onTestTurnstileUsb?.(payload);
+                if (res?.conectado) {
+                  startTurnstileOpen(res.mensaje);
+                } else if (res?.mensaje) {
+                  setTurnstileState(
+                    classifyComOpenError(res.mensaje, payload?.puerto || turnstilePort)
+                  );
+                  setTurnstileMessage(res.mensaje);
+                }
+                return res;
+              }}
+            />
+            {isAdmin && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowGuide((prev) => !prev)}
+                  className="text-xs font-semibold text-neutral-600 underline cursor-pointer"
+                >
+                  {showGuide ? 'Ocultar guía API local' : 'Ver guía API local'}
+                </button>
+              </div>
+            )}
+            {showGuide && isAdmin && <HardwareGuidePanel />}
+          </div>
         )}
-      </section>
+      </div>
     </div>
   );
 }

@@ -512,9 +512,9 @@ export default function CounterPOSPage({
   };
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-4">
+    <div className="w-full max-w-full overflow-x-hidden space-y-2.5">
       {/* Barra Horizontal Uniforme de Ancho Completo (4 Acciones Parejas) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full rounded-2xl border border-neutral-200 bg-neutral-100 p-1.5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full rounded-xl border border-neutral-200 bg-neutral-100 p-1">
         {[
           { id: 'ventas', label: 'Mostrador' },
           { id: 'conteo', label: 'Conteo de Cierre' },
@@ -528,7 +528,7 @@ export default function CounterPOSPage({
               type="button"
               onClick={() => setPosTab(t.id)}
               style={isActive ? theme?.buttonStyle : undefined}
-              className={`w-full py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold text-center transition cursor-pointer ${
+              className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-extrabold text-center transition cursor-pointer ${
                 isActive
                   ? 'bg-neutral-950 text-white shadow-xs'
                   : 'bg-white text-neutral-700 hover:text-neutral-950 hover:bg-neutral-50 border border-neutral-200'
@@ -1240,7 +1240,7 @@ export default function CounterPOSPage({
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
             {filteredProducts.map((p) => {
               const isLow = p.stock <= p.stockMinimo;
               const outOfStock = p.stock <= 0;
@@ -1248,7 +1248,7 @@ export default function CounterPOSPage({
               return (
                 <div
                   key={p.id}
-                  className={`relative rounded-2xl border bg-white transition shadow-xs ${
+                  className={`relative rounded-xl border bg-white transition shadow-2xs ${
                     outOfStock
                       ? 'border-neutral-200 opacity-60'
                       : isLow
@@ -1266,7 +1266,7 @@ export default function CounterPOSPage({
                         setShowProductModal(true);
                       }}
                       title="Editar producto o precio"
-                      className="absolute top-5 right-5 z-10 rounded-lg border border-neutral-200 bg-white/95 p-1.5 text-neutral-600 hover:border-neutral-950 hover:text-neutral-950 cursor-pointer shadow-xs"
+                      className="absolute top-3 right-3 z-10 rounded-lg border border-neutral-200 bg-white/95 p-1.5 text-neutral-600 hover:border-neutral-950 hover:text-neutral-950 cursor-pointer shadow-xs"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
@@ -1280,7 +1280,7 @@ export default function CounterPOSPage({
                       e.stopPropagation();
                       addToCart(p);
                     }}
-                    className={`w-full h-full p-3.5 flex flex-col justify-between gap-3 text-left rounded-2xl ${
+                    className={`w-full h-full p-2.5 flex flex-col justify-between gap-2 text-left rounded-xl ${
                       outOfStock ? 'cursor-not-allowed' : 'cursor-pointer'
                     }`}
                   >
@@ -1288,8 +1288,8 @@ export default function CounterPOSPage({
                       category={p.categoria}
                       customImage={p.imagenUrl}
                       productName={p.nombre}
-                      className="h-32 w-full rounded-xl"
-                      iconClassName="h-20 w-20"
+                      className="h-24 w-full rounded-lg"
+                      iconClassName="h-14 w-14"
                     />
 
                     <div className="space-y-1 w-full">

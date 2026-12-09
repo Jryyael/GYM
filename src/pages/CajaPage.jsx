@@ -541,28 +541,30 @@ export default function CajaPage({
   );
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-5">
-      {/* 1. Cuadro Superior: TOTAL RECAUDADO (Movido desde Membresías, con datos en tiempo real de Caja) */}
-      <section className="w-full rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 flex flex-col justify-between gap-3.5 shadow-2xs">
+    <div className="w-full max-w-full overflow-x-hidden space-y-3">
+      {/* 1. Barra Superior Compacta: TOTAL RECAUDADO + Desglose inline para ver productos POS sin scroll */}
+      <section className="w-full rounded-2xl border border-neutral-200 bg-white px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-col gap-2 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 rounded-md bg-neutral-950 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-widest text-white">
-              <Wallet className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="inline-flex items-center gap-1.5 rounded-md bg-neutral-950 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+              <Wallet className="h-3 w-3 text-emerald-300 shrink-0" />
               <span>TOTAL</span>
             </div>
+            <span className="font-mono text-xl sm:text-2xl font-black text-neutral-950 tracking-tight leading-none">
+              {formatMXN(cashSummary.netTotal)}
+            </span>
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                 isCashOpen
                   ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                   : 'bg-red-50 text-red-700 border border-red-200'
               }`}
             >
-              {isCashOpen ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
-              {isCashOpen ? `Caja abierta · Turno ${resolvedShift}` : 'Caja cerrada'}
+              {isCashOpen ? <Unlock className="h-2.5 w-2.5" /> : <Lock className="h-2.5 w-2.5" />}
+              {isCashOpen ? `Abierta · ${resolvedShift}` : 'Cerrada'}
             </span>
             {activeUser?.nombre && (
-              <span className="inline-flex items-center gap-1.5 text-xs text-neutral-600">
-                <span>Operador:</span>
+              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-neutral-600">
                 <RoleBadge
                   nombre={activeUser.nombre}
                   rol={activeUser.rol}
@@ -572,18 +574,37 @@ export default function CajaPage({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Compact inline payment method breakdown on desktop */}
+            <div className="hidden xl:inline-flex items-center gap-1.5 mr-1">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1 text-[11px] font-semibold text-neutral-700">
+                <Banknote className="h-3 w-3 text-emerald-700 shrink-0" />
+                <span>Efec:</span>
+                <strong className="font-mono text-neutral-950">{formatMXN(cashSummary.byMethod?.Efectivo || 0)}</strong>
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1 text-[11px] font-semibold text-neutral-700">
+                <Landmark className="h-3 w-3 text-blue-700 shrink-0" />
+                <span>Transf:</span>
+                <strong className="font-mono text-neutral-950">{formatMXN(cashSummary.byMethod?.Transferencia || 0)}</strong>
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1 text-[11px] font-semibold text-neutral-700">
+                <CreditCard className="h-3 w-3 text-violet-700 shrink-0" />
+                <span>Tarj:</span>
+                <strong className="font-mono text-neutral-950">{formatMXN(cashSummary.byMethod?.Tarjeta || 0)}</strong>
+              </span>
+            </div>
+
             <button
               type="button"
               onClick={() => setShowTotalTurnoDetails((v) => !v)}
-              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-neutral-50 px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+              className="whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-[11px] font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
             >
-              <Eye className="h-3.5 w-3.5" />
-              <span>Detalle de Movimientos ({activeShiftMovements.length})</span>
+              <Eye className="h-3 w-3" />
+              <span>Movimientos ({activeShiftMovements.length})</span>
               {showTotalTurnoDetails ? (
-                <ChevronUp className="h-3.5 w-3.5" />
+                <ChevronUp className="h-3 w-3" />
               ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
+                <ChevronDown className="h-3 w-3" />
               )}
             </button>
             {canViewCharts && (
@@ -597,7 +618,7 @@ export default function CajaPage({
                     cashSummary,
                   })
                 }
-                className="whitespace-nowrap rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                className="whitespace-nowrap rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
               >
                 Exportar CSV
               </button>
@@ -605,43 +626,28 @@ export default function CajaPage({
           </div>
         </div>
 
-        <div className="text-center py-1 space-y-1">
-          <div className="inline-flex items-center justify-center gap-1.5 text-xs font-bold uppercase tracking-wider text-neutral-500">
-            <Wallet className="h-4 w-4 text-emerald-600" />
-            <span>Total Recaudado · Turno {resolvedShift}</span>
-          </div>
-          <div className="font-mono text-3xl sm:text-5xl font-black text-neutral-950 tracking-tight leading-none">
-            {formatMXN(cashSummary.netTotal)}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-center flex flex-col items-center justify-center gap-0.5">
-            <div className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-600">
-              <Banknote className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
-              <span>Efectivo</span>
-            </div>
-            <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
+        {/* Compact payment method pills on mobile/tablet (< xl) */}
+        <div className="grid grid-cols-3 gap-1.5 xl:hidden">
+          <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1 flex items-center justify-center gap-1 text-[11px]">
+            <Banknote className="h-3 w-3 text-emerald-700 shrink-0" />
+            <span className="font-semibold text-neutral-600 hidden sm:inline">Efectivo</span>
+            <strong className="font-mono font-extrabold text-neutral-950">
               {formatMXN(cashSummary.byMethod?.Efectivo || 0)}
-            </div>
+            </strong>
           </div>
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-center flex flex-col items-center justify-center gap-0.5">
-            <div className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-600">
-              <Landmark className="h-3.5 w-3.5 text-blue-700 shrink-0" />
-              <span>Transferencia</span>
-            </div>
-            <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
+          <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1 flex items-center justify-center gap-1 text-[11px]">
+            <Landmark className="h-3 w-3 text-blue-700 shrink-0" />
+            <span className="font-semibold text-neutral-600 hidden sm:inline">Transf.</span>
+            <strong className="font-mono font-extrabold text-neutral-950">
               {formatMXN(cashSummary.byMethod?.Transferencia || 0)}
-            </div>
+            </strong>
           </div>
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-center flex flex-col items-center justify-center gap-0.5">
-            <div className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-600">
-              <CreditCard className="h-3.5 w-3.5 text-violet-700 shrink-0" />
-              <span>Tarjeta</span>
-            </div>
-            <div className="font-mono text-sm sm:text-base font-extrabold text-neutral-950">
+          <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1 flex items-center justify-center gap-1 text-[11px]">
+            <CreditCard className="h-3 w-3 text-violet-700 shrink-0" />
+            <span className="font-semibold text-neutral-600 hidden sm:inline">Tarjeta</span>
+            <strong className="font-mono font-extrabold text-neutral-950">
               {formatMXN(cashSummary.byMethod?.Tarjeta || 0)}
-            </div>
+            </strong>
           </div>
         </div>
 
@@ -824,14 +830,14 @@ export default function CajaPage({
         </div>
       )}
 
-      {/* 2. Barra Horizontal de Submenús de Caja + Panel Dinámico a Todo lo Ancho */}
-      <div className="space-y-4">
+      {/* 2. Barra Horizontal Compacta de Submenús de Caja + Panel Dinámico a Todo lo Ancho */}
+      <div className="space-y-3">
         <nav
           aria-label="Submenús de Caja"
-          className="rounded-2xl border border-neutral-200 bg-white p-2.5"
+          className="rounded-xl border border-neutral-200 bg-white p-1.5"
         >
           <div
-            className={`grid gap-2 ${
+            className={`grid gap-1.5 ${
               visibleCajaMenuItems.length === 4
                 ? 'grid-cols-2 lg:grid-cols-4'
                 : 'grid-cols-1 sm:grid-cols-3'
@@ -850,13 +856,13 @@ export default function CajaPage({
                     setActionFeedback('');
                   }}
                   style={isActive ? theme?.buttonStyle : undefined}
-                  className={`w-full flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-center text-xs sm:text-sm font-bold transition cursor-pointer ${
+                  className={`w-full flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-center text-xs font-bold transition cursor-pointer ${
                     isActive
                       ? 'border-neutral-950 bg-neutral-950 text-white shadow-xs'
                       : 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-950 hover:bg-white'
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">{item.label}</span>
                   {item.id === 'inventario' && lowStockProducts.length > 0 && (
                     <span
@@ -873,7 +879,7 @@ export default function CajaPage({
           </div>
         </nav>
 
-        <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6 space-y-5 min-w-0 w-full transition-all">
+        <section className="rounded-2xl border border-neutral-200 bg-white p-3.5 sm:p-4 space-y-3 min-w-0 w-full transition-all">
           {/* PANEL 1: CORTE DE CAJA */}
           {activeCajaTab === 'corte' && (
             <div className="space-y-5">

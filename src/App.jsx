@@ -212,6 +212,7 @@ export default function App() {
     new URLSearchParams(window.location.search).get('view') === 'monitor';
 
   const [staffSession, setStaffSession] = useState(() => loadStaffSession());
+  const [authReady, setAuthReady] = useState(false);
   const [gymState, setGymState] = useState(() => {
     const loaded = loadGymState();
     const sess = loadStaffSession();
@@ -411,7 +412,21 @@ export default function App() {
     [gymState.gymConfig]
   );
 
-  const activeUser = useMemo(() => getActiveUser(gymState), [gymState]);
+  const activeUser = useMemo(() => {
+    const baseUser = getActiveUser(gymState);
+    if (!staffSession?.userId) return baseUser;
+    if (baseUser?.id === staffSession.userId && baseUser?.nombre) {
+      return baseUser;
+    }
+    return {
+      ...(baseUser || {}),
+      id: staffSession.userId,
+      email: staffSession.email || baseUser?.email || '',
+      nombre: staffSession.nombre || baseUser?.nombre || '',
+      rol: staffSession.rol || baseUser?.rol || 'Admin',
+      gym_id: staffSession.gym_id || activeGymId,
+    };
+  }, [gymState, staffSession, activeGymId]);
   const isMemberRoleActive = Boolean(
     portalMode &&
       portalSession &&
@@ -431,6 +446,27 @@ export default function App() {
     !portalMode &&
     !loginRouteMode &&
     canUseLocalHardwareBridge(activeUser?.rol);
+
+  // Clear web staff session when window/tab closes ("X") and resolve initial auth gate cleanly
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      setAuthReady(true);
+      return undefined;
+    }
+    const freshSess = loadStaffSession();
+    setStaffSession(freshSess);
+    setAuthReady(true);
+
+    const handleWindowCloseCleanup = () => {
+      clearStaffSession();
+    };
+    window.addEventListener('beforeunload', handleWindowCloseCleanup);
+    window.addEventListener('pagehide', handleWindowCloseCleanup);
+    return () => {
+      window.removeEventListener('beforeunload', handleWindowCloseCleanup);
+      window.removeEventListener('pagehide', handleWindowCloseCleanup);
+    };
+  }, []);
 
   // Sync saved staff session (gym_id + user role) into workspace state on mount/change
   useEffect(() => {
@@ -2991,6 +3027,10 @@ export default function App() {
     saveOperatorLock(false);
     setOperatorLocked(false);
     setStaffSession(null);
+    commitGymState((prev) => ({
+      ...prev,
+      activeUserId: '',
+    }));
     setLocalBridgeOnline(false);
     setMonitorMode(false);
     setAdminMasterRouteMode(false);
@@ -3279,12 +3319,14 @@ export default function App() {
     );
   }
 
-  if (!tenantLookupDone) {
+  if (!authReady || !tenantLookupDone) {
     return (
       <div className="min-h-screen w-full bg-[#09090B] text-white flex items-center justify-center p-6">
         <div className="text-center space-y-3">
           <JsoLogo size="lg" showWordmark lightText />
-          <p className="text-xs text-zinc-400">Cargando gimnasio ({activeTenantSlug})...</p>
+          <p className="text-xs text-zinc-400">
+            {!authReady ? 'Verificando sesión...' : `Cargando gimnasio (${activeTenantSlug})...`}
+          </p>
         </div>
       </div>
     );
@@ -3485,7 +3527,7 @@ export default function App() {
         isResetting={isResetting}
       />
 
-      <main className="flex-1 mx-auto w-full max-w-7xl min-w-0 overflow-x-hidden px-3 sm:px-6 py-4 sm:py-8 pb-24 md:pb-8">
+      <main className="flex-1 mx-auto w-full max-w-[1440px] min-w-0 overflow-x-hidden px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
         {cloudSyncBanner && (
           <div
             role={cloudSyncBanner.ok ? 'status' : 'alert'}

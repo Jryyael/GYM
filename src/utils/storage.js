@@ -423,16 +423,17 @@ export function clearCoachSession() {
 
 export function loadStaffSession() {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
-    let raw = window.localStorage.getItem(STAFF_SESSION_KEY);
-    if (!raw) {
-      const legacy = window.localStorage.getItem(LEGACY_STAFF_SESSION_KEY);
-      if (legacy) {
-        window.localStorage.setItem(STAFF_SESSION_KEY, legacy);
+    if (typeof window === 'undefined') return null;
+    try {
+      if (window.localStorage) {
+        window.localStorage.removeItem(STAFF_SESSION_KEY);
         window.localStorage.removeItem(LEGACY_STAFF_SESSION_KEY);
-        raw = legacy;
       }
+    } catch {
+      // Ignore cleanup errors
     }
+    if (!window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(STAFF_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || !parsed.userId || !parsed.rol) return null;
@@ -465,8 +466,18 @@ export function saveStaffSession(session = {}) {
     loggedInAt: session.loggedInAt || new Date().toISOString(),
   };
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(clean));
+    if (typeof window !== 'undefined') {
+      try {
+        if (window.localStorage) {
+          window.localStorage.removeItem(STAFF_SESSION_KEY);
+          window.localStorage.removeItem(LEGACY_STAFF_SESSION_KEY);
+        }
+      } catch {
+        // Ignore
+      }
+      if (window.sessionStorage) {
+        window.sessionStorage.setItem(STAFF_SESSION_KEY, JSON.stringify(clean));
+      }
     }
   } catch {
     // Ignore storage quota errors
@@ -476,8 +487,14 @@ export function saveStaffSession(session = {}) {
 
 export function clearStaffSession() {
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(STAFF_SESSION_KEY);
+    if (typeof window !== 'undefined') {
+      if (window.sessionStorage) {
+        window.sessionStorage.removeItem(STAFF_SESSION_KEY);
+      }
+      if (window.localStorage) {
+        window.localStorage.removeItem(STAFF_SESSION_KEY);
+        window.localStorage.removeItem(LEGACY_STAFF_SESSION_KEY);
+      }
     }
   } catch {
     // Ignore
