@@ -565,7 +565,7 @@ export default function SecondMonitorView({
   const weeklyRoutineRows = useMemo(() => {
     const machines = state?.machines || [];
     const plantillasRutina = state?.gymConfig?.plantillasRutina;
-    const coachNombre = state?.gymConfig?.coachPrincipal || 'Coach Principal';
+    const coachNombre = state?.gymConfig?.coachPrincipal || 'Osvaldo Sánchez';
     const hasActiveMember = Boolean(matchedMember && !isUnknownFingerprint);
 
     return WEEKDAY_ORDER.map((dayKey) => {

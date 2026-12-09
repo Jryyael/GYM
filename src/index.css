@@ -56,6 +56,15 @@
   color: #0f172a;
 }
 
+/* Evitar auto-zoom de iPhone / iOS Safari al enfocar inputs, selects y textareas en móvil */
+@media (max-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 /* Fluid Tab Icon Micro-Animations */
 .bh-nav-tab {
   position: relative;

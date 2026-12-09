@@ -94,7 +94,7 @@ export default function GuidedRoutineBuilder({
 
   const lockedCoachName = useMemo(() => {
     if (isCoachPanel) {
-      return String(coachSession?.name || activeUser?.nombre || 'Coach Principal').trim();
+      return String(coachSession?.name || activeUser?.nombre || 'Osvaldo Sánchez').trim();
     }
     return '';
   }, [isCoachPanel, coachSession?.name, activeUser?.nombre]);

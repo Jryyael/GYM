@@ -189,7 +189,7 @@ export default function RoutinesPage({
     savedCloudRoutineForMember?.assigned_by_name ||
     selectedMember?.coachAsignado ||
     gymConfig?.coachPrincipal ||
-    (activeUser?.rol === 'Coach' ? activeUser.nombre : 'Coach Principal');
+    (activeUser?.rol === 'Coach' ? activeUser.nombre : 'Osvaldo Sánchez');
 
   const routinePlanData = useMemo(
     () =>

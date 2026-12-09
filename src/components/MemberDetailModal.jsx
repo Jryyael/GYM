@@ -160,7 +160,7 @@ export default function MemberDetailModal({
       level: member.nivel || 'Intermedio',
       daysPerWeek: Number(member.diasPorSemana) || 5,
       timeSlot,
-      coachNombre: member.coachAsignado || gymConfig?.coachPrincipal || 'Coach Principal',
+      coachNombre: member.coachAsignado || gymConfig?.coachPrincipal || 'Osvaldo Sánchez',
     });
     return buildMonthlyRoutineTextWhatsApp({ planData, member });
   }, [member, machines, gymConfig, objetivo, timeSlot]);

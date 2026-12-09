@@ -445,7 +445,7 @@ export function resolveManualCoachRoutine({
   machines = [],
   timeSlot = 'pico',
   memberName = 'Socio',
-  fallbackCoachNombre = 'Coach Principal',
+  fallbackCoachNombre = 'Osvaldo Sánchez',
 }) {
   if (!manualRoutine || !Array.isArray(manualRoutine.bloques) || manualRoutine.bloques.length === 0) {
     return null;
@@ -587,7 +587,7 @@ export function generateSmartRoutine({
   memberSchedule,
   customGroups,
   rotationIndex = 0,
-  coachNombre = 'Coach Principal',
+  coachNombre = 'Osvaldo Sánchez',
 }) {
   const simulatedMachines = applyTimeSlotSimulation(machines, timeSlot);
   const availableMachines = simulatedMachines.filter((m) => isMachineOperational(m));
@@ -756,7 +756,7 @@ export function generateSmartRoutine({
   const slotLabel = (TIME_SLOTS[timeSlot] || TIME_SLOTS.pico).label;
   return {
     esManualCoach: false,
-    coachNombre: coachNombre || 'Coach Principal',
+    coachNombre: coachNombre || 'Osvaldo Sánchez',
     exercises: finalExercises,
     simulatedMachines,
     dayContext: {

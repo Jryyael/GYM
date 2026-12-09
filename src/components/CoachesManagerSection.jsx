@@ -106,7 +106,7 @@ export default function CoachesManagerSection({
             Gestión de Coaches ({activeCount} activos / {coaches.length} total)
           </h1>
           <p className="text-xs text-neutral-500">
-            Administra coaches conectados a <span className="font-mono">public.coaches</span> para asignar rutinas, recibir solicitudes y acceder a <span className="font-mono">/coach</span>.
+            Administra coaches de Black Horse conectados a <span className="font-mono">public.gym_coaches</span> (como Osvaldo Sánchez y Jesús Vilchis) para asignar rutinas, recibir solicitudes y acceder a <span className="font-mono">/coach</span>.
           </p>
         </div>
 

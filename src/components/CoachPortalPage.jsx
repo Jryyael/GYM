@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   BellRing,
   Check,
   Clock,
   Dumbbell,
   ExternalLink,
+  Flame,
   KeyRound,
   LogOut,
   Phone,
@@ -26,7 +28,12 @@ import {
   resolveCoachRequestInCloud,
   upsertMemberRoutineInCloud,
 } from '../services/syncEngine';
-import { analyzeWorkoutProgressAndStaleSessions } from '../utils/attendanceUtils';
+import {
+  analyzeWorkoutProgressAndStaleSessions,
+  computeMemberAttendanceStats,
+  normalizeOpeningDays,
+} from '../utils/attendanceUtils';
+import { normalizeText } from '../utils/memberEnrich';
 import { resolveManualCoachRoutine } from '../utils/routineEngine';
 import {
   DEFAULT_GYM_ID,
@@ -172,24 +179,75 @@ export default function CoachPortalPage({
 
   const myRequests = useMemo(() => {
     if (!coachSession?.id) return [];
-    const coachNameLow = String(coachSession.name || '').trim().toLowerCase();
+    const coachNameNorm = normalizeText(coachSession.name || '');
     return combinedRequests.filter((r) => {
       const targetId = String(r.coach_id || r.coachId || '').trim();
-      const targetName = String(r.coach_name || r.coachName || r.coachAsignado || '').trim().toLowerCase();
+      const targetName = normalizeText(r.coach_name || r.coachName || r.coachAsignado || '');
       if (!targetId && (!targetName || targetName === 'coach general')) return true;
       if (targetId && targetId === coachSession.id) return true;
-      if (coachNameLow && targetName && targetName === coachNameLow) return true;
+      if (
+        coachNameNorm &&
+        targetName &&
+        (targetName === coachNameNorm ||
+          targetName.includes(coachNameNorm) ||
+          coachNameNorm.includes(targetName))
+      ) {
+        return true;
+      }
       return false;
     });
   }, [combinedRequests, coachSession]);
 
-  const pendingCount = useMemo(
+  const pendingRequests = useMemo(
     () =>
       myRequests.filter(
         (r) => String(r.status || r.estado || 'pendiente').toLowerCase() === 'pendiente'
-      ).length,
+      ),
     [myRequests]
   );
+
+  const attendedRequests = useMemo(
+    () =>
+      myRequests.filter(
+        (r) => String(r.status || r.estado || 'pendiente').toLowerCase() !== 'pendiente'
+      ),
+    [myRequests]
+  );
+
+  const pendingCount = pendingRequests.length;
+
+  const coachAssignedRoutinesCount = useMemo(() => {
+    if (!coachSession?.name) return 0;
+    const coachNameNorm = normalizeText(coachSession.name);
+    return combinedMemberRoutines.filter((r) =>
+      normalizeText(r.assigned_by_name || '').includes(coachNameNorm)
+    ).length;
+  }, [combinedMemberRoutines, coachSession?.name]);
+
+  const matchingCoachMember = useMemo(() => {
+    if (!coachSession?.name) return null;
+    const coachPhone = normalizarTelefono(coachSession.phone || '');
+    const coachNameNorm = normalizeText(coachSession.name || '');
+    return (
+      membersList.find((m) => {
+        const mPhone = normalizarTelefono(m.telefono || m.phone || '');
+        const mName = normalizeText(m.nombre || m.name || '');
+        return (
+          (coachPhone && mPhone && coachPhone === mPhone) ||
+          (coachNameNorm && mName && (mName === coachNameNorm || mName.includes(coachNameNorm)))
+        );
+      }) || null
+    );
+  }, [membersList, coachSession]);
+
+  const coachMemberStats = useMemo(() => {
+    if (!matchingCoachMember) return null;
+    return computeMemberAttendanceStats({
+      member: matchingCoachMember,
+      accessLogs: accessLogsList,
+      diasApertura: normalizeOpeningDays(gymConfig?.diasApertura),
+    });
+  }, [matchingCoachMember, accessLogsList, gymConfig?.diasApertura]);
 
   const filteredMembers = useMemo(() => {
     const q = String(memberSearch || '').trim().toLowerCase();
@@ -594,7 +652,66 @@ export default function CoachPortalPage({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 space-y-5">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 space-y-4">
+        {/* Vista Móvil Dedicada: Badge Coach Activo + Actividad / Racha del Mes */}
+        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-2xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="h-10 w-10 rounded-xl bg-[#E10600] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Award className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-full bg-[#09090B] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                    Coach Activo
+                  </span>
+                  <span className="text-sm sm:text-base font-black text-[#0F172A] truncate">
+                    {coachSession.name}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-500 mt-0.5 truncate">
+                  {coachSession.specialty || 'Entrenamiento Black Horse'}
+                </div>
+              </div>
+            </div>
+
+            {matchingCoachMember && (
+              <a
+                href={tenantSlug && tenantSlug !== 'default' ? `/gym/${tenantSlug}/mi-gym` : '/mi-gym'}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs font-extrabold text-[#0F172A] hover:border-[#E10600] transition"
+              >
+                <Flame className="h-3.5 w-3.5 text-[#E10600]" />
+                Mi perfil de entreno (/mi-gym)
+              </a>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5 pt-1">
+            <div className="rounded-xl border border-red-200 bg-red-50/60 p-2.5 text-center">
+              <div className="font-mono text-xl font-black text-[#E10600]">{pendingCount}</div>
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-red-900">
+                Pendientes
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-center">
+              <div className="font-mono text-xl font-black text-[#0F172A]">
+                {attendedRequests.length + coachAssignedRoutinesCount}
+              </div>
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                Atenciones / Rutinas
+              </div>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 text-center">
+              <div className="font-mono text-xl font-black text-emerald-700">
+                {coachMemberStats ? `${coachMemberStats.rachaActual}d` : `${membersList.length}`}
+              </div>
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">
+                {coachMemberStats ? 'Racha del mes' : 'Alumnos activos'}
+              </div>
+            </div>
+          </div>
+        </section>
+
         {actionFeedback && (
           <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900">
             {actionFeedback}
@@ -602,144 +719,164 @@ export default function CoachPortalPage({
         )}
 
         {activeTab === 'requests' ? (
-          <section className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h1 className="text-lg font-extrabold text-neutral-950 flex items-center gap-2">
-                  Mis Solicitudes
-                  {pendingCount > 0 && (
-                    <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-red-600 px-1.5 font-mono text-xs font-extrabold text-white">
-                      {pendingCount}
+          <div className="space-y-4">
+            {/* Bloque Destacado de Notificaciones / Solicitudes Pendientes */}
+            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h1 className="text-lg font-black text-[#0F172A] flex items-center gap-2">
+                    <BellRing className="h-5 w-5 text-[#E10600]" />
+                    Notificaciones Pendientes
+                    <span className="inline-flex h-5 min-w-[22px] items-center justify-center rounded-full bg-[#E10600] px-1.5 font-mono text-xs font-extrabold text-white">
+                      {pendingRequests.length}
                     </span>
-                  )}
-                </h1>
-                <p className="text-xs text-neutral-500">
-                  Solicitudes de rutina o Frecuencia 2 enviadas desde /mi-gym asignadas a ti o generales.
-                </p>
+                  </h1>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Solicitudes nuevas de asesoría o cambio de objetivo asignadas a {coachSession.name}.
+                  </p>
+                </div>
               </div>
-            </div>
 
-            {myRequests.length === 0 ? (
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-8 text-center text-sm text-neutral-500">
-                No tienes solicitudes registradas aún.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {myRequests.map((req) => {
-                  const statusStr = String(req.status || req.estado || 'pendiente').toLowerCase();
-                  const isPending = statusStr === 'pendiente';
-                  const isInProgress = statusStr === 'en_proceso';
-                  const matchedMember = membersList.find((m) => m.id === (req.memberId || req.member_id));
-                  const phoneDigits = normalizarTelefono(
-                    req.member_phone || req.memberPhone || matchedMember?.telefono || ''
-                  );
-                  const memberName = req.member_name || req.memberNombre || matchedMember?.nombre || 'Socio';
-                  const reqType =
-                    req.request_type ||
-                    req.requestType ||
-                    `Frecuencia ${req.frequency || 2} · ${req.muscle || 'Rutina'}`;
-                  const notes = req.notes || req.nota || '';
-                  const waHref = phoneDigits.length === 10
-                    ? `https://wa.me/52${phoneDigits}?text=${encodeURIComponent(
-                        `Hola ${memberName}, soy ${coachSession.name}. Recibí tu solicitud "${reqType}" en ${
-                          gymConfig?.nombreGym || 'BLACK HORSE'
-                        } y ya la estoy revisando.`
-                      )}`
-                    : '';
+              {pendingRequests.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#E2E8F0] bg-[#F8FAFC] p-6 text-center text-sm font-semibold text-slate-500">
+                  ¡Todo al día! No tienes solicitudes pendientes en este momento.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {pendingRequests.map((req) => {
+                    const matchedMember = membersList.find(
+                      (m) => m.id === (req.memberId || req.member_id)
+                    );
+                    const phoneDigits = normalizarTelefono(
+                      req.member_phone || req.memberPhone || matchedMember?.telefono || ''
+                    );
+                    const memberName =
+                      req.member_name || req.memberNombre || matchedMember?.nombre || 'Socio';
+                    const reqType =
+                      req.request_type ||
+                      req.requestType ||
+                      `Objetivo · ${req.muscle || 'Asesoría personalizada'}`;
+                    const notes = req.notes || req.nota || '';
+                    const waHref =
+                      phoneDigits.length === 10
+                        ? `https://wa.me/52${phoneDigits}?text=${encodeURIComponent(
+                            `Hola ${memberName}, soy ${coachSession.name}. Recibí tu solicitud "${reqType}" en ${
+                              gymConfig?.nombreGym || 'BLACK HORSE'
+                            } y ya la estoy atendiendo.`
+                          )}`
+                        : '';
 
-                  return (
-                    <div
-                      key={req.id}
-                      className={`rounded-2xl border p-4 space-y-3 ${
-                        isPending
-                          ? 'border-amber-300 bg-amber-50/40'
-                          : isInProgress
-                          ? 'border-blue-300 bg-blue-50/40'
-                          : 'border-neutral-200 bg-neutral-50'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-sm font-extrabold text-neutral-950 truncate">
-                            {memberName}
-                          </div>
-                          <div className="text-xs font-bold text-neutral-700 mt-0.5">
-                            {reqType}
-                          </div>
-                          {phoneDigits && (
-                            <div className="text-xs font-mono text-neutral-500 mt-0.5">
-                              Tel. {phoneDigits}
+                    return (
+                      <div
+                        key={req.id}
+                        className="rounded-2xl border-2 border-[#E10600]/35 bg-red-50/30 p-4 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-base font-black text-[#0F172A] truncate">
+                              {memberName}
                             </div>
-                          )}
-                          {notes && (
-                            <div className="text-xs text-neutral-600 mt-1 italic">"{notes}"</div>
-                          )}
+                            <div className="inline-flex items-center rounded-lg bg-white border border-red-200 px-2.5 py-0.5 text-xs font-extrabold text-[#E10600] mt-1">
+                              {reqType}
+                            </div>
+                            {phoneDigits && (
+                              <div className="text-xs font-mono text-slate-500 mt-1">
+                                Tel. {phoneDigits}
+                              </div>
+                            )}
+                            {notes && (
+                              <div className="rounded-xl bg-white border border-[#E2E8F0] px-3 py-2 text-xs text-slate-700 mt-2 italic">
+                                &ldquo;{notes}&rdquo;
+                              </div>
+                            )}
+                          </div>
+                          <span className="shrink-0 rounded-full bg-[#E10600] px-2.5 py-0.5 text-[10px] font-black uppercase text-white">
+                            Pendiente
+                          </span>
                         </div>
-                        <span
-                          className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
-                            isPending
-                              ? 'border-red-300 bg-red-50 text-red-700'
-                              : isInProgress
-                              ? 'border-blue-300 bg-blue-50 text-blue-700'
-                              : 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                          }`}
-                        >
-                          {statusStr === 'en_proceso' ? 'En proceso' : statusStr}
-                        </span>
-                      </div>
 
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {waHref && (
-                          <a
-                            href={waHref}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                            WhatsApp al socio
-                          </a>
-                        )}
-                        {statusStr !== 'en_proceso' && statusStr !== 'atendida' && statusStr !== 'aprobada' && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateRequestStatus(req, 'en_proceso')}
-                            className="inline-flex items-center gap-1 rounded-xl border border-blue-300 bg-white px-3 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-50 cursor-pointer"
-                          >
-                            <Clock className="h-3.5 w-3.5" />
-                            En proceso
-                          </button>
-                        )}
-                        {statusStr !== 'atendida' && statusStr !== 'aprobada' && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateRequestStatus(req, 'atendida')}
-                            className="inline-flex items-center gap-1 rounded-xl bg-neutral-950 px-3 py-1.5 text-xs font-bold text-white hover:opacity-90 cursor-pointer"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            Atendida
-                          </button>
-                        )}
-                        {(req.member_id || req.memberId) && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => {
-                              setAssignMemberId(req.member_id || req.memberId);
+                              setAssignMemberId(req.member_id || req.memberId || matchedMember?.id || '');
                               setActiveTab('assign');
                             }}
-                            className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
+                            style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-extrabold hover:brightness-110 cursor-pointer"
                           >
                             <Dumbbell className="h-3.5 w-3.5" />
-                            Asignar Rutina
+                            Atender y Asignar Rutina
                           </button>
-                        )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateRequestStatus(req, 'atendida')}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] px-3 py-2.5 text-xs font-bold text-white hover:opacity-90 cursor-pointer"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            Marcar Atendida
+                          </button>
+
+                          {waHref && (
+                            <a
+                              href={waHref}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-600 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              WhatsApp directo a {memberName}
+                            </a>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Historial de Solicitudes Atendidas */}
+            {attendedRequests.length > 0 && (
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-3 shadow-2xs">
+                <h2 className="text-sm font-black uppercase tracking-wider text-slate-600">
+                  Solicitudes Atendidas ({attendedRequests.length})
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {attendedRequests.map((req) => {
+                    const matchedMember = membersList.find(
+                      (m) => m.id === (req.memberId || req.member_id)
+                    );
+                    const memberName =
+                      req.member_name || req.memberNombre || matchedMember?.nombre || 'Socio';
+                    const reqType =
+                      req.request_type ||
+                      req.requestType ||
+                      req.muscle ||
+                      'Asesoría';
+                    const statusStr = String(req.status || req.estado || 'atendida').toLowerCase();
+                    return (
+                      <div
+                        key={req.id}
+                        className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-[#0F172A] truncate">
+                            {memberName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">{reqType}</div>
+                        </div>
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-emerald-800 shrink-0">
+                          {statusStr}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
             )}
-          </section>
+          </div>
         ) : activeTab === 'assign' ? (
           <GuidedRoutineBuilder
             mode="coach"

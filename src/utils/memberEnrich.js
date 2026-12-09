@@ -518,7 +518,7 @@ export function buildCheckinWhatsApp({ gymConfig, member, enriched, routine }) {
     : 'Tu rutina estimada anti-saturación de hoy';
 
   const coachFirma = `Rutina asignada por Coach: ${
-    routine?.coachNombre || member?.coachAsignado || gymConfig?.coachPrincipal || 'Coach Principal'
+    routine?.coachNombre || member?.coachAsignado || gymConfig?.coachPrincipal || 'Osvaldo Sánchez'
   }`;
 
   const text = `¡Hola ${firstName}, bienvenido a ${gymConfig.nombreGym}!\n\n${dayLine}:\n${lines || 'Circuito libre en piso.'}${expiryReminder}\n\n${coachFirma}\n(Estimación sujeta a ocupación real en piso.)`;

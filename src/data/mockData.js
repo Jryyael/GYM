@@ -160,7 +160,7 @@ export function createDefaultGymConfig() {
       ultimaPruebaAt: null,
       mensaje: 'Configura el puerto COM real del torniquete (9600 baudios) y presiona Probar apertura.',
     },
-    coachPrincipal: 'Coach Principal',
+    coachPrincipal: 'Osvaldo Sánchez',
     plantillasManualesCoach: [],
     frasesMotivacionales: DEFAULT_MOTIVATIONAL_QUOTES.map((q) => ({ ...q })),
     recomendacionesObjetivo: {
@@ -1721,9 +1721,9 @@ export const DEFAULT_STAFF_USERS = [
   },
   {
     id: 'USR-COACH',
-    nombre: 'Coach Principal',
+    nombre: 'Osvaldo Sánchez',
     email: 'coach@gymflow.mx',
-    telefono: '9711000003',
+    telefono: '9711000001',
     password: 'coach2222',
     rol: 'Coach',
     pin: '3030',
@@ -1737,11 +1737,21 @@ export const DEFAULT_STAFF_USERS = [
 
 export const DEFAULT_COACHES = [
   {
-    id: 'COACH-01',
-    name: 'Coach Principal',
-    phone: '9711000003',
+    id: 'COACH-OSVALDO',
+    gym_id: 'default',
+    name: 'Osvaldo Sánchez',
+    phone: '9711000001',
     pin: '3030',
-    specialty: 'Hipertrofia y Fuerza',
+    specialty: 'Hipertrofia, Fuerza y Recomposición',
+    is_active: true,
+  },
+  {
+    id: 'COACH-JESUS-VILCHIS',
+    gym_id: 'default',
+    name: 'Jesús Vilchis',
+    phone: '9711000002',
+    pin: '4040',
+    specialty: 'Acondicionamiento Deportivo y Fuerza',
     is_active: true,
   },
 ];

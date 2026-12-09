@@ -32,7 +32,7 @@ export function buildMonthlyRoutinePdfData({
   daysPerWeek = 5,
   timeSlot = 'pico',
   rotationIndex = 0,
-  coachNombre = 'Coach Principal',
+  coachNombre = 'Osvaldo Sánchez',
   customDays = null,
 }) {
   const today = toISODate();
@@ -45,7 +45,7 @@ export function buildMonthlyRoutinePdfData({
       ? member.fechaVencimiento
       : computeMembershipExpiryISO(today, 'Mensualidad');
   const resolvedCoach =
-    member?.coachAsignado || coachNombre || gymConfig?.coachPrincipal || 'Coach Principal';
+    member?.coachAsignado || coachNombre || gymConfig?.coachPrincipal || 'Osvaldo Sánchez';
 
   const manualResolved = member?.rutinaManual
     ? resolveManualCoachRoutine({

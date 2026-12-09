@@ -39,8 +39,9 @@ import { filterCollectionByGymId } from '../services/gymApi';
 import {
   authenticateMemberPortalInSupabase,
   autoCloseStaleMemberRoutineInCloud,
-  completeMemberDailyRoutineInCloud,
   createCoachRequestInCloud,
+  completeMemberDailyRoutineInCloud,
+  fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
   fetchGymBrandingFromCloud,
   fetchGymMachinesFromCloud,
@@ -81,6 +82,7 @@ import {
   enrichMember,
   normalizeGymSchedules,
   normalizeMembershipPlans,
+  normalizeText,
   resolvePlanDurationDays,
   schedulesToDiasApertura,
   toISODate,
@@ -102,12 +104,20 @@ import {
   recordPortalLoginFailure,
   resolveMemberPortalPin,
   sanitizeMemberForClientPortal,
+  saveCoachSession,
   savePortalSession,
   verifyPortalSessionProof,
 } from '../utils/storage';
 import SafeImage from './SafeImage';
 import BlackHorseLogo from './BlackHorseLogo';
 import { resolveZoneTheme } from '../utils/theme';
+
+const ADVISORY_GOALS = [
+  'Ganar Masa Muscular (Hipertrofia)',
+  'Perder Grasa / Definición',
+  'Fuerza General',
+  'Rendimiento Deportivo',
+];
 
 function formatCountdown(ms) {
   const totalSec = Math.max(1, Math.ceil(ms / 1000));
@@ -255,6 +265,7 @@ export default function MemberPortalPage({
   const [routineAdjustmentMode, setRoutineAdjustmentMode] = useState('normal');
   const [priorityMuscle, setPriorityMuscle] = useState('Pecho');
   const [priorityFreq, setPriorityFreq] = useState(2);
+  const [advisoryGoal, setAdvisoryGoal] = useState(ADVISORY_GOALS[0]);
   const [freqNote, setFreqNote] = useState('');
   const [freqStatusMsg, setFreqStatusMsg] = useState('');
   const [freqErrorMsg, setFreqErrorMsg] = useState('');
@@ -1095,17 +1106,39 @@ export default function MemberPortalPage({
   }, [member, effectiveAccessLogsList, remoteAttendance, effectiveOpeningDays]);
 
   const activeCoachesList = useMemo(() => {
+    const fallbackBlackHorse = [
+      {
+        id: 'COACH-OSVALDO',
+        name: 'Osvaldo Sánchez',
+        phone: '9711000001',
+        pin: '3030',
+        specialty: 'Hipertrofia, Fuerza y Recomposición',
+        is_active: true,
+      },
+      {
+        id: 'COACH-JESUS-VILCHIS',
+        name: 'Jesús Vilchis',
+        phone: '9711000002',
+        pin: '4040',
+        specialty: 'Acondicionamiento Deportivo y Fuerza',
+        is_active: true,
+      },
+    ];
     const localActive = filterCollectionByGymId(gymState?.coaches || [], gymId).filter(
-      (c) => c && c.is_active !== false
+      (c) => c && c.is_active !== false && !/^coach principal$/i.test(String(c.name || '').trim())
     );
-    const byId = new Map();
+    const byName = new Map();
     remoteCoaches.forEach((c) => {
-      if (c?.id && c.is_active !== false) byId.set(c.id, c);
+      if (c?.id && c.is_active !== false && !/^coach principal$/i.test(String(c.name || '').trim())) {
+        byName.set(normalizeText(c.name || c.id), c);
+      }
     });
     localActive.forEach((c) => {
-      if (c?.id && !byId.has(c.id)) byId.set(c.id, c);
+      const k = normalizeText(c.name || c.id);
+      if (c?.id && !byName.has(k)) byName.set(k, c);
     });
-    return Array.from(byId.values());
+    const merged = Array.from(byName.values());
+    return merged.length > 0 ? merged : fallbackBlackHorse;
   }, [remoteCoaches, gymState?.coaches, gymId]);
 
   useEffect(() => {
@@ -1115,7 +1148,8 @@ export default function MemberPortalPage({
       fetchCoachesFromCloud(gymId, { activeOnly: true }),
       fetchGymMachinesFromCloud(gymId),
       fetchMemberEffectiveRoutineFromCloud(member.id, gymId),
-    ]).then(([coachesRes, machinesRes, routineRes]) => {
+      fetchCoachRequestsFromCloud(gymId),
+    ]).then(([coachesRes, machinesRes, routineRes, reqsRes]) => {
       if (!active) return;
       if (coachesRes?.ok && Array.isArray(coachesRes.coaches)) {
         setRemoteCoaches(coachesRes.coaches);
@@ -1126,11 +1160,63 @@ export default function MemberPortalPage({
       if (routineRes?.ok) {
         setRemoteMemberRoutine(routineRes.routine || null);
       }
+      if (reqsRes?.ok && Array.isArray(reqsRes.requests)) {
+        setRemoteFrequencyRequests((prev) => {
+          const map = new Map();
+          reqsRes.requests.forEach((r) => {
+            if (r?.id) map.set(r.id, r);
+          });
+          (prev || []).forEach((r) => {
+            if (r?.id && !map.has(r.id)) map.set(r.id, r);
+          });
+          return Array.from(map.values());
+        });
+      }
     });
     return () => {
       active = false;
     };
   }, [member?.id, gymId]);
+
+  const matchedCoachProfile = useMemo(() => {
+    if (!member || activeCoachesList.length === 0) return null;
+    const memberPhoneClean = normalizePhone(member.telefono || member.phone || '');
+    const memberNameClean = normalizeText(member.nombre || member.name || '');
+    return (
+      activeCoachesList.find((c) => {
+        const cPhone = normalizePhone(c.phone || c.telefono || '');
+        const cName = normalizeText(c.name || '');
+        return (
+          (memberPhoneClean && cPhone && memberPhoneClean === cPhone) ||
+          (memberNameClean && cName && (memberNameClean === cName || memberNameClean.includes(cName) || cName.includes(memberNameClean)))
+        );
+      }) || null
+    );
+  }, [member, activeCoachesList]);
+
+  const coachPendingRequestsCount = useMemo(() => {
+    if (!matchedCoachProfile) return 0;
+    const cNameLow = normalizeText(matchedCoachProfile.name || '');
+    const mergedReqs = [
+      ...(remoteFrequencyRequests || []),
+      ...filterCollectionByGymId(gymState?.frequencyRequests || [], gymId),
+    ];
+    const seen = new Set();
+    let count = 0;
+    mergedReqs.forEach((r) => {
+      if (!r?.id || seen.has(r.id)) return;
+      seen.add(r.id);
+      if (String(r.status || r.estado || 'pendiente').toLowerCase() !== 'pendiente') return;
+      const targetId = String(r.coach_id || r.coachId || '').trim();
+      const targetName = normalizeText(r.coach_name || r.coachName || r.coachAsignado || '');
+      if (!targetId && !targetName) {
+        count += 1;
+      } else if (targetId === matchedCoachProfile.id || (cNameLow && targetName === cNameLow)) {
+        count += 1;
+      }
+    });
+    return count;
+  }, [matchedCoachProfile, remoteFrequencyRequests, gymState?.frequencyRequests, gymId]);
 
   const selectedCoachObj = useMemo(() => {
     if (activeCoachesList.length === 0) return null;
@@ -1146,7 +1232,7 @@ export default function MemberPortalPage({
   }, [activeCoachesList, selectedCoachId, rawMember?.coachAsignado]);
 
   const coachNombre =
-    selectedCoachObj?.name || rawMember?.coachAsignado || gymConfig?.coachPrincipal || 'Coach Principal';
+    selectedCoachObj?.name || rawMember?.coachAsignado || gymConfig?.coachPrincipal || 'Osvaldo Sánchez';
 
   const coachWaHref = useMemo(() => {
     const rawDigits = String(gymConfig?.whatsappNumero || '').replace(/\D/g, '');
@@ -1280,7 +1366,7 @@ export default function MemberPortalPage({
     }
     const daysCount = Math.min(7, Math.max(1, Number(rawMember.diasPorSemana) || 5));
     const resolvedCoach =
-      rawMember.coachAsignado || gymConfig?.coachPrincipal || 'Coach Principal';
+      rawMember.coachAsignado || gymConfig?.coachPrincipal || 'Osvaldo Sánchez';
     return WEEKDAY_ORDER.map((dayKey, dayIdx) => {
       const customDay = rawMember?.rutinaSemanal?.[dayKey];
       if (customDay && Array.isArray(customDay.ejercicios) && customDay.ejercicios.length > 0) {
@@ -1475,18 +1561,15 @@ export default function MemberPortalPage({
     [remoteGym, gymConfig]
   );
 
-  const handleFrequencySubmit = async (autoApply) => {
+  const handleFrequencySubmit = async () => {
     if (!member || isSubmittingFreq) return;
     setFreqErrorMsg('');
     setFreqStatusMsg('');
-    if (!autoApply) setLastSubmittedCoachReq(null);
-    if (autoApply && !frequencyEvaluation.canAutoApply) {
-      setFreqErrorMsg(frequencyEvaluation.warning);
-      return;
-    }
+    setLastSubmittedCoachReq(null);
     setIsSubmittingFreq(true);
     try {
-      const requestType = `Frecuencia ${frequencyEvaluation.frequency} · ${frequencyEvaluation.muscle}`;
+      const chosenGoal = String(advisoryGoal || ADVISORY_GOALS[0]).trim();
+      const requestType = `Asesoría · ${chosenGoal}`;
       const chosenCoachId = selectedCoachObj?.id || '';
       const chosenCoachName = selectedCoachObj?.name || coachNombre;
       const chosenCoachPhone = selectedCoachObj?.phone || gymConfig?.whatsappNumero || '';
@@ -1498,18 +1581,16 @@ export default function MemberPortalPage({
         coachName: chosenCoachName,
         coachPhone: chosenCoachPhone,
         requestType,
-        muscle: frequencyEvaluation.muscle,
-        frequency: frequencyEvaluation.frequency,
-        autoApply: Boolean(autoApply),
-        schedulePatch: frequencyEvaluation.schedulePatch,
-        warning: frequencyEvaluation.warning,
+        muscle: chosenGoal,
+        frequency: Number(member.diasPorSemana || 4),
+        autoApply: false,
         nota: freqNote.trim(),
         coachAsignado: chosenCoachName,
       };
       let res = null;
       if (onSubmitFrequencyRequest) {
         res = await onSubmitFrequencyRequest(payload, portalSession?.portalToken || '');
-      } else if (!autoApply && isSupabaseConfigured()) {
+      } else if (isSupabaseConfigured()) {
         res = await createCoachRequestInCloud({
           gymId,
           memberId: member.id,
@@ -1535,21 +1616,16 @@ export default function MemberPortalPage({
       }
 
       if (res && res.ok === false && !res.offlineQueued && !res.request) {
-        setFreqErrorMsg(res.error || res.message || 'No se pudo procesar tu ajuste de frecuencia.');
+        setFreqErrorMsg(res.error || res.message || 'No se pudo enviar tu solicitud al coach.');
         return;
       }
 
-      if (res?.member) {
-        const nextM = sanitizeMemberForClientPortal(res.member);
-        setRemoteMember(nextM);
-        if (portalSession) {
-          savePortalSession({ ...portalSession, memberSnapshot: nextM });
-        }
-      }
       const savedReq = res?.request || {
         id: `CREQ-${Date.now()}`,
         memberId: member.id,
+        member_id: member.id,
         memberNombre: payload.memberName,
+        member_name: payload.memberName,
         memberPhone: payload.memberPhone,
         coachId: chosenCoachId,
         coach_id: chosenCoachId,
@@ -1557,25 +1633,20 @@ export default function MemberPortalPage({
         coach_name: chosenCoachName,
         coachPhone: chosenCoachPhone,
         request_type: requestType,
-        muscle: frequencyEvaluation.muscle,
-        frequency: frequencyEvaluation.frequency,
+        muscle: chosenGoal,
         nota: payload.nota,
         notes: payload.nota,
         estado: 'pendiente',
         status: 'pendiente',
       };
-      if (!autoApply) {
-        setRemoteFrequencyRequests((prev) => [
-          savedReq,
-          ...(prev || []).filter((x) => x.id !== savedReq.id),
-        ]);
-        setLastSubmittedCoachReq({ ...savedReq, coachPhone: chosenCoachPhone, coachName: chosenCoachName });
-      }
+      setRemoteFrequencyRequests((prev) => [
+        savedReq,
+        ...(prev || []).filter((x) => x.id !== savedReq.id),
+      ]);
+      setLastSubmittedCoachReq({ ...savedReq, coachPhone: chosenCoachPhone, coachName: chosenCoachName });
       setFreqNote('');
       setFreqStatusMsg(
-        autoApply
-          ? res?.message || `Frecuencia F${frequencyEvaluation.frequency} aplicada en ${frequencyEvaluation.muscle}.`
-          : `✅ Tu solicitud (${requestType}) ya está en la bandeja del coach (${coachNombre}).`
+        `✅ Solicitud enviada a ${chosenCoachName} (${chosenGoal}). Ya aparece en su bandeja pendiente.`
       );
     } catch (err) {
       setFreqErrorMsg(err?.message || 'Error al enviar solicitud al coach.');
@@ -2235,6 +2306,42 @@ export default function MemberPortalPage({
       </header>
 
       <main className="max-w-3xl mx-auto px-4 pt-4 space-y-4">
+        {/* Acceso directo a Vista Móvil de Coach si el perfil coincide con un Coach activo */}
+        {matchedCoachProfile && (
+          <div className="rounded-2xl border border-[#E10600]/60 bg-gradient-to-r from-[#231012] via-[#171216] to-[#121215] p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#E10600] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                <Dumbbell className="h-3 w-3" /> Coach Black Horse · {matchedCoachProfile.name}
+              </div>
+              <div className="text-xs text-zinc-200 mt-1 font-semibold">
+                {coachPendingRequestsCount > 0
+                  ? `Tienes ${coachPendingRequestsCount} solicitud(es) pendiente(s) de alumnos por atender.`
+                  : 'Tu bandeja móvil de Coach está lista para asignar rutinas y recibir mensajes.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                saveCoachSession(matchedCoachProfile);
+                if (typeof window !== 'undefined') {
+                  const targetPath =
+                    tenantSlug && tenantSlug !== 'default' ? `/gym/${tenantSlug}/coach` : '/coach';
+                  window.location.href = targetPath;
+                }
+              }}
+              className="w-full sm:w-auto whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-black text-zinc-950 hover:bg-zinc-200 transition cursor-pointer shadow-sm"
+            >
+              <BellRing className="h-3.5 w-3.5 text-[#E10600]" />
+              <span>Abrir Vista Móvil Coach</span>
+              {coachPendingRequestsCount > 0 && (
+                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#E10600] px-1 font-mono text-[10px] font-extrabold text-white">
+                  {coachPendingRequestsCount}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+
         {/* Live In-Gym Status Bar */}
         {member?.enPiso ? (
           <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -2916,108 +3023,88 @@ export default function MemberPortalPage({
                   ) : null}
                 </section>
 
-                {/* Priorizar un músculo / Aumentar frecuencia (F2 / F3 / F4) */}
-                <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-3.5">
+                {/* Solicitar Coach y Asesoría (Coaches reales de Black Horse + Objetivo claro) */}
+                <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-4">
                   <div>
                     <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                      <Sparkles className="h-4 w-4 text-emerald-400" /> Priorizar un músculo / Aumentar frecuencia
+                      <Sparkles className="h-4 w-4 text-[#E10600]" /> Solicitar Coach y Asesoría
                     </h2>
                     <p className="text-xs text-zinc-400 mt-0.5">
-                      Ajusta tu volumen semanal con seguridad científica (F2, F3 o solicitud especial F4).
+                      Elige a tu entrenador de Black Horse y tu objetivo para enviárselo directo a su bandeja.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                        Músculo a priorizar
-                      </label>
-                      <select
-                        value={priorityMuscle}
-                        onChange={(e) => {
-                          setPriorityMuscle(e.target.value);
-                          setFreqErrorMsg('');
-                          setFreqStatusMsg('');
-                        }}
-                        className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-semibold text-white"
-                      >
-                        {PORTAL_MUSCLE_GROUPS.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                        Frecuencia semanal deseada
-                      </label>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {[2, 3, 4].map((f) => (
+                  {/* Coaches disponibles de Black Horse */}
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      1. Elige con quién entrenar
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {activeCoachesList.map((c) => {
+                        const isChosen = selectedCoachObj?.id === c.id;
+                        return (
                           <button
-                            key={f}
+                            key={c.id}
                             type="button"
                             onClick={() => {
-                              setPriorityFreq(f);
+                              setSelectedCoachId(c.id);
                               setFreqErrorMsg('');
                               setFreqStatusMsg('');
                             }}
-                            className={`rounded-xl border py-2 text-xs font-extrabold transition cursor-pointer ${
-                              priorityFreq === f
-                                ? f === 4
-                                  ? 'border-amber-500 bg-amber-500 text-zinc-950'
-                                  : 'border-emerald-500 bg-emerald-500 text-zinc-950'
-                                : 'border-zinc-700 bg-zinc-950 text-zinc-300'
+                            className={`text-left rounded-2xl border p-3.5 transition cursor-pointer ${
+                              isChosen
+                                ? 'border-[#E10600] bg-[#211013] ring-1 ring-[#E10600]/40'
+                                : 'border-zinc-800 bg-zinc-950 hover:border-zinc-600'
                             }`}
                           >
-                            F{f} ({f}x)
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-black text-white truncate">
+                                {c.name}
+                              </span>
+                              {isChosen && (
+                                <span className="rounded-full bg-[#E10600] px-2 py-0.5 text-[10px] font-extrabold text-white shrink-0">
+                                  Elegido
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-zinc-400 mt-1 line-clamp-2">
+                              {c.specialty || 'Entrenamiento y Coaching Personalizado'}
+                            </div>
                           </button>
-                        ))}
-                      </div>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-3 space-y-1 text-xs">
-                    <div className="font-bold text-white">{frequencyEvaluation.tierLabel}</div>
-                    <div className="text-zinc-300">{frequencyEvaluation.weeklyVolumeText}</div>
-                    <div className="text-zinc-400">
-                      Días:{' '}
-                      <strong className="text-zinc-200">
-                        {frequencyEvaluation.selectedDayKeys
-                          .map((k) => WEEKDAY_LABELS[k] || k)
-                          .join(', ')}
-                      </strong>
+                  {/* Objetivo en lenguaje claro */}
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      2. Tu objetivo o cambio de rutina
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {ADVISORY_GOALS.map((goalOpt) => {
+                        const active = advisoryGoal === goalOpt;
+                        return (
+                          <button
+                            key={goalOpt}
+                            type="button"
+                            onClick={() => {
+                              setAdvisoryGoal(goalOpt);
+                              setFreqErrorMsg('');
+                              setFreqStatusMsg('');
+                            }}
+                            className={`text-left rounded-xl border px-3 py-2.5 text-xs font-extrabold transition cursor-pointer ${
+                              active
+                                ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                                : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600'
+                            }`}
+                          >
+                            {goalOpt}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-
-                  {frequencyEvaluation.warning && (
-                    <div
-                      role="alert"
-                      className="rounded-xl border border-amber-500/50 bg-amber-950/50 p-3 text-xs font-semibold text-amber-200 flex items-start gap-2"
-                    >
-                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
-                      <span>{frequencyEvaluation.warning}</span>
-                    </div>
-                  )}
-
-                  {activeCoachesList.length > 0 && (
-                    <div>
-                      <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                        Coach que atenderá tu solicitud
-                      </label>
-                      <select
-                        value={selectedCoachObj?.id || ''}
-                        onChange={(e) => setSelectedCoachId(e.target.value)}
-                        className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-bold text-white"
-                      >
-                        {activeCoachesList.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} {c.specialty ? `· ${c.specialty}` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
 
                   {freqErrorMsg && (
                     <div className="rounded-xl border border-red-500/60 bg-red-950/60 p-2.5 text-xs font-semibold text-red-200">
@@ -3041,11 +3128,10 @@ export default function MemberPortalPage({
                               lastSubmittedCoachReq.coachName || selectedCoachObj?.name || coachNombre;
                             const msg = `Hola ${coachTargetLabel}, soy ${member?.nombre || 'socio'} (${
                               member?.telefono || ''
-                            }). Acabo de enviarte una solicitud (${
-                              lastSubmittedCoachReq.request_type ||
-                              `Frecuencia ${lastSubmittedCoachReq.frequency} · ${lastSubmittedCoachReq.muscle}`
-                            }) en ${remoteGym?.nombreGym || gymConfig?.nombreGym || 'J$O'}.${
-                              lastSubmittedCoachReq.nota ? ` Nota: ${lastSubmittedCoachReq.nota}` : ''
+                            }). Acabo de enviarte una solicitud de asesoría (${
+                              lastSubmittedCoachReq.request_type || advisoryGoal
+                            }) en ${remoteGym?.nombreGym || gymConfig?.nombreGym || 'BLACK HORSE'}.${
+                              lastSubmittedCoachReq.nota ? ` Mensaje: ${lastSubmittedCoachReq.nota}` : ''
                             }`;
                             return waTarget
                               ? `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`
@@ -3056,56 +3142,57 @@ export default function MemberPortalPage({
                           className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition shadow-sm"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
-                          Enviar mensaje por WhatsApp a{' '}
+                          Enviar WhatsApp directo a{' '}
                           {lastSubmittedCoachReq.coachName || selectedCoachObj?.name || coachNombre}
                         </a>
                       )}
                     </div>
                   )}
 
-                  <input
-                    type="text"
-                    value={freqNote}
-                    onChange={(e) => setFreqNote(e.target.value)}
-                    placeholder="Nota opcional para tu Coach..."
-                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-500"
-                  />
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      value={freqNote}
+                      onChange={(e) => setFreqNote(e.target.value)}
+                      placeholder="Mensaje o nota opcional (ej. Quiero enfocarme en espalda y hombro)..."
+                      className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white placeholder-zinc-500"
+                    />
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {frequencyEvaluation.canAutoApply && (
-                      <button
-                        type="button"
-                        disabled={isSubmittingFreq}
-                        onClick={() => handleFrequencySubmit(true)}
-                        className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-                      >
-                        Aplicar F{frequencyEvaluation.frequency} automáticamente
-                      </button>
-                    )}
                     <button
                       type="button"
                       disabled={isSubmittingFreq}
-                      onClick={() => handleFrequencySubmit(false)}
-                      className={`rounded-xl bg-white text-zinc-950 px-3 py-2.5 text-xs font-black hover:bg-zinc-200 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                        !frequencyEvaluation.canAutoApply ? 'sm:col-span-2' : ''
-                      }`}
+                      onClick={handleFrequencySubmit}
+                      className="w-full rounded-xl bg-[#E10600] text-white px-4 py-3 text-xs sm:text-sm font-black hover:brightness-110 disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
                     >
-                      <Send className="h-3.5 w-3.5" /> Pedirle este ajuste a mi Coach
+                      <Send className="h-4 w-4" />
+                      {isSubmittingFreq
+                        ? 'Enviando solicitud...'
+                        : `Solicitar Asesoría con ${selectedCoachObj?.name || coachNombre}`}
                     </button>
                   </div>
 
                   {memberFrequencyRequests.length > 0 && (
                     <div className="space-y-1.5 pt-2 border-t border-zinc-800">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                        Tus solicitudes recientes
+                      </div>
                       {memberFrequencyRequests.slice(0, 3).map((req) => (
                         <div
                           key={req.id}
                           className="rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 flex items-center justify-between gap-2 text-xs"
                         >
-                          <span className="font-bold text-white">
-                            {req.muscle} · F{req.frequency}
-                          </span>
-                          <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-bold uppercase text-zinc-300">
-                            {req.estado}
+                          <div className="min-w-0">
+                            <span className="font-bold text-white block truncate">
+                              {req.request_type || req.muscle || 'Asesoría personalizada'}
+                            </span>
+                            {(req.coach_name || req.coachName) && (
+                              <span className="text-[11px] text-zinc-400">
+                                Coach: {req.coach_name || req.coachName}
+                              </span>
+                            )}
+                          </div>
+                          <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-[10px] font-bold uppercase text-zinc-200 shrink-0">
+                            {req.estado || req.status || 'pendiente'}
                           </span>
                         </div>
                       ))}
