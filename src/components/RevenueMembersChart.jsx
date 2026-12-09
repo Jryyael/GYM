@@ -19,8 +19,8 @@ const FULL_MONTHS = [
 
 const METRICS = [
   { id: 'totales', label: 'Ingresos totales' },
-  { id: 'membresias', label: 'Membresías' },
-  { id: 'mostrador', label: 'Mostrador' },
+  { id: 'membresias', label: 'Mensualidades' },
+  { id: 'mostrador', label: 'Tienda / Caja' },
 ];
 
 function formatCompactMoney(val) {
@@ -28,6 +28,12 @@ function formatCompactMoney(val) {
   if (num >= 1000000) return `$${(num / 1000000).toFixed(1)}M`;
   if (num >= 1000) return `$${(num / 1000).toFixed(1)}k`;
   return `$${Math.round(num)}`;
+}
+
+function formatAxisMXN(val) {
+  const num = Number(val) || 0;
+  if (num === 0) return '$0 MXN';
+  return `${formatCompactMoney(num)} MXN`;
 }
 
 function getCutMonthKey(cut) {
@@ -176,35 +182,44 @@ export default function RevenueMembersChart({
   const diffVal = currVal - prevVal;
   const diffPct = prevVal > 0 ? Math.round((diffVal / prevVal) * 100) : currVal > 0 ? 100 : 0;
 
-  const maxVal = Math.max(1000, ...series.map((s) => s[metric] || 0));
-  const brandAccent = theme?.accentColor || 'var(--brand-accent, #E10600)';
+  const maxVal = Math.max(
+    1000,
+    ...series.map((s) =>
+      metric === 'totales' ? Math.max(s.membresias || 0, s.mostrador || 0, 0) : s[metric] || 0
+    )
+  );
+  const brandPrimary = theme?.primaryColor || 'var(--brand-primary, #E10600)';
+  const posColor = '#38BDF8';
 
-  const chartWidth = 680;
-  const chartHeight = 235;
-  const padLeft = 58;
-  const padRight = 22;
-  const padTop = 32;
-  const padBottom = 36;
+  const hoveredIndex = series.findIndex((s) => s.key === hoveredKey);
+  const hoveredPoint = hoveredIndex >= 0 ? series[hoveredIndex] : null;
+
+  const chartWidth = 720;
+  const chartHeight = 250;
+  const padLeft = 88;
+  const padRight = 24;
+  const padTop = 34;
+  const padBottom = 38;
   const plotW = chartWidth - padLeft - padRight;
   const plotH = chartHeight - padTop - padBottom;
   const stepX = plotW / series.length;
 
   return (
-    <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6 space-y-4 min-w-0">
+    <section className="rounded-2xl border border-zinc-800 bg-[#121215] p-5 sm:p-6 space-y-5 min-w-0 text-white shadow-lg">
       {/* Header + Month/Year Selector + Metric Switcher */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base sm:text-lg font-extrabold text-neutral-950">
-            Comparativo de Ingresos ({prevMonth.label} vs. {currMonth.label})
+          <h2 className="text-base sm:text-lg font-black text-white">
+            Comparativo Mensual de Ingresos ({prevMonth.label} vs. {currMonth.label})
           </h2>
-          <p className="text-xs sm:text-sm text-neutral-500">
-            Selecciona mes y año para consultar cortes cerrados y turno en curso.
+          <p className="text-xs sm:text-sm text-zinc-400">
+            Cifras en pesos mexicanos ($ MXN). Desglosa ingresos por mensualidades vs. productos de tienda/caja.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-neutral-50 px-2.5 py-1">
-            <label className="text-[11px] font-bold text-neutral-500">Mes:</label>
+          <div className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-[#18181B] px-3 py-1.5">
+            <label className="text-[11px] font-bold text-zinc-400">Mes:</label>
             <select
               aria-label="Seleccionar mes de comparativo"
               value={selectedMonthIdx}
@@ -212,15 +227,15 @@ export default function RevenueMembersChart({
                 setSelectedMonthIdx(Number(e.target.value));
                 setSelectedKey(null);
               }}
-              className="bg-transparent text-xs font-extrabold text-neutral-950 focus:outline-none cursor-pointer"
+              className="bg-[#18181B] text-xs font-extrabold text-white focus:outline-none cursor-pointer"
             >
               {FULL_MONTHS.map((mName, idx) => (
-                <option key={mName} value={idx}>
+                <option key={mName} value={idx} className="bg-[#18181B] text-white">
                   {mName}
                 </option>
               ))}
             </select>
-            <span className="text-neutral-300">|</span>
+            <span className="text-zinc-600">|</span>
             <select
               aria-label="Seleccionar año de comparativo"
               value={selectedYear}
@@ -228,17 +243,17 @@ export default function RevenueMembersChart({
                 setSelectedYear(Number(e.target.value));
                 setSelectedKey(null);
               }}
-              className="bg-transparent font-mono text-xs font-extrabold text-neutral-950 focus:outline-none cursor-pointer"
+              className="bg-[#18181B] font-mono text-xs font-extrabold text-white focus:outline-none cursor-pointer"
             >
               {availableYears.map((yr) => (
-                <option key={yr} value={yr}>
+                <option key={yr} value={yr} className="bg-[#18181B] text-white">
                   {yr}
                 </option>
               ))}
             </select>
           </div>
 
-          <div className="inline-flex flex-wrap gap-1 rounded-xl border border-neutral-200 bg-neutral-100 p-1 max-w-full">
+          <div className="inline-flex flex-wrap gap-1 rounded-xl border border-zinc-800 bg-[#18181B] p-1 max-w-full">
             {METRICS.map((m) => {
               const active = metric === m.id;
               return (
@@ -246,9 +261,9 @@ export default function RevenueMembersChart({
                   key={m.id}
                   type="button"
                   onClick={() => setMetric(m.id)}
-                  style={active ? theme?.buttonStyle : undefined}
+                  style={active ? { backgroundColor: brandPrimary, color: '#FFFFFF' } : undefined}
                   className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
-                    active ? '' : 'text-neutral-700 hover:text-neutral-950'
+                    active ? 'shadow-sm' : 'text-zinc-300 hover:text-white hover:bg-zinc-800'
                   }`}
                 >
                   {m.label}
@@ -262,42 +277,45 @@ export default function RevenueMembersChart({
       {/* Prominent Mes Anterior vs Mes Consultado KPI Cards */}
       {!compact && (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
-          <div className="text-xs font-bold uppercase tracking-wide text-neutral-500">
+        <div className="rounded-xl border border-zinc-800 bg-[#18181B] p-4">
+          <div className="text-xs font-bold uppercase tracking-wide text-zinc-400">
             Mes anterior ({prevMonth.label})
           </div>
-          <div className="font-mono text-2xl font-black text-neutral-900 mt-1">
-            {formatMXN(prevVal)}
+          <div className="font-mono text-2xl font-black text-white mt-1">
+            {formatMXN(prevVal)} <span className="text-xs font-bold text-zinc-400">MXN</span>
           </div>
-          <div className="text-xs text-neutral-500 mt-0.5">
-            Memb. {formatMXN(prevMonth.membresias)} · Mostr. {formatMXN(prevMonth.mostrador)}
+          <div className="text-xs text-zinc-400 mt-1">
+            Mensualidades: <strong className="text-zinc-200">{formatMXN(prevMonth.membresias)}</strong> · Tienda/Caja:{' '}
+            <strong className="text-sky-300">{formatMXN(prevMonth.mostrador)}</strong>
           </div>
         </div>
 
-        <div className="rounded-xl border border-neutral-950 bg-[#09090B] text-white p-4">
-          <div className="text-xs font-bold uppercase tracking-wide text-zinc-400">
+        <div className="rounded-xl border border-[#E10600]/60 bg-gradient-to-br from-[#231012] via-[#18181B] to-[#121215] text-white p-4">
+          <div className="text-xs font-bold uppercase tracking-wide text-rose-300">
             {currMonth.isCurrent ? 'Lo que va de este mes' : 'Mes consultado'} ({currMonth.label})
           </div>
           <div className="font-mono text-2xl font-black mt-1 text-white">
-            {formatMXN(currVal)}
+            {formatMXN(currVal)} <span className="text-xs font-bold text-zinc-400">MXN</span>
           </div>
-          <div className="text-xs text-zinc-300 mt-0.5">
-            Memb. {formatMXN(currMonth.membresias)} · Mostr. {formatMXN(currMonth.mostrador)}
+          <div className="text-xs text-zinc-300 mt-1">
+            Mensualidades: <strong className="text-white">{formatMXN(currMonth.membresias)}</strong> · Tienda/Caja:{' '}
+            <strong className="text-sky-300">{formatMXN(currMonth.mostrador)}</strong>
           </div>
         </div>
 
-        <div className="rounded-xl border border-neutral-200 bg-white p-4">
-          <div className="text-xs font-bold uppercase tracking-wide text-neutral-500">
+        <div className="rounded-xl border border-zinc-800 bg-[#18181B] p-4">
+          <div className="text-xs font-bold uppercase tracking-wide text-zinc-400">
             Diferencia vs. {prevMonth.label}
           </div>
           <div
             className={`font-mono text-2xl font-black mt-1 ${
-              diffVal >= 0 ? 'text-emerald-700' : 'text-neutral-950'
+              diffVal >= 0 ? 'text-emerald-400' : 'text-rose-400'
             }`}
           >
-            {diffVal >= 0 ? `+${formatMXN(diffVal)}` : formatMXN(diffVal)}
+            {diffVal >= 0 ? `+${formatMXN(diffVal)}` : formatMXN(diffVal)}{' '}
+            <span className="text-xs font-bold text-zinc-400">MXN</span>
           </div>
-          <div className="text-xs text-neutral-600 mt-0.5">
+          <div className="text-xs text-zinc-300 mt-1">
             {diffVal >= 0
               ? `+${diffPct}% arriba de ${prevMonth.label}`
               : `${diffPct}% respecto al cierre de ${prevMonth.label}`}
@@ -306,36 +324,66 @@ export default function RevenueMembersChart({
       </div>
       )}
 
-      {/* Clean Legend + Hover Tooltip Summary */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-600">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 font-semibold">
-            <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: brandAccent }} />
+      {/* Clear Visible Legend + Hover Status */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/90 bg-[#18181B] px-3.5 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="inline-flex items-center gap-2 font-bold text-zinc-200">
+            <span className="h-3 w-3 rounded-sm shrink-0" style={{ backgroundColor: brandPrimary }} />
+            Ingresos por mensualidades
+          </span>
+          <span className="inline-flex items-center gap-2 font-bold text-zinc-200">
+            <span className="h-3 w-3 rounded-sm shrink-0" style={{ backgroundColor: posColor }} />
+            Productos de tienda / caja
+          </span>
+          <span className="inline-flex items-center gap-2 font-semibold text-zinc-400">
+            <span className="h-3 w-3 rounded-sm border border-amber-400/70 bg-amber-400/20 shrink-0" />
             Mes consultado ({currMonth.label})
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-semibold">
-            <span className="h-2.5 w-2.5 rounded-sm bg-neutral-900" />
-            Mes anterior ({prevMonth.label})
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-semibold">
-            <span className="h-2.5 w-2.5 rounded-sm bg-neutral-300" />
-            Histórico
           </span>
         </div>
         {activePoint && (
-          <span className="font-mono font-bold text-neutral-900">
-            {activePoint.label}: {formatMXN(activePoint[metric] || 0)}
+          <span className="font-mono text-xs font-bold text-white">
+            {activePoint.label}: {formatMXN(activePoint[metric] || 0)} MXN
           </span>
         )}
       </div>
 
-      {/* Crisp SVG Bar Chart with Readable Non-Crowded Labels */}
-      <div className="w-full overflow-hidden">
+      {/* Crisp Dark SVG Bar Chart + Floating Hover Tooltip */}
+      <div className="relative w-full rounded-xl border border-zinc-800 bg-[#0D0D10] p-3">
+        {hoveredPoint && hoveredIndex >= 0 && (
+          <div
+            style={{
+              left: `${Math.min(82, Math.max(18, ((padLeft + stepX * hoveredIndex + stepX / 2) / chartWidth) * 100))}%`,
+            }}
+            className="pointer-events-none absolute top-2 z-20 -translate-x-1/2 rounded-xl border border-zinc-700 bg-[#18181B]/95 px-3 py-2 text-xs shadow-2xl backdrop-blur-sm min-w-[205px]"
+          >
+            <div className="font-black text-white border-b border-zinc-800 pb-1 mb-1 flex items-center justify-between gap-2">
+              <span>{hoveredPoint.label}</span>
+              <span className="font-mono text-amber-300">{formatMXN(hoveredPoint.totales)} MXN</span>
+            </div>
+            <div className="space-y-0.5 text-[11px]">
+              <div className="flex items-center justify-between gap-3 text-zinc-200">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: brandPrimary }} />
+                  Mensualidades:
+                </span>
+                <strong className="font-mono">{formatMXN(hoveredPoint.membresias)} MXN</strong>
+              </div>
+              <div className="flex items-center justify-between gap-3 text-zinc-200">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: posColor }} />
+                  Tienda / Caja:
+                </span>
+                <strong className="font-mono text-sky-300">{formatMXN(hoveredPoint.mostrador)} MXN</strong>
+              </div>
+            </div>
+          </div>
+        )}
+
         <svg
           viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-          className="w-full h-auto max-h-60 select-none"
+          className="w-full h-auto max-h-64 select-none overflow-visible"
           role="img"
-          aria-label="Gráfica de barras mensual de ingresos"
+          aria-label="Gráfica de barras mensual de ingresos en MXN"
         >
           {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
             const y = padTop + plotH - plotH * ratio;
@@ -347,42 +395,115 @@ export default function RevenueMembersChart({
                   y1={y}
                   x2={chartWidth - padRight}
                   y2={y}
-                  stroke="#E5E5E5"
-                  strokeDasharray={ratio === 0 ? undefined : '3 3'}
+                  stroke={ratio === 0 ? '#3F3F46' : '#27272A'}
+                  strokeDasharray={ratio === 0 ? undefined : '4 4'}
                   strokeWidth="1"
                 />
                 <text
-                  x={padLeft - 8}
+                  x={padLeft - 10}
                   y={y + 4}
                   textAnchor="end"
                   fontSize="11"
-                  fill="#737373"
+                  fill="#A1A1AA"
                   fontFamily="ui-monospace, monospace"
                 >
-                  {formatCompactMoney(labelVal)}
+                  {formatAxisMXN(labelVal)}
                 </text>
               </g>
             );
           })}
 
           {series.map((pt, i) => {
-            const val = pt[metric] || 0;
-            const barW = Math.min(48, stepX * 0.52);
             const cx = padLeft + stepX * i + stepX / 2;
-            const barH = Math.max(4, (val / maxVal) * plotH);
-            const x = cx - barW / 2;
-            const y = padTop + plotH - barH;
             const isTarget = i === series.length - 1;
             const isPrev = i === series.length - 2;
             const isActive = hoveredKey === pt.key || selectedKey === pt.key;
 
-            const fill = isTarget
-              ? brandAccent
-              : isPrev
-              ? '#09090B'
-              : isActive
-              ? '#525252'
-              : '#D4D4D8';
+            if (metric === 'totales') {
+              const groupW = Math.min(54, stepX * 0.64);
+              const singleW = Math.max(12, Math.floor((groupW - 4) / 2));
+              const membVal = pt.membresias || 0;
+              const posVal = pt.mostrador || 0;
+              const membH = membVal > 0 ? Math.max(5, (membVal / maxVal) * plotH) : 3;
+              const posH = posVal > 0 ? Math.max(5, (posVal / maxVal) * plotH) : 3;
+              const x1 = cx - singleW - 2;
+              const x2 = cx + 2;
+              const y1 = padTop + plotH - membH;
+              const y2 = padTop + plotH - posH;
+              const topY = Math.min(y1, y2);
+
+              return (
+                <g
+                  key={pt.key}
+                  onMouseEnter={() => setHoveredKey(pt.key)}
+                  onMouseLeave={() => setHoveredKey(null)}
+                  onClick={() => setSelectedKey(pt.key)}
+                  className="cursor-pointer"
+                >
+                  {isTarget && (
+                    <rect
+                      x={cx - groupW / 2 - 5}
+                      y={padTop - 8}
+                      width={groupW + 10}
+                      height={plotH + 14}
+                      rx="8"
+                      fill="rgba(225, 6, 0, 0.08)"
+                      stroke="rgba(251, 191, 36, 0.45)"
+                      strokeDasharray="3 3"
+                      strokeWidth="1"
+                    />
+                  )}
+                  <rect
+                    x={x1}
+                    y={y1}
+                    width={singleW}
+                    height={membH}
+                    rx="4"
+                    fill={brandPrimary}
+                    opacity={isTarget || isActive || isPrev ? 1 : 0.72}
+                  />
+                  <rect
+                    x={x2}
+                    y={y2}
+                    width={singleW}
+                    height={posH}
+                    rx="4"
+                    fill={posColor}
+                    opacity={isTarget || isActive || isPrev ? 1 : 0.72}
+                  />
+                  {(pt.totales > 0 || isTarget || isPrev || isActive) && (
+                    <text
+                      x={cx}
+                      y={topY - 8}
+                      textAnchor="middle"
+                      fontSize="11"
+                      fontWeight="800"
+                      fill={isTarget || isActive ? '#FFFFFF' : '#D4D4D8'}
+                      fontFamily="ui-monospace, monospace"
+                    >
+                      {formatCompactMoney(pt.totales)}
+                    </text>
+                  )}
+                  <text
+                    x={cx}
+                    y={chartHeight - 10}
+                    textAnchor="middle"
+                    fontSize="12"
+                    fontWeight={isTarget || isPrev || isActive ? '800' : '600'}
+                    fill={isTarget ? '#FBBF24' : isPrev || isActive ? '#FFFFFF' : '#A1A1AA'}
+                  >
+                    {pt.label}
+                  </text>
+                </g>
+              );
+            }
+
+            const val = pt[metric] || 0;
+            const barW = Math.min(44, stepX * 0.48);
+            const barH = val > 0 ? Math.max(5, (val / maxVal) * plotH) : 3;
+            const x = cx - barW / 2;
+            const y = padTop + plotH - barH;
+            const baseFill = metric === 'mostrador' ? posColor : brandPrimary;
 
             return (
               <g
@@ -392,18 +513,36 @@ export default function RevenueMembersChart({
                 onClick={() => setSelectedKey(pt.key)}
                 className="cursor-pointer"
               >
-                <title>
-                  {`${pt.label}: Total ${formatMXN(pt.totales)} · Membresías ${formatMXN(pt.membresias)} · Mostrador ${formatMXN(pt.mostrador)}`}
-                </title>
-                <rect x={x} y={y} width={barW} height={barH} rx="6" fill={fill} />
+                {isTarget && (
+                  <rect
+                    x={x - 5}
+                    y={padTop - 8}
+                    width={barW + 10}
+                    height={plotH + 14}
+                    rx="8"
+                    fill="rgba(225, 6, 0, 0.08)"
+                    stroke="rgba(251, 191, 36, 0.45)"
+                    strokeDasharray="3 3"
+                    strokeWidth="1"
+                  />
+                )}
+                <rect
+                  x={x}
+                  y={y}
+                  width={barW}
+                  height={barH}
+                  rx="6"
+                  fill={baseFill}
+                  opacity={isTarget || isActive || isPrev ? 1 : 0.65}
+                />
                 {(val > 0 || isTarget || isPrev || isActive) && (
                   <text
                     x={cx}
-                    y={y - 7}
+                    y={y - 8}
                     textAnchor="middle"
                     fontSize="11"
-                    fontWeight="700"
-                    fill={isTarget || isActive ? '#09090B' : '#525252'}
+                    fontWeight="800"
+                    fill={isTarget || isActive ? '#FFFFFF' : '#D4D4D8'}
                     fontFamily="ui-monospace, monospace"
                   >
                     {formatCompactMoney(val)}
@@ -414,8 +553,8 @@ export default function RevenueMembersChart({
                   y={chartHeight - 10}
                   textAnchor="middle"
                   fontSize="12"
-                  fontWeight={isTarget || isPrev || isActive ? '800' : '500'}
-                  fill={isTarget || isPrev || isActive ? '#09090B' : '#525252'}
+                  fontWeight={isTarget || isPrev || isActive ? '800' : '600'}
+                  fill={isTarget ? '#FBBF24' : isPrev || isActive ? '#FFFFFF' : '#A1A1AA'}
                 >
                   {pt.label}
                 </text>
@@ -427,14 +566,20 @@ export default function RevenueMembersChart({
 
       {/* Selected Month Detail Strip */}
       {activePoint && (
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
-          <span className="font-bold text-neutral-950">
+        <div className="rounded-xl border border-zinc-800 bg-[#18181B] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+          <span className="font-extrabold text-white">
             Mes seleccionado: {activePoint.label} {activePoint.isCurrent ? '(En curso)' : ''}
           </span>
-          <div className="flex flex-wrap items-center gap-4 font-mono text-neutral-800">
-            <span>Total: <strong>{formatMXN(activePoint.totales)}</strong></span>
-            <span>Membresías: <strong>{formatMXN(activePoint.membresias)}</strong></span>
-            <span>Mostrador: <strong>{formatMXN(activePoint.mostrador)}</strong></span>
+          <div className="flex flex-wrap items-center gap-4 font-mono text-zinc-300">
+            <span>
+              Total: <strong className="text-white">{formatMXN(activePoint.totales)} MXN</strong>
+            </span>
+            <span>
+              Mensualidades: <strong className="text-rose-400">{formatMXN(activePoint.membresias)} MXN</strong>
+            </span>
+            <span>
+              Tienda / Caja: <strong className="text-sky-300">{formatMXN(activePoint.mostrador)} MXN</strong>
+            </span>
           </div>
         </div>
       )}

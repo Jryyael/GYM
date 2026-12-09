@@ -419,16 +419,16 @@ export default function Navbar({
             </button>
 
             <div
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] whitespace-nowrap ${subtleBorder} ${subtleBg}`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-[#18181B] px-2.5 py-1 text-[11px] text-white whitespace-nowrap shadow-2xs"
             >
               <span>
-                <span className={mutedText}>En gym: </span>
-                <strong className="font-mono font-bold">{liveOccupancy}</strong>
+                <span className="text-zinc-300 font-medium">En gym: </span>
+                <strong className="font-mono font-extrabold text-white">{liveOccupancy}</strong>
               </span>
-              <span className={mutedText}>|</span>
+              <span className="text-zinc-600">|</span>
               <span>
-                <span className={mutedText}>Socios: </span>
-                <strong className="font-mono font-bold">{totalMembers}</strong>
+                <span className="text-zinc-300 font-medium">Socios: </span>
+                <strong className="font-mono font-extrabold text-white">{totalMembers}</strong>
               </span>
             </div>
 
@@ -437,10 +437,10 @@ export default function Navbar({
                 type="button"
                 onClick={onOpenSecondMonitor}
                 title="Abrir pantalla del Segundo Monitor"
-                className={`hidden sm:inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold hover:opacity-90 transition cursor-pointer shrink-0 ${subtleBorder} ${subtleBg}`}
+                className="hidden sm:inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg border border-zinc-700 bg-[#18181B] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-zinc-800 hover:border-zinc-500 transition cursor-pointer shrink-0 shadow-2xs"
               >
-                <Monitor className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
-                <span className="pointer-events-none">2do Monitor</span>
+                <Monitor className="h-3.5 w-3.5 text-zinc-200 shrink-0 pointer-events-none" />
+                <span className="pointer-events-none text-white">2do Monitor</span>
               </button>
             )}
 
@@ -458,12 +458,12 @@ export default function Navbar({
             )}
           </div>
 
-          {/* Right Utilities: Peripheral Strip, Discrete Sync Badge, Compact Turno & User Menu */}
+          {/* Right Utilities: Peripheral Strip, Discrete Sync Badge & Compact Menu */}
           <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
             {/* Compact 4-Peripheral Status Strip (Top/Right) */}
             <div
               aria-label="Estado de periféricos"
-              className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-0.5 ${subtleBorder} ${subtleBg}`}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-[#18181B] px-1.5 py-0.5"
             >
               {peripheralItems.map((hw) => {
                 const HwIcon = hw.icon;
@@ -496,15 +496,15 @@ export default function Navbar({
                   setShowSystemMenu((prev) => !prev);
                 }}
                 title={`${syncStatusLabel} · ${usbLabel} · ${turnLabel}`}
-                className={`whitespace-nowrap inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                   isOfflineEffective
-                    ? 'border-red-300 bg-red-50 text-red-800'
-                    : `${subtleBorder} ${subtleBg}`
+                    ? 'border-rose-500/50 bg-rose-950/70 text-rose-200 hover:bg-rose-900/70'
+                    : 'border-zinc-700 bg-[#18181B] text-white hover:bg-zinc-800 hover:border-zinc-500'
                 }`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${statusDotClass}`} />
                 <span>{statusPillLabel}</span>
-                <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
+                <ChevronDown className="h-3 w-3 text-zinc-300 shrink-0" />
               </button>
 
               {showSystemMenu &&
@@ -687,41 +687,6 @@ export default function Navbar({
                 })()}
             </div>
 
-            {onLockOrSwitchOperator && (
-              <button
-                type="button"
-                onClick={onLockOrSwitchOperator}
-                title={`Turno: ${activeUser?.nombre || 'Admin'} (${activeRoleLabel}) — Cambiar operador`}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer shrink-0 ${subtleBorder} ${subtleBg} hover:opacity-90`}
-              >
-                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
-                <span className="max-w-[105px] truncate pointer-events-none">
-                  {activeUser?.nombre || 'Admin'}
-                </span>
-                <span className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold pointer-events-none ${isDarkHeader ? 'bg-white/15 text-white' : 'bg-neutral-200/80 text-neutral-800'}`}>
-                  {activeRoleLabel}
-                </span>
-                <span className="hidden xl:inline opacity-80 pointer-events-none">· Cambiar operador</span>
-              </button>
-            )}
-
-            {onCloseCashShift && canOperateReception && (
-              <button
-                type="button"
-                onClick={onCloseCashShift}
-                title={isCashOpen ? 'Ir a Cerrar Caja / Corte de Turno' : 'Caja cerrada · Ir a abrir turno'}
-                style={isCashOpen ? { backgroundColor: 'var(--brand-primary, #E10600)', color: '#FFFFFF' } : undefined}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer shrink-0 shadow-2xs ${
-                  isCashOpen
-                    ? 'hover:opacity-90'
-                    : `border ${subtleBorder} ${subtleBg} opacity-80`
-                }`}
-              >
-                <Lock className="h-3 w-3 shrink-0 pointer-events-none" />
-                <span className="pointer-events-none">{isCashOpen ? 'Cerrar caja' : 'Caja cerrada'}</span>
-              </button>
-            )}
-
             <div className="relative" ref={userMenuRef}>
               <button
                 type="button"
@@ -730,14 +695,12 @@ export default function Navbar({
                   setShowSystemMenu(false);
                   setShowUserMenu((prev) => !prev);
                 }}
-                title={`Turno: ${activeUser?.nombre || 'Admin'} (${activeRoleLabel})`}
-                className={`whitespace-nowrap inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition cursor-pointer ${subtleBorder} ${subtleBg}`}
+                title={`Menú de cuenta (${activeUser?.nombre || activeRoleLabel})`}
+                aria-label="Menú de cuenta y accesos"
+                className="whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-[#18181B] px-2 py-1 text-[11px] font-bold text-white hover:bg-zinc-800 hover:border-zinc-500 transition cursor-pointer"
               >
-                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
-                {!onLockOrSwitchOperator && (
-                  <span className="hidden sm:inline pointer-events-none">{activeUser?.nombre || activeRoleLabel}</span>
-                )}
-                <ChevronDown className="h-3 w-3 opacity-70 shrink-0 pointer-events-none" />
+                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 text-zinc-200 shrink-0 pointer-events-none" />
+                <ChevronDown className="h-3 w-3 text-zinc-300 shrink-0 pointer-events-none" />
               </button>
 
               <div
@@ -841,13 +804,58 @@ export default function Navbar({
         </nav>
       </div>
 
-      {/* Indicador de Turno (Sol / Luna) centrado justo debajo de la barra de pestañas */}
-      <div className="w-full border-t border-zinc-800/80 bg-[#09090B]/95 px-3 py-1.5 flex items-center justify-center">
-        <ShiftAnimatedBadge
-          shift={currentShift}
-          compact
-          labelPrefix="Turno"
-        />
+      {/* Franja Central de Turno, Rol/Operador, Cambio de Turno y Cerrar Caja debajo de pestañas */}
+      <div className="w-full border-t border-zinc-800/90 bg-[#09090B]/95 px-3 sm:px-6 py-2">
+        <div className="mx-auto w-full max-w-[1440px] flex flex-wrap items-center justify-center gap-2.5 sm:gap-3.5">
+          <ShiftAnimatedBadge
+            shift={currentShift}
+            compact
+            labelPrefix="TURNO"
+          />
+
+          <div
+            className="inline-flex items-center gap-2 rounded-xl border border-zinc-700 bg-[#18181B] px-3.5 py-1.5 text-xs sm:text-sm font-black tracking-wide text-white shadow-sm"
+            title={`Operador activo: ${activeUser?.nombre || 'Admin'} (${activeRoleLabel})`}
+          >
+            <RoleIcon rol={activeRole} className="h-4 w-4 text-[#E10600] shrink-0" />
+            <span className="uppercase text-[#E10600] font-black">
+              {String(activeRoleLabel || 'ADMIN').toUpperCase()}
+            </span>
+            <span className="text-zinc-500 font-bold">·</span>
+            <span className="text-white font-extrabold truncate max-w-[200px] sm:max-w-xs">
+              {activeUser?.nombre || 'Osvaldo Sánchez'}
+            </span>
+          </div>
+
+          {onLockOrSwitchOperator && (
+            <button
+              type="button"
+              onClick={onLockOrSwitchOperator}
+              title="Cambiar turno o cambiar de operador"
+              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-600 bg-[#18181B] px-3.5 py-1.5 text-xs sm:text-sm font-bold text-zinc-100 hover:bg-zinc-800 hover:border-zinc-400 transition cursor-pointer shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-zinc-300 shrink-0 pointer-events-none" />
+              <span className="pointer-events-none">Cambiar turno / operador</span>
+            </button>
+          )}
+
+          {onCloseCashShift && canOperateReception && (
+            <button
+              type="button"
+              onClick={onCloseCashShift}
+              title={isCashOpen ? 'Ir a Cerrar Caja / Corte de Turno' : 'Caja cerrada · Ir a abrir turno'}
+              style={isCashOpen ? { backgroundColor: 'var(--brand-primary, #E10600)', color: '#FFFFFF' } : undefined}
+              className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs sm:text-sm font-black transition cursor-pointer shrink-0 shadow-md ${
+                isCashOpen
+                  ? 'shadow-[#E10600]/25 hover:brightness-110'
+                  : 'border border-zinc-700 bg-[#18181B] text-zinc-300 hover:bg-zinc-800'
+              }`}
+            >
+              <Lock className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
+              <span className="pointer-events-none">{isCashOpen ? 'Cerrar caja' : 'Caja cerrada'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {showPinModal && !isAdmin && (
