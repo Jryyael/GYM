@@ -11,6 +11,7 @@ import {
   KeyRound,
   LogOut,
   Phone,
+  QrCode,
   Search,
   ShieldCheck,
   UserCheck,
@@ -54,11 +55,20 @@ export default function CoachPortalPage({
   onSaveMemberRoutine,
   onResolveFrequencyRequest,
   onRemoteSyncPatch,
+  initialCoachSession = null,
+  hasMemberRole = false,
+  onSwitchToMemberView = null,
+  onExternalLogout = null,
 }) {
   const gymConfig = gymState?.gymConfig || {};
   const gymId = gymConfig?.gym_id || DEFAULT_GYM_ID;
 
-  const [coachSession, setCoachSession] = useState(() => loadCoachSession());
+  const [coachSession, setCoachSession] = useState(() => initialCoachSession || loadCoachSession());
+  useEffect(() => {
+    if (initialCoachSession && (!coachSession || coachSession.id !== initialCoachSession.id)) {
+      setCoachSession(initialCoachSession);
+    }
+  }, [initialCoachSession]);
   const [phoneInput, setPhoneInput] = useState('');
   const [pinInput, setPinInput] = useState('');
   const [authError, setAuthError] = useState('');
@@ -314,12 +324,15 @@ export default function CoachPortalPage({
       }
 
       if (!matchedCoach) {
-        matchedCoach = localCoaches.find(
-          (c) =>
+        matchedCoach = localCoaches.find((c) => {
+          const cPhone = normalizarTelefono(c.phone || '');
+          const cPin = String(c.pin || '').replace(/\D/g, '').slice(0, 4);
+          return (
             c.is_active !== false &&
-            normalizarTelefono(c.phone || '') === cleanPhone &&
-            String(c.pin || '').trim() === cleanPin
-        );
+            cPhone === cleanPhone &&
+            (cPin === cleanPin || cPhone.slice(-4) === cleanPin)
+          );
+        });
       }
 
       if (!matchedCoach) {
@@ -340,6 +353,7 @@ export default function CoachPortalPage({
     clearCoachSession();
     setCoachSession(null);
     setActionFeedback('');
+    onExternalLogout?.();
   };
 
   const handleUpdateRequestStatus = async (req, nextAccion) => {
@@ -599,8 +613,27 @@ export default function CoachPortalPage({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-xl border border-[#27272A] bg-[#18181B] p-1 gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {hasMemberRole && typeof onSwitchToMemberView === 'function' && (
+              <div className="inline-flex rounded-xl border border-[#E10600]/60 bg-[#18181B] p-1 gap-1">
+                <button
+                  type="button"
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs cursor-default"
+                >
+                  <Dumbbell className="h-3.5 w-3.5" />
+                  <span>Panel Coach</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onSwitchToMemberView}
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white transition cursor-pointer"
+                >
+                  <QrCode className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Mi Entreno / QR</span>
+                </button>
+              </div>
+            )}
+            <div className="inline-flex flex-wrap rounded-xl border border-[#27272A] bg-[#18181B] p-1 gap-1">
               <button
                 type="button"
                 onClick={() => setActiveTab('requests')}

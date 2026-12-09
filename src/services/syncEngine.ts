@@ -3845,6 +3845,9 @@ export async function resolveCoachRequestInCloud({
 
 function hydrateCoachRow(row: Record<string, any>) {
   const cleanDigits = String(row.phone || row.telefono || '').replace(/\D/g, '');
+  const phoneTen = cleanDigits.length >= 10 ? cleanDigits.slice(-10) : cleanDigits;
+  const fallbackPin = phoneTen.length >= 4 ? phoneTen.slice(-4) : '1234';
+  const rawPin = String(row.pin || '').replace(/\D/g, '').slice(0, 4);
   const resolvedActive =
     row.active !== undefined && row.active !== null
       ? Boolean(row.active)
@@ -3853,8 +3856,8 @@ function hydrateCoachRow(row: Record<string, any>) {
     id: String(row.id || ''),
     gym_id: row.gym_id || 'default',
     name: String(row.name || row.nombre || 'Coach').trim(),
-    phone: cleanDigits.length >= 10 ? cleanDigits.slice(-10) : cleanDigits,
-    pin: String(row.pin || '1234').trim(),
+    phone: phoneTen,
+    pin: rawPin.length === 4 ? rawPin : fallbackPin,
     specialty: String(row.specialty || row.especialidad || 'General').trim(),
     active: resolvedActive,
     is_active: resolvedActive,
@@ -3948,7 +3951,11 @@ export async function upsertCoachInCloud(
   const effectiveGymId = resolveCloudGymFilterId(gymId || coach.gym_id);
   const cleanName = String(coach.name || coach.nombre || 'Coach').trim();
   const cleanPhone = String(coach.phone || coach.telefono || '').replace(/\D/g, '').slice(-10);
-  const cleanPin = String(coach.pin || '1234').replace(/\D/g, '').slice(0, 4).padStart(4, '0');
+  const autoPhonePin = cleanPhone.length >= 4 ? cleanPhone.slice(-4) : '';
+  const cleanPin =
+    autoPhonePin.length === 4
+      ? autoPhonePin
+      : String(coach.pin || '1234').replace(/\D/g, '').slice(0, 4).padStart(4, '0');
   const cleanSpecialty = String(coach.specialty || coach.especialidad || 'Hipertrofia y Fuerza').trim();
   const resolvedActive =
     coach.active !== undefined && coach.active !== null
@@ -3978,7 +3985,7 @@ export async function upsertCoachInCloud(
     mode: 'update' | 'upsert' | 'insert',
     targetId?: string
   ) => {
-    const buildPayload = (withExtended: boolean, activeCol: 'active' | 'is_active') => {
+    const buildPayload = (withUpdatedAt: boolean, withPin: boolean, activeCol: 'active' | 'is_active') => {
       const p: Record<string, any> = {
         gym_id: effectiveGymId,
         name: cleanName,
@@ -3986,8 +3993,10 @@ export async function upsertCoachInCloud(
         specialty: cleanSpecialty,
         [activeCol]: resolvedActive,
       };
-      if (withExtended) {
+      if (withPin) {
         p.pin = cleanPin;
+      }
+      if (withUpdatedAt) {
         p.updated_at = nowIso;
       }
       if ((mode === 'upsert' || (mode === 'insert' && targetId)) && targetId) {
@@ -3996,8 +4005,8 @@ export async function upsertCoachInCloud(
       return p;
     };
 
-    const exec = async (withExtended: boolean, activeCol: 'active' | 'is_active') => {
-      const payload = buildPayload(withExtended, activeCol);
+    const exec = async (withUpdatedAt: boolean, withPin: boolean, activeCol: 'active' | 'is_active') => {
+      const payload = buildPayload(withUpdatedAt, withPin, activeCol);
       if (mode === 'update' && targetId) {
         return client
           .from('gym_coaches')
@@ -4020,20 +4029,27 @@ export async function upsertCoachInCloud(
         .single();
     };
 
-    let res = await exec(true, 'active');
+    let res = await exec(true, true, 'active');
     if (
       res.error &&
       (res.error.code === 'PGRST204' || res.error.code === '42703') &&
-      /pin|updated_at/i.test(res.error.message || '')
+      /updated_at/i.test(res.error.message || '')
     ) {
-      res = await exec(false, 'active');
+      res = await exec(false, true, 'active');
+    }
+    if (
+      res.error &&
+      (res.error.code === 'PGRST204' || res.error.code === '42703') &&
+      /\bpin\b/i.test(res.error.message || '')
+    ) {
+      res = await exec(false, false, 'active');
     }
     if (
       res.error &&
       (res.error.code === 'PGRST204' || res.error.code === '42703') &&
       /\bactive\b/i.test(res.error.message || '')
     ) {
-      res = await exec(false, 'is_active');
+      res = await exec(false, true, 'is_active');
     }
     return res;
   };
@@ -4151,12 +4167,16 @@ export async function authenticateCoachPortalInSupabase({
   if (!res.ok) {
     return { ok: false, message: 'No fue posible consultar coaches activos en Supabase.' };
   }
-  const hit = res.coaches.find(
-    (c) =>
+  const hit = res.coaches.find((c) => {
+    const cPhone = String(c.phone || '').replace(/\D/g, '').slice(-10);
+    const cPin = String(c.pin || '').replace(/\D/g, '').slice(0, 4);
+    const phoneLast4 = cPhone.length >= 4 ? cPhone.slice(-4) : '';
+    return (
       c.is_active !== false &&
-      String(c.phone || '').replace(/\D/g, '').slice(-10) === cleanPhone &&
-      String(c.pin || '').trim() === cleanPin
-  );
+      cPhone === cleanPhone &&
+      (cPin === cleanPin || phoneLast4 === cleanPin)
+    );
+  });
   if (!hit) {
     return { ok: false, message: 'Teléfono o PIN incorrecto, o coach inactivo.' };
   }

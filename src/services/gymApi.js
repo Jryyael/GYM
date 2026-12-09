@@ -4245,24 +4245,11 @@ export function saveCoachProfile(state, payload = {}) {
   if (!cleanPhone || cleanPhone.length < 10) {
     throw new Error('Ingresa un WhatsApp válido a 10 dígitos.');
   }
-  const rawPin = String(payload.pin || '').replace(/\D/g, '').slice(0, 4);
-  const cleanPin = /^\d{4}$/.test(rawPin)
-    ? rawPin
-    : String(Math.floor(1000 + Math.random() * 9000));
+  const cleanPin = cleanPhone.slice(-4);
   const cleanSpecialty = String(payload.specialty || payload.especialidad || 'General').trim();
   const nowIso = new Date().toISOString();
   const existingList = Array.isArray(state.coaches) ? state.coaches : [];
   const existing = payload.id ? existingList.find((c) => c.id === payload.id) : null;
-
-  const duplicatePhone = existingList.find(
-    (c) =>
-      (c.gym_id || DEFAULT_GYM_ID) === gymId &&
-      c.id !== payload.id &&
-      normalizarTelefono(c.phone || '') === cleanPhone
-  );
-  if (duplicatePhone) {
-    throw new Error(`El WhatsApp ${cleanPhone} ya está asignado a ${duplicatePhone.name}.`);
-  }
 
   const resolvedActive =
     payload.active !== undefined

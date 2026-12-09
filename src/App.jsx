@@ -3590,12 +3590,19 @@ export default function App() {
       <MemberPortalPage
         gymState={gymState}
         tenantSlug={activeTenantSlug}
+        theme={theme}
         liveOccupancy={liveOccupancy}
         isOfflineEffective={isOfflineEffective}
         onSubmitPaymentNotice={handleSubmitPortalPaymentNotice}
         onSaveWeight={handleSavePortalWeight}
         onLogExercise={handleLogPortalExercise}
         onSubmitFrequencyRequest={handleSubmitPortalFrequencyRequest}
+        onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
+        onSaveMemberRoutine={handleSaveMemberRoutine}
+        onResolveFrequencyRequest={handleResolveFrequencyRequest}
+        onRemoteSyncPatch={(pullRes) => {
+          if (pullRes?.ok) mergeCloudDataIntoState(pullRes);
+        }}
         onToggleRestDay={(payload) => applyServiceTransition(toggleMemberRestDay, payload)}
         onPortalSelfExit={(payload) => {
           const ok = applyServiceTransition(recordTurnstileExit, {

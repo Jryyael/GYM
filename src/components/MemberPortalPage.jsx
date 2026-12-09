@@ -40,6 +40,7 @@ import {
 import { backendSync, hasRemoteBackendApi, setApiUserRole } from '../services/apiClient';
 import { filterCollectionByGymId } from '../services/gymApi';
 import {
+  authenticateCoachPortalInSupabase,
   authenticateMemberPortalInSupabase,
   autoCloseStaleMemberRoutineInCloud,
   createCoachRequestInCloud,
@@ -101,9 +102,11 @@ import {
 import {
   DEFAULT_GYM_ID,
   checkPortalLoginLockout,
+  clearCoachSession,
   clearPortalLoginFailures,
   clearPortalSession,
   formatMXN,
+  loadCoachSession,
   loadPortalSession,
   normalizePhone,
   recordPortalLoginFailure,
@@ -113,6 +116,7 @@ import {
   savePortalSession,
   verifyPortalSessionProof,
 } from '../utils/storage';
+import CoachPortalPage from './CoachPortalPage';
 import SafeImage from './SafeImage';
 import BlackHorseLogo from './BlackHorseLogo';
 import { resolveZoneTheme } from '../utils/theme';
@@ -151,6 +155,7 @@ function getFirstName(fullName = '') {
 export default function MemberPortalPage({
   gymState,
   tenantSlug = '',
+  theme,
   liveOccupancy,
   isOfflineEffective = false,
   initialTab = 'inicio',
@@ -159,6 +164,10 @@ export default function MemberPortalPage({
   onSaveWeight,
   onLogExercise,
   onSubmitFrequencyRequest,
+  onSaveManualCoachRoutine,
+  onSaveMemberRoutine,
+  onResolveFrequencyRequest,
+  onRemoteSyncPatch,
   onToggleRestDay,
   onPortalSelfExit,
   onPortalSessionChange,
@@ -188,6 +197,22 @@ export default function MemberPortalPage({
   );
 
   const [portalSession, setPortalSession] = useState(() => loadPortalSession());
+  const [activeCoachAccount, setActiveCoachAccount] = useState(() => {
+    const savedCoach = loadCoachSession();
+    if (!savedCoach) return null;
+    const savedPortal = loadPortalSession();
+    if (!savedPortal?.memberId) return savedCoach;
+    if (phoneMatches(savedCoach.phone, savedPortal.telefono)) return savedCoach;
+    return null;
+  });
+  const [portalViewMode, setPortalViewMode] = useState(() => {
+    const savedCoach = loadCoachSession();
+    const savedPortal = loadPortalSession();
+    if (savedCoach && (!savedPortal?.memberId || phoneMatches(savedCoach.phone, savedPortal.telefono))) {
+      return 'coach';
+    }
+    return 'member';
+  });
   const [sessionMemberId, setSessionMemberId] = useState(() => portalSession?.memberId || '');
   const [remoteMember, setRemoteMember] = useState(() => portalSession?.memberSnapshot || null);
   const [remotePlan, setRemotePlan] = useState(() => portalSession?.monthlyPlan || null);
@@ -842,188 +867,288 @@ export default function MemberPortalPage({
 
     setIsLoggingIn(true);
     try {
-      let matchedId = '';
-      let matchedGymId = gymId;
-      let matchedName = '';
-      let portalToken = '';
-      let memberSnapshot = null;
-      let monthlyPlan = null;
-      let memberNotices = null;
-      let memberFreqRequests = [];
-      let portalGym = null;
-      let attendanceSummary = null;
-      let cloudMembersPool = [];
-      let cloudLogsList = [];
-      let cloudDiagError = null;
-      let serverUnreachable = false;
-
-      if (!isOfflineEffective && isSupabaseConfigured()) {
-        const supaRes = await authenticateMemberPortalInSupabase({
-          gymId,
-          slug: tenantSlug || gymConfig?.slug,
-          phone: cleanPhone,
-          pin: cleanPin,
-        });
-        if (supaRes?.gymSuspended) {
-          setRemoteGym((prev) => ({ ...(prev || {}), status: 'suspended', suspended: true }));
-          setAuthError('Suscripción suspendida · Contacta a administración');
-          return;
+      const checkCoachRolePromise = (async () => {
+        let hit = null;
+        if (!isOfflineEffective && isSupabaseConfigured()) {
+          const cloudCoachRes = await authenticateCoachPortalInSupabase({
+            phone: cleanPhone,
+            pin: cleanPin,
+            gymId,
+          });
+          if (cloudCoachRes?.ok && cloudCoachRes.coach) {
+            hit = cloudCoachRes.coach;
+          }
         }
-        if (supaRes?.ok && supaRes.member?.id) {
-          matchedId = supaRes.member.id;
-          matchedGymId = supaRes.member.gym_id || gymId;
-          matchedName = supaRes.member.nombre || '';
-          memberSnapshot = sanitizeMemberForClientPortal(enrichMember(supaRes.member));
-          portalGym = supaRes.gym || null;
-          cloudMembersPool = Array.isArray(supaRes.gymMembers) ? supaRes.gymMembers : [];
-          cloudLogsList = Array.isArray(supaRes.accessLogs) ? supaRes.accessLogs : [];
-        } else if (supaRes?.wrongPin) {
+        if (!hit) {
+          hit =
+            activeCoachesList.find((c) => {
+              const cPhone = normalizePhone(c.phone || '');
+              const cPin = String(c.pin || '').replace(/\D/g, '').slice(0, 4);
+              return (
+                c.is_active !== false &&
+                cPhone === cleanPhone &&
+                (cPin === cleanPin || (cPhone.length >= 4 && cPhone.slice(-4) === cleanPin))
+              );
+            }) || null;
+        }
+        return hit;
+      })();
+
+      const checkMemberRolePromise = (async () => {
+        let matchedId = '';
+        let matchedGymId = gymId;
+        let matchedName = '';
+        let portalToken = '';
+        let memberSnapshot = null;
+        let monthlyPlan = null;
+        let memberNotices = null;
+        let memberFreqRequests = [];
+        let portalGym = null;
+        let attendanceSummary = null;
+        let cloudMembersPool = [];
+        let cloudLogsList = [];
+        let cloudDiagError = null;
+        let serverUnreachable = false;
+        let gymSuspended = false;
+        let wrongPin = false;
+        let backendError = null;
+
+        if (!isOfflineEffective && isSupabaseConfigured()) {
+          const supaRes = await authenticateMemberPortalInSupabase({
+            gymId,
+            slug: tenantSlug || gymConfig?.slug,
+            phone: cleanPhone,
+            pin: cleanPin,
+          });
+          if (supaRes?.gymSuspended) {
+            gymSuspended = true;
+          } else if (supaRes?.ok && supaRes.member?.id) {
+            matchedId = supaRes.member.id;
+            matchedGymId = supaRes.member.gym_id || gymId;
+            matchedName = supaRes.member.nombre || '';
+            memberSnapshot = sanitizeMemberForClientPortal(enrichMember(supaRes.member));
+            portalGym = supaRes.gym || null;
+            cloudMembersPool = Array.isArray(supaRes.gymMembers) ? supaRes.gymMembers : [];
+            cloudLogsList = Array.isArray(supaRes.accessLogs) ? supaRes.accessLogs : [];
+          } else if (supaRes?.wrongPin) {
+            wrongPin = true;
+          } else if (supaRes?.cloudError) {
+            cloudDiagError = {
+              code: supaRes.errorCode || 'SUPABASE_ERROR',
+              message: supaRes.message || 'Error consultando base de datos en la nube.',
+            };
+          } else if (supaRes?.unreachable) {
+            serverUnreachable = true;
+            cloudDiagError = supaRes?.message
+              ? { code: supaRes.errorCode || 'SUPABASE_UNREACHABLE', message: supaRes.message }
+              : null;
+          }
+        }
+
+        if (!gymSuspended && !wrongPin && !matchedId && !isOfflineEffective && !cloudDiagError && hasRemoteBackendApi()) {
+          const res = await backendSync.portalLogin({
+            gym_id: gymId,
+            whatsapp: cleanPhone,
+            pin: cleanPin,
+          });
+          if (res?.ok && res.member?.id) {
+            matchedId = res.member.id;
+            matchedGymId = res.member.gym_id || gymId;
+            matchedName = res.member.nombre || '';
+            portalToken = res.portalToken || '';
+            memberSnapshot = sanitizeMemberForClientPortal(res.member);
+            monthlyPlan = res.monthlyPlan || null;
+            memberNotices = Array.isArray(res.paymentNotices) ? res.paymentNotices : null;
+            memberFreqRequests = Array.isArray(res.frequencyRequests) ? res.frequencyRequests : [];
+            portalGym = res.gym || null;
+            attendanceSummary = res.attendanceSummary || null;
+          } else if (res && res.ok === false && !res.offlineForced) {
+            backendError = res.error || { message: 'Teléfono o PIN incorrecto.' };
+          } else {
+            serverUnreachable = true;
+          }
+        }
+
+        let phoneMatch = null;
+        if (!gymSuspended && !wrongPin && !backendError && !matchedId) {
+          phoneMatch = effectiveMembersList.find((m) => phoneMatches(m.telefono, cleanPhone)) || null;
+          const localHit =
+            phoneMatch && String(resolveMemberPortalPin(phoneMatch)).trim() === cleanPin
+              ? phoneMatch
+              : null;
+          if (localHit) {
+            matchedId = localHit.id;
+            matchedGymId = localHit.gym_id || gymId;
+            matchedName = localHit.nombre || '';
+            memberSnapshot = sanitizeMemberForClientPortal(enrichMember(localHit));
+            memberFreqRequests = filterCollectionByGymId(
+              gymState?.frequencyRequests || [],
+              gymId
+            ).filter((r) => r.memberId === localHit.id);
+          }
+        }
+
+        return {
+          matchedId,
+          matchedGymId,
+          matchedName,
+          portalToken,
+          memberSnapshot,
+          monthlyPlan,
+          memberNotices,
+          memberFreqRequests,
+          portalGym,
+          attendanceSummary,
+          cloudMembersPool,
+          cloudLogsList,
+          cloudDiagError,
+          serverUnreachable,
+          gymSuspended,
+          wrongPin,
+          backendError,
+          phoneMatch,
+        };
+      })();
+
+      const [matchedCoach, memberRes] = await Promise.all([
+        checkCoachRolePromise,
+        checkMemberRolePromise,
+      ]);
+
+      if (memberRes.gymSuspended && !matchedCoach) {
+        setRemoteGym((prev) => ({ ...(prev || {}), status: 'suspended', suspended: true }));
+        setAuthError('Suscripción suspendida · Contacta a administración');
+        return;
+      }
+
+      if (!matchedCoach && !memberRes.matchedId) {
+        if (memberRes.wrongPin) {
           const failState = recordPortalLoginFailure(gymId, cleanPhone);
           setAuthError(
             failState.locked
               ? 'Demasiados intentos fallidos en el Portal de Socios (/mi-gym). Bloqueado temporalmente 5 minutos.'
-              : `PIN incorrecto en Portal de Socios. Te quedan ${failState.remainingAttempts} intento(s) antes del bloqueo de 5 minutos.`
+              : `PIN incorrecto. Te quedan ${failState.remainingAttempts} intento(s) antes del bloqueo de 5 minutos.`
           );
           return;
-        } else if (supaRes?.cloudError) {
-          cloudDiagError = {
-            code: supaRes.errorCode || 'SUPABASE_ERROR',
-            message: supaRes.message || 'Error consultando base de datos en la nube.',
-          };
-        } else if (supaRes?.unreachable) {
-          serverUnreachable = true;
-          cloudDiagError = supaRes?.message
-            ? { code: supaRes.errorCode || 'SUPABASE_UNREACHABLE', message: supaRes.message }
-            : null;
         }
-      }
-
-      if (!matchedId && !isOfflineEffective && !cloudDiagError && hasRemoteBackendApi()) {
-        const res = await backendSync.portalLogin({
-          gym_id: gymId,
-          whatsapp: cleanPhone,
-          pin: cleanPin,
-        });
-        if (res?.ok && res.member?.id) {
-          matchedId = res.member.id;
-          matchedGymId = res.member.gym_id || gymId;
-          matchedName = res.member.nombre || '';
-          portalToken = res.portalToken || '';
-          memberSnapshot = sanitizeMemberForClientPortal(res.member);
-          monthlyPlan = res.monthlyPlan || null;
-          memberNotices = Array.isArray(res.paymentNotices) ? res.paymentNotices : null;
-          memberFreqRequests = Array.isArray(res.frequencyRequests) ? res.frequencyRequests : [];
-          portalGym = res.gym || null;
-          attendanceSummary = res.attendanceSummary || null;
-        } else if (res && res.ok === false && !res.offlineForced) {
+        if (memberRes.backendError) {
           const failState =
-            res.error?.code === 'PORTAL_RATE_LIMITED'
+            memberRes.backendError?.code === 'PORTAL_RATE_LIMITED'
               ? recordPortalLoginFailure(
                   gymId,
                   cleanPhone,
-                  Date.now() + (Number(res.error?.details?.remainingMs) || 5 * 60 * 1000)
+                  Date.now() + (Number(memberRes.backendError?.details?.remainingMs) || 5 * 60 * 1000)
                 )
               : recordPortalLoginFailure(gymId, cleanPhone);
           setAuthError(
-            res?.error?.message ||
+            memberRes.backendError?.message ||
               (failState.locked
                 ? 'Demasiados intentos fallidos. Bloqueado temporalmente por 5 minutos.'
                 : `Teléfono o PIN incorrecto. Te quedan ${failState.remainingAttempts} intento(s).`)
           );
           return;
-        } else {
-          serverUnreachable = true;
         }
-      }
-
-      if (!matchedId) {
-        if (cloudDiagError && effectiveMembersList.length === 0) {
+        if (memberRes.cloudDiagError && effectiveMembersList.length === 0) {
           setAuthError(
-            `Error de base de datos en la nube [${cloudDiagError.code}]: ${cloudDiagError.message}`
+            `Error de base de datos en la nube [${memberRes.cloudDiagError.code}]: ${memberRes.cloudDiagError.message}`
           );
           return;
         }
-
-        const phoneMatch = effectiveMembersList.find((m) => phoneMatches(m.telefono, cleanPhone));
-        const localHit =
-          phoneMatch && String(resolveMemberPortalPin(phoneMatch)).trim() === cleanPin
-            ? phoneMatch
-            : null;
-        if (!localHit) {
-          if (cloudDiagError) {
-            setAuthError(
-              `Error de base de datos en la nube [${cloudDiagError.code}]: ${cloudDiagError.message}`
-            );
-            return;
-          }
-          if (serverUnreachable && effectiveMembersList.length === 0) {
-            setAuthError(
-              'No se pudo validar en el servidor local ni se encontró copia local para este dispositivo.'
-            );
-            return;
-          }
-          const failState = recordPortalLoginFailure(gymId, cleanPhone);
-          if (failState.locked) {
-            setAuthError(
-              'Demasiados intentos fallidos (5) en el Portal Móvil de Socios (/mi-gym). Acceso bloqueado temporalmente 5 minutos para este teléfono.'
-            );
-            return;
-          }
+        if (memberRes.cloudDiagError) {
           setAuthError(
-            phoneMatch
-              ? `PIN incorrecto. Te quedan ${failState.remainingAttempts} intento(s) antes del bloqueo de 5 minutos.`
-              : `Teléfono (${cleanPhone}) no encontrado o PIN incorrecto para este gimnasio. Te quedan ${failState.remainingAttempts} intento(s).`
+            `Error de base de datos en la nube [${memberRes.cloudDiagError.code}]: ${memberRes.cloudDiagError.message}`
           );
           return;
         }
-        matchedId = localHit.id;
-        matchedGymId = localHit.gym_id || gymId;
-        matchedName = localHit.nombre || '';
-        memberSnapshot = sanitizeMemberForClientPortal(enrichMember(localHit));
-        memberFreqRequests = filterCollectionByGymId(
-          gymState?.frequencyRequests || [],
-          gymId
-        ).filter((r) => r.memberId === localHit.id);
+        if (memberRes.serverUnreachable && effectiveMembersList.length === 0) {
+          setAuthError(
+            'No se pudo validar en el servidor local ni se encontró copia local para este dispositivo.'
+          );
+          return;
+        }
+        const failState = recordPortalLoginFailure(gymId, cleanPhone);
+        if (failState.locked) {
+          setAuthError(
+            'Demasiados intentos fallidos (5) en el Portal Móvil (/mi-gym). Acceso bloqueado temporalmente 5 minutos para este teléfono.'
+          );
+          return;
+        }
+        setAuthError(
+          memberRes.phoneMatch
+            ? `PIN incorrecto. Te quedan ${failState.remainingAttempts} intento(s) antes del bloqueo de 5 minutos.`
+            : `Teléfono (${cleanPhone}) no encontrado o PIN incorrecto para este gimnasio. Te quedan ${failState.remainingAttempts} intento(s).`
+        );
+        return;
       }
 
       clearPortalLoginFailures(gymId, cleanPhone);
-      clearPortalLoginFailures(matchedGymId, cleanPhone);
-      setSessionMemberId(matchedId);
-      setRemoteMember(memberSnapshot);
-      setRemotePlan(monthlyPlan);
-      setRemoteNotices(memberNotices);
-      setRemoteFrequencyRequests(memberFreqRequests);
-      setRemoteGym(portalGym);
-      setRemoteAttendance(attendanceSummary);
-      if (cloudMembersPool.length > 0) setRemoteMembersPool(cloudMembersPool);
-      if (cloudLogsList.length > 0) setRemoteAccessLogs(cloudLogsList);
-
-      let savedSession = {
-        gym_id: matchedGymId,
-        memberId: matchedId,
-        nombre: matchedName,
-        telefono: cleanPhone,
-        pin: cleanPin,
-        portalToken,
-        memberSnapshot,
-        monthlyPlan,
-        portalGym,
-        attendanceSummary,
-        gymMembers: cloudMembersPool,
-        accessLogs: cloudLogsList,
-        paymentNotices: memberNotices,
-        frequencyRequests: memberFreqRequests,
-        role: 'socio',
-        tipo: 'cliente',
-      };
-      try {
-        savedSession = savePortalSession(savedSession) || savedSession;
-      } catch {
-        // Conservar sesión en memoria aunque localStorage esté restringido
+      if (memberRes.matchedGymId) {
+        clearPortalLoginFailures(memberRes.matchedGymId, cleanPhone);
       }
-      setPortalSession(savedSession);
-      setApiUserRole('socio', matchedName || 'Socio', false);
-      onPortalSessionChange?.(savedSession);
+
+      // Caso A y C: tiene rol de Coach activo -> iniciar en Modo Coach por defecto
+      if (matchedCoach) {
+        const savedCoach = saveCoachSession(matchedCoach);
+        setActiveCoachAccount(savedCoach);
+        setPortalViewMode('coach');
+      } else {
+        clearCoachSession();
+        setActiveCoachAccount(null);
+        setPortalViewMode('member');
+      }
+
+      // Caso B y C: tiene rol de Socio -> guardar sesión de socio
+      if (memberRes.matchedId) {
+        setSessionMemberId(memberRes.matchedId);
+        setRemoteMember(memberRes.memberSnapshot);
+        setRemotePlan(memberRes.monthlyPlan);
+        setRemoteNotices(memberRes.memberNotices);
+        setRemoteFrequencyRequests(memberRes.memberFreqRequests);
+        setRemoteGym(memberRes.portalGym);
+        setRemoteAttendance(memberRes.attendanceSummary);
+        if (memberRes.cloudMembersPool.length > 0) setRemoteMembersPool(memberRes.cloudMembersPool);
+        if (memberRes.cloudLogsList.length > 0) setRemoteAccessLogs(memberRes.cloudLogsList);
+
+        let savedSession = {
+          gym_id: memberRes.matchedGymId,
+          memberId: memberRes.matchedId,
+          nombre: memberRes.matchedName,
+          telefono: cleanPhone,
+          pin: cleanPin,
+          portalToken: memberRes.portalToken,
+          memberSnapshot: memberRes.memberSnapshot,
+          monthlyPlan: memberRes.monthlyPlan,
+          portalGym: memberRes.portalGym,
+          attendanceSummary: memberRes.attendanceSummary,
+          gymMembers: memberRes.cloudMembersPool,
+          accessLogs: memberRes.cloudLogsList,
+          paymentNotices: memberRes.memberNotices,
+          frequencyRequests: memberRes.memberFreqRequests,
+          role: 'socio',
+          tipo: 'cliente',
+        };
+        try {
+          savedSession = savePortalSession(savedSession) || savedSession;
+        } catch {
+          // Conservar sesión en memoria aunque localStorage esté restringido
+        }
+        setPortalSession(savedSession);
+        setApiUserRole(matchedCoach ? 'coach' : 'socio', memberRes.matchedName || matchedCoach?.name || 'Socio', false);
+        onPortalSessionChange?.(savedSession);
+      } else {
+        // Caso A (Solo Coach): limpiar sesión previa de socio para no mezclar vistas
+        clearPortalSession();
+        setSessionMemberId('');
+        setPortalSession(null);
+        setRemoteMember(null);
+        setRemotePlan(null);
+        setRemoteNotices(null);
+        setRemoteFrequencyRequests([]);
+        setRemoteGym(null);
+        setRemoteAttendance(null);
+        setPinInput('');
+        onPortalSessionChange?.(null);
+      }
     } catch (err) {
       setAuthError(
         err?.message
@@ -1038,6 +1163,8 @@ export default function MemberPortalPage({
   const handleLogout = () => {
     setSessionMemberId('');
     setPortalSession(null);
+    setActiveCoachAccount(null);
+    setPortalViewMode('member');
     setRemoteMember(null);
     setRemotePlan(null);
     setRemoteNotices(null);
@@ -1051,6 +1178,7 @@ export default function MemberPortalPage({
     setWeightError('');
     setActiveTab('inicio');
     clearPortalSession();
+    clearCoachSession();
     onPortalSessionChange?.(null);
   };
 
@@ -2145,6 +2273,30 @@ export default function MemberPortalPage({
     );
   }
 
+  const effectiveCoachSession =
+    activeCoachAccount || (member && matchedCoachProfile ? matchedCoachProfile : null);
+  const hasCoachRole = Boolean(effectiveCoachSession?.id);
+  const hasMemberRole = Boolean(member?.id);
+
+  // Caso A (Solo Coach) y Caso C (Coach + Socio en Modo Coach): mostrar Vista Móvil de Coach
+  if (hasCoachRole && (!hasMemberRole || portalViewMode === 'coach')) {
+    return (
+      <CoachPortalPage
+        gymState={gymState}
+        tenantSlug={tenantSlug}
+        theme={theme}
+        onSaveManualCoachRoutine={onSaveManualCoachRoutine}
+        onSaveMemberRoutine={onSaveMemberRoutine}
+        onResolveFrequencyRequest={onResolveFrequencyRequest}
+        onRemoteSyncPatch={onRemoteSyncPatch}
+        initialCoachSession={effectiveCoachSession}
+        hasMemberRole={hasMemberRole}
+        onSwitchToMemberView={() => setPortalViewMode('member')}
+        onExternalLogout={handleLogout}
+      />
+    );
+  }
+
   // Unauthenticated login gate (/mi-gym) — cleanly separated from staff Panel de Recepción (/)
   if (!member) {
     return (
@@ -2409,6 +2561,36 @@ export default function MemberPortalPage({
             size="sm"
           />
         </div>
+        {hasCoachRole && hasMemberRole && (
+          <div className="max-w-3xl mx-auto px-4 pb-2.5">
+            <div className="inline-flex w-full sm:w-auto rounded-xl border border-[#E10600]/60 bg-[#18181B] p-1 gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  saveCoachSession(effectiveCoachSession);
+                  setActiveCoachAccount(effectiveCoachSession);
+                  setPortalViewMode('coach');
+                }}
+                className="flex-1 sm:flex-initial whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white transition cursor-pointer"
+              >
+                <Dumbbell className="h-3.5 w-3.5 text-[#E10600]" />
+                <span>Panel Coach</span>
+                {coachPendingRequestsCount > 0 && (
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#E10600] px-1 font-mono text-[10px] font-extrabold text-white">
+                    {coachPendingRequestsCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                className="flex-1 sm:flex-initial whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs cursor-default"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span>Mi Entreno / QR</span>
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       <main className="max-w-3xl mx-auto px-4 pt-4 space-y-4">
@@ -2428,12 +2610,9 @@ export default function MemberPortalPage({
             <button
               type="button"
               onClick={() => {
-                saveCoachSession(matchedCoachProfile);
-                if (typeof window !== 'undefined') {
-                  const targetPath =
-                    tenantSlug && tenantSlug !== 'default' ? `/gym/${tenantSlug}/coach` : '/coach';
-                  window.location.href = targetPath;
-                }
+                const saved = saveCoachSession(matchedCoachProfile);
+                setActiveCoachAccount(saved || matchedCoachProfile);
+                setPortalViewMode('coach');
               }}
               className="w-full sm:w-auto whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-black text-zinc-950 hover:bg-zinc-200 transition cursor-pointer shadow-sm"
             >

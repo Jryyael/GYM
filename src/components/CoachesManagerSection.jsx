@@ -78,11 +78,13 @@ export default function CoachesManagerSection({
 
   const openEditForm = (coach) => {
     const isAct = coach.active !== undefined ? Boolean(coach.active) : coach.is_active !== false;
+    const cleanPhone = normalizarTelefono(coach.phone || '');
+    const autoPin = cleanPhone.length >= 4 ? cleanPhone.slice(-4) : String(coach.pin || '').slice(0, 4);
     setEditingId(coach.id);
     setName(coach.name || '');
-    setPhone(normalizarTelefono(coach.phone || ''));
+    setPhone(cleanPhone);
     setSpecialty(coach.specialty || 'Hipertrofia, Fuerza y Recomposición');
-    setPin(String(coach.pin || generate4DigitPin()).slice(0, 4));
+    setPin(autoPin || generate4DigitPin());
     setActiveField(isAct);
     setFormError('');
     setFormSuccess('');
@@ -96,7 +98,6 @@ export default function CoachesManagerSection({
     setFormSuccess('');
     const cleanName = String(name || '').trim();
     const cleanPhone = normalizarTelefono(phone || '');
-    const cleanPin = String(pin || '').replace(/\D/g, '').slice(0, 4);
     if (!cleanName) {
       setFormError('Ingresa el nombre del coach.');
       return;
@@ -105,10 +106,8 @@ export default function CoachesManagerSection({
       setFormError('Ingresa un WhatsApp válido de 10 dígitos.');
       return;
     }
-    if (!/^\d{4}$/.test(cleanPin)) {
-      setFormError('El PIN debe ser de 4 dígitos numéricos.');
-      return;
-    }
+    const cleanPin = cleanPhone.slice(-4);
+    setPin(cleanPin);
 
     setIsSaving(true);
     try {
@@ -262,7 +261,14 @@ export default function CoachesManagerSection({
                 type="tel"
                 maxLength={14}
                 value={phone}
-                onChange={(e) => setPhone(e.target.value.replace(/[^\d\s+-]/g, ''))}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/[^\d\s+-]/g, '');
+                  setPhone(val);
+                  const digits = normalizarTelefono(val);
+                  if (digits.length >= 4) {
+                    setPin(digits.slice(-4));
+                  }
+                }}
                 placeholder="9711234567"
                 className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-mono text-[#0F172A] focus:border-[#E10600] focus:outline-none"
               />
@@ -289,24 +295,17 @@ export default function CoachesManagerSection({
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                PIN de acceso (4 dígitos)
+                PIN auto (últimos 4 dígitos del tel.)
               </label>
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   inputMode="numeric"
                   maxLength={4}
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-mono font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+                  readOnly
+                  value={normalizarTelefono(phone).length >= 4 ? normalizarTelefono(phone).slice(-4) : pin}
+                  className="w-full rounded-xl border border-[#E2E8F0] bg-slate-100 px-3 py-2 text-sm font-mono font-bold text-[#0F172A] focus:outline-none"
                 />
-                <button
-                  type="button"
-                  onClick={() => setPin(generate4DigitPin())}
-                  className="shrink-0 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-2 text-[11px] font-bold text-[#0F172A] hover:border-slate-400 cursor-pointer"
-                >
-                  Auto
-                </button>
               </div>
             </div>
 
