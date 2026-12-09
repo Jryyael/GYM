@@ -344,6 +344,28 @@ export function updateGymConfig(state, patch) {
       typeof patch.nombreGym === 'string' && patch.nombreGym.trim()
         ? patch.nombreGym.trim()
         : state.gymConfig.nombreGym,
+    eslogan:
+      typeof patch.eslogan === 'string'
+        ? patch.eslogan.trim()
+        : state.gymConfig.eslogan ?? 'WE MAKE PRO ATHLETES',
+    brandPrimary:
+      typeof patch.brandPrimary === 'string' && patch.brandPrimary.trim()
+        ? patch.brandPrimary.trim().toUpperCase()
+        : state.gymConfig.brandPrimary || patch.coloresPorZona?.buttonBg || '#E10600',
+    brandAccent:
+      typeof patch.brandAccent === 'string' && patch.brandAccent.trim()
+        ? patch.brandAccent.trim().toUpperCase()
+        : state.gymConfig.brandAccent || patch.coloresPorZona?.accentColor || '#E10600',
+    logoUrl:
+      typeof patch.logoUrl === 'string'
+        ? patch.logoUrl
+        : state.gymConfig.logoUrl || '',
+    coloresPorZona: patch.coloresPorZona
+      ? {
+          ...(state.gymConfig?.coloresPorZona || {}),
+          ...patch.coloresPorZona,
+        }
+      : state.gymConfig?.coloresPorZona,
     capacidadMaxima:
       patch.capacidadMaxima !== undefined
         ? Math.max(10, Number(patch.capacidadMaxima) || GYM_CAPACITY)

@@ -23,6 +23,10 @@ import {
 } from '../utils/portalRecommendations';
 import DataMigrationWizard from '../components/DataMigrationWizard';
 import {
+  DEFAULT_BRAND_ACCENT,
+  DEFAULT_BRAND_NAME,
+  DEFAULT_BRAND_PRIMARY,
+  DEFAULT_BRAND_SLOGAN,
   DEFAULT_MONITOR2_CONFIG,
   DEFAULT_ZONE_COLORS,
   expandShortHex,
@@ -30,6 +34,7 @@ import {
   isValidHex,
   normalizeHexInput,
 } from '../utils/theme';
+import BlackHorseLogo from '../components/BlackHorseLogo';
 import ImagePickerField from '../components/ImagePickerField';
 import LocalBridgeConnectorCard from '../components/LocalBridgeConnectorCard';
 import RoleBadge from '../components/RoleBadge';
@@ -332,8 +337,17 @@ export default function SettingsPage({
   const initialZones = { ...DEFAULT_ZONE_COLORS, ...(gymConfig.coloresPorZona || {}) };
   const initialM2 = { ...DEFAULT_MONITOR2_CONFIG, ...(gymConfig.monitor2Config || {}) };
 
-  const [nombreGym, setNombreGym] = useState(gymConfig.nombreGym || 'J$O Centro');
+  const [nombreGym, setNombreGym] = useState(gymConfig.nombreGym || DEFAULT_BRAND_NAME);
+  const [eslogan, setEslogan] = useState(
+    gymConfig.eslogan !== undefined ? gymConfig.eslogan : DEFAULT_BRAND_SLOGAN
+  );
   const [logoUrl, setLogoUrl] = useState(gymConfig.logoUrl || '');
+  const [brandPrimary, setBrandPrimary] = useState(
+    gymConfig.brandPrimary || initialZones.buttonBg || DEFAULT_BRAND_PRIMARY
+  );
+  const [brandAccent, setBrandAccent] = useState(
+    gymConfig.brandAccent || initialZones.accentColor || DEFAULT_BRAND_ACCENT
+  );
   const [coloresPorZona, setColoresPorZona] = useState(initialZones);
   const [monitor2Config, setMonitor2Config] = useState(initialM2);
   const [resetKey, setResetKey] = useState(0);
@@ -409,9 +423,13 @@ export default function SettingsPage({
 
   // Keep drafts synchronized if gymConfig is updated externally (restore, reset, session sync)
   useEffect(() => {
-    setNombreGym(gymConfig.nombreGym || 'J$O Centro');
+    const nextZones = { ...DEFAULT_ZONE_COLORS, ...(gymConfig.coloresPorZona || {}) };
+    setNombreGym(gymConfig.nombreGym || DEFAULT_BRAND_NAME);
+    setEslogan(gymConfig.eslogan !== undefined ? gymConfig.eslogan : DEFAULT_BRAND_SLOGAN);
     setLogoUrl(gymConfig.logoUrl || '');
-    setColoresPorZona({ ...DEFAULT_ZONE_COLORS, ...(gymConfig.coloresPorZona || {}) });
+    setBrandPrimary(gymConfig.brandPrimary || nextZones.buttonBg || DEFAULT_BRAND_PRIMARY);
+    setBrandAccent(gymConfig.brandAccent || nextZones.accentColor || DEFAULT_BRAND_ACCENT);
+    setColoresPorZona(nextZones);
     setMonitor2Config({ ...DEFAULT_MONITOR2_CONFIG, ...(gymConfig.monitor2Config || {}) });
     setModoSalida(gymConfig.modoSalida || 'boton');
     setWhatsappNumero(gymConfig.whatsappNumero || '');
@@ -540,7 +558,26 @@ export default function SettingsPage({
   };
 
   const handleRestoreDefaultColors = () => {
+    setBrandPrimary(DEFAULT_BRAND_PRIMARY);
+    setBrandAccent(DEFAULT_BRAND_ACCENT);
     setColoresPorZona({ ...DEFAULT_ZONE_COLORS });
+    setResetKey((k) => k + 1);
+  };
+
+  const applyBrandPreset = (preset) => {
+    setNombreGym(preset.nombreGym);
+    setEslogan(preset.eslogan);
+    setLogoUrl('');
+    setBrandPrimary(preset.brandPrimary);
+    setBrandAccent(preset.brandAccent);
+    setColoresPorZona((prev) => ({
+      ...prev,
+      headerBg: preset.headerBg,
+      headerText: '#FFFFFF',
+      buttonBg: preset.brandPrimary,
+      buttonText: '#FFFFFF',
+      accentColor: preset.brandAccent,
+    }));
     setResetKey((k) => k + 1);
   };
 
@@ -566,9 +603,16 @@ export default function SettingsPage({
       }
 
       await onSaveGymConfig?.({
-        nombreGym: nombreGym.trim() || 'J$O Centro',
+        nombreGym: nombreGym.trim() || DEFAULT_BRAND_NAME,
+        eslogan: eslogan.trim() || DEFAULT_BRAND_SLOGAN,
         logoUrl,
-        coloresPorZona,
+        brandPrimary: isValidHex(brandPrimary) ? brandPrimary.toUpperCase() : DEFAULT_BRAND_PRIMARY,
+        brandAccent: isValidHex(brandAccent) ? brandAccent.toUpperCase() : DEFAULT_BRAND_ACCENT,
+        coloresPorZona: {
+          ...coloresPorZona,
+          buttonBg: isValidHex(brandPrimary) ? brandPrimary.toUpperCase() : coloresPorZona.buttonBg,
+          accentColor: isValidHex(brandAccent) ? brandAccent.toUpperCase() : coloresPorZona.accentColor,
+        },
         monitor2Config,
         modoSalida,
         whatsappNumero: whatsappNumero.trim(),
@@ -736,17 +780,91 @@ export default function SettingsPage({
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 pb-3">
           <div>
-            <h2 className="text-base font-extrabold text-neutral-950">
-              1. Personalización del Gimnasio
-            </h2>
-            <p className="text-xs text-neutral-500">
-              Nombre, logotipo, teléfono, capacidad, horarios, tarifas y colores exactos.
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-extrabold text-neutral-950">
+                1. Personalización de Marca (Multi-Gym)
+              </h2>
+              <span className="rounded-md bg-neutral-950 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                gymId: {gymConfig?.gym_id || 'gym-centro-01'}
+              </span>
+            </div>
+            <p className="text-xs text-neutral-500 mt-0.5">
+              Identidad visual vinculada a esta sucursal (CSS <code className="font-mono">--brand-primary</code> y <code className="font-mono">--brand-accent</code> en panel y portal móvil).
             </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                applyBrandPreset({
+                  nombreGym: 'BLACK HORSE',
+                  eslogan: 'WE MAKE PRO ATHLETES',
+                  headerBg: '#09090B',
+                  brandPrimary: '#E10600',
+                  brandAccent: '#E10600',
+                })
+              }
+              className="rounded-lg border border-neutral-950 bg-neutral-950 px-2.5 py-1 text-[11px] font-bold text-white hover:opacity-90 cursor-pointer"
+            >
+              Preset BLACK HORSE
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyBrandPreset({
+                  nombreGym: 'Performance',
+                  eslogan: 'STRENGTH & CONDITIONING',
+                  headerBg: '#111827',
+                  brandPrimary: '#2563EB',
+                  brandAccent: '#F59E0B',
+                })
+              }
+              className="rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+            >
+              Plantilla Performance
+            </button>
           </div>
         </div>
 
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Vista previa en vivo del branding (Negro profundo + SVG / Logo custom) */}
+          <div className="rounded-2xl border border-zinc-800 bg-[#09090B] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Vista Previa de Marca Activa
+              </div>
+              <BlackHorseLogo
+                variant="horizontal"
+                brandName={nombreGym || DEFAULT_BRAND_NAME}
+                slogan={eslogan}
+                logoUrl={logoUrl}
+                accentColor={brandAccent}
+                lightText
+                size="md"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {logoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setLogoUrl('')}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-zinc-800 cursor-pointer"
+                >
+                  Usar logo vectorial por defecto
+                </button>
+              )}
+              <span
+                style={{ backgroundColor: brandPrimary }}
+                className="rounded-lg px-3 py-1.5 text-xs font-extrabold text-white shadow-xs"
+              >
+                Botón Primario
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-sm font-semibold text-neutral-700 mb-1.5">
                 Nombre del gimnasio
@@ -755,6 +873,20 @@ export default function SettingsPage({
                 type="text"
                 value={nombreGym}
                 onChange={(e) => setNombreGym(e.target.value)}
+                placeholder="BLACK HORSE"
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-base font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-neutral-700 mb-1.5">
+                Eslogan de marca
+              </label>
+              <input
+                type="text"
+                value={eslogan}
+                onChange={(e) => setEslogan(e.target.value)}
+                placeholder="WE MAKE PRO ATHLETES"
                 className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-base text-neutral-950 focus:border-neutral-950 focus:outline-none"
               />
             </div>
@@ -773,8 +905,84 @@ export default function SettingsPage({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-extrabold text-neutral-950">
+                  Color Primario (--brand-primary)
+                </div>
+                <div className="text-[11px] text-neutral-500">
+                  Botones principales, CTAs y badges de acción.
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  type="color"
+                  aria-label="Color primario de marca"
+                  value={isValidHex(brandPrimary) ? brandPrimary : DEFAULT_BRAND_PRIMARY}
+                  onChange={(e) => {
+                    const hex = e.target.value.toUpperCase();
+                    setBrandPrimary(hex);
+                    setColoresPorZona((prev) => ({ ...prev, buttonBg: hex }));
+                  }}
+                  className="h-9 w-10 rounded-lg border border-neutral-300 bg-white p-0.5 cursor-pointer"
+                />
+                <input
+                  type="text"
+                  value={brandPrimary}
+                  onChange={(e) => {
+                    const hex = normalizeHexInput(e.target.value);
+                    setBrandPrimary(hex);
+                    if (isValidHex(hex)) {
+                      setColoresPorZona((prev) => ({ ...prev, buttonBg: hex }));
+                    }
+                  }}
+                  maxLength={7}
+                  className="w-24 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold uppercase text-neutral-950"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-extrabold text-neutral-950">
+                  Color de Acento (--brand-accent)
+                </div>
+                <div className="text-[11px] text-neutral-500">
+                  Barra del logo SVG, highlights y portal móvil.
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  type="color"
+                  aria-label="Color de acento de marca"
+                  value={isValidHex(brandAccent) ? brandAccent : DEFAULT_BRAND_ACCENT}
+                  onChange={(e) => {
+                    const hex = e.target.value.toUpperCase();
+                    setBrandAccent(hex);
+                    setColoresPorZona((prev) => ({ ...prev, accentColor: hex }));
+                  }}
+                  className="h-9 w-10 rounded-lg border border-neutral-300 bg-white p-0.5 cursor-pointer"
+                />
+                <input
+                  type="text"
+                  value={brandAccent}
+                  onChange={(e) => {
+                    const hex = normalizeHexInput(e.target.value);
+                    setBrandAccent(hex);
+                    if (isValidHex(hex)) {
+                      setColoresPorZona((prev) => ({ ...prev, accentColor: hex }));
+                    }
+                  }}
+                  maxLength={7}
+                  className="w-24 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold uppercase text-neutral-950"
+                />
+              </div>
+            </div>
+          </div>
+
           <ImagePickerField
-            label="Logo del gimnasio (opcional)"
+            label="Subir Logo Personalizado (PNG / JPG / SVG · vacío usa SVG vectorial)"
             value={logoUrl}
             onChange={setLogoUrl}
             fallbackLabel={nombreGym}

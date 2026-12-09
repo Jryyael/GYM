@@ -10,6 +10,7 @@ import {
   Dumbbell,
   Fingerprint,
   LifeBuoy,
+  Lock,
   LogOut,
   Monitor,
   Printer,
@@ -36,7 +37,8 @@ import {
 } from '../services/thermalPrinterService';
 import { subscribeSerialPortEvents } from '../services/accessHardwareService';
 import SafeImage from './SafeImage';
-import JsoLogo from './JsoLogo';
+import BlackHorseLogo from './BlackHorseLogo';
+import ShiftAnimatedBadge from './ShiftAnimatedBadge';
 import RoleBadge, { RoleIcon, normalizeRoleKey } from './RoleBadge';
 
 function formatOfficialNavRole(rol) {
@@ -61,6 +63,9 @@ export default function Navbar({
   onSelectTab,
   gymConfig,
   theme,
+  currentShift = 'Matutino',
+  isCashOpen = true,
+  onCloseCashShift,
   liveOccupancy,
   totalMembers,
   backendOnline,
@@ -393,32 +398,22 @@ export default function Navbar({
       <div className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 lg:px-8">
         {/* Compact Single-Band Top Row */}
         <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 py-1.5 sm:py-2">
-          {/* Left: Compact Brand + Occupancy + Quick Hardware Actions */}
+          {/* Left: Brand Identity (BLACK HORSE SVG / Custom Multi-Gym) + Occupancy + Quick Hardware Actions */}
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => onSelectTab('membresias')}
-              className="inline-flex items-center gap-2 text-left cursor-pointer group shrink-0"
+              className="inline-flex items-center text-left cursor-pointer group shrink-0 py-0.5"
             >
-              {gymConfig?.logoUrl ? (
-                <SafeImage
-                  src={gymConfig.logoUrl}
-                  fallbackLabel={gymConfig?.nombreGym || 'J$O'}
-                  className="h-8 w-8 rounded-lg shrink-0"
-                />
-              ) : (
-                <JsoLogo size="sm" className="shrink-0" />
-              )}
-              <div className="min-w-0 leading-tight">
-                <div className="flex items-center gap-1">
-                  <span className="text-sm sm:text-base font-extrabold tracking-tight truncate max-w-[160px] sm:max-w-[200px]">
-                    {gymConfig?.nombreGym || 'J$O'}
-                  </span>
-                </div>
-                <div className={`text-[9px] font-bold uppercase tracking-wider ${mutedText}`}>
-                  J$O
-                </div>
-              </div>
+              <BlackHorseLogo
+                variant="auto"
+                brandName={theme?.brandName || gymConfig?.nombreGym || 'BLACK HORSE'}
+                slogan={theme?.brandSlogan || gymConfig?.eslogan || 'WE MAKE PRO ATHLETES'}
+                logoUrl={gymConfig?.logoUrl}
+                accentColor={theme?.brandAccent || '#E10600'}
+                lightText={isDarkHeader}
+                size="sm"
+              />
             </button>
 
             <div
@@ -690,21 +685,47 @@ export default function Navbar({
                 })()}
             </div>
 
+            {/* Indicador decorado de turno (Sol / Luna) en formato compacto */}
+            <div className="hidden sm:inline-flex items-center shrink-0 origin-right scale-[0.92]">
+              <ShiftAnimatedBadge
+                shift={currentShift}
+                compact
+                labelPrefix="Turno"
+              />
+            </div>
+
             {onLockOrSwitchOperator && (
               <button
                 type="button"
                 onClick={onLockOrSwitchOperator}
-                title={`Turno: ${activeUser?.nombre || 'Admin'} (${activeRoleLabel}) — Cerrar Turno / Cambiar Operador`}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer shrink-0 ${subtleBorder} ${subtleBg} hover:border-neutral-950`}
+                title={`Turno: ${activeUser?.nombre || 'Admin'} (${activeRoleLabel}) — Cambiar operador`}
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer shrink-0 ${subtleBorder} ${subtleBg} hover:opacity-90`}
               >
                 <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
-                <span className="max-w-[110px] sm:max-w-[140px] truncate pointer-events-none">
+                <span className="max-w-[105px] truncate pointer-events-none">
                   {activeUser?.nombre || 'Admin'}
                 </span>
-                <span className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold pointer-events-none ${isDarkHeader ? 'bg-white/10 text-white' : 'bg-neutral-200/80 text-neutral-800'}`}>
+                <span className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold pointer-events-none ${isDarkHeader ? 'bg-white/15 text-white' : 'bg-neutral-200/80 text-neutral-800'}`}>
                   {activeRoleLabel}
                 </span>
-                <span className={`text-[10px] opacity-75 pointer-events-none hidden sm:inline`}>· Cambiar</span>
+                <span className="hidden xl:inline opacity-80 pointer-events-none">· Cambiar operador</span>
+              </button>
+            )}
+
+            {onCloseCashShift && canOperateReception && (
+              <button
+                type="button"
+                onClick={onCloseCashShift}
+                title={isCashOpen ? 'Ir a Cerrar Caja / Corte de Turno' : 'Caja cerrada · Ir a abrir turno'}
+                style={isCashOpen ? { backgroundColor: 'var(--brand-primary, #E10600)', color: '#FFFFFF' } : undefined}
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer shrink-0 shadow-2xs ${
+                  isCashOpen
+                    ? 'hover:opacity-90'
+                    : `border ${subtleBorder} ${subtleBg} opacity-80`
+                }`}
+              >
+                <Lock className="h-3 w-3 shrink-0 pointer-events-none" />
+                <span className="pointer-events-none">{isCashOpen ? 'Cerrar caja' : 'Caja cerrada'}</span>
               </button>
             )}
 

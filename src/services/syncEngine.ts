@@ -1962,12 +1962,24 @@ export function hydrateGymFromSupabaseRow(row: Record<string, any> = {}) {
     : 'active';
   const gymId = String(row.gym_id || row.id || 'default').trim();
   const slug = String(row.slug || gymId || 'default').trim().toLowerCase();
+  const hwCfg =
+    row.hardware_config && typeof row.hardware_config === 'object' ? row.hardware_config : null;
+  const brandCfg =
+    hwCfg?.brandConfig && typeof hwCfg.brandConfig === 'object' ? hwCfg.brandConfig : {};
   return {
     gym_id: gymId,
     id: gymId,
     slug,
-    nombreGym: row.nombre_gym || row.nombreGym || slug,
-    nombre_gym: row.nombre_gym || row.nombreGym || slug,
+    nombreGym: brandCfg.nombreGym || row.nombre_gym || row.nombreGym || 'BLACK HORSE',
+    nombre_gym: brandCfg.nombreGym || row.nombre_gym || row.nombreGym || 'BLACK HORSE',
+    eslogan: typeof brandCfg.eslogan === 'string' ? brandCfg.eslogan : 'WE MAKE PRO ATHLETES',
+    logoUrl: typeof brandCfg.logoUrl === 'string' ? brandCfg.logoUrl : '',
+    brandPrimary: typeof brandCfg.brandPrimary === 'string' ? brandCfg.brandPrimary : '#E10600',
+    brandAccent: typeof brandCfg.brandAccent === 'string' ? brandCfg.brandAccent : '#E10600',
+    coloresPorZona:
+      brandCfg.coloresPorZona && typeof brandCfg.coloresPorZona === 'object'
+        ? brandCfg.coloresPorZona
+        : undefined,
     ciudad: row.ciudad || '',
     estadoRep: row.estado_rep || '',
     duenoNombre: row.dueno_nombre || '',
@@ -1979,10 +1991,8 @@ export function hydrateGymFromSupabaseRow(row: Record<string, any> = {}) {
     status,
     activo: status !== 'suspended',
     suspended: status === 'suspended',
-    hardwareConfig:
-      row.hardware_config && typeof row.hardware_config === 'object' ? row.hardware_config : null,
-    hardware_config:
-      row.hardware_config && typeof row.hardware_config === 'object' ? row.hardware_config : null,
+    hardwareConfig: hwCfg,
+    hardware_config: hwCfg,
     createdAt: typeof row.created_at === 'string' ? row.created_at.slice(0, 10) : '',
     updated_at: row.updated_at || '',
   };
@@ -2689,6 +2699,52 @@ export async function updateGymStatusAndExpiryInCloud({
 /**
  * Guarda la configuración universal de hardware en `public.gyms.hardware_config` para el gimnasio activo.
  */
+export async function saveGymBrandConfigToCloud(
+  gymId: string,
+  brandConfig: Record<string, any>,
+  existingHardwareConfig: Record<string, any> = {}
+): Promise<{ ok: boolean; errorCode?: string; message: string }> {
+  const client = getSupabaseClient();
+  if (!client || !gymId) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const nowIso = new Date().toISOString();
+  const nextHardware = {
+    ...(existingHardwareConfig || {}),
+    brandConfig: {
+      gymId: effectiveGymId,
+      nombreGym: String(brandConfig?.nombreGym || 'BLACK HORSE').trim() || 'BLACK HORSE',
+      eslogan: String(brandConfig?.eslogan ?? 'WE MAKE PRO ATHLETES').trim(),
+      logoUrl: String(brandConfig?.logoUrl || ''),
+      brandPrimary: String(brandConfig?.brandPrimary || '#E10600').toUpperCase(),
+      brandAccent: String(brandConfig?.brandAccent || '#E10600').toUpperCase(),
+      coloresPorZona: brandConfig?.coloresPorZona || {},
+      updatedAt: nowIso,
+    },
+  };
+  try {
+    const { error } = await client
+      .from('gyms')
+      .update({
+        nombre_gym: nextHardware.brandConfig.nombreGym,
+        hardware_config: nextHardware,
+        updated_at: nowIso,
+      })
+      .eq('gym_id', effectiveGymId);
+    if (error) {
+      return { ok: false, errorCode: error.code || 'BRAND_CONFIG_ERROR', message: error.message };
+    }
+    return { ok: true, message: 'Personalización de marca sincronizada con Supabase.' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error guardando marca en la nube.',
+    };
+  }
+}
+
 export async function saveGymHardwareConfigToCloud(
   gymId: string,
   hardwareConfig: Record<string, any>

@@ -21,7 +21,7 @@ import {
   registerGymOwnerLocal,
   switchOperatorWithPin,
 } from '../services/gymApi';
-import JsoLogo from './JsoLogo';
+import BlackHorseLogo from './BlackHorseLogo';
 import RoleBadge, { RoleIcon } from './RoleBadge';
 import {
   isSupabaseAuthConfigured,
@@ -500,10 +500,14 @@ export default function StaffLoginPage({
   return (
     <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex flex-col justify-between p-4 sm:p-6">
       <header className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-        <JsoLogo
+        <BlackHorseLogo
+          variant="horizontal"
+          brandName={gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}
+          slogan={gymState?.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
+          logoUrl={gymState?.gymConfig?.logoUrl}
+          accentColor={gymState?.gymConfig?.brandAccent || '#E10600'}
+          lightText={false}
           size="md"
-          showWordmark
-          subtitle={gymState?.gymConfig?.nombreGym || 'Plataforma Multi-Gimnasio'}
         />
         <nav
           aria-label="Selector de paneles"
@@ -546,7 +550,17 @@ export default function StaffLoginPage({
       <main className="w-full max-w-2xl mx-auto my-8 space-y-4">
         <div className="rounded-2xl border border-neutral-200 bg-white p-6 sm:p-7 shadow-sm space-y-5">
           <div className="flex flex-col items-center text-center space-y-2">
-            <JsoLogo size="lg" />
+            <div className="rounded-2xl bg-[#09090B] px-5 py-3 shadow-sm">
+              <BlackHorseLogo
+                variant="horizontal"
+                brandName={gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}
+                slogan={gymState?.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
+                logoUrl={gymState?.gymConfig?.logoUrl}
+                accentColor={gymState?.gymConfig?.brandAccent || '#E10600'}
+                lightText
+                size="md"
+              />
+            </div>
             <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-500">
               <ShieldCheck className="h-3.5 w-3.5" />
               {mode === 'register' && allowMasterGymRegister

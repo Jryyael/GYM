@@ -889,12 +889,8 @@ export default function TurnstilePage({
         </div>
       )}
 
-      {/* Distribución 50/50 Equilibrada: Izquierda Hardware y App Windows | Derecha Control de Salidas y Aforo en Vivo */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        {/* MITAD IZQUIERDA: Hardware de Recepción y Estado de App Windows */}
-        <div className="space-y-3 min-w-0">
-          {/* Las 4 Tarjetas de Hardware en grid 2x2 compacto (lógica y eventos intactos) */}
-          <section className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+      {/* 1. Fila Horizontal Superior de 4 Tarjetas de Hardware (Lector, Torniquete, Escáner, Impresora) */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full">
         {/* Card 1: Lector de Huella */}
         <article className="rounded-2xl border border-neutral-200 bg-white p-4 flex flex-col justify-between gap-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -1219,11 +1215,139 @@ export default function TurnstilePage({
             </button>
           </div>
         </article>
-          </section>
+      </section>
 
+      {/* 2. Debajo de las 4 Tarjetas: 2 Columnas (Control de Salidas y Aforo | Hardware y App de Windows) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        {/* COLUMNA IZQUIERDA: Control de Salidas (manual 1 clic) y Aforo en Vivo */}
+        <section className="w-full rounded-2xl border border-neutral-200 bg-white p-4 space-y-3.5 min-w-0 order-2 lg:order-1">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-neutral-100 pb-3">
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-extrabold text-neutral-950 flex items-center gap-2">
+                <LogOut className="h-4 w-4 shrink-0" /> Control de Salidas y Aforo en Vivo
+              </h2>
+              <p className="text-[11px] text-neutral-500 mt-0.5">
+                {exitMode === 'huella'
+                  ? 'Huella automática activa al salir del gimnasio.'
+                  : 'Salida libre con botón físico o registro manual en 1 clic.'}
+              </p>
+            </div>
+
+            <div className="inline-flex rounded-xl bg-neutral-100 p-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => onChangeExitMode?.('huella')}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                  exitMode === 'huella'
+                    ? 'bg-neutral-950 text-white shadow-xs'
+                    : 'text-neutral-700 hover:text-neutral-950'
+                }`}
+              >
+                Con Huella
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeExitMode?.('boton')}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                  exitMode === 'boton'
+                    ? 'bg-neutral-950 text-white shadow-xs'
+                    : 'text-neutral-700 hover:text-neutral-950'
+                }`}
+              >
+                Botón Libre
+              </button>
+            </div>
+          </div>
+
+          {/* Aforo compacto + botón 1 clic */}
+          <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
+                Aforo actual en vivo
+              </div>
+              <div className="font-mono text-2xl font-black text-neutral-950">
+                {liveOccupancy} <span className="text-sm font-bold text-neutral-400">/ {gymConfig?.capacidadMaxima || 120}</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                onSimulateExit?.({ modeOverride: 'boton', method: 'Botón Torniquete' });
+                setTurnstileMessage('Salida anónima por botón registrada (-1 aforo).');
+              }}
+              style={exitMode === 'boton' ? theme?.buttonStyle : undefined}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
+                exitMode === 'boton'
+                  ? 'hover:opacity-90'
+                  : 'border border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950'
+              }`}
+            >
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
+              Registrar Salida Manual (-1)
+            </button>
+          </div>
+
+          {/* Socios en piso ahora */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-neutral-600 inline-flex items-center gap-1.5">
+                <Users className="h-3.5 w-3.5" />
+                Socios en piso ahora ({membersOnFloor.length})
+              </span>
+            </div>
+
+            {membersOnFloor.length === 0 ? (
+              <p className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-6 text-center text-xs text-neutral-500">
+                Ningún socio marcado dentro del gimnasio en este momento.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+                {membersOnFloor.map((m) => (
+                  <div
+                    key={`floor-${m.id}`}
+                    className="flex items-center justify-between gap-2.5 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <SafeImage
+                        src={m.fotoUrl}
+                        fallbackLabel={m.nombre}
+                        className="h-9 w-9 rounded-lg shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-neutral-950 truncate">
+                          {m.nombre}
+                        </div>
+                        <div className="text-[11px] text-neutral-500 truncate">
+                          {m.ultimaVisita || 'En piso'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSimulateExit?.({
+                          memberId: m.id,
+                          method: 'Salida manual recepción',
+                        })
+                      }
+                      className="shrink-0 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 hover:bg-neutral-950 hover:text-white transition cursor-pointer"
+                    >
+                      Marcar salida
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* COLUMNA DERECHA: Hardware y App de Windows + Controles Biométricos/USB */}
+        <div className="space-y-3 min-w-0 order-1 lg:order-2">
           <LocalBridgeConnectorCard compact compactInstallerOnly gymConfig={gymConfig} theme={theme} />
 
-          {/* Controles rápidos biométricos y USB (sin bloque redundante de Checador) */}
+          {/* Controles rápidos biométricos y USB (lógica y listeners intactos) */}
           <section className="w-full rounded-2xl border border-neutral-200 bg-white overflow-hidden">
             <div className="bg-neutral-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -1391,130 +1515,6 @@ export default function TurnstilePage({
             </div>
           )}
         </div>
-
-        {/* MITAD DERECHA: Control de Salidas (manual 1 clic) y Aforo en Vivo */}
-        <section className="w-full rounded-2xl border border-neutral-200 bg-white p-4 space-y-3.5 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-neutral-100 pb-3">
-            <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-extrabold text-neutral-950 flex items-center gap-2">
-                <LogOut className="h-4 w-4 shrink-0" /> Control de Salidas y Aforo
-              </h2>
-              <p className="text-[11px] text-neutral-500 mt-0.5">
-                {exitMode === 'huella'
-                  ? 'Huella automática activa al salir del gimnasio.'
-                  : 'Salida libre con botón físico o registro manual en 1 clic.'}
-              </p>
-            </div>
-
-            <div className="inline-flex rounded-xl bg-neutral-100 p-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => onChangeExitMode?.('huella')}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                  exitMode === 'huella'
-                    ? 'bg-neutral-950 text-white shadow-xs'
-                    : 'text-neutral-700 hover:text-neutral-950'
-                }`}
-              >
-                Con Huella
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeExitMode?.('boton')}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                  exitMode === 'boton'
-                    ? 'bg-neutral-950 text-white shadow-xs'
-                    : 'text-neutral-700 hover:text-neutral-950'
-                }`}
-              >
-                Botón Libre
-              </button>
-            </div>
-          </div>
-
-          {/* Aforo compacto + botón 1 clic */}
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
-                Aforo actual en vivo
-              </div>
-              <div className="font-mono text-2xl font-black text-neutral-950">
-                {liveOccupancy} <span className="text-sm font-bold text-neutral-400">/ {gymConfig?.capacidadMaxima || 120}</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                onSimulateExit?.({ modeOverride: 'boton', method: 'Botón Torniquete' });
-                setTurnstileMessage('Salida anónima por botón registrada (-1 aforo).');
-              }}
-              style={exitMode === 'boton' ? theme?.buttonStyle : undefined}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
-                exitMode === 'boton'
-                  ? 'hover:opacity-90'
-                  : 'border border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950'
-              }`}
-            >
-              <LogOut className="h-3.5 w-3.5 shrink-0" />
-              Registrar Salida Manual (-1)
-            </button>
-          </div>
-
-          {/* Socios en piso ahora */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-neutral-600 inline-flex items-center gap-1.5">
-                <Users className="h-3.5 w-3.5" />
-                Socios en piso ahora ({membersOnFloor.length})
-              </span>
-            </div>
-
-            {membersOnFloor.length === 0 ? (
-              <p className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-6 text-center text-xs text-neutral-500">
-                Ningún socio marcado dentro del gimnasio en este momento.
-              </p>
-            ) : (
-              <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-                {membersOnFloor.map((m) => (
-                  <div
-                    key={`floor-${m.id}`}
-                    className="flex items-center justify-between gap-2.5 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <SafeImage
-                        src={m.fotoUrl}
-                        fallbackLabel={m.nombre}
-                        className="h-9 w-9 rounded-lg shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-neutral-950 truncate">
-                          {m.nombre}
-                        </div>
-                        <div className="text-[11px] text-neutral-500 truncate">
-                          {m.ultimaVisita || 'En piso'}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSimulateExit?.({
-                          memberId: m.id,
-                          method: 'Salida manual recepción',
-                        })
-                      }
-                      className="shrink-0 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 hover:bg-neutral-950 hover:text-white transition cursor-pointer"
-                    >
-                      Marcar salida
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
       </div>
     </div>
   );

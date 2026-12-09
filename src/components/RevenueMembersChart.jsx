@@ -2,12 +2,33 @@ import React, { useMemo, useState } from 'react';
 import { formatMXN } from '../utils/storage';
 
 const SHORT_MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const FULL_MONTHS = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
 
 const METRICS = [
   { id: 'totales', label: 'Ingresos totales' },
   { id: 'membresias', label: 'Membresías' },
   { id: 'mostrador', label: 'Mostrador' },
 ];
+
+function formatCompactMoney(val) {
+  const num = Number(val) || 0;
+  if (num >= 1000000) return `$${(num / 1000000).toFixed(1)}M`;
+  if (num >= 1000) return `$${(num / 1000).toFixed(1)}k`;
+  return `$${Math.round(num)}`;
+}
 
 function getCutMonthKey(cut) {
   if (cut?.fechaISO && /^\d{4}-\d{2}/.test(cut.fechaISO)) {
@@ -17,17 +38,24 @@ function getCutMonthKey(cut) {
   return match ? match[1] : null;
 }
 
-export function computeMonthlyRevenueSeries(transactions = [], shiftHistory = []) {
+export function computeMonthlyRevenueSeries(
+  transactions = [],
+  shiftHistory = [],
+  targetYear = new Date().getFullYear(),
+  targetMonthIdx = new Date().getMonth()
+) {
   const now = new Date();
-  const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const realCurrentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const targetMonthKey = `${targetYear}-${String(targetMonthIdx + 1).padStart(2, '0')}`;
 
   const monthMap = new Map();
-  const ensureMonth = (key, label, isCurrent) => {
+  const ensureMonth = (key, label, isTarget) => {
     if (!monthMap.has(key)) {
       monthMap.set(key, {
         key,
         label,
-        isCurrent,
+        isCurrent: key === realCurrentMonthKey,
+        isTarget,
         membresias: 0,
         mostrador: 0,
         totales: 0,
@@ -39,10 +67,10 @@ export function computeMonthlyRevenueSeries(transactions = [], shiftHistory = []
 
   const months = [];
   for (let offset = 5; offset >= 0; offset -= 1) {
-    const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+    const d = new Date(targetYear, targetMonthIdx - offset, 1);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const label = `${SHORT_MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`;
-    months.push(ensureMonth(key, label, key === currentMonthKey));
+    months.push(ensureMonth(key, label, key === targetMonthKey));
   }
 
   (shiftHistory || []).forEach((cut) => {
@@ -57,22 +85,32 @@ export function computeMonthlyRevenueSeries(transactions = [], shiftHistory = []
     entry.cortesCount += 1;
   });
 
-  const currentEntry = monthMap.get(currentMonthKey);
-  if (currentEntry) {
-    (transactions || []).forEach((t) => {
-      if (t.anulada) return;
-      const amt = Number(t.montoMXN) || 0;
-      if (t.origen === 'Mostrador') {
-        currentEntry.mostrador += amt;
-      } else {
-        currentEntry.membresias += amt;
-      }
-      currentEntry.totales += amt;
-    });
-  }
+  (transactions || []).forEach((t) => {
+    if (t.anulada) return;
+    const txKey = String(t.fecha || realCurrentMonthKey).slice(0, 7);
+    const entry = monthMap.get(txKey) || monthMap.get(realCurrentMonthKey);
+    if (!entry || !monthMap.has(txKey)) return;
+    const amt = Number(t.montoMXN) || 0;
+    if (t.origen === 'Mostrador') {
+      entry.mostrador += amt;
+    } else {
+      entry.membresias += amt;
+    }
+    entry.totales += amt;
+  });
 
-  const prevMonth = months[months.length - 2] || { label: 'Mes pasado', totales: 0, membresias: 0, mostrador: 0 };
-  const currMonth = months[months.length - 1] || { label: 'Este mes', totales: 0, membresias: 0, mostrador: 0 };
+  const prevMonth = months[months.length - 2] || {
+    label: 'Mes anterior',
+    totales: 0,
+    membresias: 0,
+    mostrador: 0,
+  };
+  const currMonth = months[months.length - 1] || {
+    label: 'Mes consultado',
+    totales: 0,
+    membresias: 0,
+    mostrador: 0,
+  };
   const diffTotales = (currMonth.totales || 0) - (prevMonth.totales || 0);
   const diffPct =
     prevMonth.totales > 0
@@ -96,14 +134,42 @@ export default function RevenueMembersChart({
   theme,
   compact = false,
 }) {
+  const now = new Date();
   const [metric, setMetric] = useState('totales');
+  const [selectedYear, setSelectedYear] = useState(now.getFullYear());
+  const [selectedMonthIdx, setSelectedMonthIdx] = useState(now.getMonth());
   const [selectedKey, setSelectedKey] = useState(null);
+  const [hoveredKey, setHoveredKey] = useState(null);
+
+  const availableYears = useMemo(() => {
+    const yrs = new Set([now.getFullYear(), now.getFullYear() - 1]);
+    (transactions || []).forEach((t) => {
+      const y = Number(String(t?.fecha || '').slice(0, 4));
+      if (y >= 2020 && y <= 2100) yrs.add(y);
+    });
+    (shiftHistory || []).forEach((cut) => {
+      const k = getCutMonthKey(cut);
+      const y = Number(String(k || '').slice(0, 4));
+      if (y >= 2020 && y <= 2100) yrs.add(y);
+    });
+    return Array.from(yrs).sort((a, b) => b - a);
+  }, [transactions, shiftHistory]);
 
   const { series, prevMonth, currMonth } = useMemo(
-    () => computeMonthlyRevenueSeries(transactions, shiftHistory),
-    [transactions, shiftHistory]
+    () =>
+      computeMonthlyRevenueSeries(
+        transactions,
+        shiftHistory,
+        Number(selectedYear),
+        Number(selectedMonthIdx)
+      ),
+    [transactions, shiftHistory, selectedYear, selectedMonthIdx]
   );
-  const selectedPoint = series.find((s) => s.key === selectedKey) || currMonth;
+
+  const activePoint =
+    series.find((s) => s.key === hoveredKey) ||
+    series.find((s) => s.key === selectedKey) ||
+    currMonth;
 
   const prevVal = prevMonth[metric] || 0;
   const currVal = currMonth[metric] || 0;
@@ -111,58 +177,96 @@ export default function RevenueMembersChart({
   const diffPct = prevVal > 0 ? Math.round((diffVal / prevVal) * 100) : currVal > 0 ? 100 : 0;
 
   const maxVal = Math.max(1000, ...series.map((s) => s[metric] || 0));
+  const brandAccent = theme?.accentColor || 'var(--brand-accent, #E10600)';
 
   const chartWidth = 680;
-  const chartHeight = 230;
-  const padLeft = 56;
-  const padRight = 20;
-  const padTop = 30;
-  const padBottom = 34;
+  const chartHeight = 235;
+  const padLeft = 58;
+  const padRight = 22;
+  const padTop = 32;
+  const padBottom = 36;
   const plotW = chartWidth - padLeft - padRight;
   const plotH = chartHeight - padTop - padBottom;
   const stepX = plotW / series.length;
 
   return (
     <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6 space-y-4 min-w-0">
-      {/* Header + Metric Switcher */}
-      <div className="flex flex-col gap-3">
+      {/* Header + Month/Year Selector + Metric Switcher */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h2 className="text-base sm:text-lg font-extrabold text-neutral-950">
             Comparativo de Ingresos ({prevMonth.label} vs. {currMonth.label})
           </h2>
-          <p className="text-xs sm:text-sm text-neutral-600">
-            Cortes cerrados + turno abierto en curso.
+          <p className="text-xs sm:text-sm text-neutral-500">
+            Selecciona mes y año para consultar cortes cerrados y turno en curso.
           </p>
         </div>
 
-        <div className="inline-flex flex-wrap gap-1 rounded-xl border border-neutral-200 bg-neutral-100 p-1 self-start max-w-full">
-          {METRICS.map((m) => {
-            const active = metric === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMetric(m.id)}
-                style={active ? theme?.buttonStyle : undefined}
-                className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer ${
-                  active ? '' : 'text-neutral-700 hover:text-neutral-950'
-                }`}
-              >
-                {m.label}
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-neutral-50 px-2.5 py-1">
+            <label className="text-[11px] font-bold text-neutral-500">Mes:</label>
+            <select
+              aria-label="Seleccionar mes de comparativo"
+              value={selectedMonthIdx}
+              onChange={(e) => {
+                setSelectedMonthIdx(Number(e.target.value));
+                setSelectedKey(null);
+              }}
+              className="bg-transparent text-xs font-extrabold text-neutral-950 focus:outline-none cursor-pointer"
+            >
+              {FULL_MONTHS.map((mName, idx) => (
+                <option key={mName} value={idx}>
+                  {mName}
+                </option>
+              ))}
+            </select>
+            <span className="text-neutral-300">|</span>
+            <select
+              aria-label="Seleccionar año de comparativo"
+              value={selectedYear}
+              onChange={(e) => {
+                setSelectedYear(Number(e.target.value));
+                setSelectedKey(null);
+              }}
+              className="bg-transparent font-mono text-xs font-extrabold text-neutral-950 focus:outline-none cursor-pointer"
+            >
+              {availableYears.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="inline-flex flex-wrap gap-1 rounded-xl border border-neutral-200 bg-neutral-100 p-1 max-w-full">
+            {METRICS.map((m) => {
+              const active = metric === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setMetric(m.id)}
+                  style={active ? theme?.buttonStyle : undefined}
+                  className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                    active ? '' : 'text-neutral-700 hover:text-neutral-950'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* Prominent Mes Pasado vs Este Mes & Tendencia KPI Cards (shown in full-width mode) */}
+      {/* Prominent Mes Anterior vs Mes Consultado KPI Cards */}
       {!compact && (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
-          <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
-            Mes pasado ({prevMonth.label})
+          <div className="text-xs font-bold uppercase tracking-wide text-neutral-500">
+            Mes anterior ({prevMonth.label})
           </div>
-          <div className="font-mono text-2xl font-extrabold text-neutral-900 mt-1">
+          <div className="font-mono text-2xl font-black text-neutral-900 mt-1">
             {formatMXN(prevVal)}
           </div>
           <div className="text-xs text-neutral-500 mt-0.5">
@@ -170,35 +274,62 @@ export default function RevenueMembersChart({
           </div>
         </div>
 
-        <div className="rounded-xl border border-neutral-950 bg-neutral-950 text-white p-4">
-          <div className="text-xs font-semibold uppercase tracking-wide text-neutral-300">
-            Lo que va de este mes ({currMonth.label})
+        <div className="rounded-xl border border-neutral-950 bg-[#09090B] text-white p-4">
+          <div className="text-xs font-bold uppercase tracking-wide text-zinc-400">
+            {currMonth.isCurrent ? 'Lo que va de este mes' : 'Mes consultado'} ({currMonth.label})
           </div>
-          <div className="font-mono text-2xl font-extrabold mt-1">
+          <div className="font-mono text-2xl font-black mt-1 text-white">
             {formatMXN(currVal)}
           </div>
-          <div className="text-xs text-neutral-300 mt-0.5">
+          <div className="text-xs text-zinc-300 mt-0.5">
             Memb. {formatMXN(currMonth.membresias)} · Mostr. {formatMXN(currMonth.mostrador)}
           </div>
         </div>
 
         <div className="rounded-xl border border-neutral-200 bg-white p-4">
-          <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
-            Diferencia vs. mes pasado
+          <div className="text-xs font-bold uppercase tracking-wide text-neutral-500">
+            Diferencia vs. {prevMonth.label}
           </div>
-          <div className="font-mono text-2xl font-extrabold text-neutral-950 mt-1">
+          <div
+            className={`font-mono text-2xl font-black mt-1 ${
+              diffVal >= 0 ? 'text-emerald-700' : 'text-neutral-950'
+            }`}
+          >
             {diffVal >= 0 ? `+${formatMXN(diffVal)}` : formatMXN(diffVal)}
           </div>
           <div className="text-xs text-neutral-600 mt-0.5">
             {diffVal >= 0
-              ? `+${diffPct}% arriba del mes anterior`
-              : `${diffPct}% respecto al cierre del mes pasado (mes en curso)`}
+              ? `+${diffPct}% arriba de ${prevMonth.label}`
+              : `${diffPct}% respecto al cierre de ${prevMonth.label}`}
           </div>
         </div>
       </div>
       )}
 
-      {/* Monochrome SVG Bar Chart */}
+      {/* Clean Legend + Hover Tooltip Summary */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-neutral-600">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: brandAccent }} />
+            Mes consultado ({currMonth.label})
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <span className="h-2.5 w-2.5 rounded-sm bg-neutral-900" />
+            Mes anterior ({prevMonth.label})
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <span className="h-2.5 w-2.5 rounded-sm bg-neutral-300" />
+            Histórico
+          </span>
+        </div>
+        {activePoint && (
+          <span className="font-mono font-bold text-neutral-900">
+            {activePoint.label}: {formatMXN(activePoint[metric] || 0)}
+          </span>
+        )}
+      </div>
+
+      {/* Crisp SVG Bar Chart with Readable Non-Crowded Labels */}
       <div className="w-full overflow-hidden">
         <svg
           viewBox={`0 0 ${chartWidth} ${chartHeight}`}
@@ -217,6 +348,7 @@ export default function RevenueMembersChart({
                   x2={chartWidth - padRight}
                   y2={y}
                   stroke="#E5E5E5"
+                  strokeDasharray={ratio === 0 ? undefined : '3 3'}
                   strokeWidth="1"
                 />
                 <text
@@ -227,7 +359,7 @@ export default function RevenueMembersChart({
                   fill="#737373"
                   fontFamily="ui-monospace, monospace"
                 >
-                  ${labelVal >= 1000 ? `${(labelVal / 1000).toFixed(1)}k` : labelVal}
+                  {formatCompactMoney(labelVal)}
                 </text>
               </g>
             );
@@ -235,48 +367,55 @@ export default function RevenueMembersChart({
 
           {series.map((pt, i) => {
             const val = pt[metric] || 0;
-            const barW = Math.min(54, stepX * 0.56);
+            const barW = Math.min(48, stepX * 0.52);
             const cx = padLeft + stepX * i + stepX / 2;
             const barH = Math.max(4, (val / maxVal) * plotH);
             const x = cx - barW / 2;
             const y = padTop + plotH - barH;
-            const isCurr = pt.isCurrent;
+            const isTarget = i === series.length - 1;
             const isPrev = i === series.length - 2;
-            const isSelected = selectedPoint?.key === pt.key;
+            const isActive = hoveredKey === pt.key || selectedKey === pt.key;
 
-            const fill = isCurr
-              ? '#0A0A0A'
+            const fill = isTarget
+              ? brandAccent
               : isPrev
+              ? '#09090B'
+              : isActive
               ? '#525252'
-              : isSelected
-              ? '#262626'
-              : '#D4D4D4';
+              : '#D4D4D8';
 
             return (
               <g
                 key={pt.key}
+                onMouseEnter={() => setHoveredKey(pt.key)}
+                onMouseLeave={() => setHoveredKey(null)}
                 onClick={() => setSelectedKey(pt.key)}
                 className="cursor-pointer"
               >
+                <title>
+                  {`${pt.label}: Total ${formatMXN(pt.totales)} · Membresías ${formatMXN(pt.membresias)} · Mostrador ${formatMXN(pt.mostrador)}`}
+                </title>
                 <rect x={x} y={y} width={barW} height={barH} rx="6" fill={fill} />
-                <text
-                  x={cx}
-                  y={y - 7}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fontWeight="700"
-                  fill="#0A0A0A"
-                  fontFamily="ui-monospace, monospace"
-                >
-                  {formatMXN(val)}
-                </text>
+                {(val > 0 || isTarget || isPrev || isActive) && (
+                  <text
+                    x={cx}
+                    y={y - 7}
+                    textAnchor="middle"
+                    fontSize="11"
+                    fontWeight="700"
+                    fill={isTarget || isActive ? '#09090B' : '#525252'}
+                    fontFamily="ui-monospace, monospace"
+                  >
+                    {formatCompactMoney(val)}
+                  </text>
+                )}
                 <text
                   x={cx}
                   y={chartHeight - 10}
                   textAnchor="middle"
                   fontSize="12"
-                  fontWeight={isCurr || isPrev ? '700' : '500'}
-                  fill={isCurr || isPrev ? '#0A0A0A' : '#525252'}
+                  fontWeight={isTarget || isPrev || isActive ? '800' : '500'}
+                  fill={isTarget || isPrev || isActive ? '#09090B' : '#525252'}
                 >
                   {pt.label}
                 </text>
@@ -287,15 +426,15 @@ export default function RevenueMembersChart({
       </div>
 
       {/* Selected Month Detail Strip */}
-      {selectedPoint && (
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+      {activePoint && (
+        <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
           <span className="font-bold text-neutral-950">
-            Mes seleccionado: {selectedPoint.label} {selectedPoint.isCurrent ? '(En curso)' : ''}
+            Mes seleccionado: {activePoint.label} {activePoint.isCurrent ? '(En curso)' : ''}
           </span>
           <div className="flex flex-wrap items-center gap-4 font-mono text-neutral-800">
-            <span>Total: {formatMXN(selectedPoint.totales)}</span>
-            <span>Membresías: {formatMXN(selectedPoint.membresias)}</span>
-            <span>Mostrador: {formatMXN(selectedPoint.mostrador)}</span>
+            <span>Total: <strong>{formatMXN(activePoint.totales)}</strong></span>
+            <span>Membresías: <strong>{formatMXN(activePoint.membresias)}</strong></span>
+            <span>Mostrador: <strong>{formatMXN(activePoint.mostrador)}</strong></span>
           </div>
         </div>
       )}

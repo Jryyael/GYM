@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, BarChart3, Clock, FileDown, TrendingUp, UserCheck, Users } from 'lucide-react';
+import { Award, BarChart3, Clock, FileDown, TrendingUp, UserCheck, Users, X } from 'lucide-react';
 import RevenueMembersChart from '../components/RevenueMembersChart';
 import { computeCashSummary } from '../services/gymApi';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
@@ -82,7 +82,7 @@ export default function ReportsAndCutsPage({
   const [periodFilter, setPeriodFilter] = useState('todos'); // 'todos' | 'este_mes' | 'mes_pasado'
   const [dateFilter, setDateFilter] = useState('');
   const [workerFilter, setWorkerFilter] = useState('Todos');
-  const [expandedId, setExpandedId] = useState(null);
+  const [expandedCorteId, setExpandedCorteId] = useState(null);
 
   const now = new Date();
   const today = toISODate(now);
@@ -320,15 +320,16 @@ export default function ReportsAndCutsPage({
     };
 
     const closedRows = (shiftHistory || [])
-      .map((cut) => {
+      .map((cut, idx) => {
         const fechaISO =
           cut.fechaISO || String(cut.fecha || '').match(/(\d{4}-\d{2}-\d{2})/)?.[1] || '';
         const horaCierre =
           cut.horaCierre ||
           String(cut.fecha || '').match(/(\d{2}:\d{2})/)?.[1] ||
           'Cierre';
+        const safeId = cut.id ? String(cut.id) : `cut-${fechaISO || 'nd'}-${cut.turno || 'G'}-${idx}`;
         return {
-          id: cut.id,
+          id: safeId,
           isOpen: false,
           fechaISO,
           horaLabel: `Cierre ${horaCierre}`,
@@ -553,40 +554,41 @@ export default function ReportsAndCutsPage({
         </div>
       </section>
 
-      {/* 3 Analytical SaaS Cards */}
+      {/* 3 Analytical SaaS Cards — Gráficas Claras */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Card 1: Ingresos por Categoría */}
-        <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-3">
+        <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-3 shadow-2xs">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-neutral-500 flex items-center gap-1.5">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-neutral-600 flex items-center gap-1.5">
               <BarChart3 className="h-3.5 w-3.5 text-neutral-950" /> Ingresos por categoría
             </h2>
+            <span className="font-mono text-[11px] font-bold text-neutral-400">100%</span>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-3">
             <div>
-              <div className="flex justify-between text-xs font-semibold mb-1">
-                <span>Membresías</span>
-                <span className="font-mono font-bold">
-                  {formatMXN(categoryStats.membTotal)} ({categoryStats.membPct}%)
+              <div className="flex justify-between text-xs font-semibold mb-1.5">
+                <span className="text-neutral-800">Membresías</span>
+                <span className="font-mono font-bold text-neutral-950">
+                  {formatMXN(categoryStats.membTotal)} · {categoryStats.membPct}%
                 </span>
               </div>
-              <div className="h-2 w-full rounded-full bg-neutral-100 overflow-hidden">
+              <div className="h-2.5 w-full rounded-full bg-neutral-100 overflow-hidden">
                 <div
-                  className="h-full bg-neutral-950 rounded-full"
-                  style={{ width: `${categoryStats.membPct}%` }}
+                  className="h-full rounded-full transition-all"
+                  style={{ width: `${categoryStats.membPct}%`, backgroundColor: 'var(--brand-primary, #E10600)' }}
                 />
               </div>
             </div>
             <div>
-              <div className="flex justify-between text-xs font-semibold mb-1">
-                <span>Mostrador (POS)</span>
-                <span className="font-mono font-bold">
-                  {formatMXN(categoryStats.posTotal)} ({categoryStats.posPct}%)
+              <div className="flex justify-between text-xs font-semibold mb-1.5">
+                <span className="text-neutral-800">Mostrador (POS)</span>
+                <span className="font-mono font-bold text-neutral-950">
+                  {formatMXN(categoryStats.posTotal)} · {categoryStats.posPct}%
                 </span>
               </div>
-              <div className="h-2 w-full rounded-full bg-neutral-100 overflow-hidden">
+              <div className="h-2.5 w-full rounded-full bg-neutral-100 overflow-hidden">
                 <div
-                  className="h-full bg-emerald-600 rounded-full"
+                  className="h-full bg-neutral-900 rounded-full transition-all"
                   style={{ width: `${categoryStats.posPct}%` }}
                 />
               </div>
@@ -595,24 +597,27 @@ export default function ReportsAndCutsPage({
         </div>
 
         {/* Card 2: Horas pico de asistencia por huella */}
-        <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-3">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-neutral-500 flex items-center gap-1.5">
+        <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-3 shadow-2xs">
+          <h2 className="text-xs font-extrabold uppercase tracking-wider text-neutral-600 flex items-center gap-1.5">
             <Clock className="h-3.5 w-3.5 text-neutral-950" /> Horas pico (Huella)
           </h2>
           {peakHours.items.length === 0 ? (
             <p className="text-xs text-neutral-400 py-3">Sin registros de entradas todavía.</p>
           ) : (
-            <div className="space-y-1.5">
-              {peakHours.items.map((item) => (
-                <div key={item.label} className="flex items-center gap-2 text-xs">
-                  <span className="font-mono font-bold w-12 text-neutral-700">{item.label}</span>
-                  <div className="flex-1 h-2 rounded-full bg-neutral-100 overflow-hidden">
+            <div className="space-y-2">
+              {peakHours.items.map((item, idx) => (
+                <div key={item.label} className="flex items-center gap-2.5 text-xs">
+                  <span className="font-mono font-bold w-12 text-neutral-800">{item.label}</span>
+                  <div className="flex-1 h-2.5 rounded-full bg-neutral-100 overflow-hidden">
                     <div
-                      className="h-full bg-neutral-950 rounded-full"
-                      style={{ width: `${Math.round((item.count / peakHours.maxCount) * 100)}%` }}
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${Math.round((item.count / peakHours.maxCount) * 100)}%`,
+                        backgroundColor: idx === 0 ? 'var(--brand-accent, #E10600)' : '#18181B',
+                      }}
                     />
                   </div>
-                  <span className="font-mono text-[11px] font-bold text-neutral-600 w-10 text-right">
+                  <span className="font-mono text-[11px] font-bold text-neutral-700 w-12 text-right">
                     {item.count} ent.
                   </span>
                 </div>
@@ -622,21 +627,22 @@ export default function ReportsAndCutsPage({
         </div>
 
         {/* Card 3: Retención / Vencidos */}
-        <div className="rounded-2xl border border-neutral-200 bg-white p-4 flex flex-col justify-between space-y-2">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-neutral-500 flex items-center gap-1.5">
+        <div className="rounded-2xl border border-neutral-200 bg-white p-4 flex flex-col justify-between space-y-2.5 shadow-2xs">
+          <h2 className="text-xs font-extrabold uppercase tracking-wider text-neutral-600 flex items-center gap-1.5">
             <Users className="h-3.5 w-3.5 text-neutral-950" /> Tasa de retención
           </h2>
-          <div className="flex items-baseline justify-between">
-            <span className="font-mono text-3xl font-extrabold text-neutral-950">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="font-mono text-3xl font-black text-neutral-950 leading-none">
               {retentionStats.rate}%
             </span>
-            <span className="text-xs text-neutral-500">
-              {retentionStats.active} al día / {retentionStats.expired} vencidos
+            <span className="text-xs font-semibold text-neutral-600">
+              <strong className="text-emerald-700">{retentionStats.active}</strong> al día ·{' '}
+              <strong className="text-red-600">{retentionStats.expired}</strong> vencidos
             </span>
           </div>
-          <div className="h-2 w-full rounded-full bg-red-100 overflow-hidden">
+          <div className="h-2.5 w-full rounded-full bg-red-100 overflow-hidden">
             <div
-              className="h-full bg-emerald-600 rounded-full"
+              className="h-full bg-emerald-600 rounded-full transition-all"
               style={{ width: `${retentionStats.rate}%` }}
             />
           </div>
@@ -702,16 +708,20 @@ export default function ReportsAndCutsPage({
           </div>
         </div>
 
-        {/* Tarjetas de Cortes con Fecha Grande como Título y Ancho Proporcionado */}
+        {/* Tarjetas de Cortes con Fecha Grande como Título, Ancho Proporcionado y Modal Controlado por ID */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 max-w-5xl">
           {dailyRows.map((row) => {
-            const isExpanded = expandedId === row.id;
+            const isSelected = expandedCorteId === row.id;
             const detailCount = row.detalles.length || row.movimientosCount || 0;
             return (
               <div
                 key={`cut-card-${row.id}`}
-                className={`rounded-2xl border border-neutral-200 p-4 space-y-3 shadow-2xs ${
-                  row.isOpen ? 'bg-neutral-50/90 border-neutral-950/20' : 'bg-white'
+                className={`rounded-2xl border p-4 space-y-3 shadow-2xs transition ${
+                  isSelected
+                    ? 'border-neutral-950 bg-neutral-50 ring-1 ring-neutral-950/15'
+                    : row.isOpen
+                    ? 'border-neutral-950/25 bg-neutral-50/90'
+                    : 'border-neutral-200 bg-white'
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -759,23 +769,118 @@ export default function ReportsAndCutsPage({
 
                 <button
                   type="button"
-                  onClick={() => setExpandedId(isExpanded ? null : row.id)}
-                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setExpandedCorteId((prev) => (prev === row.id ? null : row.id));
+                  }}
+                  style={isSelected ? theme?.buttonStyle : undefined}
+                  className={`w-full rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    isSelected
+                      ? 'border-transparent'
+                      : 'border-neutral-300 bg-white text-neutral-800 hover:border-neutral-950'
+                  }`}
                 >
-                  {isExpanded ? 'Ocultar detalles' : `Ver detalles (${detailCount})`}
+                  {isSelected ? 'Ocultar detalles' : `Ver detalles (${detailCount})`}
                 </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
-                {isExpanded && (
-                  <div className="pt-2 border-t border-neutral-200 space-y-2 max-h-60 overflow-y-auto">
-                    {row.detalles.length === 0 ? (
-                      <p className="text-xs text-neutral-500 text-center py-2">
-                        Sin movimientos detallados para este corte.
-                      </p>
-                    ) : (
-                      row.detalles.map((d) => (
+      {/* Modal Limpio de Detalles del Corte (evita saltos erráticos del grid y cierra el anterior) */}
+      {(() => {
+        const selectedCorte = dailyRows.find((r) => r.id === expandedCorteId);
+        if (!selectedCorte) return null;
+        const mm = selectedCorte.porMetodo || resolveCutMethodMap(selectedCorte);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Detalles del corte ${formatLargeCutDate(selectedCorte.fechaISO)}`}
+            onClick={() => setExpandedCorteId(null)}
+            className="fixed inset-0 z-[9998] flex items-center justify-center bg-neutral-950/75 backdrop-blur-xs p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl rounded-2xl border border-neutral-200 bg-white text-neutral-950 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+            >
+              <div className="flex items-start justify-between gap-3 bg-[#09090B] px-5 py-4 text-white">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-lg sm:text-xl font-black capitalize">
+                      {formatLargeCutDate(selectedCorte.fechaISO)}
+                    </h3>
+                    <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-white">
+                      {selectedCorte.dayBadge}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    {selectedCorte.turno} · {selectedCorte.horaLabel} · {selectedCorte.trabajadorNombre}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExpandedCorteId(null)}
+                  className="rounded-lg bg-zinc-800 p-1.5 text-zinc-300 hover:bg-zinc-700 hover:text-white cursor-pointer"
+                  aria-label="Cerrar detalles del corte"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 overflow-y-auto">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-neutral-500">Membresías</div>
+                    <div className="font-mono text-sm font-extrabold text-neutral-950 mt-0.5">
+                      {formatMXN(selectedCorte.membresiasMXN)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-neutral-500">Mostrador</div>
+                    <div className="font-mono text-sm font-extrabold text-neutral-950 mt-0.5">
+                      {formatMXN(selectedCorte.mostradorMXN)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-red-700">Gastos</div>
+                    <div className="font-mono text-sm font-extrabold text-red-700 mt-0.5">
+                      -{formatMXN(selectedCorte.gastosMXN)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-neutral-950 bg-neutral-950 p-2.5 text-white">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">Neto Total</div>
+                    <div className="font-mono text-sm font-black text-white mt-0.5">
+                      {formatMXN(selectedCorte.netoMXN)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-xs">
+                  <span className="font-bold text-neutral-600">Desglose por método:</span>
+                  <div className="flex flex-wrap items-center gap-3 font-mono font-bold text-neutral-900">
+                    <span>Efec: {formatMXN(mm.Efectivo || 0)}</span>
+                    <span>Transf: {formatMXN(mm.Transferencia || 0)}</span>
+                    <span>Tarj: {formatMXN(mm.Tarjeta || 0)}</span>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-neutral-600">
+                    Movimientos registrados ({selectedCorte.detalles.length})
+                  </h4>
+                  {selectedCorte.detalles.length === 0 ? (
+                    <p className="rounded-xl border border-neutral-200 bg-neutral-50 py-6 text-center text-xs text-neutral-500">
+                      Sin movimientos detallados para este corte.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-neutral-200 rounded-xl border border-neutral-200 bg-white overflow-hidden">
+                      {selectedCorte.detalles.map((d, dIdx) => (
                         <div
-                          key={`cut-det-${d.id}`}
-                          className="rounded-lg border border-neutral-200 bg-white p-2.5 flex items-center justify-between gap-2 text-xs"
+                          key={`modal-det-${d.id || dIdx}`}
+                          className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
                         >
                           <div className="min-w-0">
                             <div
@@ -792,7 +897,7 @@ export default function ReportsAndCutsPage({
                             </div>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
-                            {row.isOpen && d.canVoid && onCancelPosSale && (
+                            {selectedCorte.isOpen && d.canVoid && onCancelPosSale && (
                               <button
                                 type="button"
                                 onClick={() => onCancelPosSale(d.id)}
@@ -801,21 +906,35 @@ export default function ReportsAndCutsPage({
                                 Anular
                               </button>
                             )}
-                            <span className="font-mono font-bold text-neutral-950">
+                            <span
+                              className={`font-mono font-bold ${
+                                d.tipo === 'gasto' ? 'text-red-700' : 'text-neutral-950'
+                              }`}
+                            >
                               {d.tipo === 'gasto' ? '-' : '+'}
                               {formatMXN(d.montoMXN)}
                             </span>
                           </div>
                         </div>
-                      ))
-                    )}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            );
-          })}
-        </div>
-      </section>
+
+              <div className="border-t border-neutral-200 bg-neutral-50 px-5 py-3 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setExpandedCorteId(null)}
+                  className="rounded-xl bg-neutral-950 px-4 py-2 text-xs font-extrabold text-white hover:opacity-90 cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

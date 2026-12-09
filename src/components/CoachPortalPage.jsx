@@ -37,7 +37,7 @@ import {
 } from '../utils/storage';
 import GuidedRoutineBuilder from './GuidedRoutineBuilder';
 import CoachRoutineBuilder from './CoachRoutineBuilder';
-import JsoLogo from './JsoLogo';
+import BlackHorseLogo from './BlackHorseLogo';
 
 export default function CoachPortalPage({
   gymState,
@@ -390,7 +390,15 @@ export default function CoachPortalPage({
     return (
       <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex flex-col justify-between p-4 sm:p-6">
         <header className="w-full max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <JsoLogo size="md" showWordmark subtitle={`${gymConfig?.nombreGym || 'J$O'} · Portal Coach`} />
+          <BlackHorseLogo
+            variant="horizontal"
+            brandName={gymConfig?.nombreGym || 'BLACK HORSE'}
+            slogan={gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
+            logoUrl={gymConfig?.logoUrl}
+            accentColor={gymConfig?.brandAccent || '#E10600'}
+            lightText={false}
+            size="sm"
+          />
           <nav aria-label="Selector de paneles" className="inline-flex rounded-xl border border-neutral-200 bg-white p-1 gap-1 shadow-2xs">
             <a
               href={adminHref}
@@ -506,7 +514,15 @@ export default function CoachPortalPage({
       <header className="sticky top-0 z-30 border-b border-neutral-200 bg-white/95 backdrop-blur-md">
         <div className="mx-auto w-full max-w-6xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <JsoLogo size="sm" />
+            <BlackHorseLogo
+              variant="compact"
+              brandName={gymConfig?.nombreGym || 'BLACK HORSE'}
+              slogan={gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
+              logoUrl={gymConfig?.logoUrl}
+              accentColor={gymConfig?.brandAccent || '#E10600'}
+              lightText={false}
+              size="sm"
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-sm sm:text-base font-extrabold text-neutral-950 truncate">

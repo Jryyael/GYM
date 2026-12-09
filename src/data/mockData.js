@@ -93,11 +93,14 @@ export const DEFAULT_WEEKLY_SPLITS = {
 export function createDefaultGymConfig() {
   return {
     gym_id: 'gym-centro-01',
-    nombreGym: 'J$O Centro',
+    nombreGym: 'BLACK HORSE',
+    eslogan: 'WE MAKE PRO ATHLETES',
+    brandPrimary: '#E10600',
+    brandAccent: '#E10600',
     whatsappNumero: '525512345678',
     modoEnvioWhatsapp: 'manual_link', // 'manual_link' | 'auto_api'
     modoSalida: 'boton', // 'boton' | 'huella'
-    colorTema: 'blanco-negro', // 'blanco-negro' | 'rojo' | 'azul' | 'verde' | 'gris'
+    colorTema: 'rojo', // 'blanco-negro' | 'rojo' | 'azul' | 'verde' | 'gris'
     logoUrl: '',
     capacidadMaxima: GYM_CAPACITY,
     mostrarPantallazo: true,
@@ -116,11 +119,11 @@ export function createDefaultGymConfig() {
     },
     schedules: DEFAULT_GYM_SCHEDULES.map((d) => ({ ...d })),
     coloresPorZona: {
-      headerBg: '#FFFFFF',
-      headerText: 'auto',
-      buttonBg: '#0A0A0A',
-      buttonText: 'auto',
-      accentColor: '#0A0A0A',
+      headerBg: '#09090B',
+      headerText: '#FFFFFF',
+      buttonBg: '#E10600',
+      buttonText: '#FFFFFF',
+      accentColor: '#E10600',
     },
     monitor2Config: {
       imagenFondo: '',

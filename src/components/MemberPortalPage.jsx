@@ -103,7 +103,8 @@ import {
   verifyPortalSessionProof,
 } from '../utils/storage';
 import SafeImage from './SafeImage';
-import JsoLogo from './JsoLogo';
+import BlackHorseLogo from './BlackHorseLogo';
+import { resolveZoneTheme } from '../utils/theme';
 
 function formatCountdown(ms) {
   const totalSec = Math.max(1, Math.ceil(ms / 1000));
@@ -1842,8 +1843,32 @@ export default function MemberPortalPage({
   };
 
   const prices = gymConfig?.preciosPlanes || { Mensualidad: 750, Semana: 260 };
+  const portalTheme = useMemo(
+    () =>
+      resolveZoneTheme({
+        ...(gymConfig || {}),
+        ...(remoteGym || {}),
+      }),
+    [gymConfig, remoteGym]
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !portalTheme?.cssVars) return;
+    document.documentElement.style.setProperty(
+      '--brand-primary',
+      portalTheme.brandPrimary || '#E10600'
+    );
+    document.documentElement.style.setProperty(
+      '--brand-accent',
+      portalTheme.brandAccent || '#E10600'
+    );
+  }, [portalTheme]);
+
   const effectiveGymName =
-    String(remoteGym?.nombreGym || gymConfig?.nombreGym || '').trim() || 'BLACK HORSE GYM';
+    String(remoteGym?.nombreGym || gymConfig?.nombreGym || '').trim() || 'BLACK HORSE';
+  const effectiveGymSlogan =
+    String(remoteGym?.eslogan ?? gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES').trim();
+  const effectiveLogoUrl = remoteGym?.logoUrl || gymConfig?.logoUrl || '';
   const effectiveExitMode = remoteGym?.modoSalida || gymConfig?.modoSalida || 'boton';
   const maxGymCapacity = Math.max(
     1,
@@ -1868,17 +1893,28 @@ export default function MemberPortalPage({
 
   if (isPortalGymSuspended) {
     return (
-      <div className="min-h-screen bg-[#09090B] text-zinc-100 flex items-center justify-center p-6">
+      <div
+        style={portalTheme.cssVars}
+        className="min-h-screen bg-[#09090B] text-zinc-100 flex items-center justify-center p-6"
+      >
         <div className="w-full max-w-md rounded-3xl border border-red-500/50 bg-[#121215] p-6 sm:p-8 text-center space-y-4 shadow-2xl">
           <div className="flex justify-center">
-            <JsoLogo size="lg" />
+            <BlackHorseLogo
+              variant="horizontal"
+              brandName={effectiveGymName}
+              slogan={effectiveGymSlogan}
+              logoUrl={effectiveLogoUrl}
+              accentColor={portalTheme.brandAccent}
+              lightText
+              size="md"
+            />
           </div>
           <h1 className="text-xl font-black text-red-400">
-            Suscripción suspendida · Contacta a soporte J$O
+            Suscripción suspendida · Contacta a soporte
           </h1>
           <p className="text-xs text-zinc-400 leading-relaxed">
             El portal para socios de <strong className="text-white">{effectiveGymName}</strong> se
-            encuentra temporalmente suspendido. Comunícate con la administración del gimnasio o soporte J$O.
+            encuentra temporalmente suspendido. Comunícate con la administración del gimnasio.
           </p>
         </div>
       </div>
@@ -1888,26 +1924,27 @@ export default function MemberPortalPage({
   // Unauthenticated login gate (/mi-gym) — cleanly separated from staff Panel de Recepción (/)
   if (!member) {
     return (
-      <div className="min-h-screen bg-[#09090B] text-zinc-100 flex flex-col justify-between p-4 sm:p-6">
+      <div
+        style={portalTheme.cssVars}
+        className="min-h-screen bg-[#09090B] text-zinc-100 flex flex-col justify-between p-4 sm:p-6"
+      >
         <div className="w-full max-w-md mx-auto my-auto space-y-5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3 min-w-0">
-              {gymConfig.logoUrl ? (
-                <SafeImage
-                  src={gymConfig.logoUrl}
-                  fallbackLabel={effectiveGymName}
-                  className="h-11 w-11 rounded-xl shrink-0 border border-zinc-800 bg-zinc-900"
-                />
-              ) : (
-                <JsoLogo size="sm" />
-              )}
-              <div className="min-w-0">
-                <div className="text-base font-black tracking-tight text-white truncate">
-                  {effectiveGymName}
-                </div>
-                <div className="text-xs text-zinc-400">Portal Móvil para Socios · J$O</div>
-              </div>
-            </div>
+            <BlackHorseLogo
+              variant="horizontal"
+              brandName={effectiveGymName}
+              slogan={effectiveGymSlogan}
+              logoUrl={effectiveLogoUrl}
+              accentColor={portalTheme.brandAccent}
+              lightText
+              size="md"
+            />
+            <span
+              style={{ borderColor: 'var(--brand-accent, #E10600)', color: 'var(--brand-accent, #E10600)' }}
+              className="rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider"
+            >
+              Socios
+            </span>
           </div>
 
           <form
@@ -2100,19 +2137,25 @@ export default function MemberPortalPage({
   };
 
   return (
-    <div className="min-h-screen bg-[#09090B] text-zinc-100 pb-28 overflow-x-hidden">
+    <div
+      style={portalTheme.cssVars}
+      className="min-h-screen bg-[#09090B] text-zinc-100 pb-28 overflow-x-hidden"
+    >
       {/* Compact Sticky Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-zinc-800/90 bg-[#09090B]/90 backdrop-blur-md">
-        <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 border-b border-zinc-800/90 bg-[#09090B]/95 backdrop-blur-md">
+        <div className="max-w-3xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             {member?.fotoUrl ? (
               <SafeImage
                 src={member.fotoUrl}
                 fallbackLabel={member?.nombre}
-                className="h-10 w-10 rounded-full border border-zinc-700 shrink-0"
+                className="h-9 w-9 rounded-full border border-zinc-700 shrink-0"
               />
             ) : (
-              <div className="h-10 w-10 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center font-black text-sm text-white shrink-0">
+              <div
+                style={{ borderColor: 'var(--brand-accent, #E10600)' }}
+                className="h-9 w-9 rounded-full bg-zinc-900 border flex items-center justify-center font-black text-xs text-white shrink-0"
+              >
                 {firstName.slice(0, 2).toUpperCase()}
               </div>
             )}
@@ -2126,23 +2169,15 @@ export default function MemberPortalPage({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="text-right hidden sm:block">
-              <div className="text-[11px] font-black uppercase tracking-wider text-white">
-                {effectiveGymName}
-              </div>
-              <div className="text-[10px] font-mono text-zinc-400">J$O Socio</div>
-            </div>
-            {gymConfig?.logoUrl ? (
-              <SafeImage
-                src={gymConfig.logoUrl}
-                fallbackLabel={effectiveGymName}
-                className="h-9 w-9 rounded-xl border border-zinc-800 bg-zinc-900 shrink-0"
-              />
-            ) : (
-              <JsoLogo size="sm" />
-            )}
-          </div>
+          <BlackHorseLogo
+            variant="compact"
+            brandName={effectiveGymName}
+            slogan={effectiveGymSlogan}
+            logoUrl={effectiveLogoUrl}
+            accentColor={portalTheme.brandAccent}
+            lightText
+            size="sm"
+          />
         </div>
       </header>
 

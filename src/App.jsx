@@ -13,6 +13,7 @@ import SupportTicketModal from './components/SupportTicketModal';
 import ThermalReceiptPrintHost from './components/ThermalReceiptPrint';
 import UnknownFingerprintEnrollModal from './components/UnknownFingerprintEnrollModal';
 import JriCommandPage from './components/JriCommandPage';
+import BlackHorseLogo from './components/BlackHorseLogo';
 import JsoLogo from './components/JsoLogo';
 import SecondMonitorView from './components/SecondMonitorView';
 import StaffLoginPage from './components/StaffLoginPage';
@@ -155,6 +156,7 @@ import {
   pushOperationToSupabase,
   resolveCoachRequestInCloud,
   resolveGymBySlugOrIdFromCloud,
+  saveGymBrandConfigToCloud,
   saveGymHardwareConfigToCloud,
   saveMemberFingerprintToCloud,
   subscribeRealtimeGym,
@@ -412,6 +414,12 @@ export default function App() {
     [gymState.gymConfig]
   );
 
+  useEffect(() => {
+    if (typeof document === 'undefined' || !theme?.cssVars) return;
+    document.documentElement.style.setProperty('--brand-primary', theme.brandPrimary || '#E10600');
+    document.documentElement.style.setProperty('--brand-accent', theme.brandAccent || '#E10600');
+  }, [theme]);
+
   const activeUser = useMemo(() => {
     const baseUser = getActiveUser(gymState);
     if (!staffSession?.userId) return baseUser;
@@ -623,6 +631,11 @@ export default function App() {
             gym_id: targetId,
             slug: gymObj.slug || slugClean,
             nombreGym: gymObj.nombreGym || switched.gymConfig?.nombreGym || slugClean,
+            ...(typeof gymObj.eslogan === 'string' ? { eslogan: gymObj.eslogan } : {}),
+            ...(typeof gymObj.logoUrl === 'string' && gymObj.logoUrl ? { logoUrl: gymObj.logoUrl } : {}),
+            ...(gymObj.brandPrimary ? { brandPrimary: gymObj.brandPrimary } : {}),
+            ...(gymObj.brandAccent ? { brandAccent: gymObj.brandAccent } : {}),
+            ...(gymObj.coloresPorZona ? { coloresPorZona: gymObj.coloresPorZona } : {}),
             status: gymObj.status || 'active',
             suspended: Boolean(gymObj.suspended),
             ...(gymObj.hardwareConfig ? { hardwareConfig: gymObj.hardwareConfig } : {}),
@@ -899,6 +912,11 @@ export default function App() {
                   ? {
                       slug: cloudGym.slug || prev.gymConfig?.slug,
                       nombreGym: cloudGym.nombreGym || prev.gymConfig?.nombreGym,
+                      ...(typeof cloudGym.eslogan === 'string' ? { eslogan: cloudGym.eslogan } : {}),
+                      ...(typeof cloudGym.logoUrl === 'string' && cloudGym.logoUrl ? { logoUrl: cloudGym.logoUrl } : {}),
+                      ...(cloudGym.brandPrimary ? { brandPrimary: cloudGym.brandPrimary } : {}),
+                      ...(cloudGym.brandAccent ? { brandAccent: cloudGym.brandAccent } : {}),
+                      ...(cloudGym.coloresPorZona ? { coloresPorZona: cloudGym.coloresPorZona } : {}),
                       status: cloudGym.status || 'active',
                       suspended: Boolean(cloudGym.suspended),
                       ...(cloudGym.hardwareConfig ? { hardwareConfig: cloudGym.hardwareConfig } : {}),
@@ -3321,9 +3339,20 @@ export default function App() {
 
   if (!authReady || !tenantLookupDone) {
     return (
-      <div className="min-h-screen w-full bg-[#09090B] text-white flex items-center justify-center p-6">
+      <div
+        style={theme?.cssVars}
+        className="min-h-screen w-full bg-[#09090B] text-white flex items-center justify-center p-6"
+      >
         <div className="text-center space-y-3">
-          <JsoLogo size="lg" showWordmark lightText />
+          <BlackHorseLogo
+            variant="horizontal"
+            brandName={theme.brandName}
+            slogan={theme.brandSlogan}
+            logoUrl={gymState.gymConfig?.logoUrl}
+            accentColor={theme.brandAccent}
+            lightText
+            size="lg"
+          />
           <p className="text-xs text-zinc-400">
             {!authReady ? 'Verificando sesión...' : `Cargando gimnasio (${activeTenantSlug})...`}
           </p>
@@ -3334,9 +3363,19 @@ export default function App() {
 
   if (tenantNotFound) {
     return (
-      <div className="min-h-screen w-full bg-[#09090B] text-white flex items-center justify-center p-6">
+      <div
+        style={theme?.cssVars}
+        className="min-h-screen w-full bg-[#09090B] text-white flex items-center justify-center p-6"
+      >
         <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-6 text-center space-y-4">
-          <JsoLogo size="lg" />
+          <BlackHorseLogo
+            variant="horizontal"
+            brandName={theme.brandName}
+            slogan={theme.brandSlogan}
+            accentColor={theme.brandAccent}
+            lightText
+            size="md"
+          />
           <h1 className="text-xl font-black">Gimnasio no encontrado</h1>
           <p className="text-xs text-zinc-400">
             No se encontró el gimnasio <strong className="font-mono text-white">{activeTenantSlug}</strong>. Verifica el enlace enviado por el administrador.
@@ -3363,7 +3402,15 @@ export default function App() {
       <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex items-center justify-center p-6">
         <div className="w-full max-w-md rounded-2xl border border-red-300 bg-white p-6 sm:p-8 text-center space-y-4 shadow-lg">
           <div className="flex justify-center">
-            <JsoLogo size="lg" />
+            <BlackHorseLogo
+              variant="horizontal"
+              brandName={theme.brandName}
+              slogan={theme.brandSlogan}
+              logoUrl={gymState.gymConfig?.logoUrl}
+              accentColor={theme.brandAccent}
+              lightText={false}
+              size="md"
+            />
           </div>
           <h1 className="text-xl font-extrabold text-red-700">
             Suscripción suspendida · Contacta a soporte J$O
@@ -3465,13 +3512,31 @@ export default function App() {
     );
   }
 
+  const resolvedHeaderShift =
+    resolveAutoShiftInfo({
+      cashShiftSession: gymState.cashShiftSession,
+      currentShift: gymState.currentShift,
+    }).previousOpenShift ||
+    gymState.currentShift ||
+    detectShiftFromDate();
+  const isHeaderCashOpen = gymState.cashShiftSession?.isOpen !== false;
+
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#F8F9FA] text-[#0A0A0A]">
+    <div
+      style={theme?.cssVars}
+      className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#F8F9FA] text-[#0A0A0A]"
+    >
       <Navbar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         gymConfig={gymState.gymConfig}
         theme={theme}
+        currentShift={resolvedHeaderShift}
+        isCashOpen={isHeaderCashOpen}
+        onCloseCashShift={() => {
+          setInitialCajaTab('corte');
+          handleSelectTab('cash');
+        }}
         liveOccupancy={liveOccupancy}
         totalMembers={scopedMembers.length}
         backendOnline={backendOnline}
@@ -4204,6 +4269,13 @@ export default function App() {
                   nombreGym: ok.gymConfig?.nombreGym || patch.nombreGym,
                 });
                 setStaffSession(updatedSess);
+              }
+              if (!isOfflineEffective && isSupabaseConfigured()) {
+                saveGymBrandConfigToCloud(
+                  activeGymId,
+                  ok.gymConfig,
+                  ok.gymConfig?.hardwareConfig
+                ).catch(() => {});
               }
               if (backendOnline) {
                 try {
