@@ -256,7 +256,7 @@ export function clearPortalLoginFailures(gymId = DEFAULT_GYM_ID, telefono = '') 
 
 export function buildPortalAccessWhatsApp({ member = {}, pin = '', gymConfig = {}, portalUrl = '' } = {}) {
   const cleanPin = resolveMemberPortalPin({ ...member, pinPortal: pin || member.pinPortal || member.pin });
-  const gymName = gymConfig?.nombreGym || 'GymFlow Centro';
+  const gymName = gymConfig?.nombreGym || 'BLACK HORSE';
   const resolvedPortalUrl = portalUrl || PUBLIC_MEMBER_PORTAL_URL;
   const rawPhone = String(member?.telefono || '').trim();
   const clean10 = normalizarTelefono(rawPhone);

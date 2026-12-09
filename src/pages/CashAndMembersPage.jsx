@@ -14,6 +14,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Landmark,
+  Loader2,
   Lock,
   MessageSquare,
   MinusCircle,
@@ -180,6 +181,13 @@ export default function CashAndMembersPage({
   const [amount, setAmount] = useState(planPrices.Mensualidad || 750);
   const [payMethod, setPayMethod] = useState('Efectivo');
   const [isCharging, setIsCharging] = useState(false);
+  const inlineChargeLockRef = React.useRef(false);
+  const openShiftLockRef = React.useRef(false);
+  const closeCutLockRef = React.useRef(false);
+  const noticeLockRef = React.useRef(false);
+  const [isOpeningShift, setIsOpeningShift] = useState(false);
+  const [confirmingNoticeId, setConfirmingNoticeId] = useState('');
+  const [isConfirmingBulkNotices, setIsConfirmingBulkNotices] = useState(false);
   const [autoPrintMembership, setAutoPrintMembership] = useState(() =>
     Boolean(loadHardwareConfig()?.printer?.autoPrintOnCheckout)
   );
@@ -655,7 +663,8 @@ export default function CashAndMembersPage({
   };
 
   const handleConfirmInlineCharge = (memberId) => {
-    if (isCharging || !isCashOpen) return;
+    if (inlineChargeLockRef.current || isCharging || !isCashOpen) return;
+    inlineChargeLockRef.current = true;
     const memberObj = enrichedMembers.find((m) => m.id === memberId) || members.find((m) => m.id === memberId);
     const matchedPlan = activeMembershipPlans.find(
       (p) => p.name.toLowerCase() === String(feeType || 'Mensualidad').toLowerCase()
@@ -664,40 +673,70 @@ export default function CashAndMembersPage({
     const ticketSnapshot = buildMembershipTicketPayload(memberObj, feeType, finalAmt, payMethod);
     setIsCharging(true);
     setTimeout(() => {
-      onRegisterPayment({
-        memberId,
-        feeType,
-        durationDays: matchedPlan?.duration_days || null,
-        amount: finalAmt,
-        method: payMethod,
-      });
-      setLastMembershipTicket(ticketSnapshot);
-      if (autoPrintMembership) {
-        printThermalTicket(ticketSnapshot, gymConfig?.hardwareConfig?.printer);
+      try {
+        onRegisterPayment({
+          memberId,
+          feeType,
+          durationDays: matchedPlan?.duration_days || null,
+          amount: finalAmt,
+          method: payMethod,
+        });
+        setLastMembershipTicket(ticketSnapshot);
+        if (autoPrintMembership) {
+          printThermalTicket(ticketSnapshot, gymConfig?.hardwareConfig?.printer);
+        }
+        setChargingMemberId(null);
+      } finally {
+        setTimeout(() => {
+          inlineChargeLockRef.current = false;
+          setIsCharging(false);
+        }, 350);
       }
-      setChargingMemberId(null);
-      setIsCharging(false);
     }, 150);
   };
 
   const handleCloseCut = () => {
-    if (isClosingCut || !isCashOpen || (visibleTransactions.length === 0 && visibleExpenses.length === 0)) {
+    if (
+      closeCutLockRef.current ||
+      isClosingCut ||
+      !isCashOpen ||
+      (visibleTransactions.length === 0 && visibleExpenses.length === 0)
+    ) {
       return;
     }
+    closeCutLockRef.current = true;
     setIsClosingCut(true);
     setTimeout(() => {
-      onCloseShiftCut();
-      setCashTab(canViewCharts ? 'cortes' : 'movimientos');
-      setIsClosingCut(false);
+      try {
+        onCloseShiftCut();
+        setCashTab(canViewCharts ? 'cortes' : 'movimientos');
+      } finally {
+        setTimeout(() => {
+          closeCutLockRef.current = false;
+          setIsClosingCut(false);
+        }, 300);
+      }
     }, 180);
   };
 
   const handleOpenCashSubmit = (e) => {
     e.preventDefault();
-    onOpenCashShift?.({
-      turno: resolvedShift,
-      fondoInicialMXN: Math.max(0, Number(openingFloatDraft) || 0),
-    });
+    if (openShiftLockRef.current || isOpeningShift) return;
+    openShiftLockRef.current = true;
+    setIsOpeningShift(true);
+    setTimeout(() => {
+      try {
+        onOpenCashShift?.({
+          turno: resolvedShift,
+          fondoInicialMXN: Math.max(0, Number(openingFloatDraft) || 0),
+        });
+      } finally {
+        setTimeout(() => {
+          openShiftLockRef.current = false;
+          setIsOpeningShift(false);
+        }, 250);
+      }
+    }, 100);
   };
 
   const renderPaymentNoticesList = () => (
@@ -721,14 +760,31 @@ export default function CashAndMembersPage({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                disabled={!isCashOpen}
+                disabled={!isCashOpen || isConfirmingBulkNotices}
                 onClick={() => {
-                  onConfirmAllPaymentNotices();
-                  setConfirmBulkNotices(false);
+                  if (noticeLockRef.current || isConfirmingBulkNotices) return;
+                  noticeLockRef.current = true;
+                  setIsConfirmingBulkNotices(true);
+                  try {
+                    onConfirmAllPaymentNotices();
+                    setConfirmBulkNotices(false);
+                  } finally {
+                    setTimeout(() => {
+                      noticeLockRef.current = false;
+                      setIsConfirmingBulkNotices(false);
+                    }, 350);
+                  }
                 }}
-                className="whitespace-nowrap rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40 cursor-pointer"
+                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40 cursor-pointer"
               >
-                Confirmar aprobar todos ({pendingPaymentNotices.length})
+                {isConfirmingBulkNotices ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    <span>Procesando...</span>
+                  </>
+                ) : (
+                  `Confirmar aprobar todos (${pendingPaymentNotices.length})`
+                )}
               </button>
               <button
                 type="button"
@@ -769,13 +825,34 @@ export default function CashAndMembersPage({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={!isCashOpen}
-                onClick={() => onConfirmPaymentNotice?.(notice)}
+                disabled={!isCashOpen || confirmingNoticeId === notice.id}
+                onClick={() => {
+                  if (noticeLockRef.current || confirmingNoticeId) return;
+                  noticeLockRef.current = true;
+                  setConfirmingNoticeId(notice.id);
+                  try {
+                    onConfirmPaymentNotice?.(notice);
+                  } finally {
+                    setTimeout(() => {
+                      noticeLockRef.current = false;
+                      setConfirmingNoticeId('');
+                    }, 350);
+                  }
+                }}
                 style={theme?.buttonStyle}
                 className="whitespace-nowrap flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold hover:opacity-90 disabled:opacity-40 cursor-pointer"
               >
-                <Check className="h-3.5 w-3.5" />
-                Confirmar pago recibido
+                {confirmingNoticeId === notice.id ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    <span>Procesando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Confirmar pago recibido</span>
+                  </>
+                )}
               </button>
               <button
                 type="button"
@@ -966,9 +1043,10 @@ export default function CashAndMembersPage({
                 disabled={
                   isClosingCut || (visibleTransactions.length === 0 && visibleExpenses.length === 0)
                 }
-                className="whitespace-nowrap rounded-xl bg-white px-4 py-2 text-xs sm:text-sm font-extrabold text-neutral-950 hover:bg-neutral-200 disabled:opacity-40 cursor-pointer"
+                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs sm:text-sm font-extrabold text-neutral-950 hover:bg-neutral-200 disabled:opacity-40 cursor-pointer"
               >
-                {isClosingCut ? 'Cerrando...' : 'Cerrar Caja / Corte'}
+                {isClosingCut && <Loader2 className="h-4 w-4 animate-spin shrink-0" />}
+                <span>{isClosingCut ? 'Procesando...' : 'Cerrar Caja / Corte'}</span>
               </button>
             )}
           </div>
@@ -1096,9 +1174,19 @@ export default function CashAndMembersPage({
             <div className="sm:col-span-4">
               <button
                 type="submit"
-                className="w-full whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-950 text-white px-4 py-2 text-sm font-extrabold hover:opacity-90 transition cursor-pointer"
+                disabled={isOpeningShift}
+                className="w-full whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-950 text-white px-4 py-2 text-sm font-extrabold hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
               >
-                <Unlock className="h-4 w-4" /> Abrir Caja (Nuevo Turno)
+                {isOpeningShift ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                    <span>Procesando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock className="h-4 w-4" /> Abrir Caja (Nuevo Turno)
+                  </>
+                )}
               </button>
             </div>
           </form>
@@ -1622,8 +1710,17 @@ export default function CashAndMembersPage({
                                   onClick={() => handleConfirmInlineCharge(m.id)}
                                   className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 text-white px-3.5 py-1.5 text-xs font-bold disabled:opacity-50 hover:bg-emerald-700 cursor-pointer"
                                 >
-                                  <Check className="h-3.5 w-3.5 shrink-0" />
-                                  {isCharging ? 'Enviando...' : `Enviar a Cobro en Caja (${formatMXN(amount)})`}
+                                  {isCharging ? (
+                                    <>
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                                      <span>Procesando...</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Check className="h-3.5 w-3.5 shrink-0" />
+                                      <span>Enviar a Cobro en Caja ({formatMXN(amount)})</span>
+                                    </>
+                                  )}
                                 </button>
                               </div>
                             </div>
@@ -1915,12 +2012,31 @@ export default function CashAndMembersPage({
                       </div>
                       <button
                         type="button"
-                        disabled={!isCashOpen}
-                        onClick={() => onConfirmPaymentNotice?.(n)}
+                        disabled={!isCashOpen || confirmingNoticeId === n.id}
+                        onClick={() => {
+                          if (noticeLockRef.current || confirmingNoticeId) return;
+                          noticeLockRef.current = true;
+                          setConfirmingNoticeId(n.id);
+                          try {
+                            onConfirmPaymentNotice?.(n);
+                          } finally {
+                            setTimeout(() => {
+                              noticeLockRef.current = false;
+                              setConfirmingNoticeId('');
+                            }, 350);
+                          }
+                        }}
                         style={theme?.buttonStyle}
-                        className="whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-40 cursor-pointer shrink-0"
+                        className="whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-40 cursor-pointer shrink-0"
                       >
-                        Confirmar
+                        {confirmingNoticeId === n.id ? (
+                          <>
+                            <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+                            <span>Procesando...</span>
+                          </>
+                        ) : (
+                          'Confirmar'
+                        )}
                       </button>
                     </div>
                   ))}

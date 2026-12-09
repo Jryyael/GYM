@@ -187,7 +187,7 @@ export default function StaffLoginPage({
             user: sbRes.user,
             gym: {
               gym_id: sbRes.user.gym_id,
-              nombreGym: sbRes.user.nombreGym || gymState?.gymConfig?.nombreGym || 'GymFlow OS',
+              nombreGym: sbRes.user.nombreGym || gymState?.gymConfig?.nombreGym || 'BLACK HORSE',
             },
             token: sbRes.token,
             provider: 'supabase',

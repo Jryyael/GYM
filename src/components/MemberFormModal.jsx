@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Copy, ExternalLink, KeyRound, RefreshCw, UserPlus, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Check, Copy, ExternalLink, KeyRound, Loader2, RefreshCw, UserPlus, X } from 'lucide-react';
 import { MEMBERSHIP_RATES, PAYMENT_METHODS } from '../data/mockData';
 import {
   buildPortalAccessWhatsApp,
@@ -81,6 +81,7 @@ export default function MemberFormModal({
 
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
   const [savedMemberAccess, setSavedMemberAccess] = useState(null);
   const [copiedAccess, setCopiedAccess] = useState(false);
 
@@ -144,6 +145,8 @@ export default function MemberFormModal({
       return;
     }
 
+    if (submitLockRef.current || isSubmitting) return;
+    submitLockRef.current = true;
     setIsSubmitting(true);
     setError('');
 
@@ -204,6 +207,7 @@ export default function MemberFormModal({
     } catch (err) {
       setError(err?.message || 'Error al guardar el socio.');
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -565,15 +569,20 @@ export default function MemberFormModal({
               type="submit"
               disabled={isSubmitting}
               style={theme?.buttonStyle}
-              className="rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50 hover:opacity-90 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50 hover:opacity-90 cursor-pointer"
             >
-              {isSubmitting
-                ? 'Guardando...'
-                : isEditing
-                ? 'Guardar cambios'
-                : cobrarAhora
-                ? `Enviar a Cobro en Caja (${formatMXN(amount)})`
-                : 'Registrar sin cobro'}
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  <span>Procesando...</span>
+                </>
+              ) : isEditing ? (
+                'Guardar cambios'
+              ) : cobrarAhora ? (
+                `Enviar a Cobro en Caja (${formatMXN(amount)})`
+              ) : (
+                'Registrar sin cobro'
+              )}
             </button>
           </div>
         </form>

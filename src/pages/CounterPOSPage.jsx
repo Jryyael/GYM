@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Loader2,
   Lock,
   Minus,
   Pencil,
@@ -73,6 +74,7 @@ export default function CounterPOSPage({
   const [paymentMethod, setPaymentMethod] = useState('Efectivo');
   const [cashReceivedInput, setCashReceivedInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const checkoutLockRef = useRef(false);
   const [lastReceipt, setLastReceipt] = useState(null);
   const [posFeedback, setPosFeedback] = useState('');
   const [editingProduct, setEditingProduct] = useState(null);
@@ -397,7 +399,8 @@ export default function CounterPOSPage({
   };
 
   const handleCheckout = () => {
-    if (isSubmitting || cartDetails.length === 0 || !isCashOpen) return;
+    if (checkoutLockRef.current || isSubmitting || cartDetails.length === 0 || !isCashOpen) return;
+    checkoutLockRef.current = true;
     setIsSubmitting(true);
     setPosFeedback('');
 
@@ -459,7 +462,10 @@ export default function CounterPOSPage({
       } catch (err) {
         setPosFeedback(err?.message || 'No se pudo completar la venta.');
       } finally {
-        setIsSubmitting(false);
+        setTimeout(() => {
+          checkoutLockRef.current = false;
+          setIsSubmitting(false);
+        }, 350);
       }
     }, 150);
   };
@@ -774,9 +780,16 @@ export default function CounterPOSPage({
               type="submit"
               disabled={isSavingCount || countPreview.hasExceeded}
               style={theme.buttonStyle}
-              className="rounded-xl px-5 py-3 text-sm font-bold disabled:opacity-50 hover:opacity-90 transition cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl px-5 py-3 text-sm font-bold disabled:opacity-50 hover:opacity-90 transition cursor-pointer"
             >
-              {isSavingCount ? 'Guardando conteo...' : 'Guardar conteo de cierre'}
+              {isSavingCount ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                  <span>Procesando...</span>
+                </>
+              ) : (
+                'Guardar conteo de cierre'
+              )}
             </button>
           </div>
         </form>
@@ -1483,12 +1496,21 @@ export default function CounterPOSPage({
               onClick={handleCheckout}
               className="whitespace-nowrap w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-white py-2.5 text-sm font-bold disabled:bg-neutral-200 disabled:text-neutral-400 hover:bg-emerald-700 transition cursor-pointer"
             >
-              <Check className="h-4 w-4" />
-              {!isCashOpen
-                ? 'Caja cerrada'
-                : isSubmitting
-                ? 'Confirmando cobro...'
-                : `Confirmar Compra / Cobrar (${formatMXN(cartTotal)})`}
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                  <span>Procesando...</span>
+                </>
+              ) : (
+                <>
+                  <Check className="h-4 w-4" />
+                  <span>
+                    {!isCashOpen
+                      ? 'Caja cerrada'
+                      : `Confirmar Compra / Cobrar (${formatMXN(cartTotal)})`}
+                  </span>
+                </>
+              )}
             </button>
 
             <label className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs font-semibold text-neutral-800 cursor-pointer">

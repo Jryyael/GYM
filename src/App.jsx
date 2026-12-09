@@ -1045,10 +1045,22 @@ export default function App() {
           code: res.errorCode,
           message: res.message,
         });
+      } else if (res.isNetworkError) {
+        setCloudSyncBanner({
+          ok: false,
+          isNetwork: true,
+          code: 'RED',
+          message: 'Sin conexión con la nube, reintentando...',
+        });
       } else if (res.ok && res.count !== undefined) {
         setCloudSyncBanner({
           ok: true,
           message: `✅ Sincronizado en la nube: ${res.count} socios`,
+        });
+      } else if (res.ok && res.remaining === 0 && res.synced > 0) {
+        setCloudSyncBanner({
+          ok: true,
+          message: '✅ Conexión restablecida · Datos sincronizados con la nube',
         });
       }
       if (res.ok && res.synced > 0) {
@@ -1911,6 +1923,21 @@ export default function App() {
         return supaRes;
       }
       setCloudReachable(false);
+      setCloudSyncBanner({
+        ok: false,
+        isNetwork: true,
+        code: 'RED',
+        message: 'Sin conexión con la nube, reintentando...',
+      });
+      showToast('Sin conexión con la nube, reintentando...');
+    } else if (!isOfflineEffective && isSupabaseConfigured() && !browserOnline) {
+      setCloudReachable(false);
+      setCloudSyncBanner({
+        ok: false,
+        isNetwork: true,
+        code: 'RED',
+        message: 'Sin conexión con la nube, reintentando...',
+      });
     } else if (!isOfflineEffective && backendOnline && typeof remoteCallFn === 'function') {
       const res = await remoteCallFn();
       if (res && res.ok !== false && !res.offlineForced) {
@@ -3757,11 +3784,13 @@ export default function App() {
             className={`mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-bold shadow-xs ${
               cloudSyncBanner.ok
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : cloudSyncBanner.isNetwork
+                ? 'border-amber-300 bg-amber-50 text-amber-950'
                 : 'border-red-300 bg-red-50 text-red-900'
             }`}
           >
             <span className="min-w-0 break-words">
-              {cloudSyncBanner.ok
+              {cloudSyncBanner.ok || cloudSyncBanner.isNetwork
                 ? cloudSyncBanner.message
                 : `Error Supabase [${cloudSyncBanner.code || 'ERROR'}]: ${cloudSyncBanner.message}`}
             </span>

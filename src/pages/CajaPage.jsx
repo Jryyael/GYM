@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -13,6 +13,7 @@ import {
   CreditCard,
   Eye,
   Landmark,
+  Loader2,
   Lock,
   Printer,
   Scissors,
@@ -98,6 +99,8 @@ export default function CajaPage({
 
   // Closed register open-shift form
   const [openingFloatDraft, setOpeningFloatDraft] = useState(String(fondoInicialMXN || 500));
+  const [isOpeningCash, setIsOpeningCash] = useState(false);
+  const openCashLockRef = useRef(false);
 
   // Tab 1: Corte de Caja
   const [initialFloatOverrideInput, setInitialFloatOverrideInput] = useState(null);
@@ -105,6 +108,7 @@ export default function CajaPage({
   const [physicalCashInput, setPhysicalCashInput] = useState('');
   const [waterCountInput, setWaterCountInput] = useState('');
   const [isClosingCut, setIsClosingCut] = useState(false);
+  const closeCutLockRef = useRef(false);
   const [adminCloseWithoutCount, setAdminCloseWithoutCount] = useState(false);
   const [showTotalTurnoDetails, setShowTotalTurnoDetails] = useState(false);
   const [editingCutId, setEditingCutId] = useState(null);
@@ -298,6 +302,7 @@ export default function CajaPage({
 
   const handleCloseCutAction = async () => {
     if (
+      closeCutLockRef.current ||
       isClosingCut ||
       !isCashOpen ||
       (visibleTransactions.length === 0 && visibleExpenses.length === 0)
@@ -311,6 +316,7 @@ export default function CajaPage({
       );
       return;
     }
+    closeCutLockRef.current = true;
     setIsClosingCut(true);
     try {
       const closedWithoutCount = Boolean(canCloseWithoutCount && !hasClosingCounts);
@@ -340,6 +346,7 @@ export default function CajaPage({
     } catch (err) {
       showTempMessage(err?.message || 'Error al cerrar corte de caja.', true);
     } finally {
+      closeCutLockRef.current = false;
       setIsClosingCut(false);
     }
   };
@@ -786,16 +793,24 @@ export default function CajaPage({
             </p>
           </div>
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
+              if (openCashLockRef.current || isOpeningCash) return;
+              openCashLockRef.current = true;
+              setIsOpeningCash(true);
               try {
-                onOpenCashShift?.({
+                await onOpenCashShift?.({
                   turno: resolvedShift,
                   fondoInicialMXN: Math.max(0, Number(openingFloatDraft) || 0),
                 });
                 showTempMessage(`Caja abierta en turno ${resolvedShift}.`);
               } catch (err) {
                 showTempMessage(err?.message || 'Error al abrir caja.', true);
+              } finally {
+                setTimeout(() => {
+                  openCashLockRef.current = false;
+                  setIsOpeningCash(false);
+                }, 250);
               }
             }}
             className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
@@ -822,9 +837,19 @@ export default function CajaPage({
             <div className="sm:col-span-4">
               <button
                 type="submit"
-                className="w-full whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 text-white px-4 py-2 text-sm font-extrabold hover:bg-emerald-700 cursor-pointer"
+                disabled={isOpeningCash}
+                className="w-full whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 text-white px-4 py-2 text-sm font-extrabold hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
               >
-                <Unlock className="h-4 w-4" /> Abrir Caja (Nuevo Turno)
+                {isOpeningCash ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                    <span>Procesando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock className="h-4 w-4" /> Abrir Caja (Nuevo Turno)
+                  </>
+                )}
               </button>
             </div>
           </form>
@@ -1200,8 +1225,17 @@ export default function CajaPage({
                     }
                     className="whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-extrabold text-white disabled:opacity-40 hover:bg-emerald-700 cursor-pointer"
                   >
-                    <Archive className="h-4 w-4" />
-                    {isClosingCut ? 'Cerrando corte...' : 'Realizar Corte de Caja'}
+                    {isClosingCut ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                        <span>Procesando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Archive className="h-4 w-4" />
+                        <span>Realizar Corte de Caja</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>

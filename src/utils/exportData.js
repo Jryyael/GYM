@@ -153,19 +153,19 @@ export function triggerBrowserDownload(filename, content, mimeType = 'text/plain
 
 export function exportMembersToCSV(enrichedMembers = []) {
   const csv = buildMembersCsv(enrichedMembers);
-  const filename = `jso-socios-vencimientos-${toISODate()}.csv`;
+  const filename = `BlackHorse_Socios_${toISODate()}.csv`;
   return triggerBrowserDownload(filename, csv, 'text/csv;charset=utf-8;');
 }
 
 export function exportCashRegisterToCSV(payload) {
   const csv = buildCashRegisterCsv(payload);
-  const filename = `jso-corte-caja-${toISODate()}.csv`;
+  const filename = `BlackHorse_CorteCaja_${toISODate()}.csv`;
   return triggerBrowserDownload(filename, csv, 'text/csv;charset=utf-8;');
 }
 
 export function buildJsonBackupPayload(gymState) {
   return {
-    app: 'J$O',
+    app: 'BLACK HORSE',
     version: 1,
     exportedAt: new Date().toISOString(),
     data: gymState,
@@ -174,7 +174,7 @@ export function buildJsonBackupPayload(gymState) {
 
 export function downloadJsonBackup(gymState) {
   const payload = buildJsonBackupPayload(gymState);
-  const filename = `jso-respaldo-${toISODate()}.json`;
+  const filename = `BlackHorse_Respaldo_${toISODate()}.json`;
   return triggerBrowserDownload(
     filename,
     JSON.stringify(payload, null, 2),
@@ -192,7 +192,7 @@ export function parseBackupFileText(rawText) {
     !Array.isArray(candidate.machines) ||
     !candidate.gymConfig
   ) {
-    throw new Error('El archivo no corresponde a un respaldo válido de J$O.');
+    throw new Error('El archivo no corresponde a un respaldo válido de BLACK HORSE.');
   }
   return candidate;
 }
