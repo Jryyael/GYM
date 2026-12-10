@@ -1,6 +1,7 @@
 import {
   getBridgeStatus,
   isNativeWebView2,
+  releaseAndRestartHardware,
   requestNativeReadFingerprint,
   setBridgeListenerMode,
   subscribeBridgeEvents,
@@ -41,6 +42,11 @@ export interface FingerprintReaderState {
   connected: boolean;
   reconnecting: boolean;
   restartPending: boolean;
+  releasePending: boolean;
+  readerOccupiedByOtherApp: boolean;
+  occupiedDetail: string;
+  turnstileOccupied: boolean;
+  turnstileOccupiedDetail: string;
   readerLabel: string;
   sampleFormat: string;
   targetFalseMatchRate: number;
@@ -116,6 +122,11 @@ class FingerprintSingletonService {
     connected: false,
     reconnecting: false,
     restartPending: false,
+    releasePending: false,
+    readerOccupiedByOtherApp: false,
+    occupiedDetail: '',
+    turnstileOccupied: false,
+    turnstileOccupiedDetail: '',
     readerLabel: 'DigitalPersona U.are.U 4500',
     sampleFormat: BIOMETRIC_SAMPLE_FORMAT,
     targetFalseMatchRate: TARGET_FALSE_MATCH_RATE,
@@ -135,6 +146,7 @@ class FingerprintSingletonService {
   private pollActive = false;
   private sseDeliveredOrConnected = false;
   private startPromise: Promise<FingerprintReaderState> | null = null;
+  private autoBootReleaseAttempted = false;
 
   getState(): FingerprintReaderState {
     return { ...this.state };
@@ -209,6 +221,22 @@ class FingerprintSingletonService {
     }, BACKOFF_RECONNECT_MS);
   }
 
+  private isOccupiedHardwareMessage(err: any): boolean {
+    const rawMsg = String(err?.message || err?.error || err || '').toLowerCase();
+    return (
+      rawMsg.includes('failed to start acquisition') ||
+      rawMsg.includes('otro programa') ||
+      rawMsg.includes('in use') ||
+      rawMsg.includes('en uso') ||
+      rawMsg.includes('occupied') ||
+      rawMsg.includes('ocupado') ||
+      rawMsg.includes('access is denied') ||
+      rawMsg.includes('acceso denegado') ||
+      rawMsg.includes('puerto ocupado') ||
+      (rawMsg.includes('busy') && !rawMsg.includes('network'))
+    );
+  }
+
   private isTransientAcquisitionError(err: any): boolean {
     const rawMsg = String(err?.message || err?.error || err || '').toLowerCase();
     return (
@@ -237,6 +265,17 @@ class FingerprintSingletonService {
       st?.hardware?.lector?.label ||
       this.state.readerLabel ||
       'DigitalPersona U.are.U 4500';
+    const rawReaderMsg = String(st?.readerConflictMessage || st?.lastStatusMessage || st?.error || '');
+    const readerBusy = Boolean(
+      st?.readerBusy || (!connected && this.isOccupiedHardwareMessage(rawReaderMsg))
+    );
+    const rawTurnMsg = String(
+      st?.turnstileConflictMessage || st?.hardware?.torniquete?.error || ''
+    );
+    const turnstileBusy = Boolean(
+      st?.turnstileBusy ||
+        (!st?.turnstileConnected && this.isOccupiedHardwareMessage(rawTurnMsg))
+    );
 
     if (connected) {
       this.clearReconnectTimer();
@@ -246,6 +285,10 @@ class FingerprintSingletonService {
       connected,
       capturing,
       reconnecting: connected ? false : this.state.reconnecting,
+      readerOccupiedByOtherApp: connected ? false : readerBusy,
+      occupiedDetail: connected ? '' : readerBusy ? rawReaderMsg : '',
+      turnstileOccupied: st?.turnstileConnected ? false : turnstileBusy,
+      turnstileOccupiedDetail: st?.turnstileConnected ? '' : turnstileBusy ? rawTurnMsg : '',
       readerLabel: label,
       lastStatus: st,
       ...(connected ? { lastError: '' } : {}),
@@ -386,10 +429,31 @@ class FingerprintSingletonService {
           },
           onError: (err) => {
             const msg = String(err?.message || err?.error || 'Error transitorio del lector U.are.U 4500');
-            if (this.isTransientAcquisitionError(msg) || isNativeWebView2()) {
-              this.scheduleBackgroundReconnect(msg);
-            } else if (!this.sseDeliveredOrConnected) {
-              this.startHttpLongPollFallback();
+            const isOccupied = Boolean(err?.busy) || this.isOccupiedHardwareMessage(msg);
+            if (err?.source === 'turnstile') {
+              if (isOccupied) {
+                this.emitState({
+                  turnstileOccupied: true,
+                  turnstileOccupiedDetail: msg,
+                });
+              }
+            } else {
+              if (isOccupied) {
+                this.emitState({
+                  readerOccupiedByOtherApp: true,
+                  occupiedDetail: msg,
+                  lastError: msg,
+                });
+                if (!this.autoBootReleaseAttempted && !this.state.releasePending) {
+                  this.autoBootReleaseAttempted = true;
+                  this.releaseAndRestartReader().catch(() => {});
+                }
+              }
+              if (this.isTransientAcquisitionError(msg) || isNativeWebView2()) {
+                this.scheduleBackgroundReconnect(msg);
+              } else if (!this.sseDeliveredOrConnected) {
+                this.startHttpLongPollFallback();
+              }
             }
             this.eventSubscribers.forEach((sub) => {
               try {
@@ -410,9 +474,26 @@ class FingerprintSingletonService {
               connected: true,
               capturing: Boolean(readRes.capturing ?? true),
               reconnecting: false,
+              readerOccupiedByOtherApp: false,
+              occupiedDetail: '',
               readerLabel: readRes.readerLabel || this.state.readerLabel,
               lastError: '',
             });
+          } else if (
+            readRes?.readerBusy ||
+            this.isOccupiedHardwareMessage(readRes?.message)
+          ) {
+            this.emitState({
+              connected: false,
+              capturing: false,
+              readerOccupiedByOtherApp: true,
+              occupiedDetail: readRes?.message || 'Lector U.are.U 4500 retenido por otro programa.',
+              lastError: readRes?.message || '',
+            });
+            if (!this.autoBootReleaseAttempted && !this.state.releasePending) {
+              this.autoBootReleaseAttempted = true;
+              this.releaseAndRestartReader().catch(() => {});
+            }
           } else if (this.isTransientAcquisitionError(readRes?.message)) {
             this.scheduleBackgroundReconnect(readRes?.message || 'Error iniciando lector U.are.U 4500');
           }
@@ -475,6 +556,38 @@ class FingerprintSingletonService {
       this.emitState({
         capturing: false,
       });
+    }
+  }
+
+  /**
+   * Libera procesos conflictivos del sistema anterior, reinicia el servicio biométrico
+   * de Windows (DpHostW / WbioSrvc) y ejecuta stopAcquisition() + startAcquisition() limpio.
+   */
+  async releaseAndRestartReader(): Promise<{ ok: boolean; message: string; state: FingerprintReaderState }> {
+    if (!isHardwareWindowAllowed()) {
+      await this.stopAcquisition({ keepDesiredStarted: false });
+      return { ok: false, message: 'Ventana aislada sin control de hardware.', state: this.getState() };
+    }
+    this.emitState({ releasePending: true, restartPending: true, reconnecting: true });
+    try {
+      await this.stopAcquisition({ keepDesiredStarted: true });
+      const relRes = await releaseAndRestartHardware({ target: 'all' });
+      await new Promise((r) => setTimeout(r, 300));
+      const nextState = await this.startAcquisition({ forceRestart: true });
+      const resolvedOk = Boolean(relRes?.ok || nextState?.connected || nextState?.capturing);
+      this.emitState({
+        readerOccupiedByOtherApp: resolvedOk ? false : Boolean(relRes?.readerBusy ?? !nextState?.connected),
+        occupiedDetail: resolvedOk ? '' : relRes?.message || this.state.occupiedDetail,
+        turnstileOccupied: Boolean(relRes?.turnstileBusy),
+        turnstileOccupiedDetail: relRes?.turnstileBusy ? relRes?.message || '' : '',
+      });
+      return {
+        ok: resolvedOk,
+        message: relRes?.message || (resolvedOk ? 'Lector liberado y reiniciado.' : 'No se pudo liberar el lector.'),
+        state: this.getState(),
+      };
+    } finally {
+      this.emitState({ releasePending: false, restartPending: false });
     }
   }
 

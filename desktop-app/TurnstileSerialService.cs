@@ -141,6 +141,65 @@ namespace JsoRecepcion
             return DetectarPuertoTorniquete();
         }
 
+        public static SerialPulseResult ProbePortAvailability(string configuredPort)
+        {
+            string targetPort = ResolveComPort(configuredPort);
+            if (string.IsNullOrWhiteSpace(targetPort))
+            {
+                return new SerialPulseResult
+                {
+                    Ok = false,
+                    PortName = "",
+                    Message = "Sin puerto COM USB-Serial conectado."
+                };
+            }
+            try
+            {
+                using (var port = new SerialPort(targetPort, 9600))
+                {
+                    port.ReadTimeout = 300;
+                    port.WriteTimeout = 300;
+                    port.Open();
+                    if (port.IsOpen) port.Close();
+                }
+                return new SerialPulseResult
+                {
+                    Ok = true,
+                    PortName = targetPort,
+                    Message = "Puerto " + targetPort + " libre y listo."
+                };
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return new SerialPulseResult
+                {
+                    Ok = false,
+                    PortName = targetPort,
+                    Message = "Puerto " + targetPort + " ocupado/bloqueado por otro programa."
+                };
+            }
+            catch (Exception ex)
+            {
+                string raw = ex.Message ?? "";
+                string lower = raw.ToLowerInvariant();
+                if (lower.Contains("access is denied") || lower.Contains("acceso denegado") || lower.Contains("in use") || lower.Contains("en uso"))
+                {
+                    return new SerialPulseResult
+                    {
+                        Ok = false,
+                        PortName = targetPort,
+                        Message = "Puerto " + targetPort + " ocupado/bloqueado por otro programa."
+                    };
+                }
+                return new SerialPulseResult
+                {
+                    Ok = false,
+                    PortName = targetPort,
+                    Message = raw
+                };
+            }
+        }
+
         public static SerialPulseResult OpenTurnstile(string portName, int baudRate = 9600, int pulseMs = 350, string command = "OPEN")
         {
             string targetPort = ResolveComPort(portName);

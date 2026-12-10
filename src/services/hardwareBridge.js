@@ -62,12 +62,28 @@ function handleNativeWebViewMessage(evt) {
     return;
   }
 
-  if (msgType === 'TURNSTILE_RESULT' || msgType === 'PRINT_RESULT' || msgType === 'READER_STATUS') {
+  if (
+    msgType === 'TURNSTILE_RESULT' ||
+    msgType === 'PRINT_RESULT' ||
+    msgType === 'READER_STATUS' ||
+    msgType === 'RELEASE_READER_RESULT'
+  ) {
     if (reqId) resolvePendingWebViewRequest(reqId, raw);
     if (msgType === 'TURNSTILE_RESULT' && raw.ok) {
       webViewSubscribers.forEach((sub) => {
         try {
           sub.onGateOpened?.(raw);
+        } catch {}
+      });
+    } else if (msgType === 'TURNSTILE_RESULT' && !raw.ok && raw.busy) {
+      webViewSubscribers.forEach((sub) => {
+        try {
+          sub.onError?.({
+            source: 'turnstile',
+            busy: true,
+            port: raw.port || '',
+            message: raw.message || raw.error || 'Puerto COM ocupado por otro programa.',
+          });
         } catch {}
       });
     }
@@ -1044,8 +1060,47 @@ export async function requestNativeReadFingerprint() {
     ok: Boolean(res?.ok ?? res?.connected ?? res?.capturing),
     connected: Boolean(res?.connected ?? res?.capturing),
     capturing: Boolean(res?.capturing),
+    readerBusy: Boolean(res?.readerBusy),
     readerLabel: res?.readerLabel || 'DigitalPersona U.are.U 4500',
     message: res?.message || '',
+  };
+}
+
+export async function releaseAndRestartHardware({ target = 'all' } = {}) {
+  if (isNativeWebView2()) {
+    const res = await postNativeWebViewRequest(
+      { type: 'RELEASE_AND_RESTART_READER', target },
+      { timeoutMs: 12000 }
+    );
+    return {
+      ok: Boolean(res?.ok),
+      connected: Boolean(res?.connected),
+      capturing: Boolean(res?.capturing),
+      readerBusy: Boolean(res?.readerBusy),
+      turnstileBusy: Boolean(res?.turnstileBusy),
+      message:
+        res?.message ||
+        (res?.ok
+          ? 'Lector liberado y reiniciado correctamente.'
+          : res?.error || 'No se pudo liberar el hardware automáticamente.'),
+    };
+  }
+  const data = await fetchBridgeWithFallbackRoutes(['/release-reader', '/repair'], {
+    method: 'POST',
+    body: { target },
+    timeoutMs: 12000,
+  });
+  return {
+    ok: Boolean(data?.ok),
+    connected: Boolean(data?.status?.fingerprintConnected ?? data?.ok),
+    capturing: Boolean(data?.status?.capturing ?? data?.ok),
+    readerBusy: false,
+    turnstileBusy: false,
+    message:
+      (Array.isArray(data?.actions) ? data.actions.join(' · ') : '') ||
+      data?.message ||
+      data?.error ||
+      'Reparación ejecutada.',
   };
 }
 

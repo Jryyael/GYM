@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using DPFP;
 using DPFP.Capture;
 using DPFP.Processing;
@@ -76,6 +78,8 @@ namespace JsoRecepcion
         }
         public string ReaderProductName { get; private set; } = "DigitalPersona U.are.U 4500";
         public string LastStatusMessage { get; private set; } = "Inicializando lector biométrico...";
+        public bool IsReaderBusyConflict { get; private set; }
+        public string ConflictDetail { get; private set; } = "";
 
         public FingerprintService()
         {
@@ -492,6 +496,8 @@ namespace JsoRecepcion
                     _isCapturing = true;
                 }
                 IsReaderConnected = true;
+                IsReaderBusyConflict = false;
+                ConflictDetail = "";
                 LastStatusMessage = "Lector conectado (" + ReaderProductName + ")";
                 ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                 return true;
@@ -500,11 +506,115 @@ namespace JsoRecepcion
             {
                 StopCapture();
                 IsReaderConnected = false;
-                LastStatusMessage = "Error iniciando U.are.U 4500: " + ex.Message;
+                bool isBusy = IsAcquisitionBusyMessage(ex.Message);
+                IsReaderBusyConflict = isBusy;
+                ConflictDetail = isBusy
+                    ? "El lector de huella está siendo usado por otro programa (" + ex.Message + ")"
+                    : "";
+                LastStatusMessage = isBusy
+                    ? "El lector de huella está siendo usado por otro programa: " + ex.Message
+                    : "Error iniciando U.are.U 4500: " + ex.Message;
                 ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                 HardwareError?.Invoke(this, LastStatusMessage);
                 return false;
             }
+        }
+
+        public static bool IsAcquisitionBusyMessage(string message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return false;
+            string m = message.ToLowerInvariant();
+            return m.Contains("failed to start acquisition") ||
+                   m.Contains("acquisition") ||
+                   m.Contains("in use") ||
+                   m.Contains("en uso") ||
+                   m.Contains("occupied") ||
+                   m.Contains("ocupado") ||
+                   m.Contains("busy") ||
+                   m.Contains("access is denied") ||
+                   m.Contains("acceso denegado");
+        }
+
+        public (bool Released, string Detail) ReleaseConflictingProcessesAndRestartService()
+        {
+            List<string> killedNames = new List<string>();
+            int myPid = Environment.ProcessId;
+            string[] conflictKeywords =
+            {
+                "gimnasio",
+                "gym hdeleon",
+                "gymhdeleon",
+                "zkfinger",
+                "dpfpdemo",
+                "onetouchdemo",
+                "biometrico",
+                "checador",
+            };
+
+            try
+            {
+                StopCapture();
+                foreach (Process proc in Process.GetProcesses())
+                {
+                    try
+                    {
+                        if (proc.Id == myPid) continue;
+                        string pname = (proc.ProcessName ?? "").Trim();
+                        if (string.IsNullOrWhiteSpace(pname) ||
+                            string.Equals(pname, "JSO-Recepcion", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        string lowerName = pname.ToLowerInvariant();
+                        string lowerTitle = "";
+                        try { lowerTitle = (proc.MainWindowTitle ?? "").ToLowerInvariant(); } catch { }
+
+                        bool matchesLegacy = false;
+                        foreach (string kw in conflictKeywords)
+                        {
+                            if (lowerName.Contains(kw) || lowerTitle.Contains(kw))
+                            {
+                                matchesLegacy = true;
+                                break;
+                            }
+                        }
+                        if (!matchesLegacy) continue;
+
+                        proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(1500);
+                        killedNames.Add(pname);
+                    }
+                    catch
+                    {
+                        // Ignorar procesos sin permiso o que ya cerraron
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/c \"net stop DpHostW /y >nul 2>&1 & net start DpHostW >nul 2>&1 & net stop WbioSrvc /y >nul 2>&1 & net start WbioSrvc >nul 2>&1\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using Process svcProc = Process.Start(psi);
+                svcProc?.WaitForExit(6000);
+            }
+            catch { }
+
+            Thread.Sleep(350);
+            bool started = StartContinuousCapture(forceRestart: true);
+            string summary = started
+                ? (killedNames.Count > 0
+                    ? "Lector liberado (se cerró: " + string.Join(", ", killedNames) + ") y reiniciado."
+                    : "Servicio biométrico y lector U.are.U 4500 liberados y reiniciados.")
+                : ("No se pudo liberar automáticamente: " + LastStatusMessage);
+            return (started, summary);
         }
 
         public void StopCapture()

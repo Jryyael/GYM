@@ -24,6 +24,9 @@ namespace JsoRecepcion
         private SecondMonitorForm secondMonitorForm;
         private bool webReady;
         private bool hidBarcodeActivityDetected;
+        private bool turnstilePortBusy;
+        private string turnstileBusyMessage = "";
+        private bool bootAutoReleaseAttempted;
 
         public MainForm()
         {
@@ -145,7 +148,24 @@ namespace JsoRecepcion
             // 1) Iniciar caché local + plantillas binarias (*.fpt) + lector DigitalPersona inmediatamente
             fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
             fingerprint.LoadAllBinaryTemplatesFromDisk();
-            fingerprint.StartContinuousCapture();
+            bool captureStarted = fingerprint.StartContinuousCapture();
+            if (!captureStarted && fingerprint.IsReaderBusyConflict && !bootAutoReleaseAttempted)
+            {
+                bootAutoReleaseAttempted = true;
+                _ = Task.Run(() =>
+                {
+                    fingerprint.ReleaseConflictingProcessesAndRestartService();
+                    PostHardwareStatus();
+                });
+            }
+            _ = Task.Run(() =>
+            {
+                SerialPulseResult probe = TurnstileSerialService.ProbePortAvailability(config.comPort);
+                bool busy = !probe.Ok && FingerprintService.IsAcquisitionBusyMessage(probe.Message);
+                turnstilePortBusy = busy;
+                turnstileBusyMessage = busy ? probe.Message : "";
+                PostHardwareStatus();
+            });
 
             // 2) Inicializar WebView2 con perfil persistente compartido en C:\JSO-Recepcion\webview-data
             try
@@ -378,6 +398,7 @@ namespace JsoRecepcion
                                     ok = true,
                                     connected = true,
                                     capturing = true,
+                                    readerBusy = false,
                                     readerLabel = fingerprint.ReaderProductName,
                                     message = "Lector U.are.U 4500 ya activo y capturando en segundo plano."
                                 });
@@ -392,10 +413,38 @@ namespace JsoRecepcion
                                 ok = started,
                                 connected = fingerprint.IsReaderConnected,
                                 capturing = fingerprint.IsCapturing,
+                                readerBusy = fingerprint.IsReaderBusyConflict,
                                 readerLabel = fingerprint.ReaderProductName,
                                 message = fingerprint.LastStatusMessage
                             });
                             PostHardwareStatus(reqId);
+                        }
+                        break;
+
+                    case "RELEASE_AND_RESTART_READER":
+                    case "LIBERAR_LECTOR":
+                    case "REPAIR_HARDWARE":
+                        {
+                            _ = Task.Run(() =>
+                            {
+                                var (released, detail) = fingerprint.ReleaseConflictingProcessesAndRestartService();
+                                SerialPulseResult portProbe = TurnstileSerialService.ProbePortAvailability(config.comPort);
+                                bool portBusyNow = !portProbe.Ok && FingerprintService.IsAcquisitionBusyMessage(portProbe.Message);
+                                turnstilePortBusy = portBusyNow;
+                                turnstileBusyMessage = portBusyNow ? portProbe.Message : "";
+                                PostHardwareStatus(reqId);
+                                PostMessageToWeb(new
+                                {
+                                    type = "RELEASE_READER_RESULT",
+                                    requestId = reqId,
+                                    ok = released,
+                                    connected = fingerprint.IsReaderConnected,
+                                    capturing = fingerprint.IsCapturing,
+                                    readerBusy = fingerprint.IsReaderBusyConflict,
+                                    turnstileBusy = turnstilePortBusy,
+                                    message = detail
+                                });
+                            });
                         }
                         break;
 
@@ -437,6 +486,8 @@ namespace JsoRecepcion
             SerialPulseResult res = await Task.Run(() => TurnstileSerialService.OpenTurnstile(resolvedPort, baud, pulse, cmd));
             if (res.Ok)
             {
+                turnstilePortBusy = false;
+                turnstileBusyMessage = "";
                 PostMessageToWeb(new
                 {
                     type = "TURNSTILE_RESULT",
@@ -449,12 +500,17 @@ namespace JsoRecepcion
             }
             else
             {
+                bool isComBusy = FingerprintService.IsAcquisitionBusyMessage(res.Message);
+                turnstilePortBusy = isComBusy;
+                turnstileBusyMessage = isComBusy ? res.Message : "";
+                PostHardwareStatus();
                 PostMessageToWeb(new
                 {
                     type = "TURNSTILE_RESULT",
                     requestId = reqId,
                     ok = false,
                     opened = false,
+                    busy = isComBusy,
                     port = res.PortName,
                     error = res.Message,
                     message = res.Message
@@ -463,6 +519,7 @@ namespace JsoRecepcion
                 {
                     type = "HARDWARE_ERROR",
                     source = "turnstile",
+                    busy = isComBusy,
                     port = res.PortName,
                     message = res.Message
                 });
@@ -628,10 +685,15 @@ namespace JsoRecepcion
                 connected = fingerprint.IsReaderConnected,
                 capturing = fingerprint.IsCapturing,
                 fingerprintConnected = fingerprint.IsReaderConnected,
+                readerBusy = fingerprint.IsReaderBusyConflict,
+                readerConflictMessage = fingerprint.ConflictDetail,
                 turnstileConnected,
+                turnstileBusy = turnstilePortBusy,
+                turnstileConflictMessage = turnstileBusyMessage,
                 scannerConnected,
                 printerConnected,
                 readerLabel = fingerprint.ReaderProductName,
+                lastStatusMessage = fingerprint.LastStatusMessage,
                 sdkPath = Program.ResolvedDigitalPersonaDir,
                 defaultPort = !string.IsNullOrWhiteSpace(resolvedPort) ? resolvedPort : "AUTO",
                 detectedComPort = resolvedPort,

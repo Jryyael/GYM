@@ -5,7 +5,7 @@ const LEGACY_OFFLINE_QUEUE_KEY = 'jso_offline_queue';
 const LEGACY_SYNC_QUEUE_KEY = 'gymflow_sync_queue_v1';
 const CONNECTIVITY_MODE_KEY = 'gymflow_connectivity_mode_v1';
 const IDB_NAME = 'gymflow_os_db';
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
 
 function openIdb() {
   return new Promise((resolve, reject) => {
@@ -19,6 +19,15 @@ function openIdb() {
       if (!db.objectStoreNames.contains('syncQueue')) {
         db.createObjectStore('syncQueue', { keyPath: 'operationId' });
       }
+      if (!db.objectStoreNames.contains('sync_queue')) {
+        db.createObjectStore('sync_queue', { keyPath: 'operationId' });
+      }
+      if (!db.objectStoreNames.contains('members')) {
+        db.createObjectStore('members', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('member_fingerprints')) {
+        db.createObjectStore('member_fingerprints', { keyPath: 'id' });
+      }
       if (!db.objectStoreNames.contains('snapshots')) {
         db.createObjectStore('snapshots', { keyPath: 'key' });
       }
@@ -26,6 +35,127 @@ function openIdb() {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+
+function readAllFromStore(store) {
+  return new Promise((resolve) => {
+    try {
+      const req = store.getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+export async function mirrorMembersAndFingerprintsToIndexedDB(
+  gymId = 'default',
+  members = [],
+  memberFingerprints = []
+) {
+  try {
+    const db = await openIdb();
+    if (!db) return false;
+    const scope = String(gymId || 'default').trim() || 'default';
+    const membersArr = Array.isArray(members) ? members : [];
+    const fpsArr = Array.isArray(memberFingerprints) ? memberFingerprints : [];
+
+    const tx = db.transaction(['members', 'member_fingerprints'], 'readwrite');
+    const membersStore = tx.objectStore('members');
+    const fpsStore = tx.objectStore('member_fingerprints');
+
+    const [existingMembers, existingFps] = await Promise.all([
+      readAllFromStore(membersStore),
+      readAllFromStore(fpsStore),
+    ]);
+
+    for (const oldM of existingMembers) {
+      if (oldM && (oldM._gymScope === scope || (!oldM._gymScope && (oldM.gym_id || 'default') === scope))) {
+        membersStore.delete(oldM.id);
+      }
+    }
+    for (const m of membersArr) {
+      if (!m?.id) continue;
+      membersStore.put({
+        ...m,
+        _gymScope: scope,
+        id: String(m.id),
+      });
+    }
+
+    for (const oldFp of existingFps) {
+      if (
+        oldFp &&
+        (oldFp._gymScope === scope || (!oldFp._gymScope && (oldFp.gym_id || 'default') === scope))
+      ) {
+        fpsStore.delete(oldFp.id);
+      }
+    }
+    for (const fp of fpsArr) {
+      if (!fp?.id) continue;
+      fpsStore.put({
+        ...fp,
+        _gymScope: scope,
+        id: String(fp.id),
+      });
+    }
+
+    await new Promise((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+    db.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function loadMembersAndFingerprintsFromIndexedDB(gymId = 'default') {
+  try {
+    const db = await openIdb();
+    if (!db) return { members: [], memberFingerprints: [] };
+    const scope = String(gymId || 'default').trim() || 'default';
+    const tx = db.transaction(['members', 'member_fingerprints'], 'readonly');
+    const [allMembers, allFps] = await Promise.all([
+      readAllFromStore(tx.objectStore('members')),
+      readAllFromStore(tx.objectStore('member_fingerprints')),
+    ]);
+    db.close();
+    const members = allMembers.filter(
+      (m) => m && (m._gymScope === scope || (m.gym_id || 'default') === scope)
+    );
+    const memberFingerprints = allFps.filter(
+      (fp) => fp && (fp._gymScope === scope || (fp.gym_id || 'default') === scope)
+    );
+    return { members, memberFingerprints };
+  } catch {
+    return { members: [], memberFingerprints: [] };
+  }
+}
+
+export async function loadSyncQueueFromIndexedDB() {
+  try {
+    const db = await openIdb();
+    if (!db) return [];
+    const storeNames = db.objectStoreNames.contains('sync_queue')
+      ? ['sync_queue']
+      : db.objectStoreNames.contains('syncQueue')
+      ? ['syncQueue']
+      : [];
+    if (storeNames.length === 0) {
+      db.close();
+      return [];
+    }
+    const tx = db.transaction(storeNames, 'readonly');
+    const items = await readAllFromStore(tx.objectStore(storeNames[0]));
+    db.close();
+    return deduplicateQueueItems(items);
+  } catch {
+    return [];
+  }
 }
 
 export async function mirrorStateToIndexedDB(gymId, state) {
@@ -48,11 +178,20 @@ async function mirrorQueueToIndexedDB(queue) {
   try {
     const db = await openIdb();
     if (!db) return;
-    const tx = db.transaction('syncQueue', 'readwrite');
-    const store = tx.objectStore('syncQueue');
-    store.clear();
-    for (const item of queue) {
-      store.put(item);
+    const storesToWrite = ['syncQueue', 'sync_queue'].filter((s) =>
+      db.objectStoreNames.contains(s)
+    );
+    if (storesToWrite.length === 0) {
+      db.close();
+      return;
+    }
+    const tx = db.transaction(storesToWrite, 'readwrite');
+    for (const storeName of storesToWrite) {
+      const store = tx.objectStore(storeName);
+      store.clear();
+      for (const item of queue) {
+        store.put(item);
+      }
     }
     db.close();
   } catch {
@@ -165,7 +304,7 @@ export function loadSyncQueue() {
   }
 }
 
-export function cleanupOfflineQueueOnBoot(maxItems = 50) {
+export function cleanupOfflineQueueOnBoot(maxItems = 2000) {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return [];
     window.localStorage.removeItem(LEGACY_SYNC_QUEUE_KEY);
@@ -175,11 +314,11 @@ export function cleanupOfflineQueueOnBoot(maxItems = 50) {
     window.localStorage.removeItem(LEGACY_OFFLINE_QUEUE_KEY);
     if (!raw) return [];
     const parsed = safeParseJson(raw, null);
-    if (!Array.isArray(parsed) || parsed.length > maxItems) {
+    if (!Array.isArray(parsed)) {
       saveSyncQueue([]);
       return [];
     }
-    const deduped = deduplicateQueueItems(parsed);
+    const deduped = deduplicateQueueItems(parsed).slice(-Math.max(100, Number(maxItems) || 2000));
     saveSyncQueue(deduped);
     return deduped;
   } catch {

@@ -180,8 +180,13 @@ import {
   cleanupOfflineQueueOnBoot,
   enqueueSyncOperation,
   loadConnectivityMode,
+  loadMembersAndFingerprintsFromIndexedDB,
   loadSyncQueue,
+  loadSyncQueueFromIndexedDB,
+  mirrorMembersAndFingerprintsToIndexedDB,
+  removeSyncedOperations,
   saveConnectivityMode,
+  saveSyncQueue,
 } from './utils/syncQueue';
 import { detectShiftFromDate, resolveAutoShiftInfo } from './utils/shiftUtils';
 import { resolveZoneTheme } from './utils/theme';
@@ -328,7 +333,7 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   );
   const [connectivityMode, setConnectivityMode] = useState(() => loadConnectivityMode());
-  const [pendingSyncCount, setPendingSyncCount] = useState(() => cleanupOfflineQueueOnBoot(50).length);
+  const [pendingSyncCount, setPendingSyncCount] = useState(() => cleanupOfflineQueueOnBoot(2000).length);
   const [isSyncing, setIsSyncing] = useState(false);
   const [cloudReachable, setCloudReachable] = useState(true);
   const [cloudSyncBanner, setCloudSyncBanner] = useState(null);
@@ -1101,7 +1106,7 @@ export default function App() {
   }, [activeGymId, connectivityMode, mergeCloudDataIntoState]);
   runCloudQueueWorkerRef.current = runCloudQueueWorker;
 
-  // Flush queued items immediately when online or every 5 seconds until queue empties
+  // Flush queued items immediately when online or every 15 seconds until queue empties
   useEffect(() => {
     if (
       connectivityMode === 'offline' ||
@@ -1113,8 +1118,8 @@ export default function App() {
     }
     runCloudQueueWorker({ reason: 'mount_or_online' });
     const timer = setInterval(() => {
-      runCloudQueueWorker({ reason: 'interval_5s' });
-    }, 5000);
+      runCloudQueueWorker({ reason: 'interval_15s' });
+    }, 15000);
     return () => clearInterval(timer);
   }, [connectivityMode, navigatorOnline, pendingSyncCount, runCloudQueueWorker]);
 
@@ -1423,7 +1428,68 @@ export default function App() {
     };
   }, []);
 
-  // Preload & sync indexed biometric templates into RAM (isolated strictly to Reception/Admin window)
+  // Local-First boot hydration from IndexedDB (`members`, `member_fingerprints`, `sync_queue`)
+  useEffect(() => {
+    let active = true;
+    loadMembersAndFingerprintsFromIndexedDB(activeGymId).then(({ members, memberFingerprints }) => {
+      if (!active) return;
+      if (
+        (Array.isArray(members) && members.length > 0) ||
+        (Array.isArray(memberFingerprints) && memberFingerprints.length > 0)
+      ) {
+        commitGymState((prev) => {
+          const prevMembers = Array.isArray(prev.members) ? prev.members : [];
+          const memberMap = new Map(prevMembers.map((m) => [m.id, m]));
+          for (const idbM of members || []) {
+            if (!idbM?.id) continue;
+            const existing = memberMap.get(idbM.id);
+            if (
+              !existing ||
+              (idbM.updated_at && (!existing.updated_at || idbM.updated_at > existing.updated_at)) ||
+              (!existing.fingerprint_template && idbM.fingerprint_template)
+            ) {
+              memberMap.set(idbM.id, {
+                ...(existing || {}),
+                ...idbM,
+              });
+            }
+          }
+          const prevFps = Array.isArray(prev.memberFingerprints) ? prev.memberFingerprints : [];
+          const fpMap = new Map(prevFps.map((f) => [f.id, f]));
+          for (const idbFp of memberFingerprints || []) {
+            if (idbFp?.id && !fpMap.has(idbFp.id)) {
+              fpMap.set(idbFp.id, idbFp);
+            }
+          }
+          return {
+            ...prev,
+            members: Array.from(memberMap.values()),
+            memberFingerprints: Array.from(fpMap.values()),
+          };
+        });
+      }
+    });
+
+    loadSyncQueueFromIndexedDB().then((idbQueue) => {
+      if (!active || !Array.isArray(idbQueue) || idbQueue.length === 0) return;
+      const localQ = loadSyncQueue();
+      const mergedMap = new Map();
+      for (const item of idbQueue) {
+        if (item?.operationId) mergedMap.set(item.operationId, item);
+      }
+      for (const item of localQ) {
+        if (item?.operationId) mergedMap.set(item.operationId, item);
+      }
+      const nextQueue = saveSyncQueue(Array.from(mergedMap.values()));
+      setPendingSyncCount(nextQueue.length);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [activeGymId, commitGymState]);
+
+  // Preload & sync indexed biometric templates into RAM & IndexedDB (isolated strictly to Reception/Admin window)
   useEffect(() => {
     const canManageHardware =
       canUseHardwareBridge && !monitorMode && !portalMode && !coachMode && !jriCommandMode;
@@ -1435,6 +1501,7 @@ export default function App() {
       graceRuleEnabled: Boolean(gymState.graceRuleEnabled),
       graceDaysLimit: Number(gymState.graceDaysLimit) || 1,
     });
+    mirrorMembersAndFingerprintsToIndexedDB(activeGymId, scopedMembers, scopedMemberFingerprints);
   }, [
     canUseHardwareBridge,
     monitorMode,
@@ -1581,16 +1648,21 @@ export default function App() {
           if (accessResult?.allowed) {
             activateNativeCheckinCooldown();
             const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'COM5';
-            const gateRes = await openBridgeGate({
+            openBridgeGate({
               port,
               baudRate: 9600,
               reason: 'auto-biometric-checkin',
-            });
-            showToastRef.current?.(
-              gateRes?.ok
-                ? `${accessResult.member?.nombre || 'Socio'}: Acceso concedido · Torniquete abierto`
-                : `${accessResult.member?.nombre || 'Socio'}: Acceso concedido`
-            );
+            })
+              .then((gateRes) => {
+                showToastRef.current?.(
+                  gateRes?.ok
+                    ? `${accessResult.member?.nombre || 'Socio'}: Acceso concedido · Torniquete abierto`
+                    : `${accessResult.member?.nombre || 'Socio'}: Acceso concedido`
+                );
+              })
+              .catch(() => {
+                showToastRef.current?.(`${accessResult.member?.nombre || 'Socio'}: Acceso concedido`);
+              });
             if (typeof window !== 'undefined') {
               window.dispatchEvent(
                 new CustomEvent('jso:auto-checkin-result', {
@@ -1987,10 +2059,30 @@ export default function App() {
       gym_id: payload?.gym_id || activeGymId,
       updated_at: nowIso,
     };
+    const opUuid = String(stampedPayload.id || `${type}-${Date.now()}`);
+
+    // Local-First: respaldar check-in de inmediato en IndexedDB (`sync_queue`) antes de intentar red
+    if (type === 'CHECKIN_MEMBER') {
+      const preQueued = enqueueSyncOperation({
+        uuid: opUuid,
+        operationId: opUuid,
+        gym_id: stampedPayload.gym_id,
+        table,
+        type,
+        payload: stampedPayload,
+        updated_at: nowIso,
+      });
+      setPendingSyncCount(preQueued.length);
+    }
+
     const browserOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
     if (!isOfflineEffective && browserOnline && isSupabaseConfigured()) {
       const supaRes = await pushOperationToSupabase(type, stampedPayload, gymStateRef.current);
       if (supaRes?.ok) {
+        if (type === 'CHECKIN_MEMBER') {
+          const afterRemove = removeSyncedOperations([opUuid]);
+          setPendingSyncCount(afterRemove.length);
+        }
         setCloudReachable(true);
         if (supaRes.count !== undefined) {
           setCloudSyncBanner({ ok: true, message: `✅ Sincronizado en la nube: ${supaRes.count} socios` });
@@ -2007,6 +2099,10 @@ export default function App() {
         return supaRes;
       }
       if (!supaRes?.isNetworkError) {
+        if (type === 'CHECKIN_MEMBER') {
+          const afterRemove = removeSyncedOperations([opUuid]);
+          setPendingSyncCount(afterRemove.length);
+        }
         setCloudSyncBanner({
           ok: false,
           code: supaRes?.errorCode || 'SUPABASE',
@@ -2024,7 +2120,9 @@ export default function App() {
         code: 'RED',
         message: 'Sin conexión con la nube, reintentando...',
       });
-      showToast('Sin conexión con la nube, reintentando...');
+      if (type !== 'CHECKIN_MEMBER') {
+        showToast('Sin conexión con la nube, reintentando...');
+      }
     } else if (!isOfflineEffective && isSupabaseConfigured() && !browserOnline) {
       setCloudReachable(false);
       setCloudSyncBanner({
@@ -2036,17 +2134,25 @@ export default function App() {
     } else if (!isOfflineEffective && backendOnline && typeof remoteCallFn === 'function') {
       const res = await remoteCallFn();
       if (res && res.ok !== false && !res.offlineForced) {
+        if (type === 'CHECKIN_MEMBER') {
+          const afterRemove = removeSyncedOperations([opUuid]);
+          setPendingSyncCount(afterRemove.length);
+        }
         return res;
       }
     }
-    const nextQueue = enqueueSyncOperation({
-      gym_id: stampedPayload.gym_id,
-      table,
-      type,
-      payload: stampedPayload,
-      updated_at: nowIso,
-    });
-    setPendingSyncCount(nextQueue.length);
+    if (type !== 'CHECKIN_MEMBER') {
+      const nextQueue = enqueueSyncOperation({
+        uuid: opUuid,
+        operationId: opUuid,
+        gym_id: stampedPayload.gym_id,
+        table,
+        type,
+        payload: stampedPayload,
+        updated_at: nowIso,
+      });
+      setPendingSyncCount(nextQueue.length);
+    }
     return null;
   };
 
@@ -4060,6 +4166,14 @@ export default function App() {
         onRestartFingerprintReader={async () => {
           await fingerprintService.restartReader();
         }}
+        onReleaseAndRestartReader={async () => {
+          const res = await fingerprintService.releaseAndRestartReader();
+          showToast({
+            message: res?.message || 'Liberación de lector ejecutada.',
+            variant: res?.ok ? 'default' : 'error',
+            durationMs: 4500,
+          });
+        }}
         pendingCoachRequestsCount={
           (scopedFrequencyRequests || []).filter(
             (r) => String(r?.status || r?.estado || 'pendiente').toLowerCase() === 'pendiente'
@@ -4102,6 +4216,43 @@ export default function App() {
       />
 
       <main className="flex-1 mx-auto w-full max-w-[1440px] min-w-0 overflow-x-hidden px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
+        {canUseHardwareBridge &&
+          (fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied) && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border-2 border-rose-500 bg-rose-50 px-4 py-3.5 text-rose-950 shadow-sm"
+            >
+              <div className="min-w-0 space-y-1">
+                <div className="text-sm sm:text-base font-black text-rose-900">
+                  {fingerprintState?.readerOccupiedByOtherApp
+                    ? 'El lector de huella está siendo usado por otro programa'
+                    : 'El puerto serial COM del torniquete está bloqueado por otro programa'}
+                </div>
+                <p className="text-xs font-semibold text-rose-800 break-words">
+                  {fingerprintState?.occupiedDetail ||
+                    fingerprintState?.turnstileOccupiedDetail ||
+                    'Cierra el programa anterior o libera el dispositivo y reinicia el servicio biométrico sin reiniciar la PC.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(fingerprintState?.releasePending)}
+                onClick={async () => {
+                  const res = await fingerprintService.releaseAndRestartReader();
+                  showToast({
+                    message: res?.message || 'Liberación de hardware ejecutada.',
+                    variant: res?.ok ? 'default' : 'error',
+                    durationMs: 4500,
+                  });
+                }}
+                className="shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-[#E10600] px-4 py-2.5 text-xs sm:text-sm font-black text-white shadow-sm hover:bg-red-700 disabled:opacity-60 transition cursor-pointer"
+              >
+                {fingerprintState?.releasePending
+                  ? 'Liberando y reiniciando...'
+                  : 'Liberar y Reiniciar Lector'}
+              </button>
+            </div>
+          )}
         {cloudSyncBanner && (
           <div
             role={cloudSyncBanner.ok ? 'status' : 'alert'}

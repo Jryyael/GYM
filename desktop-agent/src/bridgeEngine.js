@@ -748,7 +748,7 @@ class JsoBridgeEngine extends EventEmitter {
       );
     }
 
-    // 3. Restart WbioSrvc & restart resident DPFP listener if requested or reader unhealthy
+    // 3. Cerrar procesos heredados conflictivos, reiniciar DpHostW/WbioSrvc y reiniciar listener DPFP residente
     if (!options.target || options.target === 'all' || options.target === 'lector') {
       const svcMsg = await new Promise((resolve) => {
         execFile(
@@ -758,13 +758,13 @@ class JsoBridgeEngine extends EventEmitter {
             '-ExecutionPolicy',
             'Bypass',
             '-Command',
-            'try { Restart-Service -Name WbioSrvc -Force -ErrorAction Stop; "WbioSrvc reiniciado" } catch { $_.Exception.Message }',
+            '$me=$PID; $kws=@("gimnasio","gym hdeleon","gymhdeleon","zkfinger","dpfpdemo","biometrico"); Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $me -and $_.ProcessName -ne "JSO-Recepcion" -and ($kws | Where-Object { $_.ProcessName -like ("*"+$_+"*") }).Count -gt 0 } | ForEach-Object { try { $_.Kill() } catch {} }; cmd /c "net stop DpHostW /y >nul 2>&1 & net start DpHostW >nul 2>&1"; try { Restart-Service -Name WbioSrvc -Force -ErrorAction Stop; "DpHostW y WbioSrvc reiniciados" } catch { $_.Exception.Message }',
           ],
-          { windowsHide: true, timeout: 8000 },
+          { windowsHide: true, timeout: 9000 },
           (_err, stdout) => resolve((stdout || '').trim())
         );
       });
-      actions.push(`Servicio WbioSrvc: ${svcMsg || 'verificado'}`);
+      actions.push(`Servicios biométricos: ${svcMsg || 'verificados'}`);
       await this.queryWbioService();
 
       if (this.residentProc && !this.residentProc.killed) {
@@ -1007,7 +1007,7 @@ class JsoBridgeEngine extends EventEmitter {
         return;
       }
 
-      if (req.method === 'POST' && route === '/repair') {
+      if (req.method === 'POST' && ['/repair', '/release-reader', '/api/release-reader'].includes(route)) {
         const body = await readJsonBody(req);
         const out = await this.repairHardware(body || {});
         sendJson(res, 200, out);

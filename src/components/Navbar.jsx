@@ -82,6 +82,7 @@ export default function Navbar({
   hardwareStatus = null,
   fingerprintState = null,
   onRestartFingerprintReader,
+  onReleaseAndRestartReader,
   pendingCoachRequestsCount = 0,
   onOpenPortal,
   activeUser,
@@ -306,11 +307,9 @@ export default function Navbar({
   const syncStatusLabel = isSyncing
     ? `Sincronizando (${pendingSyncCount})...`
     : isOfflineEffective
-    ? `Sin Wi-Fi · Pendiente de subir (${pendingSyncCount})`
-    : hardwareNotDetected
-    ? 'En línea · Sincronizado'
+    ? `Offline · ${pendingSyncCount} respaldados localmente`
     : pendingSyncCount > 0
-    ? `Subiendo (${pendingSyncCount})...`
+    ? `En línea · ${pendingSyncCount} por subir`
     : 'En línea · Sincronizado';
 
   const nextConnectivityMode =
@@ -327,12 +326,12 @@ export default function Navbar({
       : 'Automático';
 
   const statusPillLabel = isSyncing
-    ? `Sync (${pendingSyncCount})`
+    ? `Sincronizando (${pendingSyncCount})`
     : isOfflineEffective
-    ? `Offline (${pendingSyncCount})`
+    ? `Offline · ${pendingSyncCount} respaldados localmente`
     : pendingSyncCount > 0
-    ? `Subir (${pendingSyncCount})`
-    : 'En línea';
+    ? `En línea · ${pendingSyncCount} por subir`
+    : 'En línea · Sincronizado';
 
   const statusDotClass = isSyncing
     ? 'bg-amber-500 animate-pulse'
@@ -500,28 +499,51 @@ export default function Navbar({
                     </button>
                   );
                 })}
-                {canUseHardwareBridge && onRestartFingerprintReader && (
+                {canUseHardwareBridge && (onReleaseAndRestartReader || onRestartFingerprintReader) && (
                   <button
                     type="button"
-                    disabled={Boolean(fingerprintState?.restartPending)}
-                    onClick={() => onRestartFingerprintReader()}
-                    title="Reiniciar lector U.are.U 4500 en 1 clic"
-                    className="whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white disabled:opacity-50 transition cursor-pointer"
+                    disabled={Boolean(fingerprintState?.restartPending || fingerprintState?.releasePending)}
+                    onClick={() =>
+                      (fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied) &&
+                      onReleaseAndRestartReader
+                        ? onReleaseAndRestartReader()
+                        : onRestartFingerprintReader?.()
+                    }
+                    title={
+                      fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied
+                        ? 'Liberar programa anterior y reiniciar lector/COM en 1 clic'
+                        : 'Reiniciar lector U.are.U 4500 en 1 clic'
+                    }
+                    className={`whitespace-nowrap inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold disabled:opacity-50 transition cursor-pointer ${
+                      fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied
+                        ? 'border-rose-500/70 bg-rose-600 text-white hover:bg-rose-700 animate-pulse'
+                        : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 hover:text-white'
+                    }`}
                   >
                     <RotateCcw
                       className={`h-2.5 w-2.5 shrink-0 ${
-                        fingerprintState?.restartPending || fingerprintState?.reconnecting
-                          ? 'animate-spin text-amber-400'
+                        fingerprintState?.restartPending ||
+                        fingerprintState?.releasePending ||
+                        fingerprintState?.reconnecting
+                          ? 'animate-spin text-amber-300'
+                          : fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied
+                          ? 'text-white'
                           : 'text-[#E10600]'
                       }`}
                     />
-                    <span className="hidden sm:inline">Reiniciar lector</span>
+                    <span className="hidden sm:inline">
+                      {fingerprintState?.releasePending
+                        ? 'Liberando...'
+                        : fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied
+                        ? 'Liberar Lector'
+                        : 'Reiniciar lector'}
+                    </span>
                   </button>
                 )}
               </div>
 
-              {/* Discrete Sync Indicator Pill */}
-              <div className="relative" ref={systemMenuRef}>
+              {/* Sync Indicator Pill + Sincronizar ahora */}
+              <div className="relative inline-flex items-center gap-1" ref={systemMenuRef}>
                 <button
                   type="button"
                   aria-expanded={showSystemMenu}
@@ -540,6 +562,24 @@ export default function Navbar({
                   <span>{statusPillLabel}</span>
                   <ChevronDown className="h-3 w-3 text-zinc-300 shrink-0" />
                 </button>
+                {onForceSync && (
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={() => onForceSync()}
+                    title="Sincronizar ahora con Supabase"
+                    className={`whitespace-nowrap inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
+                      isOfflineEffective || pendingSyncCount > 0
+                        ? 'border-amber-500/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                        : 'border-[#27272A] bg-[#18181B] text-zinc-200 hover:bg-zinc-800 hover:text-white'
+                    }`}
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 shrink-0 ${isSyncing ? 'animate-spin text-amber-300' : 'text-emerald-400'}`}
+                    />
+                    <span className="hidden md:inline">Sincronizar ahora</span>
+                  </button>
+                )}
 
               {showSystemMenu &&
                 (() => {
