@@ -2237,6 +2237,8 @@ export async function upsertStreakRouletteInCloud(
     title: String(roulette?.title || 'Ruleta de Racha Black Horse').trim(),
     prize_name: String(roulette?.prize_name || 'Premio Black Horse').trim(),
     prize_description: String(roulette?.prize_description || '').trim(),
+    prize_image_url: String(roulette?.prize_image_url || '').trim(),
+    schedule_frequency: String(roulette?.schedule_frequency || 'custom').trim(),
     min_streak_days: Math.max(1, Math.round(Number(roulette?.min_streak_days ?? 3) || 3)),
     scheduled_at: roulette?.scheduled_at || new Date(Date.now() + 86400000).toISOString(),
     status: String(roulette?.status || 'programada'),
@@ -2253,11 +2255,25 @@ export async function upsertStreakRouletteInCloud(
   };
 
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('streak_roulettes')
       .upsert(row, { onConflict: 'id' })
       .select()
       .single();
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        /prize_image_url|schedule_frequency/i.test(error.message || ''))
+    ) {
+      const { prize_image_url: _omitImg, schedule_frequency: _omitFreq, ...legacyRow } = row as any;
+      const retry = await client
+        .from('streak_roulettes')
+        .upsert(legacyRow, { onConflict: 'id' })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) {
       return {
         ok: false,

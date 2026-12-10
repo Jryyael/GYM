@@ -589,7 +589,7 @@ export default function App() {
       setActiveTab(canReception ? 'membresias' : 'routines');
     } else if (activeTab === 'reports' && !canViewCharts) {
       setActiveTab(canReception ? 'membresias' : 'routines');
-    } else if (activeTab === 'roulette' && !isAdmin && !isManagerAdmin) {
+    } else if (activeTab === 'roulette' && !isAdmin) {
       setActiveTab(canReception ? 'membresias' : 'routines');
     } else if (['membresias', 'cash', 'pos', 'access', 'turnstile'].includes(activeTab) && !canReception) {
       setActiveTab('routines');
@@ -4868,7 +4868,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'roulette' && (isAdmin || isManagerAdmin) && (
+        {activeTab === 'roulette' && isAdmin && (
           <StreakRouletteAdminPage
             gymId={activeGymId}
             members={scopedMembers}

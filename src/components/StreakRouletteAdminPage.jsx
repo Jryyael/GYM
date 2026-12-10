@@ -5,6 +5,7 @@ import {
   Crown,
   Flame,
   Gift,
+  Image as ImageIcon,
   Play,
   RefreshCw,
   Save,
@@ -18,6 +19,7 @@ import {
   formatRouletteScheduleDate,
   pickActiveNextAndLastRoulettes,
 } from '../utils/streakRoulette';
+import ImagePickerField from './ImagePickerField';
 import StreakRouletteWidget from './StreakRouletteWidget';
 
 const PRESET_PRIZES = [
@@ -29,13 +31,112 @@ const PRESET_PRIZES = [
   'Shaker + Regalo',
 ];
 
-function toDatetimeLocalValue(iso, defaultOffsetHours = 24) {
-  const ms = Date.parse(iso || '') || Date.now() + defaultOffsetHours * 3600 * 1000;
-  const d = new Date(ms);
+const FREQUENCY_OPTIONS = [
+  { id: 'monthly_end', label: 'Cada mes (fin de mes)' },
+  { id: 'biweekly', label: 'Cada 15 días' },
+  { id: 'custom', label: 'Personalizado' },
+];
+
+function formatDateLocalInput(d) {
   const pad = (v) => String(v).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(
     d.getMinutes()
   )}`;
+}
+
+function toDatetimeLocalValue(iso, defaultOffsetHours = 24) {
+  const ms = Date.parse(iso || '') || Date.now() + defaultOffsetHours * 3600 * 1000;
+  return formatDateLocalInput(new Date(ms));
+}
+
+function computeScheduleDateForFrequency(freq, isNext = false, anchorDateTime = '') {
+  const now = new Date();
+  if (freq === 'monthly_end') {
+    let target = new Date(now.getFullYear(), now.getMonth() + 1, 0, 20, 0, 0, 0);
+    if (isNext) {
+      const anchorMs = Date.parse(anchorDateTime || '');
+      const base = Number.isFinite(anchorMs) ? new Date(anchorMs) : target;
+      target = new Date(base.getFullYear(), base.getMonth() + 2, 0, 20, 0, 0, 0);
+    } else if (target.getTime() <= now.getTime()) {
+      target = new Date(now.getFullYear(), now.getMonth() + 2, 0, 20, 0, 0, 0);
+    }
+    return formatDateLocalInput(target);
+  }
+  if (freq === 'biweekly') {
+    const anchorMs = isNext ? Date.parse(anchorDateTime || '') : NaN;
+    const baseMs = Number.isFinite(anchorMs) ? anchorMs : now.getTime();
+    const target = new Date(baseMs + 15 * 24 * 3600 * 1000);
+    target.setHours(20, 0, 0, 0);
+    return formatDateLocalInput(target);
+  }
+  return anchorDateTime || formatDateLocalInput(new Date(now.getTime() + 24 * 3600 * 1000));
+}
+
+function PrizePhotoField({ label, value, onChange, prizeName }) {
+  const safeVal = String(value || '').trim();
+  const isHttpUrl = /^https?:\/\//i.test(safeVal);
+  return (
+    <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700">
+          <ImageIcon className="h-3.5 w-3.5 text-[#E10600]" />
+          {label}
+        </span>
+        {safeVal && (
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            className="text-[11px] font-bold text-red-600 hover:text-red-700 cursor-pointer"
+          >
+            Quitar foto
+          </button>
+        )}
+      </div>
+
+      <ImagePickerField
+        label="Subir foto desde PC"
+        value={safeVal}
+        onChange={(url) => onChange(url)}
+        fallbackLabel={prizeName || 'Premio'}
+        maxSize={480}
+      />
+
+      <input
+        type="url"
+        value={isHttpUrl ? safeVal : ''}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="O pega una URL directa de imagen (https://...)"
+        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] text-slate-900 focus:border-[#E10600] focus:outline-none"
+      />
+    </div>
+  );
+}
+
+function ScheduleFrequencyPicker({ value, onSelect }) {
+  return (
+    <div className="space-y-1.5">
+      <label className="text-xs font-bold text-slate-700">Frecuencia del sorteo</label>
+      <div className="flex flex-wrap gap-1.5">
+        {FREQUENCY_OPTIONS.map((opt) => {
+          const active = value === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onSelect(opt.id)}
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                active
+                  ? 'border-[#E10600] bg-[#E10600] text-white shadow-xs'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-400'
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 export default function StreakRouletteAdminPage({
@@ -60,6 +161,8 @@ export default function StreakRouletteAdminPage({
   // Formulario Ruleta Actual ('activa')
   const [curPrize, setCurPrize] = useState('Bote de Proteína');
   const [curDesc, setCurDesc] = useState('');
+  const [curPrizeImage, setCurPrizeImage] = useState('');
+  const [curFrequency, setCurFrequency] = useState('custom');
   const [curMinDays, setCurMinDays] = useState(3);
   const [curDateTime, setCurDateTime] = useState(() => toDatetimeLocalValue('', 24));
   const [isSavingCurrent, setIsSavingCurrent] = useState(false);
@@ -67,6 +170,8 @@ export default function StreakRouletteAdminPage({
   // Formulario Siguiente Ruleta en Cola ('programada')
   const [nextPrize, setNextPrize] = useState('Creatina Monohidratada');
   const [nextDesc, setNextDesc] = useState('');
+  const [nextPrizeImage, setNextPrizeImage] = useState('');
+  const [nextFrequency, setNextFrequency] = useState('custom');
   const [nextMinDays, setNextMinDays] = useState(5);
   const [nextDateTime, setNextDateTime] = useState(() => toDatetimeLocalValue('', 168));
   const [isSavingNext, setIsSavingNext] = useState(false);
@@ -79,6 +184,8 @@ export default function StreakRouletteAdminPage({
     if (activeRoulette) {
       setCurPrize(activeRoulette.prize_name || 'Bote de Proteína');
       setCurDesc(activeRoulette.prize_description || '');
+      setCurPrizeImage(activeRoulette.prize_image_url || '');
+      setCurFrequency(activeRoulette.schedule_frequency || 'custom');
       setCurMinDays(Math.max(1, Number(activeRoulette.min_streak_days) || 3));
       setCurDateTime(toDatetimeLocalValue(activeRoulette.scheduled_at, 24));
     }
@@ -86,6 +193,8 @@ export default function StreakRouletteAdminPage({
     activeRoulette?.id,
     activeRoulette?.prize_name,
     activeRoulette?.prize_description,
+    activeRoulette?.prize_image_url,
+    activeRoulette?.schedule_frequency,
     activeRoulette?.min_streak_days,
     activeRoulette?.scheduled_at,
   ]);
@@ -94,6 +203,8 @@ export default function StreakRouletteAdminPage({
     if (nextRoulette) {
       setNextPrize(nextRoulette.prize_name || 'Creatina Monohidratada');
       setNextDesc(nextRoulette.prize_description || '');
+      setNextPrizeImage(nextRoulette.prize_image_url || '');
+      setNextFrequency(nextRoulette.schedule_frequency || 'custom');
       setNextMinDays(Math.max(1, Number(nextRoulette.min_streak_days) || 5));
       setNextDateTime(toDatetimeLocalValue(nextRoulette.scheduled_at, 168));
     }
@@ -101,6 +212,8 @@ export default function StreakRouletteAdminPage({
     nextRoulette?.id,
     nextRoulette?.prize_name,
     nextRoulette?.prize_description,
+    nextRoulette?.prize_image_url,
+    nextRoulette?.schedule_frequency,
     nextRoulette?.min_streak_days,
     nextRoulette?.scheduled_at,
   ]);
@@ -143,6 +256,8 @@ export default function StreakRouletteAdminPage({
         title: 'Ruleta de Racha Black Horse',
         prize_name: curPrize.trim(),
         prize_description: curDesc.trim(),
+        prize_image_url: curPrizeImage.trim(),
+        schedule_frequency: curFrequency,
         min_streak_days: Math.max(1, Math.round(Number(curMinDays) || 3)),
         scheduled_at: scheduledIso,
         status: 'activa',
@@ -173,6 +288,8 @@ export default function StreakRouletteAdminPage({
         title: 'Siguiente Ruleta de Racha Black Horse',
         prize_name: nextPrize.trim(),
         prize_description: nextDesc.trim(),
+        prize_image_url: nextPrizeImage.trim(),
+        schedule_frequency: nextFrequency,
         min_streak_days: Math.max(1, Math.round(Number(nextMinDays) || 5)),
         scheduled_at: scheduledIso,
         status: 'programada',
@@ -269,7 +386,7 @@ export default function StreakRouletteAdminPage({
               ? 'Girando en Vivo...'
               : isSpinningRequest
               ? 'Lanzando giro...'
-              : 'Girar en Vivo Ahora'}
+              : 'Girar / Elegir ganador ahora'}
           </button>
         </div>
       </div>
@@ -412,6 +529,23 @@ export default function StreakRouletteAdminPage({
             />
           </div>
 
+          <PrizePhotoField
+            label="Foto real del premio actual (opcional)"
+            value={curPrizeImage}
+            onChange={setCurPrizeImage}
+            prizeName={curPrize}
+          />
+
+          <ScheduleFrequencyPicker
+            value={curFrequency}
+            onSelect={(freq) => {
+              setCurFrequency(freq);
+              if (freq !== 'custom') {
+                setCurDateTime(computeScheduleDateForFrequency(freq, false, curDateTime));
+              }
+            }}
+          />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700">Días mínimos de racha</label>
@@ -432,7 +566,10 @@ export default function StreakRouletteAdminPage({
                 type="datetime-local"
                 required
                 value={curDateTime}
-                onChange={(e) => setCurDateTime(e.target.value)}
+                onChange={(e) => {
+                  setCurFrequency('custom');
+                  setCurDateTime(e.target.value);
+                }}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-[#E10600] focus:outline-none"
               />
             </div>
@@ -514,6 +651,23 @@ export default function StreakRouletteAdminPage({
             />
           </div>
 
+          <PrizePhotoField
+            label="Foto del siguiente premio en cola (opcional)"
+            value={nextPrizeImage}
+            onChange={setNextPrizeImage}
+            prizeName={nextPrize}
+          />
+
+          <ScheduleFrequencyPicker
+            value={nextFrequency}
+            onSelect={(freq) => {
+              setNextFrequency(freq);
+              if (freq !== 'custom') {
+                setNextDateTime(computeScheduleDateForFrequency(freq, true, curDateTime));
+              }
+            }}
+          />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700">Días mínimos de racha</label>
@@ -534,7 +688,10 @@ export default function StreakRouletteAdminPage({
                 type="datetime-local"
                 required
                 value={nextDateTime}
-                onChange={(e) => setNextDateTime(e.target.value)}
+                onChange={(e) => {
+                  setNextFrequency('custom');
+                  setNextDateTime(e.target.value);
+                }}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-amber-500 focus:outline-none"
               />
             </div>
@@ -576,18 +733,27 @@ export default function StreakRouletteAdminPage({
                 key={item.id}
                 className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
               >
-                <div className="space-y-0.5 min-w-0">
-                  <div className="font-black text-sm text-slate-900 flex items-center gap-2 flex-wrap">
-                    <span>{item.winner_name}</span>
-                    {item.winner_folio && (
-                      <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600">
-                        {item.winner_folio}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-slate-600">
-                    Premio: <strong className="text-[#E10600]">{item.prize_name}</strong> ·{' '}
-                    {formatRouletteScheduleDate(item.spin_started_at || item.scheduled_at)}
+                <div className="flex items-center gap-3 min-w-0">
+                  {item.prize_image_url && (
+                    <img
+                      src={item.prize_image_url}
+                      alt={item.prize_name || 'Premio'}
+                      className="h-11 w-11 rounded-xl border border-slate-200 object-cover shrink-0"
+                    />
+                  )}
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-black text-sm text-slate-900 flex items-center gap-2 flex-wrap">
+                      <span>{item.winner_name}</span>
+                      {item.winner_folio && (
+                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600">
+                          {item.winner_folio}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-slate-600">
+                      Premio: <strong className="text-[#E10600]">{item.prize_name}</strong> ·{' '}
+                      {formatRouletteScheduleDate(item.spin_started_at || item.scheduled_at)}
+                    </div>
                   </div>
                 </div>
 

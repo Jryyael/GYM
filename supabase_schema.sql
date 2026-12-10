@@ -132,6 +132,8 @@ CREATE TABLE IF NOT EXISTS public.streak_roulettes (
   title TEXT NOT NULL DEFAULT 'Ruleta de Racha Black Horse',
   prize_name TEXT NOT NULL,
   prize_description TEXT DEFAULT '',
+  prize_image_url TEXT DEFAULT '',
+  schedule_frequency TEXT DEFAULT 'custom',
   min_streak_days INTEGER NOT NULL DEFAULT 3,
   scheduled_at TIMESTAMPTZ NOT NULL,
   status TEXT NOT NULL DEFAULT 'programada', -- activa | programada | girando | finalizada
@@ -146,6 +148,8 @@ CREATE TABLE IF NOT EXISTS public.streak_roulettes (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.streak_roulettes ADD COLUMN IF NOT EXISTS prize_image_url TEXT DEFAULT '';
+ALTER TABLE public.streak_roulettes ADD COLUMN IF NOT EXISTS schedule_frequency TEXT DEFAULT 'custom';
 CREATE INDEX IF NOT EXISTS idx_streak_roulettes_gym_status ON public.streak_roulettes(gym_id, status, scheduled_at);
 
 -- 5. Personal / Operadores por Gimnasio

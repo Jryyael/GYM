@@ -9,6 +9,7 @@ import {
   Sparkles,
   Trophy,
   Users,
+  Zap,
 } from 'lucide-react';
 import {
   buildWheelSlices,
@@ -87,6 +88,8 @@ export default function StreakRouletteWidget({
   const [isSpinTransitioning, setIsSpinTransitioning] = useState(false);
   const [showWinnerReveal, setShowWinnerReveal] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
+  const [circuitBeat, setCircuitBeat] = useState(0);
+  const [circuitOffsets, setCircuitOffsets] = useState([0, 1, 2]);
   const handledSpinKeyRef = useRef('');
   const autoTriggeredIdRef = useRef('');
 
@@ -229,6 +232,59 @@ export default function StreakRouletteWidget({
     activeRoulette?.winner_folio || lastFinishedRoulette?.winner_folio || '';
   const winnerDisplayPrize =
     activeRoulette?.prize_name || lastFinishedRoulette?.prize_name || '';
+  const displayPrizeImage =
+    String(displayRoulette?.prize_image_url || '').trim();
+  const winnerDisplayImage = String(
+    activeRoulette?.prize_image_url || lastFinishedRoulette?.prize_image_url || ''
+  ).trim();
+
+  // Circuito dinámico continuo "ta-ta-ta": rota 3 participantes aleatorios calificados
+  useEffect(() => {
+    if (isSpinningLive || showResultBanner || wheelPool.length === 0) return undefined;
+    let tick = 0;
+    const intervalId = setInterval(() => {
+      tick += 1;
+      const step = tick % 3;
+      setCircuitBeat(step);
+      if (step === 0) {
+        const total = wheelPool.length;
+        if (total <= 3) {
+          setCircuitOffsets(
+            Array.from({ length: total }, (_, idx) => (idx + Math.floor(tick / 3)) % total)
+          );
+        } else {
+          const picked = new Set();
+          while (picked.size < 3) {
+            picked.add(Math.floor(Math.random() * total));
+          }
+          setCircuitOffsets(Array.from(picked));
+        }
+      }
+    }, 440);
+    return () => clearInterval(intervalId);
+  }, [isSpinningLive, showResultBanner, wheelPool.length]);
+
+  const circuitRunners = useMemo(() => {
+    if (wheelPool.length === 0) return [];
+    const seen = new Set();
+    const list = [];
+    for (const rawIdx of circuitOffsets) {
+      const idx = Math.abs(Number(rawIdx) || 0) % wheelPool.length;
+      const candidate = wheelPool[idx];
+      if (candidate && !seen.has(candidate.id)) {
+        seen.add(candidate.id);
+        list.push(candidate);
+      }
+    }
+    for (const p of wheelPool) {
+      if (list.length >= 3) break;
+      if (!seen.has(p.id)) {
+        seen.add(p.id);
+        list.push(p);
+      }
+    }
+    return list.slice(0, 3);
+  }, [wheelPool, circuitOffsets]);
 
   return (
     <div className="space-y-3">
@@ -260,19 +316,33 @@ export default function StreakRouletteWidget({
           </div>
         )}
 
-        {/* Encabezado Premio + Badge En Vivo */}
+        {/* Encabezado Premio + Foto Real + Badge En Vivo */}
         <div className="relative z-10 flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-amber-400">
-              <Crown className="h-3.5 w-3.5 text-amber-400" />
-              RULETA DE RACHA EN VIVO
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl border border-amber-400/50 bg-[#09090B] overflow-hidden flex items-center justify-center shrink-0 shadow-lg">
+              {displayPrizeImage ? (
+                <img
+                  src={displayPrizeImage}
+                  alt={displayRoulette?.prize_name || 'Premio Black Horse'}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <Gift className="h-8 w-8 text-[#E10600]" />
+              )}
             </div>
-            <h3 className="text-lg sm:text-xl font-black text-white leading-tight flex items-center gap-2 flex-wrap">
-              <span>Premio: {displayRoulette?.prize_name || 'Premio Black Horse'}</span>
-            </h3>
-            {displayRoulette?.prize_description && (
-              <p className="text-xs text-zinc-300">{displayRoulette.prize_description}</p>
-            )}
+
+            <div className="min-w-0 space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-amber-400">
+                <Crown className="h-3.5 w-3.5 text-amber-400" />
+                CIRCUITO Y RULETA EN VIVO
+              </div>
+              <h3 className="text-base sm:text-xl font-black text-white leading-tight flex items-center gap-2 flex-wrap">
+                <span>Premio: {displayRoulette?.prize_name || 'Premio Black Horse'}</span>
+              </h3>
+              {displayRoulette?.prize_description && (
+                <p className="text-xs text-zinc-300 line-clamp-2">{displayRoulette.prize_description}</p>
+              )}
+            </div>
           </div>
 
           <span
@@ -433,20 +503,35 @@ export default function StreakRouletteWidget({
             </div>
           </div>
 
-          {/* Columna Derecha: Cuenta regresiva + Lista de Participantes */}
+          {/* Columna Derecha: Cuenta regresiva + Circuito en Vivo (3 corredores) + Elegibles */}
           <div className="space-y-3 min-w-0">
             {showResultBanner ? (
-              <div className="rounded-2xl border-2 border-amber-400 bg-gradient-to-br from-amber-500/20 via-[#E10600]/20 to-zinc-900 p-4 text-center space-y-1.5 shadow-lg">
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-amber-300">
-                  <Trophy className="h-4 w-4 text-amber-400" />
-                  ¡TENEMOS GANADOR!
-                </div>
-                <div className="text-lg sm:text-xl font-black text-white truncate">
-                  {winnerDisplayName}
-                </div>
-                <div className="text-xs font-mono font-bold text-amber-200">
-                  {winnerDisplayFolio ? `Folio ${winnerDisplayFolio} · ` : ''}
-                  {winnerDisplayPrize}
+              <div className="rounded-2xl border-2 border-amber-400 bg-gradient-to-br from-amber-500/20 via-[#E10600]/20 to-zinc-900 p-4 shadow-lg">
+                <div className="flex flex-col sm:flex-row items-center gap-3.5 text-center sm:text-left">
+                  <div className="h-20 w-20 rounded-2xl border-2 border-amber-300 bg-[#09090B] overflow-hidden flex items-center justify-center shrink-0 shadow-md">
+                    {winnerDisplayImage ? (
+                      <img
+                        src={winnerDisplayImage}
+                        alt={winnerDisplayPrize || 'Premio ganador'}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <Trophy className="h-9 w-9 text-amber-400" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-amber-300">
+                      <Trophy className="h-4 w-4 text-amber-400" />
+                      ¡TENEMOS GANADOR!
+                    </div>
+                    <div className="text-lg sm:text-2xl font-black text-white truncate">
+                      {winnerDisplayName}
+                    </div>
+                    <div className="text-xs font-mono font-bold text-amber-200">
+                      {winnerDisplayFolio ? `Folio ${winnerDisplayFolio} · ` : ''}
+                      Premio ganado: {winnerDisplayPrize}
+                    </div>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -454,7 +539,7 @@ export default function StreakRouletteWidget({
                 <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-zinc-400">
                   <span className="inline-flex items-center gap-1">
                     <Clock className="h-3.5 w-3.5 text-[#E10600]" />
-                    {isSpinningLive ? 'Giro en curso...' : 'Cuenta regresiva del giro'}
+                    {isSpinningLive ? 'Última vuelta · Elegiendo ganador...' : 'Cuenta regresiva del giro'}
                   </span>
                   <span className="font-mono text-zinc-300">
                     {formatRouletteScheduleDate(activeRoulette?.scheduled_at)}
@@ -480,6 +565,53 @@ export default function StreakRouletteWidget({
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {/* Circuito Dinámico en Vivo (3 Participantes aleatorios avanzando ta-ta-ta) */}
+            {!isSpinningLive && !showResultBanner && circuitRunners.length > 0 && (
+              <div className="rounded-2xl border border-zinc-800 bg-[#09090B]/90 p-3 space-y-2">
+                <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                  <span className="inline-flex items-center gap-1 text-amber-400">
+                    <Zap className="h-3.5 w-3.5 text-[#E10600]" />
+                    Circuito en vivo · Participantes en pista
+                  </span>
+                  <span className="font-mono text-[9px] text-zinc-400">
+                    EN MOVIMIENTO
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {circuitRunners.map((runner, idx) => {
+                    const isHighlighted = idx === circuitBeat % circuitRunners.length;
+                    return (
+                      <div
+                        key={`circuit-${runner.id}-${idx}`}
+                        className={`rounded-xl border px-2 py-2 transition-all duration-300 flex flex-col items-center text-center ${
+                          isHighlighted
+                            ? 'border-[#E10600] bg-gradient-to-b from-[#E10600]/25 to-zinc-900 scale-[1.03] shadow-[0_0_16px_rgba(225,6,0,0.3)]'
+                            : 'border-zinc-800 bg-zinc-900/70 opacity-75'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider mb-0.5">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isHighlighted ? 'bg-amber-400 animate-ping' : 'bg-zinc-600'
+                            }`}
+                          />
+                          <span className={isHighlighted ? 'text-amber-300' : 'text-zinc-500'}>
+                            Pista {idx + 1}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-black text-white truncate w-full">
+                          {String(runner.nombre || 'Socio').split(' ')[0]}
+                        </div>
+                        <div className="text-[10px] font-mono font-bold text-amber-400">
+                          {runner.streak}d racha
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -531,15 +663,28 @@ export default function StreakRouletteWidget({
       {showNextPreview && nextRoulette && (
         <section className="rounded-2xl border border-zinc-800 bg-zinc-950/90 px-4 py-3 text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="h-9 w-9 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center shrink-0">
-              <Lock className="h-4 w-4 text-amber-400" />
-            </span>
+            <div className="relative h-12 w-12 rounded-xl bg-amber-500/15 border border-amber-500/40 overflow-hidden flex items-center justify-center shrink-0">
+              {nextRoulette.prize_image_url ? (
+                <>
+                  <img
+                    src={nextRoulette.prize_image_url}
+                    alt={nextRoulette.prize_name || 'Siguiente premio'}
+                    className="h-full w-full object-cover opacity-80"
+                  />
+                  <span className="absolute bottom-0.5 right-0.5 rounded-md bg-black/80 p-0.5">
+                    <Lock className="h-3 w-3 text-amber-400" />
+                  </span>
+                </>
+              ) : (
+                <Lock className="h-4 w-4 text-amber-400" />
+              )}
+            </div>
             <div className="min-w-0">
               <div className="text-[10px] font-black uppercase tracking-wider text-amber-400 inline-flex items-center gap-1">
-                <Sparkles className="h-3 w-3" /> Próxima Ruleta en Cola
+                <Sparkles className="h-3 w-3" /> Siguiente Premio en Cola
               </div>
               <div className="text-xs sm:text-sm font-bold text-zinc-100 truncate">
-                Siguiente premio en camino: {nextRoulette.prize_name} · Gira el{' '}
+                {nextRoulette.prize_name} · Gira el{' '}
                 {formatRouletteScheduleDate(nextRoulette.scheduled_at)}
               </div>
             </div>
