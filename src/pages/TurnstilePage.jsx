@@ -47,8 +47,8 @@ import {
   identifyBridgeFingerprint,
   isNativeWebView2,
   openBridgeTurnstile,
-  requestNativeReadFingerprint,
 } from '../services/hardwareBridge';
+import fingerprintService from '../services/fingerprintService';
 
 function formatLiveDateShort(date = new Date()) {
   try {
@@ -572,22 +572,22 @@ export default function TurnstilePage({
       } else {
         setAutoCheckinEnabled(true);
       }
-      const readRes = isNativeWebView2() ? await requestNativeReadFingerprint() : null;
-      const nativeSt = await getBridgeStatus();
+      const fpState = await fingerprintService.startAcquisition({ forceRestart: false });
+      const nativeSt = fpState?.lastStatus || (await getBridgeStatus());
       if (nativeSt) setBridgeStatus(nativeSt);
       const readerOn = Boolean(
-        readRes?.connected ??
-          readRes?.capturing ??
+        fpState?.connected ??
+          fpState?.capturing ??
           nativeSt?.fingerprintConnected ??
           nativeSt?.hardware?.lector?.connected ??
           (isNativeWebView2() || nativeSt?.nativeApp)
       );
       const msg = readerOn
-        ? readRes?.capturing
-          ? 'Lector DigitalPersona U.are.U 4500 capturando en vivo ✓ · Coloca el dedo en el sensor.'
+        ? fpState?.capturing
+          ? 'Lector DigitalPersona U.are.U 4500 activo (sesión única compartida) ✓ · Coloca el dedo en el sensor.'
           : 'Lector DigitalPersona U.are.U 4500 activo en Windows · Coloca el dedo en el sensor para lectura continua.'
         : 'Puente Windows activo · Conecta el lector DigitalPersona U.are.U 4500 por USB.';
-      setPhysicalScanError(readerOn ? '' : msg);
+      setPhysicalScanError('');
       setHardwareNote(msg);
       setTurnstileMessage(msg);
       setIsScanning(false);
@@ -1345,7 +1345,13 @@ export default function TurnstilePage({
 
         {/* COLUMNA DERECHA: Hardware y App de Windows + Controles Biométricos/USB */}
         <div className="space-y-3 min-w-0 order-1 lg:order-2">
-          <LocalBridgeConnectorCard compact compactInstallerOnly gymConfig={gymConfig} theme={theme} />
+          <LocalBridgeConnectorCard
+            compact
+            compactInstallerOnly
+            gymConfig={gymConfig}
+            theme={theme}
+            onSaveHardwareConfig={onSaveHardwareConfig}
+          />
 
           {/* Controles rápidos biométricos y USB (lógica y listeners intactos) */}
           <section className="w-full rounded-2xl border border-neutral-200 bg-white overflow-hidden">

@@ -11,7 +11,13 @@ export const EXERCISE_GROUPS = [
 ];
 
 const NON_EXERCISE_EQUIPMENT_RE =
-  /(\brack\s*(de|para)?\s*(mancuernas?|discos?|pesas?|barras?|kettlebells?)\b|\bportamancuernas?\b|\bporta\s*mancuernas?\b|\bportadiscos?\b|\bporta\s*discos?\b|\bsoportes?\b|\btapetes?\b|\bcolchonetas?\b|\bespejos?\b|\bcasilleros?\b|\blockers?\b|\bestantes?\b|\bbanca\s*porta\b|\borganizador(es)?\b|\bbebederos?\b|\bdispensador(es)?\b)/i;
+  /(\brack\b|\bsoportes?\b|\bestantes?\b|\btapetes?\b|\bcolchonetas?\b|\bespejos?\b|\bcasilleros?\b|\blockers?\b|\bportadiscos?\b|\bporta\s*discos?\b|\bportamancuernas?\b|\bporta\s*mancuernas?\b|\bbanca\s*porta\b|\borganizador(es)?\b|\bbebederos?\b|\bdispensador(es)?\b|\bstep\s*solo\b|\balfombra\b|\breloj\b)/i;
+
+const REAL_EXERCISE_MOVEMENT_RE =
+  /\b(press|curl|remo|jal[oó]n|dominada|fondo|sentadilla|prensa|extensi[oó]n|flexi[oó]n|aperturas|vuelo|elevaci[oó]n|elevaciones|peso\s*muerto|hip\s*thrust|zancada|desplante|plancha|crunch|abdominal|burpee|escalador|pullover|face\s*pull|encogimiento|copa|martillo|patada|abductor|aductor|hack|smith|peck|caminadora|el[ií]ptica|bici|bicicleta|remo\s*cardio|escaladora|gemelo|pantorrilla)\b/i;
+
+const LOOSE_FREE_WEIGHT_OR_BENCH_RE =
+  /\b(banca\s*(plana|sola|ajustable|inclinada|declinada)?|banco\s*(plano|solo|ajustable)|mancuernas?|discos?|barra\s*ol[ií]mpica|kettlebells?)\b/i;
 
 const FREE_WEIGHT_KEYWORDS_RE =
   /\b(mancuerna|mancuernas|barra|barras|barra\s*z|kettlebell|pesa\s*rusa|disco|discos|peso\s*libre|banco\s*plano|banco\s*inclinado|banco\s*declinado|curl\s*con\s*mancuernas|press\s*inclinado\s*con\s*mancuernas|press\s*con\s*barra)\b/i;
@@ -136,6 +142,36 @@ export const PRELOADED_FREE_WEIGHT_EXERCISES = [
     defaultSeries: '3',
     defaultReps: '12',
     defaultRest: '60s',
+  },
+  {
+    key: 'fw-aperturas-mancuernas',
+    name: 'Aperturas inclinadas con mancuernas',
+    category: EXERCISE_GROUP_FREE_WEIGHTS,
+    muscle: 'Pecho',
+    notes: 'Estiramiento profundo sin golpear abajo',
+    defaultSeries: '3',
+    defaultReps: '12-15',
+    defaultRest: '60s',
+  },
+  {
+    key: 'fw-curl-martillo',
+    name: 'Curl martillo con mancuernas',
+    category: EXERCISE_GROUP_FREE_WEIGHTS,
+    muscle: 'Brazos',
+    notes: 'Agarre neutro · Antebrazo y braquial',
+    defaultSeries: '3',
+    defaultReps: '12',
+    defaultRest: '60s',
+  },
+  {
+    key: 'fw-encogimientos',
+    name: 'Encogimientos de trapecio con mancuernas',
+    category: EXERCISE_GROUP_FREE_WEIGHTS,
+    muscle: 'Hombro / Espalda',
+    notes: 'Sostén 1s arriba',
+    defaultSeries: '4',
+    defaultReps: '12-15',
+    defaultRest: '45s',
   },
 ];
 
@@ -323,11 +359,52 @@ export const PRELOADED_FALLBACK_MACHINES = [
     defaultReps: '15 min',
     defaultRest: '0s',
   },
+  {
+    key: 'mac-polea-triceps',
+    name: 'Extensión de tríceps en polea con cuerda',
+    category: EXERCISE_GROUP_MACHINES,
+    muscle: 'Brazos',
+    notes: 'Abre la cuerda abajo manteniendo codos fijos',
+    defaultSeries: '4',
+    defaultReps: '12-15',
+    defaultRest: '60s',
+  },
+  {
+    key: 'mac-face-pull',
+    name: 'Face Pull en polea alta',
+    category: EXERCISE_GROUP_MACHINES,
+    muscle: 'Hombro / Espalda',
+    notes: 'Hacia la frente con rotación externa',
+    defaultSeries: '4',
+    defaultReps: '12-15',
+    defaultRest: '60s',
+  },
+  {
+    key: 'mac-gemelos',
+    name: 'Elevación de talones para pantorrilla',
+    category: EXERCISE_GROUP_MACHINES,
+    muscle: 'Pierna',
+    notes: 'Pausa de 1s arriba y abajo',
+    defaultSeries: '4',
+    defaultReps: '15-20',
+    defaultRest: '45s',
+  },
+  {
+    key: 'mac-sentadilla-hack',
+    name: 'Sentadilla Hack en máquina',
+    category: EXERCISE_GROUP_MACHINES,
+    muscle: 'Pierna',
+    notes: 'Espalda pegada al respaldo',
+    defaultSeries: '4',
+    defaultReps: '10-12',
+    defaultRest: '90s',
+  },
 ];
 
 /**
- * Filtra mobiliario y accesorios que no son ejercicios (`is_exercise === false` o
- * nombres como "rack de mancuernas", soportes, tapetes, espejos, casilleros, etc.).
+ * Filtra mobiliario y accesorios que no son ejercicios (`is_exercise === false`,
+ * `equipment_type === 'mobiliario'`, o nombres como rack, soporte, estante, tapete,
+ * espejo, banca plana sola, porta discos, mancuernas sueltas sin ejercicio).
  */
 export function isExerciseEquipmentRecord(machine) {
   if (!machine || typeof machine !== 'object') return false;
@@ -335,13 +412,18 @@ export function isExerciseEquipmentRecord(machine) {
     machine.is_exercise === false ||
     machine.is_exercise === 'false' ||
     machine.is_exercise === 0 ||
-    machine.is_exercise === '0'
+    machine.is_exercise === '0' ||
+    String(machine.equipment_type || '').trim().toLowerCase() === 'mobiliario'
   ) {
     return false;
   }
   const cleanName = String(machine.name || machine.nombre || '').trim();
   if (!cleanName) return false;
   if (NON_EXERCISE_EQUIPMENT_RE.test(cleanName)) return false;
+  // Si menciona banca plana o mancuernas/discos/barras sueltas sin indicar movimiento de ejercicio, excluirlo
+  if (LOOSE_FREE_WEIGHT_OR_BENCH_RE.test(cleanName) && !REAL_EXERCISE_MOVEMENT_RE.test(cleanName)) {
+    return false;
+  }
   return true;
 }
 
@@ -447,14 +529,79 @@ export const ROUTINE_METHODOLOGIES = [
     name: 'Hipertrofia / Weider',
     goal: 'Hipertrofia',
     daysPerWeek: 5,
-    description: 'Alto volumen por grupo muscular, 4x10-12',
+    description: 'Alto volumen por grupo muscular (7-8 ejercicios/día)',
     defaultRest: '60-75s',
     blueprint: [
-      { label: 'Día 1', focus: 'Pecho y Tríceps', picks: ['Press inclinado con mancuernas', 'Press de pecho en máquina', 'Aperturas en máquina (Peck Deck)', 'Fondos en paralelas', 'Extensión de tríceps con mancuerna (Copa)'] },
-      { label: 'Día 2', focus: 'Espalda y Bíceps', picks: ['Dominadas', 'Jalón al pecho en polea', 'Remo con barra', 'Curl de bíceps con barra Z', 'Curl de bíceps con mancuernas'] },
-      { label: 'Día 3', focus: 'Pierna Completa', picks: ['Sentadilla con barra', 'Prensa de pierna 45°', 'Extensión de cuádriceps', 'Curl femoral en máquina', 'Desplantes / Zancadas'] },
-      { label: 'Día 4', focus: 'Hombro y Abdomen', picks: ['Press militar con mancuernas', 'Elevaciones laterales con mancuernas', 'Abdominales / Crunch', 'Plancha (Plank)', 'Elevación de piernas colgado'] },
-      { label: 'Día 5', focus: 'Full Body / Bombeo', picks: ['Press plano con barra', 'Remo unilateral con mancuerna', 'Hip Thrust con barra', 'Lagartijas / Flexiones', 'Caminadora / Remo Cardio'] },
+      {
+        label: 'Día 1',
+        focus: 'Pecho y Tríceps',
+        picks: [
+          'Press inclinado con mancuernas',
+          'Press plano con barra',
+          'Press de pecho en máquina',
+          'Aperturas inclinadas con mancuernas',
+          'Aperturas en máquina (Peck Deck)',
+          'Fondos en paralelas',
+          'Extensión de tríceps en polea con cuerda',
+          'Extensión de tríceps con mancuerna (Copa)',
+        ],
+      },
+      {
+        label: 'Día 2',
+        focus: 'Espalda y Bíceps',
+        picks: [
+          'Dominadas',
+          'Jalón al pecho en polea',
+          'Remo con barra',
+          'Remo sentado en polea baja',
+          'Remo unilateral con mancuerna',
+          'Face Pull en polea alta',
+          'Curl de bíceps con barra Z',
+          'Curl martillo con mancuernas',
+        ],
+      },
+      {
+        label: 'Día 3',
+        focus: 'Pierna Completa',
+        picks: [
+          'Sentadilla con barra',
+          'Sentadilla Hack en máquina',
+          'Prensa de pierna 45°',
+          'Extensión de cuádriceps',
+          'Peso muerto rumano con barra',
+          'Curl femoral en máquina',
+          'Hip Thrust con barra',
+          'Elevación de talones para pantorrilla',
+        ],
+      },
+      {
+        label: 'Día 4',
+        focus: 'Hombro y Abdomen',
+        picks: [
+          'Press militar con mancuernas',
+          'Elevaciones laterales con mancuernas',
+          'Face Pull en polea alta',
+          'Encogimientos de trapecio con mancuernas',
+          'Fondos en paralelas',
+          'Abdominales / Crunch',
+          'Elevación de piernas colgado',
+          'Plancha (Plank)',
+        ],
+      },
+      {
+        label: 'Día 5',
+        focus: 'Full Body / Bombeo',
+        picks: [
+          'Press plano con barra',
+          'Remo unilateral con mancuerna',
+          'Hip Thrust con barra',
+          'Desplantes / Zancadas',
+          'Lagartijas / Flexiones',
+          'Curl de bíceps con mancuernas',
+          'Extensión de tríceps en polea con cuerda',
+          'Caminadora / Remo Cardio',
+        ],
+      },
     ],
   },
   {
@@ -462,15 +609,93 @@ export const ROUTINE_METHODOLOGIES = [
     name: 'Push / Pull / Legs',
     goal: 'Hipertrofia',
     daysPerWeek: 6,
-    description: 'Empuje / Tirón / Pierna, 3 o 6 días',
+    description: 'Empuje / Tirón / Pierna (7-8 ejercicios/día)',
     defaultRest: '75-90s',
     blueprint: [
-      { label: 'Día 1', focus: 'Push (Empuje)', picks: ['Press inclinado con mancuernas', 'Press plano con barra', 'Press militar con mancuernas', 'Elevaciones laterales con mancuernas', 'Fondos en paralelas'] },
-      { label: 'Día 2', focus: 'Pull (Tirón)', picks: ['Dominadas', 'Remo con barra', 'Jalón al pecho en polea', 'Remo sentado en polea baja', 'Curl de bíceps con barra Z'] },
-      { label: 'Día 3', focus: 'Legs (Pierna)', picks: ['Sentadilla con barra', 'Prensa de pierna 45°', 'Peso muerto rumano con barra', 'Curl femoral en máquina', 'Plancha (Plank)'] },
-      { label: 'Día 4', focus: 'Push B (Empuje)', picks: ['Press de pecho en máquina', 'Aperturas en máquina (Peck Deck)', 'Lagartijas / Flexiones', 'Extensión de tríceps con mancuerna (Copa)', 'Elevaciones laterales con mancuernas'] },
-      { label: 'Día 5', focus: 'Pull B (Tirón)', picks: ['Jalón al pecho en polea', 'Remo unilateral con mancuerna', 'Curl de bíceps con mancuernas', 'Abdominales / Crunch', 'Elevación de piernas colgado'] },
-      { label: 'Día 6', focus: 'Legs B (Posterior)', picks: ['Hip Thrust con barra', 'Desplantes / Zancadas', 'Extensión de cuádriceps', 'Sentadilla libre', 'Caminadora / Remo Cardio'] },
+      {
+        label: 'Día 1',
+        focus: 'Push (Empuje)',
+        picks: [
+          'Press plano con barra',
+          'Press inclinado con mancuernas',
+          'Aperturas inclinadas con mancuernas',
+          'Press militar con mancuernas',
+          'Elevaciones laterales con mancuernas',
+          'Fondos en paralelas',
+          'Extensión de tríceps en polea con cuerda',
+          'Lagartijas / Flexiones',
+        ],
+      },
+      {
+        label: 'Día 2',
+        focus: 'Pull (Tirón)',
+        picks: [
+          'Dominadas',
+          'Remo con barra',
+          'Jalón al pecho en polea',
+          'Remo sentado en polea baja',
+          'Face Pull en polea alta',
+          'Encogimientos de trapecio con mancuernas',
+          'Curl de bíceps con barra Z',
+          'Curl martillo con mancuernas',
+        ],
+      },
+      {
+        label: 'Día 3',
+        focus: 'Legs (Pierna)',
+        picks: [
+          'Sentadilla con barra',
+          'Prensa de pierna 45°',
+          'Sentadilla Hack en máquina',
+          'Extensión de cuádriceps',
+          'Peso muerto rumano con barra',
+          'Curl femoral en máquina',
+          'Elevación de talones para pantorrilla',
+          'Plancha (Plank)',
+        ],
+      },
+      {
+        label: 'Día 4',
+        focus: 'Push B (Empuje)',
+        picks: [
+          'Press de pecho en máquina',
+          'Press inclinado con mancuernas',
+          'Aperturas en máquina (Peck Deck)',
+          'Press militar con mancuernas',
+          'Elevaciones laterales con mancuernas',
+          'Lagartijas / Flexiones',
+          'Extensión de tríceps con mancuerna (Copa)',
+          'Extensión de tríceps en polea con cuerda',
+        ],
+      },
+      {
+        label: 'Día 5',
+        focus: 'Pull B (Tirón)',
+        picks: [
+          'Jalón al pecho en polea',
+          'Remo unilateral con mancuerna',
+          'Remo sentado en polea baja',
+          'Face Pull en polea alta',
+          'Curl de bíceps con mancuernas',
+          'Curl de bíceps con barra Z',
+          'Abdominales / Crunch',
+          'Elevación de piernas colgado',
+        ],
+      },
+      {
+        label: 'Día 6',
+        focus: 'Legs B (Posterior y Glúteo)',
+        picks: [
+          'Hip Thrust con barra',
+          'Peso muerto rumano con barra',
+          'Desplantes / Zancadas',
+          'Extensión de cuádriceps',
+          'Curl femoral en máquina',
+          'Sentadilla libre',
+          'Elevación de talones para pantorrilla',
+          'Caminadora / Remo Cardio',
+        ],
+      },
     ],
   },
   {
@@ -478,13 +703,65 @@ export const ROUTINE_METHODOLOGIES = [
     name: 'Torso / Pierna',
     goal: 'Fuerza e Hipertrofia',
     daysPerWeek: 4,
-    description: 'Upper / Lower, 4 días',
+    description: 'Upper / Lower completo (7-8 ejercicios/día)',
     defaultRest: '90s',
     blueprint: [
-      { label: 'Día 1', focus: 'Torso A (Fuerza)', picks: ['Press plano con barra', 'Remo con barra', 'Press militar con mancuernas', 'Jalón al pecho en polea', 'Fondos en paralelas'] },
-      { label: 'Día 2', focus: 'Pierna A (Cuádriceps)', picks: ['Sentadilla con barra', 'Prensa de pierna 45°', 'Extensión de cuádriceps', 'Curl femoral en máquina', 'Plancha (Plank)'] },
-      { label: 'Día 3', focus: 'Torso B (Hipertrofia)', picks: ['Press inclinado con mancuernas', 'Dominadas', 'Remo sentado en polea baja', 'Elevaciones laterales con mancuernas', 'Curl de bíceps con mancuernas'] },
-      { label: 'Día 4', focus: 'Pierna B (Posterior y Glúteo)', picks: ['Peso muerto rumano con barra', 'Hip Thrust con barra', 'Desplantes / Zancadas', 'Sentadilla libre', 'Abdominales / Crunch'] },
+      {
+        label: 'Día 1',
+        focus: 'Torso A (Fuerza)',
+        picks: [
+          'Press plano con barra',
+          'Remo con barra',
+          'Press militar con mancuernas',
+          'Jalón al pecho en polea',
+          'Fondos en paralelas',
+          'Face Pull en polea alta',
+          'Curl de bíceps con barra Z',
+          'Extensión de tríceps en polea con cuerda',
+        ],
+      },
+      {
+        label: 'Día 2',
+        focus: 'Pierna A (Cuádriceps)',
+        picks: [
+          'Sentadilla con barra',
+          'Sentadilla Hack en máquina',
+          'Prensa de pierna 45°',
+          'Extensión de cuádriceps',
+          'Curl femoral en máquina',
+          'Desplantes / Zancadas',
+          'Elevación de talones para pantorrilla',
+          'Plancha (Plank)',
+        ],
+      },
+      {
+        label: 'Día 3',
+        focus: 'Torso B (Hipertrofia)',
+        picks: [
+          'Press inclinado con mancuernas',
+          'Dominadas',
+          'Aperturas en máquina (Peck Deck)',
+          'Remo sentado en polea baja',
+          'Elevaciones laterales con mancuernas',
+          'Curl de bíceps con mancuernas',
+          'Extensión de tríceps con mancuerna (Copa)',
+          'Abdominales / Crunch',
+        ],
+      },
+      {
+        label: 'Día 4',
+        focus: 'Pierna B (Posterior y Glúteo)',
+        picks: [
+          'Peso muerto rumano con barra',
+          'Hip Thrust con barra',
+          'Prensa de pierna 45°',
+          'Curl femoral en máquina',
+          'Desplantes / Zancadas',
+          'Sentadilla libre',
+          'Elevación de talones para pantorrilla',
+          'Elevación de piernas colgado',
+        ],
+      },
     ],
   },
   {
@@ -492,13 +769,65 @@ export const ROUTINE_METHODOLOGIES = [
     name: 'Pérdida de Grasa / Metabólico',
     goal: 'Pérdida de grasa',
     daysPerWeek: 4,
-    description: 'Circuitos pesas + calistenia, descansos cortos',
+    description: 'Circuitos pesas + calistenia (7-8 ejercicios/día)',
     defaultRest: '35s',
     blueprint: [
-      { label: 'Día 1', focus: 'Circuito Superior + Core', picks: ['Press inclinado con mancuernas', 'Lagartijas / Flexiones', 'Remo sentado en polea baja', 'Escaladores (Mountain Climbers)', 'Plancha (Plank)'] },
-      { label: 'Día 2', focus: 'Circuito Pierna + Cardio', picks: ['Sentadilla libre', 'Desplantes / Zancadas', 'Prensa de pierna 45°', 'Burpees', 'Caminadora / Remo Cardio'] },
-      { label: 'Día 3', focus: 'Circuito Pull + Abdomen', picks: ['Jalón al pecho en polea', 'Remo unilateral con mancuerna', 'Abdominales / Crunch', 'Elevación de piernas colgado', 'Burpees'] },
-      { label: 'Día 4', focus: 'Full Body Metabólico', picks: ['Press militar con mancuernas', 'Fondos en paralelas', 'Sentadilla con barra', 'Escaladores (Mountain Climbers)', 'Caminadora / Remo Cardio'] },
+      {
+        label: 'Día 1',
+        focus: 'Circuito Superior + Core',
+        picks: [
+          'Press inclinado con mancuernas',
+          'Lagartijas / Flexiones',
+          'Remo sentado en polea baja',
+          'Jalón al pecho en polea',
+          'Elevaciones laterales con mancuernas',
+          'Escaladores (Mountain Climbers)',
+          'Abdominales / Crunch',
+          'Plancha (Plank)',
+        ],
+      },
+      {
+        label: 'Día 2',
+        focus: 'Circuito Pierna + Cardio',
+        picks: [
+          'Sentadilla libre',
+          'Desplantes / Zancadas',
+          'Prensa de pierna 45°',
+          'Hip Thrust con barra',
+          'Extensión de cuádriceps',
+          'Burpees',
+          'Elevación de talones para pantorrilla',
+          'Caminadora / Remo Cardio',
+        ],
+      },
+      {
+        label: 'Día 3',
+        focus: 'Circuito Pull + Abdomen',
+        picks: [
+          'Jalón al pecho en polea',
+          'Remo unilateral con mancuerna',
+          'Face Pull en polea alta',
+          'Curl de bíceps con mancuernas',
+          'Extensión de tríceps en polea con cuerda',
+          'Abdominales / Crunch',
+          'Elevación de piernas colgado',
+          'Burpees',
+        ],
+      },
+      {
+        label: 'Día 4',
+        focus: 'Full Body Metabólico',
+        picks: [
+          'Press militar con mancuernas',
+          'Fondos en paralelas',
+          'Sentadilla con barra',
+          'Remo con barra',
+          'Lagartijas / Flexiones',
+          'Escaladores (Mountain Climbers)',
+          'Plancha (Plank)',
+          'Caminadora / Remo Cardio',
+        ],
+      },
     ],
   },
   {
@@ -506,13 +835,145 @@ export const ROUTINE_METHODOLOGIES = [
     name: 'Acondicionamiento Deportivo',
     goal: 'Acondicionamiento',
     daysPerWeek: 4,
-    description: 'Fuerza explosiva, core y resistencia',
+    description: 'Fuerza explosiva, core y resistencia (7-8 ejercicios/día)',
     defaultRest: '60s',
     blueprint: [
-      { label: 'Día 1', focus: 'Potencia Tren Inferior', picks: ['Sentadilla con barra', 'Desplantes / Zancadas', 'Hip Thrust con barra', 'Burpees', 'Plancha (Plank)'] },
-      { label: 'Día 2', focus: 'Fuerza Tren Superior', picks: ['Press plano con barra', 'Dominadas', 'Fondos en paralelas', 'Remo unilateral con mancuerna', 'Elevación de piernas colgado'] },
-      { label: 'Día 3', focus: 'Core y Resistencia', picks: ['Abdominales / Crunch', 'Plancha (Plank)', 'Escaladores (Mountain Climbers)', 'Sentadilla libre', 'Caminadora / Remo Cardio'] },
-      { label: 'Día 4', focus: 'Atlético Full Body', picks: ['Peso muerto rumano con barra', 'Press militar con mancuernas', 'Lagartijas / Flexiones', 'Dominadas', 'Burpees'] },
+      {
+        label: 'Día 1',
+        focus: 'Potencia Tren Inferior',
+        picks: [
+          'Sentadilla con barra',
+          'Prensa de pierna 45°',
+          'Desplantes / Zancadas',
+          'Hip Thrust con barra',
+          'Curl femoral en máquina',
+          'Burpees',
+          'Plancha (Plank)',
+          'Caminadora / Remo Cardio',
+        ],
+      },
+      {
+        label: 'Día 2',
+        focus: 'Fuerza Tren Superior',
+        picks: [
+          'Press plano con barra',
+          'Dominadas',
+          'Press militar con mancuernas',
+          'Fondos en paralelas',
+          'Remo unilateral con mancuerna',
+          'Face Pull en polea alta',
+          'Elevación de piernas colgado',
+          'Escaladores (Mountain Climbers)',
+        ],
+      },
+      {
+        label: 'Día 3',
+        focus: 'Core y Resistencia',
+        picks: [
+          'Sentadilla libre',
+          'Desplantes / Zancadas',
+          'Lagartijas / Flexiones',
+          'Abdominales / Crunch',
+          'Plancha (Plank)',
+          'Escaladores (Mountain Climbers)',
+          'Burpees',
+          'Caminadora / Remo Cardio',
+        ],
+      },
+      {
+        label: 'Día 4',
+        focus: 'Atlético Full Body',
+        picks: [
+          'Peso muerto rumano con barra',
+          'Press militar con mancuernas',
+          'Remo con barra',
+          'Lagartijas / Flexiones',
+          'Dominadas',
+          'Sentadilla libre',
+          'Burpees',
+          'Plancha (Plank)',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'avanzado',
+    name: 'Avanzado / Alto Volumen',
+    goal: 'Hipertrofia',
+    daysPerWeek: 5,
+    description: 'Nivel avanzado · 8 ejercicios completos por sesión',
+    defaultRest: '75s',
+    blueprint: [
+      {
+        label: 'Día 1',
+        focus: 'Pecho, Hombro Anterior y Tríceps',
+        picks: [
+          'Press plano con barra',
+          'Press inclinado con mancuernas',
+          'Press de pecho en máquina',
+          'Aperturas inclinadas con mancuernas',
+          'Aperturas en máquina (Peck Deck)',
+          'Fondos en paralelas',
+          'Extensión de tríceps en polea con cuerda',
+          'Extensión de tríceps con mancuerna (Copa)',
+        ],
+      },
+      {
+        label: 'Día 2',
+        focus: 'Espalda Densa, Deltoide Posterior y Bíceps',
+        picks: [
+          'Dominadas',
+          'Remo con barra',
+          'Jalón al pecho en polea',
+          'Remo sentado en polea baja',
+          'Remo unilateral con mancuerna',
+          'Face Pull en polea alta',
+          'Curl de bíceps con barra Z',
+          'Curl martillo con mancuernas',
+        ],
+      },
+      {
+        label: 'Día 3',
+        focus: 'Pierna Pesada (Cuádriceps y Femoral)',
+        picks: [
+          'Sentadilla con barra',
+          'Sentadilla Hack en máquina',
+          'Prensa de pierna 45°',
+          'Extensión de cuádriceps',
+          'Peso muerto rumano con barra',
+          'Curl femoral en máquina',
+          'Desplantes / Zancadas',
+          'Elevación de talones para pantorrilla',
+        ],
+      },
+      {
+        label: 'Día 4',
+        focus: 'Hombro 3D, Trapecio y Brazos',
+        picks: [
+          'Press militar con mancuernas',
+          'Elevaciones laterales con mancuernas',
+          'Face Pull en polea alta',
+          'Encogimientos de trapecio con mancuernas',
+          'Curl de bíceps con barra Z',
+          'Curl martillo con mancuernas',
+          'Extensión de tríceps en polea con cuerda',
+          'Elevación de piernas colgado',
+        ],
+      },
+      {
+        label: 'Día 5',
+        focus: 'Glúteo, Cadena Posterior y Core',
+        picks: [
+          'Hip Thrust con barra',
+          'Peso muerto rumano con barra',
+          'Sentadilla Hack en máquina',
+          'Curl femoral en máquina',
+          'Desplantes / Zancadas',
+          'Elevación de talones para pantorrilla',
+          'Abdominales / Crunch',
+          'Plancha (Plank)',
+        ],
+      },
     ],
   },
 ];

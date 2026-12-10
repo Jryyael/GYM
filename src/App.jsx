@@ -26,6 +26,7 @@ import ReportsAndCutsPage from './pages/ReportsAndCutsPage';
 import SettingsPage from './pages/SettingsPage';
 import { GYM_CAPACITY } from './data/mockData';
 import { triggerTurnstileOpen } from './services/accessHardwareService';
+import fingerprintService from './services/fingerprintService';
 import { saveHardwareConfig } from './services/hardwareConfigStore';
 import {
   activateNativeCheckinCooldown,
@@ -41,7 +42,6 @@ import {
   syncNativeMembersCache,
   syncNativeMemberTemplate,
   verifyBridgeFingerprint,
-  waitForBridgeNextScan,
 } from './services/hardwareBridge';
 import {
   buildPricesMapFromPlans,
@@ -361,10 +361,15 @@ export default function App() {
   );
   const [bridgeStatus, setBridgeStatus] = useState(null);
   const [nativeHardwareStatus, setNativeHardwareStatus] = useState(null);
+  const [fingerprintState, setFingerprintState] = useState(() => fingerprintService.getState());
   const [autoCheckinEnabled, setAutoCheckinEnabled] = useState(() => isNativeWebView2());
   const [autoListeningActive, setAutoListeningActive] = useState(false);
   const [autoUnrecognizedAlert, setAutoUnrecognizedAlert] = useState('');
   const [enrollmentPaused, setEnrollmentPaused] = useState(false);
+  const autoCheckinEnabledRef = React.useRef(autoCheckinEnabled);
+  autoCheckinEnabledRef.current = autoCheckinEnabled;
+  const enrollmentPausedRef = React.useRef(enrollmentPaused);
+  enrollmentPausedRef.current = enrollmentPaused;
   const userOverrodeAutoRef = React.useRef(false);
   const lastScanSignatureRef = React.useRef({ sig: '', at: 0 });
   const scopedMembersRef = React.useRef(scopedMembers);
@@ -1332,7 +1337,7 @@ export default function App() {
 
     getBridgeStatus().then(applyBridgeSnapshot);
     if (isNativeWebView2()) {
-      const unsubNativeStatus = subscribeBridgeEvents({
+      const unsubNativeStatus = fingerprintService.subscribeEvents({
         onStatus: applyBridgeSnapshot,
       });
       return () => {
@@ -1358,32 +1363,47 @@ export default function App() {
       isNativeWebView2()
   );
 
-  // Reception-wide silent background biometric listener (SSE primary + long-poll fallback)
   useEffect(() => {
-    const shouldListen =
+    const unsubFpState = fingerprintService.subscribeState((nextFpState) => {
+      setFingerprintState(nextFpState);
+      setAutoListeningActive(Boolean(nextFpState?.capturing || nextFpState?.connected));
+    });
+    return () => {
+      unsubFpState();
+    };
+  }, []);
+
+  // Reception-wide global Singleton biometric listener (starts once per Reception session, auto-reconnects every 3s without invasive popups)
+  useEffect(() => {
+    const canStartGlobalReader =
       canUseHardwareBridge &&
       !monitorMode &&
       !portalMode &&
       !coachMode &&
-      !jriCommandMode &&
-      autoCheckinEnabled &&
-      bridgeLectorOnline &&
-      !enrollmentPaused &&
-      !operatorLocked;
+      !jriCommandMode;
 
-    if (!shouldListen) {
+    if (!canStartGlobalReader) {
+      fingerprintService.stopAcquisition();
       setAutoListeningActive(false);
       return undefined;
     }
 
     let cancelled = false;
     let verifying = false;
-    let sseHasDeliveredOrConnected = false;
     const pollAbort = new AbortController();
-    let pollStarted = false;
 
     const processVerifiedScan = async (scan) => {
-      if (cancelled || !scan || scan.ok === false || !scan.sample) return;
+      if (
+        cancelled ||
+        !scan ||
+        scan.ok === false ||
+        !scan.sample ||
+        !autoCheckinEnabledRef.current ||
+        enrollmentPausedRef.current ||
+        operatorLocked
+      ) {
+        return;
+      }
       if (scan.mode === 'enroll') return;
 
       const sig = `${scan.id || ''}:${String(scan.sample).slice(0, 32)}`;
@@ -1582,28 +1602,8 @@ export default function App() {
       }
     };
 
-    const startLongPollFallback = async () => {
-      if (pollStarted || cancelled) return;
-      pollStarted = true;
-      setAutoListeningActive(true);
-      while (!cancelled && !pollAbort.signal.aborted && !sseHasDeliveredOrConnected) {
-        const nextScan = await waitForBridgeNextScan({
-          mode: 'verify',
-          timeoutMs: 25000,
-          signal: pollAbort.signal,
-        });
-        if (cancelled || pollAbort.signal.aborted || nextScan?.aborted) break;
-        if (nextScan?.ok && nextScan?.sample) {
-          await processVerifiedScan(nextScan);
-        } else if (nextScan?.unreachable) {
-          await new Promise((r) => setTimeout(r, 2500));
-        }
-      }
-    };
-
-    const unsubEvents = subscribeBridgeEvents({
+    const unsubEvents = fingerprintService.subscribeEvents({
       onStatus: (nativeSt) => {
-        sseHasDeliveredOrConnected = true;
         if (!cancelled) {
           setAutoListeningActive(true);
           if (!userOverrodeAutoRef.current && (nativeSt?.fingerprintConnected || isNativeWebView2())) {
@@ -1637,7 +1637,15 @@ export default function App() {
         }
       },
       onFingerprintMatch: async (evt) => {
-        if (cancelled || !evt) return;
+        if (
+          cancelled ||
+          !evt ||
+          !autoCheckinEnabledRef.current ||
+          enrollmentPausedRef.current ||
+          operatorLocked
+        ) {
+          return;
+        }
         const cleanId = String(evt.memberId || evt.huellaId || '').trim().toUpperCase();
         if (evt.matched && cleanId) {
           const currentMembers = scopedMembersRef.current || gymStateRef.current?.members || [];
@@ -1763,47 +1771,29 @@ export default function App() {
       },
       onScan: (evt) => {
         if (evt?.nativeMatch) return;
-        sseHasDeliveredOrConnected = true;
         if (!cancelled) setAutoListeningActive(true);
         processVerifiedScan(evt);
       },
-      onError: (err) => {
-        if (isNativeWebView2()) {
-          if (!cancelled && err?.message) {
-            showToastRef.current?.(err.message);
-          }
-          return;
-        }
-        if (!cancelled && !sseHasDeliveredOrConnected) {
-          startLongPollFallback();
-        }
+      onError: () => {
+        // Silencioso: fingerprintService maneja reconexión automática con backoff de 3s y actualiza el header sin popups invasivos.
       },
     });
 
-    // If SSE doesn't exist or doesn't emit connected status shortly, start fallback cleanly (only outside WebView2)
-    const fallbackTimer = isNativeWebView2()
-      ? null
-      : setTimeout(() => {
-          if (!cancelled && !sseHasDeliveredOrConnected) {
-            startLongPollFallback();
-          }
-        }, 1200);
+    fingerprintService.startAcquisition();
 
     return () => {
       cancelled = true;
-      if (fallbackTimer) clearTimeout(fallbackTimer);
       pollAbort.abort();
       unsubEvents();
+      fingerprintService.stopAcquisition();
       setAutoListeningActive(false);
     };
   }, [
     canUseHardwareBridge,
     monitorMode,
+    portalMode,
+    coachMode,
     jriCommandMode,
-    autoCheckinEnabled,
-    bridgeLectorOnline,
-    enrollmentPaused,
-    operatorLocked,
   ]);
 
   // Scroll always to (0, 0) on tab or view change
@@ -3747,6 +3737,10 @@ export default function App() {
         onSyncMembersToCloud={handleSyncMembersToCloud}
         isSyncingMembersCloud={isSyncingMembersCloud}
         hardwareStatus={nativeHardwareStatus}
+        fingerprintState={fingerprintState}
+        onRestartFingerprintReader={async () => {
+          await fingerprintService.restartReader();
+        }}
         pendingCoachRequestsCount={
           (scopedFrequencyRequests || []).filter(
             (r) => String(r?.status || r?.estado || 'pendiente').toLowerCase() === 'pendiente'

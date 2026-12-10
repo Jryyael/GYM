@@ -1,4 +1,5 @@
 import { DEFAULT_WEEKLY_SPLITS } from '../data/mockData.js';
+import { isExerciseEquipmentRecord, buildGroupedExerciseCatalog } from './exerciseCatalog.js';
 import { deriveMachineStatus } from './storage.js';
 
 export const TIME_SLOTS = {
@@ -590,7 +591,9 @@ export function generateSmartRoutine({
   coachNombre = 'Osvaldo Sánchez',
 }) {
   const simulatedMachines = applyTimeSlotSimulation(machines, timeSlot);
-  const availableMachines = simulatedMachines.filter((m) => isMachineOperational(m));
+  const availableMachines = simulatedMachines.filter(
+    (m) => isMachineOperational(m) && isExerciseEquipmentRecord(m)
+  );
   const dayPlan = resolveDayPlan({
     sexo,
     dayKey,
@@ -604,9 +607,44 @@ export function generateSmartRoutine({
     machineMatchesGroups(m, dayPlan.grupos)
   );
 
-  if (strictMatching.length === 0) {
+  const prescription = getGoalPrescription(goal, level);
+  const desiredCount = level === 'Avanzado' ? 8 : 7;
+  const usedMachineIds = new Set();
+  const pickedList = [];
+
+  if (strictMatching.length === 0 && availableMachines.length === 0) {
+    const cleanCatalog = buildGroupedExerciseCatalog(machines);
+    const catalogPool = (cleanCatalog?.all || []).slice(0, desiredCount);
+    const fallbackExercises = catalogPool.map((item, idx) => ({
+      uid: `EX-CAT-${idx + 1}`,
+      ordenOriginal: idx + 1,
+      ordenFinal: idx + 1,
+      ejercicio: item.name,
+      grupoMuscular: item.muscle || dayPlan.grupos[0] || 'General',
+      patronMovimiento: item.category || 'Ejercicio',
+      series: item.category === 'Cardio' ? 1 : prescription.series,
+      reps: item.defaultReps || prescription.reps,
+      descansoSeg: prescription.descansoSeg,
+      machine: {
+        id: item.machineId || `CAT-${idx + 1}`,
+        nombre: item.name,
+        grupoMuscular: item.muscle || 'General',
+        zona: item.category || 'Gimnasio',
+        estado: 'activa',
+        is_active: true,
+        ocupacionActual: 25,
+      },
+      enMantenimiento: false,
+      movedInOrder: false,
+      wasSubstituted: false,
+      aiNote: item.notes || 'Ejercicio base sin mobiliario',
+      orderBadge: 'Orden óptimo',
+      estimatedMinutes: 8,
+    }));
     return {
-      exercises: [],
+      esManualCoach: false,
+      coachNombre: coachNombre || 'Osvaldo Sánchez',
+      exercises: fallbackExercises,
       simulatedMachines,
       dayContext: {
         dayKey: dayPlan.dayKey,
@@ -619,8 +657,8 @@ export function generateSmartRoutine({
         reorderedCount: 0,
         substitutedCount: 0,
         estimatedWaitSavedMin: 0,
-        totalDurationMin: 0,
-        explanation: `No hay máquinas activas para ${dayPlan.label} (${dayPlan.grupos.join(', ')}) en el inventario.`,
+        totalDurationMin: fallbackExercises.length * 8,
+        explanation: `Sesión ${dayPlan.label} (${dayPlan.dayLabel}): ${fallbackExercises.length} ejercicios completos sin mobiliario.`,
         goal,
         level,
         daysPerWeek,
@@ -630,15 +668,12 @@ export function generateSmartRoutine({
     };
   }
 
-  const prescription = getGoalPrescription(goal, level);
-  const targetCount = Math.min(6, strictMatching.length);
-  const usedMachineIds = new Set();
-  const pickedList = [];
+  const targetCount = Math.min(desiredCount, Math.max(strictMatching.length, desiredCount));
 
   // Round-robin across the day's muscle groups picking lowest occupancy operational machines
   let roundIdx = 0;
   let guard = 0;
-  while (pickedList.length < targetCount && guard < 40) {
+  while (pickedList.length < strictMatching.length && pickedList.length < targetCount && guard < 40) {
     guard += 1;
     const targetGroup = dayPlan.grupos[roundIdx % dayPlan.grupos.length];
     roundIdx += 1;
@@ -709,6 +744,43 @@ export function generateSmartRoutine({
       aiNote,
       waitSavedMin,
     });
+  }
+
+  // Si el inventario filtrado tuvo menos de 7-8 aparatos para el grupo muscular, completar con peso libre/calistenia reales
+  if (pickedList.length < desiredCount) {
+    const cleanCatalog = buildGroupedExerciseCatalog(machines);
+    const usedNames = new Set(pickedList.map((p) => String(p.ejercicio || '').toLowerCase()));
+    const extraPool = (cleanCatalog?.all || []).filter(
+      (item) => !usedNames.has(String(item.name || '').toLowerCase())
+    );
+    for (const extra of extraPool) {
+      if (pickedList.length >= desiredCount) break;
+      usedNames.add(String(extra.name || '').toLowerCase());
+      pickedList.push({
+        uid: `EX-SUPP-${pickedList.length + 1}`,
+        ordenOriginal: pickedList.length + 1,
+        ejercicio: extra.name,
+        grupoMuscular: extra.muscle || dayPlan.grupos[0] || 'General',
+        patronMovimiento: extra.category || 'Ejercicio',
+        series: prescription.series,
+        reps: extra.defaultReps || prescription.reps,
+        descansoSeg: prescription.descansoSeg,
+        machine: {
+          id: extra.machineId || `SUPP-${pickedList.length + 1}`,
+          nombre: extra.name,
+          grupoMuscular: extra.muscle || 'General',
+          zona: extra.category || 'Peso libre / Calistenia',
+          estado: 'activa',
+          is_active: true,
+          ocupacionActual: 20,
+        },
+        originalPreferredMachine: null,
+        wasSubstituted: false,
+        wasSaturatedOriginally: false,
+        aiNote: extra.notes || 'Complemento de volumen óptimo (7-8 ejercicios)',
+        waitSavedMin: 0,
+      });
+    }
   }
 
   // Final anti-saturation sort: lowest occupancy stations first, >=75% at end

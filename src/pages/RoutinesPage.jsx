@@ -589,7 +589,7 @@ export default function RoutinesPage({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
               {ROUTINE_METHODOLOGIES.map((tpl) => {
                 const isSelected = activeMethodology.id === tpl.id;
                 return (

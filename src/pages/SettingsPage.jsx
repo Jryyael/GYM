@@ -1643,7 +1643,11 @@ export default function SettingsPage({
       </form>
 
       {/* CONECTOR PC RECEPCIÓN Y SOPORTE */}
-      <LocalBridgeConnectorCard gymConfig={gymConfig} theme={theme} />
+      <LocalBridgeConnectorCard
+        gymConfig={gymConfig}
+        theme={theme}
+        onSaveHardwareConfig={onSaveHardwareConfig}
+      />
 
       {onOpenSupportTicket && (
         <section className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">

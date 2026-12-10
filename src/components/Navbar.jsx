@@ -80,6 +80,8 @@ export default function Navbar({
   onSyncMembersToCloud,
   isSyncingMembersCloud = false,
   hardwareStatus = null,
+  fingerprintState = null,
+  onRestartFingerprintReader,
   pendingCoachRequestsCount = 0,
   onOpenPortal,
   activeUser,
@@ -463,22 +465,33 @@ export default function Navbar({
 
             {/* Right Utilities: Peripheral Strip, Discrete Sync Badge & Compact Menu */}
             <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
-              {/* Compact 4-Peripheral Status Strip (Top/Right) */}
+              {/* Compact 4-Peripheral Status Strip + Reiniciar lector */}
               <div
                 aria-label="Estado de periféricos"
                 className="inline-flex items-center gap-1 rounded-lg border border-[#27272A] bg-[#18181B] px-1.5 py-0.5"
               >
                 {peripheralItems.map((hw) => {
                   const HwIcon = hw.icon;
+                  const isFingerprint = hw.id === 'fingerprint';
+                  const fpReconnecting = isFingerprint && Boolean(fingerprintState?.reconnecting || fingerprintState?.restartPending);
+                  const fpStatusLabel = fpReconnecting
+                    ? 'Reconectando lector...'
+                    : hw.connected
+                    ? 'Conectado'
+                    : hardwareNotDetected
+                    ? 'Sin puente WebView2'
+                    : 'Desconectado';
                   return (
                     <button
                       key={hw.id}
                       type="button"
                       onClick={() => onSelectTab('access')}
-                      title={`${hw.label}: ${hw.connected ? 'Conectado' : hardwareNotDetected ? 'Sin puente WebView2' : 'Desconectado'}`}
-                      aria-label={`${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`}
+                      title={`${hw.label}: ${fpStatusLabel}`}
+                      aria-label={`${hw.label}: ${fpStatusLabel}`}
                       className={`h-6 w-6 inline-flex items-center justify-center rounded-md border transition cursor-pointer ${
-                        hw.connected
+                        fpReconnecting
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 animate-pulse'
+                          : hw.connected
                           ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/30'
                           : 'bg-rose-500/20 text-rose-400 border-rose-500/40 hover:bg-rose-500/30'
                       }`}
@@ -487,6 +500,24 @@ export default function Navbar({
                     </button>
                   );
                 })}
+                {canUseHardwareBridge && onRestartFingerprintReader && (
+                  <button
+                    type="button"
+                    disabled={Boolean(fingerprintState?.restartPending)}
+                    onClick={() => onRestartFingerprintReader()}
+                    title="Reiniciar lector U.are.U 4500 en 1 clic"
+                    className="whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white disabled:opacity-50 transition cursor-pointer"
+                  >
+                    <RotateCcw
+                      className={`h-2.5 w-2.5 shrink-0 ${
+                        fingerprintState?.restartPending || fingerprintState?.reconnecting
+                          ? 'animate-spin text-amber-400'
+                          : 'text-[#E10600]'
+                      }`}
+                    />
+                    <span className="hidden sm:inline">Reiniciar lector</span>
+                  </button>
+                )}
               </div>
 
               {/* Discrete Sync Indicator Pill */}

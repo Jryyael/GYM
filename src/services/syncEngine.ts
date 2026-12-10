@@ -20,6 +20,7 @@ import {
   normalizeGymSchedules,
   normalizeMembershipPlans,
 } from '../utils/memberEnrich.js';
+import { isExerciseEquipmentRecord } from '../utils/exerciseCatalog.js';
 import { DEFAULT_COACHES } from '../data/mockData.js';
 
 const envMeta: Record<string, any> =
@@ -4186,11 +4187,12 @@ export async function authenticateCoachPortalInSupabase({
 
 export function hydrateGymMachineRow(row: Record<string, any>) {
   const isActive = row.is_active !== false;
-  const isExercise =
+  const isExerciseFlag =
     row.is_exercise !== false &&
     row.is_exercise !== 'false' &&
     row.is_exercise !== 0 &&
     row.is_exercise !== '0';
+  const isExercise = isExerciseFlag && isExerciseEquipmentRecord(row);
   const qty = Math.max(1, Number(row.quantity ?? row.unidades_totales ?? row.unidadesTotales ?? 1) || 1);
   return normalizeMachineRecord({
     id: String(row.id || ''),
@@ -4250,7 +4252,10 @@ export async function fetchGymMachinesFromCloud(gymId = 'default'): Promise<{
     if (error || !Array.isArray(data)) {
       return { ok: false, machines: [] };
     }
-    return { ok: true, machines: data.map(hydrateGymMachineRow) };
+    return {
+      ok: true,
+      machines: data.map(hydrateGymMachineRow).filter((m) => m.is_exercise !== false),
+    };
   } catch {
     return { ok: false, machines: [] };
   }

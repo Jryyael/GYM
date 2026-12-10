@@ -41,7 +41,17 @@ export interface FingerprintHardwareConfig {
   reconnectIntervalMs?: number;
 }
 
+export type GymHardwareProfileId = 'base_black_horse' | 'base_plus_facial' | 'facial_extra';
+
+export interface FacialModuleConfig {
+  enabled: boolean;
+  terminalEndpoint?: string;
+  modelLabel?: string;
+}
+
 export interface HardwareConfig {
+  hardwareProfile?: GymHardwareProfileId;
+  facialModule?: FacialModuleConfig;
   barcode: BarcodeHardwareConfig;
   printer: PrinterHardwareConfig;
   accessHardware: AccessHardwareConfig;
@@ -51,7 +61,17 @@ export interface HardwareConfig {
 /** Combina la configuración de hardware con valores por defecto seguros. */
 export function mergeHardwareConfig(raw?: Partial<HardwareConfig> | null): HardwareConfig {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const validProfile =
+    src.hardwareProfile === 'base_plus_facial' || src.hardwareProfile === 'facial_extra'
+      ? src.hardwareProfile
+      : 'base_black_horse';
   return {
+    hardwareProfile: validProfile,
+    facialModule: {
+      enabled: validProfile !== 'base_black_horse' || Boolean(src.facialModule?.enabled),
+      terminalEndpoint: String(src.facialModule?.terminalEndpoint || '').trim(),
+      modelLabel: String(src.facialModule?.modelLabel || 'Terminal / Cámara Facial IP').trim(),
+    },
     barcode: {
       ...DEFAULT_HARDWARE_CONFIG.barcode,
       ...(src.barcode || {}),
@@ -106,6 +126,8 @@ export function loadHardwareConfig(fallbackConfig?: Partial<HardwareConfig> | nu
     const parsed = JSON.parse(raw);
     return applyRuntime(
       mergeHardwareConfig({
+        hardwareProfile: parsed?.hardwareProfile ?? base.hardwareProfile,
+        facialModule: { ...base.facialModule, ...(parsed?.facialModule || {}) },
         barcode: { ...base.barcode, ...(parsed?.barcode || {}) },
         printer: { ...base.printer, ...(parsed?.printer || {}) },
         accessHardware: { ...base.accessHardware, ...(parsed?.accessHardware || {}) },
@@ -133,6 +155,8 @@ export function saveHardwareConfig(next: Partial<HardwareConfig>): HardwareConfi
 
   const current = loadHardwareConfig();
   const merged = mergeHardwareConfig({
+    hardwareProfile: next.hardwareProfile ?? current.hardwareProfile,
+    facialModule: { ...(current.facialModule || {}), ...(next.facialModule || {}) },
     barcode: { ...current.barcode, ...(next.barcode || {}) },
     printer: { ...current.printer, ...(next.printer || {}) },
     accessHardware: { ...current.accessHardware, ...(next.accessHardware || {}) },
