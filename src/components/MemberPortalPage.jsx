@@ -1801,39 +1801,6 @@ export default function MemberPortalPage({
     rouletteSelection.activeRoulette?.min_streak_days,
   ]);
 
-  const streakRouletteWidgetProps = {
-    activeRoulette: rouletteSelection.activeRoulette,
-    nextRoulette: rouletteSelection.nextRoulette,
-    lastFinishedRoulette: rouletteSelection.lastFinishedRoulette,
-    eligibleParticipants: rouletteEligibleParticipants,
-    currentMember: member,
-    currentMemberStreak: currentStreak,
-    onAutoTriggerSpin: async (roul, pool) => {
-      if (!roul?.id || isOfflineEffective) return;
-      const spinRes = await spinStreakRouletteInCloud({
-        roulette: roul,
-        eligibleParticipants: pool,
-        gymId: member?.gym_id || gymId,
-      });
-      if (spinRes?.ok && spinRes.roulette) {
-        setStreakRoulettes((prev) =>
-          prev.map((r) => (r.id === spinRes.roulette.id ? spinRes.roulette : r))
-        );
-      }
-    },
-    onSpinAnimationComplete: async (roul) => {
-      if (!roul?.id || isOfflineEffective) return;
-      await finalizeStreakRouletteSpinInCloud({
-        rouletteId: roul.id,
-        gymId: member?.gym_id || gymId,
-      });
-      const fresh = await fetchStreakRoulettesFromCloud(member?.gym_id || gymId);
-      if (fresh?.ok && Array.isArray(fresh.roulettes)) {
-        setStreakRoulettes(fresh.roulettes);
-      }
-    },
-  };
-
   const qrMatrix = useMemo(() => {
     if (!member?.id) return [];
     const payload = `JSO|${gymId}|${member.id}|${normalizePhone(member.telefono) || member.huellaId || member.id}`;
@@ -2662,6 +2629,39 @@ export default function MemberPortalPage({
     daysToNextRank: 0,
     daysToTop10: 0,
     nextTargetName: '',
+  };
+
+  const streakRouletteWidgetProps = {
+    activeRoulette: rouletteSelection.activeRoulette,
+    nextRoulette: rouletteSelection.nextRoulette,
+    lastFinishedRoulette: rouletteSelection.lastFinishedRoulette,
+    eligibleParticipants: rouletteEligibleParticipants,
+    currentMember: member,
+    currentMemberStreak: currentStreak,
+    onAutoTriggerSpin: async (roul, pool) => {
+      if (!roul?.id || isOfflineEffective) return;
+      const spinRes = await spinStreakRouletteInCloud({
+        roulette: roul,
+        eligibleParticipants: pool,
+        gymId: member?.gym_id || gymId,
+      });
+      if (spinRes?.ok && spinRes.roulette) {
+        setStreakRoulettes((prev) =>
+          prev.map((r) => (r.id === spinRes.roulette.id ? spinRes.roulette : r))
+        );
+      }
+    },
+    onSpinAnimationComplete: async (roul) => {
+      if (!roul?.id || isOfflineEffective) return;
+      await finalizeStreakRouletteSpinInCloud({
+        rouletteId: roul.id,
+        gymId: member?.gym_id || gymId,
+      });
+      const fresh = await fetchStreakRoulettesFromCloud(member?.gym_id || gymId);
+      if (fresh?.ok && Array.isArray(fresh.roulettes)) {
+        setStreakRoulettes(fresh.roulettes);
+      }
+    },
   };
 
   return (
