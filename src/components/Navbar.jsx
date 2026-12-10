@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Settings,
   Smartphone,
+  Trophy,
   User,
   Users,
   Wallet,
@@ -54,6 +55,7 @@ const UNIFIED_NAV_ITEMS = [
   { id: 'routines', label: 'Rutinas', icon: Dumbbell },
   { id: 'machines', label: 'Máquinas', icon: Wrench },
   { id: 'coaches', label: 'Coaches', icon: Users },
+  { id: 'roulette', label: 'Ruleta de Racha', icon: Trophy },
   { id: 'reports', label: 'Reportes', icon: BarChart3 },
   { id: 'settings', label: 'Ajustes', icon: Settings },
 ];

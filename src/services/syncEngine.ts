@@ -2182,6 +2182,307 @@ export async function resolveGymBySlugOrIdFromCloud(slugOrId = 'default'): Promi
   }
 }
 
+export async function fetchStreakRoulettesFromCloud(
+  gymId = 'default'
+): Promise<{ ok: boolean; roulettes: Record<string, any>[]; errorCode?: string; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, roulettes: [] };
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    const { data, error } = await client
+      .from('streak_roulettes')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .order('scheduled_at', { ascending: true })
+      .limit(100);
+    if (error) {
+      return {
+        ok: error.code === '42P01' || error.code === 'PGRST205',
+        roulettes: [],
+        errorCode: error.code,
+        message: error.message,
+      };
+    }
+    return {
+      ok: true,
+      roulettes: Array.isArray(data) ? data : [],
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      roulettes: [],
+      message: err instanceof Error ? err.message : 'Error consultando ruletas.',
+    };
+  }
+}
+
+export async function upsertStreakRouletteInCloud(
+  roulette: Record<string, any>
+): Promise<{
+  ok: boolean;
+  roulette?: Record<string, any> | null;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const nowIso = new Date().toISOString();
+  const effectiveGymId = resolveCloudGymFilterId(roulette?.gym_id || 'default');
+  const row = {
+    id: String(roulette?.id || `ROUL-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
+    gym_id: effectiveGymId,
+    title: String(roulette?.title || 'Ruleta de Racha Black Horse').trim(),
+    prize_name: String(roulette?.prize_name || 'Premio Black Horse').trim(),
+    prize_description: String(roulette?.prize_description || '').trim(),
+    min_streak_days: Math.max(1, Math.round(Number(roulette?.min_streak_days ?? 3) || 3)),
+    scheduled_at: roulette?.scheduled_at || new Date(Date.now() + 86400000).toISOString(),
+    status: String(roulette?.status || 'programada'),
+    winner_id: String(roulette?.winner_id || ''),
+    winner_name: String(roulette?.winner_name || ''),
+    winner_folio: String(roulette?.winner_folio || ''),
+    winner_index: Number(roulette?.winner_index ?? 0) || 0,
+    ...(roulette?.spin_started_at ? { spin_started_at: roulette.spin_started_at } : {}),
+    participants: Array.isArray(roulette?.participants) ? roulette.participants : [],
+    prize_delivered: Boolean(roulette?.prize_delivered),
+    ...(roulette?.delivered_at ? { delivered_at: roulette.delivered_at } : {}),
+    created_at: roulette?.created_at || nowIso,
+    updated_at: nowIso,
+  };
+
+  try {
+    const { data, error } = await client
+      .from('streak_roulettes')
+      .upsert(row, { onConflict: 'id' })
+      .select()
+      .single();
+    if (error) {
+      return {
+        ok: false,
+        errorCode: error.code || 'ROULETTE_UPSERT_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+    return {
+      ok: true,
+      roulette: data,
+      message: 'Ruleta guardada en Supabase.',
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error guardando ruleta.';
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+export async function spinStreakRouletteInCloud({
+  roulette,
+  eligibleParticipants = [],
+  gymId = 'default',
+}: {
+  roulette: Record<string, any>;
+  eligibleParticipants?: Record<string, any>[];
+  gymId?: string;
+}): Promise<{
+  ok: boolean;
+  roulette?: Record<string, any> | null;
+  message: string;
+}> {
+  const client = getSupabaseClient();
+  const safePool = Array.isArray(eligibleParticipants) ? eligibleParticipants : [];
+  if (safePool.length === 0) {
+    return { ok: false, message: 'No hay socios elegibles con la racha mínima para girar.' };
+  }
+  const winnerIdx = Math.floor(Math.random() * safePool.length);
+  const picked = safePool[winnerIdx];
+  const nowIso = new Date().toISOString();
+  const compactParticipants = safePool.map((p) => ({
+    id: String(p.id || ''),
+    nombre: String(p.nombre || p.name || 'Socio'),
+    folio: String(p.folio || p.huellaId || p.id || ''),
+    streak: Number(p.streak || p.rachaActual || 0),
+  }));
+
+  if (!client || !roulette?.id) {
+    return {
+      ok: true,
+      roulette: {
+        ...roulette,
+        status: 'girando',
+        spin_started_at: nowIso,
+        participants: compactParticipants,
+        winner_id: String(picked.id || ''),
+        winner_name: String(picked.nombre || picked.name || 'Socio'),
+        winner_folio: String(picked.folio || picked.huellaId || picked.id || ''),
+        winner_index: winnerIdx,
+        updated_at: nowIso,
+      },
+      message: 'Giro iniciado localmente.',
+    };
+  }
+
+  try {
+    const { data, error } = await client
+      .from('streak_roulettes')
+      .update({
+        status: 'girando',
+        spin_started_at: nowIso,
+        participants: compactParticipants,
+        winner_id: String(picked.id || ''),
+        winner_name: String(picked.nombre || picked.name || 'Socio'),
+        winner_folio: String(picked.folio || picked.huellaId || picked.id || ''),
+        winner_index: winnerIdx,
+        updated_at: nowIso,
+      })
+      .eq('id', roulette.id)
+      .in('status', ['activa', 'programada'])
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      return { ok: false, message: error.message };
+    }
+    if (!data) {
+      const latest = await fetchStreakRoulettesFromCloud(gymId);
+      const found = (latest.roulettes || []).find((r) => r.id === roulette.id) || null;
+      return {
+        ok: Boolean(found),
+        roulette: found,
+        message: 'La ruleta ya inició giro en otro dispositivo.',
+      };
+    }
+    return { ok: true, roulette: data, message: 'Giro en vivo iniciado.' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error iniciando giro.',
+    };
+  }
+}
+
+export async function finalizeStreakRouletteSpinInCloud({
+  rouletteId,
+  gymId = 'default',
+}: {
+  rouletteId: string;
+  gymId?: string;
+}): Promise<{ ok: boolean; activatedNextId?: string; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client || !rouletteId) return { ok: false };
+  const nowIso = new Date().toISOString();
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+
+  try {
+    await client
+      .from('streak_roulettes')
+      .update({ status: 'finalizada', updated_at: nowIso })
+      .eq('id', rouletteId)
+      .eq('status', 'girando');
+
+    // Activar automáticamente la siguiente ruleta 'programada' en cola
+    const { data: queuedRows } = await client
+      .from('streak_roulettes')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .eq('status', 'programada')
+      .neq('id', rouletteId)
+      .order('scheduled_at', { ascending: true })
+      .limit(1);
+
+    const nextQueued = Array.isArray(queuedRows) && queuedRows.length > 0 ? queuedRows[0] : null;
+    if (nextQueued?.id) {
+      await client
+        .from('streak_roulettes')
+        .update({ status: 'activa', updated_at: nowIso })
+        .eq('id', nextQueued.id)
+        .eq('status', 'programada');
+      return { ok: true, activatedNextId: nextQueued.id };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Error finalizando giro.' };
+  }
+}
+
+export async function markRoulettePrizeDeliveredInCloud({
+  rouletteId,
+  delivered = true,
+}: {
+  rouletteId: string;
+  delivered?: boolean;
+}): Promise<{ ok: boolean; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client || !rouletteId) return { ok: false };
+  const nowIso = new Date().toISOString();
+  try {
+    const { error } = await client
+      .from('streak_roulettes')
+      .update({
+        prize_delivered: Boolean(delivered),
+        delivered_at: delivered ? nowIso : null,
+        updated_at: nowIso,
+      })
+      .eq('id', rouletteId);
+    if (error) return { ok: false, message: error.message };
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Error actualizando entrega.' };
+  }
+}
+
+export async function deleteStreakRouletteInCloud(id: string): Promise<{ ok: boolean }> {
+  const client = getSupabaseClient();
+  if (!client || !id) return { ok: false };
+  try {
+    const { error } = await client.from('streak_roulettes').delete().eq('id', id);
+    return { ok: !error };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export function subscribeRealtimeStreakRoulettes(
+  gymId: string,
+  onRemoteRoulettesChange: (payload: any) => void
+): () => void {
+  const client = getSupabaseClient();
+  if (!client) return () => {};
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    const channel = client
+      .channel(`jso-roulettes-${effectiveGymId}-${Math.random().toString(16).slice(2, 6)}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'streak_roulettes',
+          filter: `gym_id=eq.${effectiveGymId}`,
+        },
+        (payload: any) => {
+          onRemoteRoulettesChange(payload);
+        }
+      )
+      .subscribe();
+    return () => {
+      try {
+        client.removeChannel(channel);
+      } catch {
+        // ignore
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}
+
 export async function fetchMemberFingerprintsFromCloud(
   gymId = 'default'
 ): Promise<{ ok: boolean; fingerprints: Record<string, any>[] }> {
@@ -2224,6 +2525,7 @@ export async function pullGymDataFromCloud(
   branding?: Record<string, any> | null;
   members?: Record<string, any>[];
   memberFingerprints?: Record<string, any>[];
+  streakRoulettes?: Record<string, any>[];
   accessLogs?: Record<string, any>[];
   announcements?: Record<string, any>[];
   coachRequests?: Record<string, any>[];
@@ -2248,6 +2550,7 @@ export async function pullGymDataFromCloud(
       gymMachinesRes,
       memberRoutinesRes,
       memberFingerprintsRes,
+      streakRoulettesRes,
     ] = await Promise.all([
         client
           .from('members')
@@ -2274,6 +2577,7 @@ export async function pullGymDataFromCloud(
         fetchGymMachinesFromCloud(effectiveGymId),
         fetchMemberRoutinesFromCloud(effectiveGymId),
         fetchMemberFingerprintsFromCloud(effectiveGymId),
+        fetchStreakRoulettesFromCloud(effectiveGymId),
       ]);
 
     if (membersRes.error) {
@@ -2362,6 +2666,7 @@ export async function pullGymDataFromCloud(
       branding: gymBrandingRes?.branding || null,
       members: hydratedMembers,
       memberFingerprints: extraFingerprints,
+      ...(streakRoulettesRes?.ok ? { streakRoulettes: streakRoulettesRes.roulettes } : {}),
       accessLogs,
       announcements,
       coachRequests: coachReqRes?.requests || [],
@@ -2426,6 +2731,11 @@ export function subscribeRealtimeGym(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'member_fingerprints', filter: gymFilter },
         (payload: any) => notifyTableChange('member_fingerprints', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'streak_roulettes', filter: gymFilter },
+        (payload: any) => notifyTableChange('streak_roulettes', payload)
       )
       .on(
         'postgres_changes',

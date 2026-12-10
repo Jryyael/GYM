@@ -125,6 +125,29 @@ CREATE TABLE IF NOT EXISTS public.member_fingerprints (
 );
 CREATE INDEX IF NOT EXISTS idx_member_fingerprints_gym_member ON public.member_fingerprints(gym_id, member_id);
 
+-- 4C. Ruleta de Racha en Vivo (Actual + Siguiente en Cola)
+CREATE TABLE IF NOT EXISTS public.streak_roulettes (
+  id TEXT PRIMARY KEY,
+  gym_id TEXT NOT NULL DEFAULT 'default',
+  title TEXT NOT NULL DEFAULT 'Ruleta de Racha Black Horse',
+  prize_name TEXT NOT NULL,
+  prize_description TEXT DEFAULT '',
+  min_streak_days INTEGER NOT NULL DEFAULT 3,
+  scheduled_at TIMESTAMPTZ NOT NULL,
+  status TEXT NOT NULL DEFAULT 'programada', -- activa | programada | girando | finalizada
+  winner_id TEXT DEFAULT '',
+  winner_name TEXT DEFAULT '',
+  winner_folio TEXT DEFAULT '',
+  winner_index INTEGER DEFAULT 0,
+  spin_started_at TIMESTAMPTZ,
+  participants JSONB NOT NULL DEFAULT '[]'::jsonb,
+  prize_delivered BOOLEAN NOT NULL DEFAULT FALSE,
+  delivered_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_streak_roulettes_gym_status ON public.streak_roulettes(gym_id, status, scheduled_at);
+
 -- 5. Personal / Operadores por Gimnasio
 CREATE TABLE IF NOT EXISTS public.staff (
   id TEXT NOT NULL,
@@ -503,7 +526,7 @@ DECLARE
 BEGIN
   FOR tbl IN
     SELECT unnest(ARRAY[
-      'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'member_fingerprints', 'staff',
+      'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'member_fingerprints', 'streak_roulettes', 'staff',
       'inventory', 'products', 'movements', 'shifts', 'machines', 'gym_machines', 'routines', 'member_routines',
       'access_logs', 'checkins', 'announcements', 'coaches', 'coach_requests', 'gym_snapshots'
     ])
@@ -518,7 +541,7 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.member_fingerprints, public.movements, public.shifts, public.gym_machines, public.member_routines, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
+    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.member_fingerprints, public.streak_roulettes, public.movements, public.shifts, public.gym_machines, public.member_routines, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
   END IF;
 EXCEPTION WHEN OTHERS THEN
   NULL;

@@ -56,6 +56,8 @@ import {
   fetchLatestMemberCoachRequestFromCloud,
   fetchMemberEffectiveRoutineFromCloud,
   fetchMembershipPlansFromCloud,
+  fetchStreakRoulettesFromCloud,
+  finalizeStreakRouletteSpinInCloud,
   isSupabaseConfigured,
   loadCachedGymBranding,
   pullGymDataFromCloud,
@@ -63,6 +65,8 @@ import {
   resolveBrandingGymId,
   saveMemberBiometricsToCloud,
   saveMemberExerciseProgressInCloud,
+  spinStreakRouletteInCloud,
+  subscribeRealtimeStreakRoulettes,
 } from '../services/syncEngine';
 import {
   analyzeWorkoutProgressAndStaleSessions,
@@ -86,6 +90,11 @@ import {
   buildMemberQrMatrix,
   resolveGymPortalNotices,
 } from '../utils/portalCommunity';
+import {
+  computeEligibleRouletteParticipants,
+  pickActiveNextAndLastRoulettes,
+} from '../utils/streakRoulette';
+import StreakRouletteWidget from './StreakRouletteWidget';
 import {
   enrichMember,
   normalizeGymSchedules,
@@ -313,6 +322,9 @@ export default function MemberPortalPage({
   const [autoClosedIncompleteDate, setAutoClosedIncompleteDate] = useState('');
   const [quoteOffset, setQuoteOffset] = useState(0);
   const [restDayFeedback, setRestDayFeedback] = useState('');
+  const [streakRoulettes, setStreakRoulettes] = useState(() =>
+    Array.isArray(gymState?.streakRoulettes) ? gymState.streakRoulettes : []
+  );
   const [exitFeedback, setExitFeedback] = useState('');
 
   // Payment notice form state
@@ -373,9 +385,38 @@ export default function MemberPortalPage({
           setMembershipPlans(plansRes.plans);
         }
       });
+      fetchStreakRoulettesFromCloud(targetGymId).then((roulRes) => {
+        if (active && roulRes?.ok && Array.isArray(roulRes.roulettes)) {
+          setStreakRoulettes(roulRes.roulettes);
+        }
+      });
+      const unsubRoulettes = subscribeRealtimeStreakRoulettes(targetGymId, (payload) => {
+        if (!active) return;
+        const nextRow = payload?.new;
+        const oldRow = payload?.old;
+        if (payload?.eventType === 'DELETE' && oldRow?.id) {
+          setStreakRoulettes((prev) => prev.filter((r) => r.id !== oldRow.id));
+        } else if (nextRow?.id) {
+          setStreakRoulettes((prev) => {
+            const exists = prev.some((r) => r.id === nextRow.id);
+            return exists
+              ? prev.map((r) => (r.id === nextRow.id ? nextRow : r))
+              : [...prev, nextRow];
+          });
+        } else {
+          fetchStreakRoulettesFromCloud(targetGymId).then((roulRes) => {
+            if (active && roulRes?.ok && Array.isArray(roulRes.roulettes)) {
+              setStreakRoulettes(roulRes.roulettes);
+            }
+          });
+        }
+      });
       pullGymDataFromCloud(targetGymId)
         .then((cloudData) => {
           if (!active || !cloudData?.ok) return;
+          if (Array.isArray(cloudData.streakRoulettes)) {
+            setStreakRoulettes(cloudData.streakRoulettes);
+          }
           if (Array.isArray(cloudData.members) && cloudData.members.length > 0) {
             setRemoteMembersPool(cloudData.members);
             const freshMe = cloudData.members.find((m) => m.id === activeSession.memberId);
@@ -406,6 +447,7 @@ export default function MemberPortalPage({
         });
       return () => {
         active = false;
+        unsubRoulettes();
       };
     }
 
@@ -427,6 +469,7 @@ export default function MemberPortalPage({
         });
       return () => {
         active = false;
+        unsubRoulettes();
       };
     }
     return undefined;
@@ -1734,6 +1777,30 @@ export default function MemberPortalPage({
     });
   }, [member, effectiveMembersList, effectiveAccessLogsList, effectiveOpeningDays, communityScope]);
 
+  const rouletteSelection = useMemo(
+    () => pickActiveNextAndLastRoulettes(streakRoulettes),
+    [streakRoulettes]
+  );
+
+  const rouletteEligibleParticipants = useMemo(() => {
+    const membersPool =
+      member && !effectiveMembersList.some((m) => m.id === member.id)
+        ? [member, ...effectiveMembersList]
+        : effectiveMembersList;
+    return computeEligibleRouletteParticipants({
+      members: membersPool,
+      accessLogs: effectiveAccessLogsList,
+      diasApertura: effectiveOpeningDays,
+      minStreakDays: rouletteSelection.activeRoulette?.min_streak_days || 3,
+    });
+  }, [
+    member,
+    effectiveMembersList,
+    effectiveAccessLogsList,
+    effectiveOpeningDays,
+    rouletteSelection.activeRoulette?.min_streak_days,
+  ]);
+
   const qrMatrix = useMemo(() => {
     if (!member?.id) return [];
     const payload = `JSO|${gymId}|${member.id}|${normalizePhone(member.telefono) || member.huellaId || member.id}`;
@@ -2833,6 +2900,40 @@ export default function MemberPortalPage({
                 </button>
               </section>
             </div>
+
+            {/* Ruleta de Racha en Vivo (Actual + Cuenta Regresiva + Siguiente Premio) */}
+            <StreakRouletteWidget
+              activeRoulette={rouletteSelection.activeRoulette}
+              nextRoulette={rouletteSelection.nextRoulette}
+              lastFinishedRoulette={rouletteSelection.lastFinishedRoulette}
+              eligibleParticipants={rouletteEligibleParticipants}
+              currentMember={member}
+              currentMemberStreak={currentStreak}
+              onAutoTriggerSpin={async (roul, pool) => {
+                if (!roul?.id || isOfflineEffective) return;
+                const spinRes = await spinStreakRouletteInCloud({
+                  roulette: roul,
+                  eligibleParticipants: pool,
+                  gymId: member?.gym_id || gymId,
+                });
+                if (spinRes?.ok && spinRes.roulette) {
+                  setStreakRoulettes((prev) =>
+                    prev.map((r) => (r.id === spinRes.roulette.id ? spinRes.roulette : r))
+                  );
+                }
+              }}
+              onSpinAnimationComplete={async (roul) => {
+                if (!roul?.id || isOfflineEffective) return;
+                await finalizeStreakRouletteSpinInCloud({
+                  rouletteId: roul.id,
+                  gymId: member?.gym_id || gymId,
+                });
+                const fresh = await fetchStreakRoulettesFromCloud(member?.gym_id || gymId);
+                if (fresh?.ok && Array.isArray(fresh.roulettes)) {
+                  setStreakRoulettes(fresh.roulettes);
+                }
+              }}
+            />
 
             {/* Tarjeta de Membresía */}
             <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-4">

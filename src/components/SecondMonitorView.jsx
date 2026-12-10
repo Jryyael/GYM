@@ -16,7 +16,11 @@ import { buildGymTenantLinks } from '../utils/tenantRouting';
 import { diffDaysFromToday, getLocalDateString } from '../utils/memberEnrich.js';
 import { DEFAULT_MONITOR2_CONFIG } from '../utils/theme.js';
 import { backendSync, subscribeAccessStream } from '../services/apiClient.js';
-import { getSupabaseClient } from '../services/syncEngine';
+import {
+  getSupabaseClient,
+  subscribeRealtimeStreakRoulettes,
+} from '../services/syncEngine';
+import StreakRouletteWidget from './StreakRouletteWidget';
 import {
   CHECKIN_BROADCAST_CHANNEL,
   JSO_CHECKIN_CHANNEL_NAME,
@@ -213,6 +217,7 @@ export default function SecondMonitorView({
   const [activeModal, setActiveModal] = useState(null); // null | 'membresias' | 'informacion'
   const [doorBusy, setDoorBusy] = useState(false);
   const [doorFeedback, setDoorFeedback] = useState('');
+  const [liveSpinRoulette, setLiveSpinRoulette] = useState(null);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -440,9 +445,25 @@ export default function SecondMonitorView({
       },
     });
 
+    const targetGymId = state?.gymConfig?.gym_id || 'default';
+    let rouletteOverlayTimer = null;
+    const unsubMonitorRoulettes = subscribeRealtimeStreakRoulettes(targetGymId, (payload) => {
+      const row = payload?.new;
+      if (!row) return;
+      if (row.status === 'girando') {
+        setLiveSpinRoulette(row);
+        if (rouletteOverlayTimer) clearTimeout(rouletteOverlayTimer);
+        rouletteOverlayTimer = setTimeout(() => {
+          setLiveSpinRoulette(null);
+        }, 12500);
+      }
+    });
+
     // El 2do Monitor es estrictamente pasivo (solo lectura en pantalla):
     // NO inicializa ni conecta el lector U.are.U 4500 para evitar Failed to start acquisition.
     return () => {
+      if (rouletteOverlayTimer) clearTimeout(rouletteOverlayTimer);
+      unsubMonitorRoulettes();
       if (channel) channel.close();
       if (jsoCheckinChannel) jsoCheckinChannel.close();
       if (jsoCheckinAltChannel) jsoCheckinAltChannel.close();
@@ -1121,6 +1142,26 @@ export default function SecondMonitorView({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {liveSpinRoulette && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ruleta de Racha en Vivo"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 sm:p-8"
+        >
+          <div className="w-full max-w-2xl">
+            <StreakRouletteWidget
+              activeRoulette={liveSpinRoulette}
+              eligibleParticipants={
+                Array.isArray(liveSpinRoulette.participants) ? liveSpinRoulette.participants : []
+              }
+              compactForMonitor
+              showNextPreview={false}
+            />
           </div>
         </div>
       )}

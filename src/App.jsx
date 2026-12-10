@@ -14,6 +14,7 @@ import ThermalReceiptPrintHost from './components/ThermalReceiptPrint';
 import UnknownFingerprintEnrollModal from './components/UnknownFingerprintEnrollModal';
 import MemberFormModal from './components/MemberFormModal';
 import JriCommandPage from './components/JriCommandPage';
+import StreakRouletteAdminPage from './components/StreakRouletteAdminPage';
 import BlackHorseLogo from './components/BlackHorseLogo';
 import JsoLogo from './components/JsoLogo';
 import SecondMonitorView from './components/SecondMonitorView';
@@ -146,16 +147,20 @@ import {
   bulkUpsertMembersToCloud,
   closeShiftResetCloudOccupancyAndRoutines,
   createCoachRequestInCloud,
+  deleteStreakRouletteInCloud,
   ensureValidUuid,
   fetchCoachesFromCloud,
   fetchGymBrandingFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
+  fetchStreakRoulettesFromCloud,
+  finalizeStreakRouletteSpinInCloud,
   flushOfflineQueueToSupabase,
   hydrateMemberFromSupabaseRow,
   insertMemberToCloud,
   isSupabaseConfigured,
   loadCachedGymBranding,
+  markRoulettePrizeDeliveredInCloud,
   pullGymDataFromCloud,
   pushOperationToSupabase,
   resolveBrandingGymId,
@@ -165,6 +170,7 @@ import {
   saveGymBrandConfigToCloud,
   saveGymHardwareConfigToCloud,
   saveMemberFingerprintToCloud,
+  spinStreakRouletteInCloud,
   subscribeRealtimeGym,
   syncGymStateToCloud,
   updateMemberPhoneInCloud,
@@ -174,6 +180,7 @@ import {
   upsertGymMasterToCloud,
   upsertMemberRoutineInCloud,
   upsertMemberToCloud,
+  upsertStreakRouletteInCloud,
   verifyCloudMembersCount,
 } from './services/syncEngine';
 import {
@@ -435,6 +442,10 @@ export default function App() {
     () => filterCollectionByGymId(gymState.memberFingerprints || [], activeGymId),
     [gymState.memberFingerprints, activeGymId]
   );
+  const scopedStreakRoulettes = useMemo(
+    () => filterCollectionByGymId(gymState.streakRoulettes || [], activeGymId),
+    [gymState.streakRoulettes, activeGymId]
+  );
 
   const theme = useMemo(
     () => resolveZoneTheme(gymState.gymConfig),
@@ -577,6 +588,8 @@ export default function App() {
     if (activeTab === 'settings' && !isAdmin) {
       setActiveTab(canReception ? 'membresias' : 'routines');
     } else if (activeTab === 'reports' && !canViewCharts) {
+      setActiveTab(canReception ? 'membresias' : 'routines');
+    } else if (activeTab === 'roulette' && !isAdmin && !isManagerAdmin) {
       setActiveTab(canReception ? 'membresias' : 'routines');
     } else if (['membresias', 'cash', 'pos', 'access', 'turnstile'].includes(activeTab) && !canReception) {
       setActiveTab('routines');
@@ -1029,6 +1042,9 @@ export default function App() {
         ...(Array.isArray(cloudData.memberFingerprints)
           ? { memberFingerprints: cloudData.memberFingerprints }
           : {}),
+        ...(Array.isArray(cloudData.streakRoulettes)
+          ? { streakRoulettes: cloudData.streakRoulettes }
+          : {}),
         accessLogs: nextLogs,
       };
     });
@@ -1272,6 +1288,16 @@ export default function App() {
               ...(prev.accessLogs || []).filter((l) => l.id !== logItem.id),
             ].slice(0, 250),
           }));
+        } else if (table === 'streak_roulettes' && (newRow?.id || remoteSnapshot.oldRow?.id)) {
+          const targetRow = newRow || remoteSnapshot.oldRow;
+          const isDel = remoteSnapshot.eventType === 'DELETE';
+          commitGymState((prev) => {
+            const prevList = Array.isArray(prev.streakRoulettes) ? prev.streakRoulettes : [];
+            const nextList = isDel
+              ? prevList.filter((r) => r.id !== targetRow.id)
+              : [...prevList.filter((r) => r.id !== targetRow.id), targetRow];
+            return { ...prev, streakRoulettes: nextList };
+          });
         } else if (
           (table === 'announcements' ||
             table === 'gyms' ||
@@ -2534,6 +2560,136 @@ export default function App() {
     commitGymState(res.state);
     if (res.message) showToast(res.message);
     return { ok: true, ...res };
+  };
+
+  const handleRefreshStreakRoulettes = async () => {
+    if (isOfflineEffective || !isSupabaseConfigured()) return;
+    const res = await fetchStreakRoulettesFromCloud(activeGymId);
+    if (res?.ok && Array.isArray(res.roulettes)) {
+      commitGymState((prev) => ({
+        ...prev,
+        streakRoulettes: res.roulettes,
+      }));
+    }
+  };
+
+  const handleSaveStreakRoulette = async (payload) => {
+    const nowIso = new Date().toISOString();
+    const localId =
+      payload?.id || `ROUL-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    const draft = {
+      ...payload,
+      id: localId,
+      gym_id: activeGymId,
+      created_at: payload?.created_at || nowIso,
+      updated_at: nowIso,
+    };
+
+    commitGymState((prev) => {
+      const prevList = Array.isArray(prev.streakRoulettes) ? prev.streakRoulettes : [];
+      const nextList = [...prevList.filter((r) => r.id !== localId), draft];
+      return { ...prev, streakRoulettes: nextList };
+    });
+
+    if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+      const cloudRes = await upsertStreakRouletteInCloud(draft);
+      if (cloudRes?.ok && cloudRes.roulette) {
+        commitGymState((prev) => {
+          const prevList = Array.isArray(prev.streakRoulettes) ? prev.streakRoulettes : [];
+          return {
+            ...prev,
+            streakRoulettes: [
+              ...prevList.filter((r) => r.id !== cloudRes.roulette.id),
+              cloudRes.roulette,
+            ],
+          };
+        });
+        return { ok: true, roulette: cloudRes.roulette };
+      }
+      if (cloudRes && !cloudRes.ok) {
+        return { ok: false, message: cloudRes.message };
+      }
+    }
+    return { ok: true, roulette: draft };
+  };
+
+  const handleSpinStreakRouletteNow = async (roulette, eligibleParticipants) => {
+    if (!roulette?.id) {
+      return { ok: false, message: 'No hay ruleta activa para girar.' };
+    }
+    const res = await spinStreakRouletteInCloud({
+      roulette,
+      eligibleParticipants,
+      gymId: activeGymId,
+    });
+    if (res?.ok && res.roulette) {
+      commitGymState((prev) => {
+        const prevList = Array.isArray(prev.streakRoulettes) ? prev.streakRoulettes : [];
+        return {
+          ...prev,
+          streakRoulettes: [
+            ...prevList.filter((r) => r.id !== res.roulette.id),
+            res.roulette,
+          ],
+        };
+      });
+      showToast(`🔥 Ruleta girando en vivo · Premio: ${res.roulette.prize_name}`);
+    }
+    return res;
+  };
+
+  const handleFinalizeStreakRoulette = async (roulette) => {
+    if (!roulette?.id) return;
+    if (!isOfflineEffective && isSupabaseConfigured()) {
+      await finalizeStreakRouletteSpinInCloud({
+        rouletteId: roulette.id,
+        gymId: activeGymId,
+      });
+      await handleRefreshStreakRoulettes();
+      return;
+    }
+    commitGymState((prev) => {
+      const list = Array.isArray(prev.streakRoulettes) ? prev.streakRoulettes : [];
+      let activatedNext = false;
+      const updated = list.map((r) => {
+        if (r.id === roulette.id) return { ...r, status: 'finalizada' };
+        if (!activatedNext && r.status === 'programada') {
+          activatedNext = true;
+          return { ...r, status: 'activa' };
+        }
+        return r;
+      });
+      return { ...prev, streakRoulettes: updated };
+    });
+  };
+
+  const handleMarkRouletteDelivered = async ({ rouletteId, delivered }) => {
+    if (!rouletteId) return;
+    const nowIso = new Date().toISOString();
+    commitGymState((prev) => ({
+      ...prev,
+      streakRoulettes: (prev.streakRoulettes || []).map((r) =>
+        r.id === rouletteId
+          ? { ...r, prize_delivered: Boolean(delivered), delivered_at: delivered ? nowIso : null }
+          : r
+      ),
+    }));
+    if (!isOfflineEffective && isSupabaseConfigured()) {
+      await markRoulettePrizeDeliveredInCloud({ rouletteId, delivered });
+    }
+    showToast(delivered ? 'Premio marcado como entregado ✓' : 'Entrega marcada como pendiente');
+  };
+
+  const handleDeleteStreakRoulette = async (id) => {
+    if (!id) return;
+    commitGymState((prev) => ({
+      ...prev,
+      streakRoulettes: (prev.streakRoulettes || []).filter((r) => r.id !== id),
+    }));
+    if (!isOfflineEffective && isSupabaseConfigured()) {
+      await deleteStreakRouletteInCloud(id);
+    }
+    showToast('Ruleta eliminada de la cola.');
   };
 
   const handleOpenCashShift = (payload = {}) => {
@@ -4709,6 +4865,22 @@ export default function App() {
             onSaveCoach={handleSaveCoach}
             onToggleCoachActive={handleToggleCoachActive}
             onRefreshCoaches={handleRefreshCoaches}
+          />
+        )}
+
+        {activeTab === 'roulette' && (isAdmin || isManagerAdmin) && (
+          <StreakRouletteAdminPage
+            gymId={activeGymId}
+            members={scopedMembers}
+            accessLogs={scopedAccessLogs}
+            diasApertura={gymState.gymConfig?.diasApertura}
+            streakRoulettes={scopedStreakRoulettes}
+            onSaveRoulette={handleSaveStreakRoulette}
+            onSpinNow={handleSpinStreakRouletteNow}
+            onFinalizeSpin={handleFinalizeStreakRoulette}
+            onMarkDelivered={handleMarkRouletteDelivered}
+            onDeleteRoulette={handleDeleteStreakRoulette}
+            onRefreshRoulettes={handleRefreshStreakRoulettes}
           />
         )}
 
