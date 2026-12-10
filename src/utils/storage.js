@@ -769,6 +769,7 @@ export function getDefaultGymState() {
     paymentNotices: [],
     frequencyRequests: [],
     memberRoutines: [],
+    memberFingerprints: [],
     coaches: stampCollectionGymId(
       DEFAULT_COACHES.map((c) => ({ ...c })),
       gymId
@@ -851,6 +852,7 @@ export function getDemoGymState() {
     paymentNotices: [],
     frequencyRequests: [],
     memberRoutines: [],
+    memberFingerprints: [],
     coaches: stampCollectionGymId(
       DEFAULT_COACHES.map((c) => ({ ...c })),
       gymId
@@ -1165,6 +1167,10 @@ export function normalizeLoadedState(parsed) {
     ),
     memberRoutines: stampCollectionGymId(
       Array.isArray(parsed.memberRoutines) ? parsed.memberRoutines : [],
+      activeGymId
+    ),
+    memberFingerprints: stampCollectionGymId(
+      Array.isArray(parsed.memberFingerprints) ? parsed.memberFingerprints : [],
       activeGymId
     ),
     coaches: stampCollectionGymId(

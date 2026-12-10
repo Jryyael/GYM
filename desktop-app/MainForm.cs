@@ -281,11 +281,21 @@ namespace JsoRecepcion
                                     ? (tbEl.GetString() ?? "")
                                     : (root.TryGetProperty("template", out JsonElement t2El) ? (t2El.GetString() ?? "") : ""));
                             string gymId = root.TryGetProperty("gymId", out JsonElement gEl) ? (gEl.GetString() ?? config.gymId) : config.gymId;
+                            string slot = root.TryGetProperty("slot", out JsonElement slEl) ? (slEl.GetString() ?? "") : "";
+                            string fpId = root.TryGetProperty("fingerprintId", out JsonElement fpiEl) ? (fpiEl.GetString() ?? "") : "";
+                            bool isAlt = string.Equals(slot, "alt", StringComparison.OrdinalIgnoreCase);
 
                             if (!string.IsNullOrWhiteSpace(memberId) && !string.IsNullOrWhiteSpace(tplB64))
                             {
-                                fingerprint.SaveBinaryTemplateBase64(memberId, tplB64);
-                                syncService.UpdateLocalFingerprint(memberId, tplB64, memberName, status, gymId);
+                                if (isAlt)
+                                {
+                                    fingerprint.SaveSecondaryBinaryTemplateBase64(memberId, string.IsNullOrWhiteSpace(fpId) ? "alt" : fpId, tplB64);
+                                }
+                                else
+                                {
+                                    fingerprint.SaveBinaryTemplateBase64(memberId, tplB64);
+                                }
+                                syncService.UpdateLocalFingerprint(memberId, tplB64, memberName, status, gymId, isAlt, fpId);
                                 fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
                                 fingerprint.ActivateCooldown(2.5);
                                 PostHardwareStatus(reqId);

@@ -18,6 +18,16 @@ namespace JsoRecepcion
         public int syncIntervalSeconds { get; set; } = 10;
     }
 
+    public class MemberFingerprintEntry
+    {
+        public string id { get; set; } = "";
+        public string member_id { get; set; } = "";
+        public string fingerprint_id { get; set; } = "";
+        public string fingerprint_template { get; set; } = "";
+        public string finger_label { get; set; } = "";
+        public string updated_at { get; set; } = "";
+    }
+
     public class MemberCacheEntry
     {
         public string id { get; set; } = "";
@@ -31,6 +41,8 @@ namespace JsoRecepcion
         public int streak { get; set; }
         public string fingerprint_id { get; set; } = "";
         public string fingerprint_template { get; set; } = "";
+        public string fingerprint_template_alt { get; set; } = "";
+        public List<MemberFingerprintEntry> fingerprint_templates { get; set; } = new List<MemberFingerprintEntry>();
         public string updated_at { get; set; }
     }
 

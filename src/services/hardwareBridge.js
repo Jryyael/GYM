@@ -233,6 +233,19 @@ export function syncNativeMembersCache(gymId = 'default', members = []) {
     ensureWebViewListenerAttached();
     const compactMembers = (Array.isArray(members) ? members : []).map((m) => {
       const tpl = String(m.huellaTemplate || m.fingerprint_template || '').trim();
+      const tplAlt = String(m.huellaTemplateAlt || m.fingerprint_template_alt || '').trim();
+      const extraTemplates = Array.isArray(m.memberFingerprints)
+        ? m.memberFingerprints
+            .filter((fp) => fp && fp.fingerprint_template)
+            .map((fp) => ({
+              id: String(fp.id || ''),
+              member_id: String(fp.member_id || m.id || ''),
+              fingerprint_id: String(fp.fingerprint_id || ''),
+              fingerprint_template: String(fp.fingerprint_template || '').trim(),
+              finger_label: String(fp.finger_label || ''),
+              updated_at: String(fp.updated_at || ''),
+            }))
+        : [];
       const rawFpId = String(m.fingerprint_id || m.huellaId || '').trim();
       const resolvedFpId =
         rawFpId && rawFpId.toUpperCase() !== 'ACTIVA' ? rawFpId : tpl ? String(m.id || '').trim() : '';
@@ -248,6 +261,8 @@ export function syncNativeMembersCache(gymId = 'default', members = []) {
         streak: Number(m.asistenciasTotales ?? m.streak ?? 0) || 0,
         fingerprint_id: resolvedFpId,
         fingerprint_template: tpl,
+        fingerprint_template_alt: tplAlt,
+        fingerprint_templates: extraTemplates,
       };
     });
     window.chrome.webview.postMessage({
@@ -268,6 +283,7 @@ export function syncNativeMemberTemplate({
   fingerprint_template = '',
   fingerprintId = '',
   gymId = 'default',
+  slot = 'primary',
 } = {}) {
   if (!isNativeWebView2() || !memberId || !fingerprint_template) return false;
   try {
@@ -279,6 +295,8 @@ export function syncNativeMemberTemplate({
       status: String(status || 'active'),
       fingerprint_template: String(fingerprint_template).trim(),
       fingerprint_id: String(fingerprintId || ''),
+      fingerprintId: String(fingerprintId || ''),
+      slot: String(slot || 'primary'),
       gymId: String(gymId || 'default'),
     });
     return true;
@@ -949,6 +967,8 @@ export async function identifyBridgeFingerprint({
     const payload = {
       ...(cleanSample ? { sample: cleanSample, templateBase64: cleanSample } : {}),
       templates: cleanTemplates,
+      sampleFormat: 'Intermediate',
+      targetFalseMatchRate: 214748,
       openGate: Boolean(openGate),
       ...(port ? { port } : {}),
     };
@@ -1010,7 +1030,16 @@ export async function requestNativeReadFingerprint() {
   if (!isNativeWebView2()) {
     return { ok: false, unreachable: true, connected: false, capturing: false };
   }
-  const res = await postNativeWebViewRequest({ type: 'READ_FINGERPRINT' }, { timeoutMs: 2500 });
+  const res = await postNativeWebViewRequest(
+    {
+      type: 'READ_FINGERPRINT',
+      sampleFormat: 'Intermediate',
+      acceptedQuality: ['Good', 'Fair'],
+      rejectedQuality: ['NoFinger', 'TooLight', 'TooDark'],
+      targetFalseMatchRate: 214748,
+    },
+    { timeoutMs: 2500 }
+  );
   return {
     ok: Boolean(res?.ok ?? res?.connected ?? res?.capturing),
     connected: Boolean(res?.connected ?? res?.capturing),

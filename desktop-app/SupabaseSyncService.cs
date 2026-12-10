@@ -118,18 +118,49 @@ namespace JsoRecepcion
             string templateBase64,
             string memberName = "",
             string status = "",
-            string gymId = "")
+            string gymId = "",
+            bool isAlternate = false,
+            string fingerId = "")
         {
             if (string.IsNullOrWhiteSpace(memberId)) return;
             lock (syncLock)
             {
                 string cleanId = memberId.Trim();
                 string cleanTpl = (templateBase64 ?? "").Trim();
+                string cleanFpId = string.IsNullOrWhiteSpace(fingerId) ? cleanId : fingerId.Trim();
                 MemberCacheEntry found = members.Find(m => string.Equals(m.id, cleanId, StringComparison.OrdinalIgnoreCase));
                 if (found != null)
                 {
-                    found.fingerprint_template = cleanTpl;
-                    found.fingerprint_id = string.IsNullOrWhiteSpace(cleanTpl) ? "" : cleanId;
+                    if (isAlternate && !string.IsNullOrWhiteSpace(cleanTpl))
+                    {
+                        if (string.IsNullOrWhiteSpace(found.fingerprint_template_alt))
+                        {
+                            found.fingerprint_template_alt = cleanTpl;
+                        }
+                        if (found.fingerprint_templates == null)
+                        {
+                            found.fingerprint_templates = new List<MemberFingerprintEntry>();
+                        }
+                        found.fingerprint_templates.Add(new MemberFingerprintEntry
+                        {
+                            id = string.IsNullOrWhiteSpace(cleanFpId) ? Guid.NewGuid().ToString() : cleanFpId,
+                            member_id = cleanId,
+                            fingerprint_id = cleanFpId,
+                            fingerprint_template = cleanTpl,
+                            finger_label = "Alternativa",
+                            updated_at = DateTime.UtcNow.ToString("o")
+                        });
+                    }
+                    else
+                    {
+                        found.fingerprint_template = cleanTpl;
+                        found.fingerprint_id = string.IsNullOrWhiteSpace(cleanTpl) ? "" : cleanFpId;
+                        if (string.IsNullOrWhiteSpace(cleanTpl))
+                        {
+                            found.fingerprint_template_alt = "";
+                            found.fingerprint_templates = new List<MemberFingerprintEntry>();
+                        }
+                    }
                     if (!string.IsNullOrWhiteSpace(memberName)) found.name = memberName.Trim();
                     if (!string.IsNullOrWhiteSpace(status)) found.status = status.Trim();
                     found.updated_at = DateTime.UtcNow.ToString("o");
@@ -142,8 +173,9 @@ namespace JsoRecepcion
                         name = string.IsNullOrWhiteSpace(memberName) ? "Socio" : memberName.Trim(),
                         gym_id = string.IsNullOrWhiteSpace(gymId) ? config.gymId : gymId.Trim(),
                         status = string.IsNullOrWhiteSpace(status) ? "active" : status.Trim(),
-                        fingerprint_id = string.IsNullOrWhiteSpace(cleanTpl) ? "" : cleanId,
-                        fingerprint_template = cleanTpl,
+                        fingerprint_id = string.IsNullOrWhiteSpace(cleanTpl) ? "" : cleanFpId,
+                        fingerprint_template = isAlternate ? "" : cleanTpl,
+                        fingerprint_template_alt = isAlternate ? cleanTpl : "",
                         updated_at = DateTime.UtcNow.ToString("o")
                     });
                 }
@@ -165,18 +197,33 @@ namespace JsoRecepcion
             try
             {
                 string scope = string.IsNullOrWhiteSpace(config.gymId) ? "default" : config.gymId.Trim();
-                string cols = "id,name,phone,gym_id,status,plan,expiry_date,streak,fingerprint_id,fingerprint_template,updated_at";
-                string url = restBase + "/members?select=" + cols + "&gym_id=eq." + Uri.EscapeDataString(scope) + "&order=name.asc&limit=5000";
+                string colsWithAlt = "id,name,phone,gym_id,status,plan,expiry_date,streak,fingerprint_id,fingerprint_template,fingerprint_template_alt,updated_at";
+                string colsLegacy = "id,name,phone,gym_id,status,plan,expiry_date,streak,fingerprint_id,fingerprint_template,updated_at";
+                string url = restBase + "/members?select=" + colsWithAlt + "&gym_id=eq." + Uri.EscapeDataString(scope) + "&order=name.asc&limit=5000";
 
                 using HttpRequestMessage req = CreateRequest(HttpMethod.Get, url, key, null, null);
                 using HttpResponseMessage res = await http.SendAsync(req);
-                if (!res.IsSuccessStatusCode) return false;
+                HttpResponseMessage activeRes = res;
+                HttpResponseMessage fallbackAltRes = null;
+                if (!res.IsSuccessStatusCode)
+                {
+                    string legacyUrl = restBase + "/members?select=" + colsLegacy + "&gym_id=eq." + Uri.EscapeDataString(scope) + "&order=name.asc&limit=5000";
+                    using HttpRequestMessage reqLegacy = CreateRequest(HttpMethod.Get, legacyUrl, key, null, null);
+                    fallbackAltRes = await http.SendAsync(reqLegacy);
+                    activeRes = fallbackAltRes;
+                    if (!activeRes.IsSuccessStatusCode)
+                    {
+                        fallbackAltRes.Dispose();
+                        return false;
+                    }
+                }
 
-                string body = await res.Content.ReadAsStringAsync();
+                string body = await activeRes.Content.ReadAsStringAsync();
+                fallbackAltRes?.Dispose();
                 List<MemberCacheEntry> pulled = JsonSerializer.Deserialize<List<MemberCacheEntry>>(body, jsonOpts) ?? new List<MemberCacheEntry>();
                 if (pulled.Count == 0 && scope == "default")
                 {
-                    string fallbackUrl = restBase + "/members?select=" + cols + "&order=name.asc&limit=5000";
+                    string fallbackUrl = restBase + "/members?select=" + colsLegacy + "&order=name.asc&limit=5000";
                     using HttpRequestMessage req2 = CreateRequest(HttpMethod.Get, fallbackUrl, key, null, null);
                     using HttpResponseMessage res2 = await http.SendAsync(req2);
                     if (res2.IsSuccessStatusCode)
@@ -185,6 +232,38 @@ namespace JsoRecepcion
                         pulled = JsonSerializer.Deserialize<List<MemberCacheEntry>>(b2, jsonOpts) ?? pulled;
                     }
                 }
+
+                // Precargar también registros adicionales de public.member_fingerprints (silencioso si aún no existe la tabla)
+                Dictionary<string, List<MemberFingerprintEntry>> extraByMember =
+                    new Dictionary<string, List<MemberFingerprintEntry>>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    string fpCols = "id,member_id,fingerprint_id,fingerprint_template,finger_label,updated_at";
+                    string fpUrl = restBase + "/member_fingerprints?select=" + fpCols + "&gym_id=eq." + Uri.EscapeDataString(scope) + "&limit=10000";
+                    using HttpRequestMessage fpReq = CreateRequest(HttpMethod.Get, fpUrl, key, null, null);
+                    using HttpResponseMessage fpRes = await http.SendAsync(fpReq);
+                    if (fpRes.IsSuccessStatusCode)
+                    {
+                        string fpBody = await fpRes.Content.ReadAsStringAsync();
+                        List<MemberFingerprintEntry> fpRows =
+                            JsonSerializer.Deserialize<List<MemberFingerprintEntry>>(fpBody, jsonOpts) ?? new List<MemberFingerprintEntry>();
+                        foreach (MemberFingerprintEntry row in fpRows)
+                        {
+                            if (row == null || string.IsNullOrWhiteSpace(row.member_id) || string.IsNullOrWhiteSpace(row.fingerprint_template))
+                            {
+                                continue;
+                            }
+                            string mid = row.member_id.Trim();
+                            if (!extraByMember.TryGetValue(mid, out List<MemberFingerprintEntry> bucket))
+                            {
+                                bucket = new List<MemberFingerprintEntry>();
+                                extraByMember[mid] = bucket;
+                            }
+                            bucket.Add(row);
+                        }
+                    }
+                }
+                catch { }
 
                 lock (syncLock)
                 {
@@ -199,17 +278,29 @@ namespace JsoRecepcion
                                     : (incoming.expiry_date ?? "");
                                 incoming.expires_at = exp;
                                 if (string.IsNullOrWhiteSpace(incoming.expiry_date)) incoming.expiry_date = exp;
+                                if (!string.IsNullOrWhiteSpace(incoming.id) &&
+                                    extraByMember.TryGetValue(incoming.id.Trim(), out List<MemberFingerprintEntry> extras))
+                                {
+                                    incoming.fingerprint_templates = extras;
+                                }
                             }
-                            if (incoming == null || string.IsNullOrWhiteSpace(incoming.fingerprint_template))
+                            if (incoming == null || string.IsNullOrWhiteSpace(incoming.fingerprint_template) || string.IsNullOrWhiteSpace(incoming.fingerprint_template_alt))
                             {
                                 MemberCacheEntry localExisting = members.Find(m =>
                                     incoming != null && string.Equals(m.id, incoming.id, StringComparison.OrdinalIgnoreCase)
                                 );
-                                if (localExisting != null && !string.IsNullOrWhiteSpace(localExisting.fingerprint_template) &&
+                                if (localExisting != null &&
                                     DateTime.TryParse(localExisting.updated_at, out DateTime locDt) &&
                                     (DateTime.UtcNow - locDt.ToUniversalTime()).TotalSeconds < 120)
                                 {
-                                    if (incoming != null) incoming.fingerprint_template = localExisting.fingerprint_template;
+                                    if (incoming != null && string.IsNullOrWhiteSpace(incoming.fingerprint_template) && !string.IsNullOrWhiteSpace(localExisting.fingerprint_template))
+                                    {
+                                        incoming.fingerprint_template = localExisting.fingerprint_template;
+                                    }
+                                    if (incoming != null && string.IsNullOrWhiteSpace(incoming.fingerprint_template_alt) && !string.IsNullOrWhiteSpace(localExisting.fingerprint_template_alt))
+                                    {
+                                        incoming.fingerprint_template_alt = localExisting.fingerprint_template_alt;
+                                    }
                                 }
                             }
                         }

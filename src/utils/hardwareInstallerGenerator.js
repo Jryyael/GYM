@@ -238,12 +238,20 @@ public class JsoDpfpHelper : DPFP.Capture.EventHandler {
       var feedback = CaptureFeedback.None;
       var fs = new FeatureSet();
       fx.CreateFeatureSet(Sample, capturePurpose, ref feedback, ref fs);
-      if (feedback != CaptureFeedback.Good) {
-        captureError = "Coloca la huella firme en el centro del lector U.are.U 4500.";
+      if (feedback == CaptureFeedback.None ||
+          feedback == CaptureFeedback.NoFinger ||
+          feedback == CaptureFeedback.TooLight ||
+          feedback == CaptureFeedback.TooDark) {
+        captureError = "Lectura muy tenue o sin dedo. Coloca el dedo en el lector U.are.U 4500.";
         waitEvt.Set();
         return;
       }
-      byte[] raw = fs.Bytes;
+      byte[] raw = fs != null ? fs.Bytes : null;
+      if (raw == null || raw.Length == 0) {
+        captureError = "No se pudieron extraer características de la huella.";
+        waitEvt.Set();
+        return;
+      }
       capturedBase64 = Convert.ToBase64String(raw);
       using (var sha = SHA256.Create()) {
         byte[] hashBytes = sha.ComputeHash(raw);
@@ -334,6 +342,7 @@ public class JsoDpfpHelper : DPFP.Capture.EventHandler {
     string fpId = "FP-" + (fpHash.Length >= 12 ? fpHash.Substring(0, 12).ToUpperInvariant() : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
 
     var verifier = new Verification();
+    verifier.FARRequested = 214748; // PROBABILITY_ONE / 10000 (~0.01% FAR)
     var result = new Verification.Result();
 
     if (candidates != null) {

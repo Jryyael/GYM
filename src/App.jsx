@@ -426,6 +426,10 @@ export default function App() {
     () => filterCollectionByGymId(gymState.memberRoutines || [], activeGymId),
     [gymState.memberRoutines, activeGymId]
   );
+  const scopedMemberFingerprints = useMemo(
+    () => filterCollectionByGymId(gymState.memberFingerprints || [], activeGymId),
+    [gymState.memberFingerprints, activeGymId]
+  );
 
   const theme = useMemo(
     () => resolveZoneTheme(gymState.gymConfig),
@@ -1017,6 +1021,9 @@ export default function App() {
         ...(Array.isArray(cloudData.coaches) && cloudData.coaches.length > 0
           ? { coaches: cloudData.coaches }
           : {}),
+        ...(Array.isArray(cloudData.memberFingerprints)
+          ? { memberFingerprints: cloudData.memberFingerprints }
+          : {}),
         accessLogs: nextLogs,
       };
     });
@@ -1199,9 +1206,46 @@ export default function App() {
           commitGymState((prev) => {
             const exists = (prev.members || []).some((m) => m.id === hydrated.id);
             const nextMembers = exists
-              ? (prev.members || []).map((m) => (m.id === hydrated.id ? hydrated : m))
+              ? (prev.members || []).map((m) =>
+                  m.id === hydrated.id
+                    ? {
+                        ...hydrated,
+                        ...(Array.isArray(m.memberFingerprints)
+                          ? { memberFingerprints: m.memberFingerprints }
+                          : {}),
+                      }
+                    : m
+                )
               : [hydrated, ...(prev.members || [])];
             return { ...prev, members: nextMembers };
+          });
+        } else if (table === 'member_fingerprints' && (newRow?.id || remoteSnapshot.oldRow?.id)) {
+          const targetFpRow = newRow || remoteSnapshot.oldRow;
+          const isDelete = remoteSnapshot.eventType === 'DELETE';
+          commitGymState((prev) => {
+            const prevFps = Array.isArray(prev.memberFingerprints) ? prev.memberFingerprints : [];
+            const nextFps = isDelete
+              ? prevFps.filter((fp) => fp.id !== targetFpRow.id)
+              : [
+                  targetFpRow,
+                  ...prevFps.filter((fp) => fp.id !== targetFpRow.id),
+                ];
+            const targetMid = String(targetFpRow.member_id || '').trim();
+            const nextMembers = targetMid
+              ? (prev.members || []).map((m) => {
+                  if (String(m.id) !== targetMid) return m;
+                  const prevM = Array.isArray(m.memberFingerprints) ? m.memberFingerprints : [];
+                  const nextM = isDelete
+                    ? prevM.filter((fp) => fp.id !== targetFpRow.id)
+                    : [targetFpRow, ...prevM.filter((fp) => fp.id !== targetFpRow.id)];
+                  return { ...m, memberFingerprints: nextM };
+                })
+              : prev.members;
+            return {
+              ...prev,
+              memberFingerprints: nextFps,
+              members: nextMembers,
+            };
           });
         } else if (table === 'checkins' && newRow?.id) {
           const logItem = {
@@ -1379,6 +1423,57 @@ export default function App() {
     };
   }, []);
 
+  // Preload & sync indexed biometric templates into RAM (isolated strictly to Reception/Admin window)
+  useEffect(() => {
+    const canManageHardware =
+      canUseHardwareBridge && !monitorMode && !portalMode && !coachMode && !jriCommandMode;
+    if (!canManageHardware) return;
+    fingerprintService.syncRamTemplatesIndex({
+      gymId: activeGymId,
+      members: scopedMembers,
+      memberFingerprints: scopedMemberFingerprints,
+      graceRuleEnabled: Boolean(gymState.graceRuleEnabled),
+      graceDaysLimit: Number(gymState.graceDaysLimit) || 1,
+    });
+  }, [
+    canUseHardwareBridge,
+    monitorMode,
+    portalMode,
+    coachMode,
+    jriCommandMode,
+    activeGymId,
+    scopedMembers,
+    scopedMemberFingerprints,
+    gymState.graceRuleEnabled,
+    gymState.graceDaysLimit,
+  ]);
+
+  // Global event listener so unmatched 1:N fingerprints open "¿A quién quieres asociar esta huella?" above ANY Reception tab
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const canManageHardware =
+      canUseHardwareBridge && !monitorMode && !portalMode && !coachMode && !jriCommandMode;
+    if (!canManageHardware) return undefined;
+
+    const handleUnknownFingerprintEvt = (evt) => {
+      if (enrollmentPausedRef.current || operatorLocked) return;
+      if (pendingUnknownFingerprintRef.current || newMemberFingerprintDraftRef.current) return;
+      const d = evt?.detail || {};
+      setAutoUnrecognizedAlert('Huella nueva detectada · Vincular al socio');
+      setPendingUnknownFingerprint({
+        template: d.template || d.sample || '',
+        templateBase64: d.templateBase64 || '',
+        sample: d.sample || d.template || '',
+        huellaId: d.huellaId || `FP-${Date.now().toString().slice(-6)}`,
+      });
+    };
+
+    window.addEventListener('jso:unknown-fingerprint', handleUnknownFingerprintEvt);
+    return () => {
+      window.removeEventListener('jso:unknown-fingerprint', handleUnknownFingerprintEvt);
+    };
+  }, [canUseHardwareBridge, monitorMode, portalMode, coachMode, jriCommandMode, operatorLocked]);
+
   // Reception-wide global Singleton biometric listener (starts once per Reception session, auto-reconnects every 3s without invasive popups)
   useEffect(() => {
     const canStartGlobalReader =
@@ -1427,41 +1522,30 @@ export default function App() {
       lastScanSignatureRef.current = { sig, at: now };
 
       try {
-        const currentMembers = scopedMembersRef.current || [];
-        const graceOn = Boolean(gymStateRef.current?.graceRuleEnabled);
-        const graceDays = Number(gymStateRef.current?.graceDaysLimit) || 1;
-        const templatesPayload = currentMembers
-          .filter((m) => Boolean(m?.huellaTemplate || m?.fingerprint_template))
-          .map((s) => {
-            const enriched = enrichMember(s);
-            const allowed =
-              enriched.estadoVencimiento !== 'vencido' ||
-              (graceOn && enriched.diasVencido <= graceDays);
-            return {
-              id: s.id,
-              memberId: s.id,
-              huellaId: s.huellaId || s.fingerprint_id || '',
-              allowed,
-              template: s.huellaTemplate || s.fingerprint_template,
-            };
+        // Leer plantillas pre-indexadas directamente desde memoria RAM (cero delay de red)
+        let ramTemplates = fingerprintService.getRamTemplates();
+        if (ramTemplates.length === 0 && (scopedMembersRef.current || []).length > 0) {
+          ramTemplates = fingerprintService.syncRamTemplatesIndex({
+            gymId: activeGymId,
+            members: scopedMembersRef.current || [],
+            memberFingerprints: gymStateRef.current?.memberFingerprints || [],
+            graceRuleEnabled: Boolean(gymStateRef.current?.graceRuleEnabled),
+            graceDaysLimit: Number(gymStateRef.current?.graceDaysLimit) || 1,
           });
+        }
 
-        // Coincidencia directa exacta por fingerprint_id / fingerprint_template antes de verificar muestras
-        const scanIdToken = String(scan.fingerprint_id || scan.huellaId || '').trim().toLowerCase();
-        const scanTplToken = String(scan.template || '').trim();
-        const directMatch =
-          (scanIdToken || scanTplToken)
-            ? currentMembers.find((m) => {
-                const mFpId = String(m.fingerprint_id || m.huellaId || '').trim().toLowerCase();
-                const mFpTpl = String(m.fingerprint_template || m.huellaTemplate || '').trim();
-                return (
-                  (scanIdToken && mFpId && mFpId === scanIdToken) ||
-                  (scanTplToken && mFpTpl && mFpTpl === scanTplToken)
-                );
-              }) || null
-            : null;
+        const directMatch = fingerprintService.findDirectMatchInRam(scan);
 
-        if (!directMatch && templatesPayload.length === 0) {
+        if (!directMatch && ramTemplates.length === 0) {
+          const unknownPayload = {
+            template: scan.template || scan.sample || '',
+            templateBase64:
+              scan.templateBase64 ||
+              (String(scan.template || '').length >= 800 ? scan.template : '') ||
+              '',
+            sample: scan.sample || '',
+            huellaId: scan.huellaId || `FP-${Date.now().toString().slice(-6)}`,
+          };
           broadcastJsoCheckinDisplay({
             memberId: '',
             nombre: 'Huella nueva detectada',
@@ -1470,56 +1554,19 @@ export default function App() {
             timestamp: Date.now(),
           });
           setAutoUnrecognizedAlert('Huella nueva detectada · Vincular en recepción');
-          setPendingUnknownFingerprint({
-            template: scan.template || scan.sample || '',
-            templateBase64:
-              scan.templateBase64 ||
-              (String(scan.template || '').length >= 800 ? scan.template : '') ||
-              '',
-            sample: scan.sample || '',
-            huellaId: scan.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-          });
+          setPendingUnknownFingerprint(unknownPayload);
+          fingerprintService.emitUnknownFingerprintGlobal(unknownPayload);
           return;
         }
 
-        let res = directMatch
-          ? { ok: true, verified: true, memberId: directMatch.id }
+        const res = directMatch
+          ? { ok: true, verified: true, memberId: directMatch.memberId }
           : await verifyBridgeFingerprint({
               sample: scan.sample,
-              templates: templatesPayload,
+              templates: ramTemplates,
               openGate: false,
               signal: pollAbort.signal,
             });
-
-        if (!res?.verified && isSupabaseConfigured() && typeof navigator !== 'undefined' && navigator.onLine !== false) {
-          const freshCloud = await pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug });
-          if (freshCloud?.ok && Array.isArray(freshCloud.members)) {
-            mergeCloudDataIntoState(freshCloud);
-            const cloudTemplates = freshCloud.members
-              .filter((m) => Boolean(m?.huellaTemplate || m?.fingerprint_template))
-              .map((s) => {
-                const enriched = enrichMember(s);
-                const allowed =
-                  enriched.estadoVencimiento !== 'vencido' ||
-                  (graceOn && enriched.diasVencido <= graceDays);
-                return {
-                  id: s.id,
-                  memberId: s.id,
-                  huellaId: s.huellaId || s.fingerprint_id || '',
-                  allowed,
-                  template: s.huellaTemplate || s.fingerprint_template,
-                };
-              });
-            if (cloudTemplates.length > 0) {
-              res = await verifyBridgeFingerprint({
-                sample: scan.sample,
-                templates: cloudTemplates,
-                openGate: false,
-                signal: pollAbort.signal,
-              });
-            }
-          }
-        }
 
         if (cancelled || res?.aborted) return;
 
@@ -1586,6 +1633,15 @@ export default function App() {
           !res?.aborted &&
           !res?.pendingNativeTouch
         ) {
+          const unknownPayload = {
+            template: scan.template || scan.sample || '',
+            templateBase64:
+              scan.templateBase64 ||
+              (String(scan.template || '').length >= 800 ? scan.template : '') ||
+              '',
+            sample: scan.sample || '',
+            huellaId: scan.huellaId || `FP-${Date.now().toString().slice(-6)}`,
+          };
           broadcastJsoCheckinDisplay({
             memberId: '',
             nombre: 'Huella nueva detectada',
@@ -1595,15 +1651,8 @@ export default function App() {
           });
           setAutoUnrecognizedAlert('Huella nueva detectada · Vincular al socio');
           if (!pendingUnknownFingerprintRef.current && !newMemberFingerprintDraftRef.current) {
-            setPendingUnknownFingerprint({
-              template: scan.template || scan.sample || '',
-              templateBase64:
-                scan.templateBase64 ||
-                (String(scan.template || '').length >= 800 ? scan.template : '') ||
-                '',
-              sample: scan.sample || '',
-              huellaId: scan.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-            });
+            setPendingUnknownFingerprint(unknownPayload);
+            fingerprintService.emitUnknownFingerprintGlobal(unknownPayload);
           }
           setTimeout(() => {
             if (!cancelled) setAutoUnrecognizedAlert('');
@@ -1694,6 +1743,12 @@ export default function App() {
                 ? cleanId
                 : evt.huellaId || `FP-${Date.now().toString().slice(-6)}`;
             const rawTpl = String(evt.templateBase64 || evt.sampleBase64 || '').trim();
+            const unknownPayload = {
+              template: rawTpl,
+              templateBase64: String(evt.templateBase64 || '').trim(),
+              sample: evt.sampleBase64 || rawTpl,
+              huellaId: fallbackFpId,
+            };
             broadcastJsoCheckinDisplay({
               memberId: '',
               nombre: 'Huella nueva detectada',
@@ -1702,12 +1757,8 @@ export default function App() {
               timestamp: Date.now(),
             });
             setAutoUnrecognizedAlert(`Huella (${fallbackFpId}) sin socio vinculado en este gimnasio`);
-            setPendingUnknownFingerprint({
-              template: rawTpl,
-              templateBase64: String(evt.templateBase64 || '').trim(),
-              sample: evt.sampleBase64 || rawTpl,
-              huellaId: fallbackFpId,
-            });
+            setPendingUnknownFingerprint(unknownPayload);
+            fingerprintService.emitUnknownFingerprintGlobal(unknownPayload);
             setTimeout(() => {
               if (!cancelled) setAutoUnrecognizedAlert('');
             }, 3500);
@@ -1784,6 +1835,12 @@ export default function App() {
         }
 
         const rawUnmatchedTpl = String(evt.templateBase64 || evt.sampleBase64 || '').trim();
+        const unknownPayload = {
+          template: rawUnmatchedTpl,
+          templateBase64: String(evt.templateBase64 || '').trim(),
+          sample: evt.sampleBase64 || evt.templateBase64 || '',
+          huellaId: evt.huellaId || `FP-${Date.now().toString().slice(-6)}`,
+        };
         broadcastJsoCheckinDisplay({
           memberId: '',
           nombre: 'Huella nueva detectada',
@@ -1792,12 +1849,8 @@ export default function App() {
           timestamp: Date.now(),
         });
         setAutoUnrecognizedAlert('Huella nueva detectada · Vincular al socio');
-        setPendingUnknownFingerprint({
-          template: rawUnmatchedTpl,
-          templateBase64: String(evt.templateBase64 || '').trim(),
-          sample: evt.sampleBase64 || evt.templateBase64 || '',
-          huellaId: evt.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-        });
+        setPendingUnknownFingerprint(unknownPayload);
+        fingerprintService.emitUnknownFingerprintGlobal(unknownPayload);
         setTimeout(() => {
           if (!cancelled) setAutoUnrecognizedAlert('');
         }, 3000);
@@ -3487,7 +3540,13 @@ export default function App() {
           gymId: savedMemberRecord?.gym_id || activeGymId,
         });
       }
-      fingerprintService.reloadTemplates({ gymId: activeGymId, members: syncedScopedMembers });
+      fingerprintService.reloadTemplates({
+        gymId: activeGymId,
+        members: syncedScopedMembers,
+        memberFingerprints: filterCollectionByGymId(ok.memberFingerprints || [], activeGymId),
+        graceRuleEnabled: Boolean(ok.graceRuleEnabled),
+        graceDaysLimit: Number(ok.graceDaysLimit) || 1,
+      });
 
       if (!isCreate && targetMemberId) {
         if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
@@ -4156,12 +4215,29 @@ export default function App() {
             }}
             onSaveMember={handleSaveMemberFromReception}
             onRegisterFingerprint={async (payload) => {
-              const ok = applyServiceTransition(registerMemberFingerprint, payload);
+              const prevMember = (gymStateRef.current?.members || []).find(
+                (m) => m.id === payload?.memberId
+              );
+              const resolvedSlot = payload?.slot || 'primary';
+              const ok = applyServiceTransition(registerMemberFingerprint, {
+                ...payload,
+                slot: resolvedSlot,
+              });
               if (ok && payload?.memberId) {
                 const updatedMember = (ok.members || []).find((m) => m.id === payload.memberId);
                 const nextScoped = filterCollectionByGymId(ok.members || [], activeGymId);
+                const nextScopedFps = filterCollectionByGymId(
+                  ok.memberFingerprints || [],
+                  activeGymId
+                );
                 scopedMembersRef.current = nextScoped;
-                fingerprintService.reloadTemplates({ gymId: activeGymId, members: nextScoped });
+                fingerprintService.reloadTemplates({
+                  gymId: activeGymId,
+                  members: nextScoped,
+                  memberFingerprints: nextScopedFps,
+                  graceRuleEnabled: Boolean(ok.graceRuleEnabled),
+                  graceDaysLimit: Number(ok.graceDaysLimit) || 1,
+                });
                 const tpl = String(payload.huellaTemplate || '').trim();
                 const fpId = String(payload.huellaId || '').trim();
                 if (tpl) {
@@ -4171,6 +4247,7 @@ export default function App() {
                     status: updatedMember?.status || 'active',
                     fingerprint_template: tpl,
                     fingerprintId: fpId,
+                    slot: resolvedSlot,
                     gymId: updatedMember?.gym_id || activeGymId,
                   });
                 }
@@ -4180,6 +4257,9 @@ export default function App() {
                     gymId: updatedMember?.gym_id || activeGymId,
                     fingerprintTemplate: tpl,
                     fingerprintId: fpId,
+                    existingMember: prevMember || updatedMember || null,
+                    slot: resolvedSlot,
+                    fingerLabel: payload?.fingerLabel || '',
                   });
                   if (!cloudRes?.ok) {
                     if (cloudRes?.isNetworkError) {
@@ -4190,7 +4270,9 @@ export default function App() {
                         gymId: updatedMember?.gym_id || activeGymId,
                         fingerprintTemplate: tpl,
                         fingerprintId: fpId || payload.memberId,
-                        memberSnapshot: updatedMember || null,
+                        slot: resolvedSlot,
+                        fingerLabel: payload?.fingerLabel || '',
+                        memberSnapshot: prevMember || updatedMember || null,
                       });
                     } else {
                       const errMsg = cloudRes?.message || 'Error guardando huella en Supabase.';
@@ -4650,16 +4732,36 @@ export default function App() {
           isOpen={Boolean(pendingUnknownFingerprint)}
           pendingScan={pendingUnknownFingerprint}
           members={scopedMembers}
-          onLinkFingerprint={async ({ member, fingerprintTemplate, fingerprintId }) => {
+          onLinkFingerprint={async ({
+            member,
+            fingerprintTemplate,
+            fingerprintId,
+            slot = 'auto',
+            fingerLabel = '',
+          }) => {
             if (!member?.id) return { ok: false, message: 'Socio inválido.' };
             const resolvedFpId =
               fingerprintId && String(fingerprintId).trim().toUpperCase() !== 'ACTIVA'
                 ? String(fingerprintId).trim()
                 : member.id;
+            const hasExistingPrimary = Boolean(
+              String(member.huellaTemplate || member.fingerprint_template || '').trim()
+            );
+            const resolvedSlot =
+              slot === 'alt' ||
+              (slot !== 'primary' &&
+                hasExistingPrimary &&
+                String(member.huellaTemplate || member.fingerprint_template || '').trim() !==
+                  String(fingerprintTemplate || '').trim())
+                ? 'alt'
+                : 'primary';
+
             const nextState = applyServiceTransition(registerMemberFingerprint, {
               memberId: member.id,
               huellaId: resolvedFpId,
               huellaTemplate: fingerprintTemplate,
+              slot: resolvedSlot,
+              fingerLabel: fingerLabel || (resolvedSlot === 'alt' ? 'Alternativa' : 'Principal'),
               puertoUsb: gymStateRef.current?.gymConfig?.usbReader?.puerto || 'U.are.U 4500',
             });
             if (nextState) {
@@ -4667,11 +4769,18 @@ export default function App() {
                 nextState.members || [],
                 activeGymId
               );
+              const nextScopedFps = filterCollectionByGymId(
+                nextState.memberFingerprints || [],
+                activeGymId
+              );
               scopedMembersRef.current = nextScopedMembers;
               syncNativeMembersCache(activeGymId, nextState.members || []);
               fingerprintService.reloadTemplates({
                 gymId: activeGymId,
                 members: nextScopedMembers,
+                memberFingerprints: nextScopedFps,
+                graceRuleEnabled: Boolean(nextState.graceRuleEnabled),
+                graceDaysLimit: Number(nextState.graceDaysLimit) || 1,
               });
             }
             syncNativeMemberTemplate({
@@ -4680,6 +4789,7 @@ export default function App() {
               status: member.status || 'active',
               fingerprint_template: fingerprintTemplate,
               fingerprintId: resolvedFpId,
+              slot: resolvedSlot,
               gymId: member.gym_id || activeGymId,
             });
             let cloudRes = { ok: true };
@@ -4689,14 +4799,22 @@ export default function App() {
                 gymId: member.gym_id || activeGymId,
                 fingerprintTemplate,
                 fingerprintId: resolvedFpId,
+                existingMember: member,
+                slot: resolvedSlot,
+                fingerLabel: fingerLabel || (resolvedSlot === 'alt' ? 'Alternativa' : 'Principal'),
               });
               if (cloudRes?.ok) {
                 setCloudSyncBanner({
                   ok: true,
-                  message: `✅ Huella vinculada a ${member.nombre || member.name} en Supabase`,
+                  message:
+                    resolvedSlot === 'alt'
+                      ? `✅ 2da huella vinculada a ${member.nombre || member.name} (alt + member_fingerprints)`
+                      : `✅ Huella vinculada a ${member.nombre || member.name} en Supabase`,
                 });
                 showToast(
-                  `✅ Huella vinculada a ${member.nombre || member.name} (${resolvedFpId})`
+                  resolvedSlot === 'alt'
+                    ? `✅ 2da huella guardada para ${member.nombre || member.name}`
+                    : `✅ Huella vinculada a ${member.nombre || member.name} (${resolvedFpId})`
                 );
               } else if (cloudRes?.isNetworkError) {
                 setCloudReachable(false);
@@ -4706,6 +4824,8 @@ export default function App() {
                   gymId: member.gym_id || activeGymId,
                   fingerprintTemplate,
                   fingerprintId: resolvedFpId,
+                  slot: resolvedSlot,
+                  fingerLabel: fingerLabel || (resolvedSlot === 'alt' ? 'Alternativa' : 'Principal'),
                   memberSnapshot: member,
                 });
                 cloudRes = { ok: true, queuedOffline: true };
@@ -4732,6 +4852,8 @@ export default function App() {
                   gymId: member.gym_id || activeGymId,
                   fingerprintTemplate,
                   fingerprintId: resolvedFpId,
+                  slot: resolvedSlot,
+                  fingerLabel: fingerLabel || (resolvedSlot === 'alt' ? 'Alternativa' : 'Principal'),
                   memberSnapshot: member,
                 });
               }

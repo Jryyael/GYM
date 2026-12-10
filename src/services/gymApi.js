@@ -604,6 +604,16 @@ export function saveMemberProfile(state, payload) {
           payload.huellaTemplate !== undefined
             ? payload.huellaTemplate
             : (m.fingerprint_template || m.huellaTemplate || ''),
+        huellaTemplateAlt:
+          payload.huellaTemplateAlt !== undefined
+            ? payload.huellaTemplateAlt
+            : m.huellaTemplateAlt || m.fingerprint_template_alt || '',
+        fingerprint_template_alt:
+          payload.fingerprint_template_alt !== undefined
+            ? payload.fingerprint_template_alt
+            : payload.huellaTemplateAlt !== undefined
+            ? payload.huellaTemplateAlt
+            : m.fingerprint_template_alt || m.huellaTemplateAlt || '',
         huellaFpHash:
           payload.huellaFpHash !== undefined ? payload.huellaFpHash : m.huellaFpHash,
         huellaFormat:
@@ -3019,7 +3029,16 @@ export function generateUniqueHuellaId(members = []) {
 
 export function registerMemberFingerprint(
   state,
-  { memberId, huellaId, puertoUsb, huellaTemplate, huellaFpHash, huellaFormat }
+  {
+    memberId,
+    huellaId,
+    puertoUsb,
+    huellaTemplate,
+    huellaFpHash,
+    huellaFormat,
+    slot = 'auto',
+    fingerLabel = '',
+  }
 ) {
   const member = state.members.find((m) => m.id === memberId);
   if (!member) {
@@ -3043,37 +3062,93 @@ export function registerMemberFingerprint(
     throw new Error(`La huella "${cleanHuella}" ya está registrada en ${dup.nombre}.`);
   }
 
+  const existingPrimaryTpl = String(member.huellaTemplate || member.fingerprint_template || '').trim();
+  const useAltSlot =
+    slot === 'alt' ||
+    (slot !== 'primary' &&
+      Boolean(existingPrimaryTpl) &&
+      Boolean(huellaTemplate) &&
+      existingPrimaryTpl !== String(huellaTemplate).trim());
+
+  const resolvedLabel =
+    String(fingerLabel || '').trim() || (useAltSlot ? 'Alternativa' : 'Principal');
+  const nowIso = new Date().toISOString();
+  const fpRecord = huellaTemplate
+    ? {
+        id: `fp-${memberId}-${Date.now()}`,
+        gym_id: member.gym_id || state.gymConfig?.gym_id || DEFAULT_GYM_ID,
+        member_id: String(memberId),
+        fingerprint_id: useAltSlot ? member.fingerprint_id || member.huellaId || cleanHuella : cleanHuella,
+        fingerprint_template: String(huellaTemplate).trim(),
+        finger_label: resolvedLabel,
+        created_at: nowIso,
+        updated_at: nowIso,
+      }
+    : null;
+
   const portUsed =
     typeof puertoUsb === 'string' && puertoUsb.trim()
       ? puertoUsb.trim()
       : state.gymConfig?.usbReader?.puerto || 'DigitalPersona U.are.U 4500';
 
+  const prevGlobalFps = Array.isArray(state.memberFingerprints) ? state.memberFingerprints : [];
+  const nextGlobalFps = fpRecord
+    ? [
+        ...prevGlobalFps.filter(
+          (f) => !(String(f.member_id) === String(memberId) && f.fingerprint_template === fpRecord.fingerprint_template)
+        ),
+        fpRecord,
+      ]
+    : prevGlobalFps;
+
   return {
     state: {
       ...state,
-      members: state.members.map((m) =>
-        m.id === memberId
-          ? {
-              ...m,
-              huellaId: cleanHuella,
-              fingerprint_id: cleanHuella,
-              ...(huellaTemplate ? { huellaTemplate, fingerprint_template: huellaTemplate } : {}),
-              ...(huellaFpHash ? { huellaFpHash } : {}),
-              ...(huellaFormat ? { huellaFormat } : {}),
-              updated_at: new Date().toISOString(),
-              huellaRegistradaAt: new Date().toISOString(),
-              huellaPuertoUsb: portUsed,
-            }
-          : m
-      ),
+      memberFingerprints: nextGlobalFps,
+      members: state.members.map((m) => {
+        if (m.id !== memberId) return m;
+        const prevMemberFps = Array.isArray(m.memberFingerprints) ? m.memberFingerprints : [];
+        const nextMemberFps = fpRecord
+          ? [
+              ...prevMemberFps.filter((f) => f.fingerprint_template !== fpRecord.fingerprint_template),
+              fpRecord,
+            ]
+          : prevMemberFps;
+        return {
+          ...m,
+          huellaId: useAltSlot ? (m.huellaId || m.fingerprint_id || cleanHuella) : cleanHuella,
+          fingerprint_id: useAltSlot ? (m.fingerprint_id || m.huellaId || cleanHuella) : cleanHuella,
+          ...(huellaTemplate
+            ? useAltSlot
+              ? {
+                  huellaTemplateAlt: huellaTemplate,
+                  fingerprint_template_alt: huellaTemplate,
+                }
+              : {
+                  huellaTemplate,
+                  fingerprint_template: huellaTemplate,
+                }
+            : {}),
+          memberFingerprints: nextMemberFps,
+          ...(huellaFpHash ? { huellaFpHash } : {}),
+          ...(huellaFormat ? { huellaFormat } : {}),
+          updated_at: nowIso,
+          huellaRegistradaAt: nowIso,
+          huellaPuertoUsb: portUsed,
+        };
+      }),
       auditTrail: appendAudit(state.auditTrail, {
         actor: getActiveUser(state).nombre,
         accion: 'HUELLA_REGISTRADA',
-        detalle: `${member.nombre} (${member.id}) · Huella ${cleanHuella} (${portUsed})`,
+        detalle: `${member.nombre} (${member.id}) · Huella ${cleanHuella} [${resolvedLabel}] (${portUsed})`,
       }),
     },
-    message: `Huella ${cleanHuella} registrada para ${member.nombre}.`,
+    message: useAltSlot
+      ? `2da huella alternativa registrada para ${member.nombre}.`
+      : `Huella ${cleanHuella} registrada para ${member.nombre}.`,
     huellaId: cleanHuella,
+    slotUsed: useAltSlot ? 'alt' : 'primary',
+    fpRecord,
   };
 }
 

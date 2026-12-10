@@ -106,6 +106,11 @@ export default function UnknownFingerprintEnrollModal({
     [members, selectedMemberId]
   );
 
+  const selectedHasPrimaryFp = Boolean(
+    selectedMember &&
+      String(selectedMember.huellaTemplate || selectedMember.fingerprint_template || '').trim()
+  );
+
   if (!isOpen) return null;
 
   const runFourTouchCapture = async () => {
@@ -121,8 +126,13 @@ export default function UnknownFingerprintEnrollModal({
     dispatchEnrollmentPause(true);
 
     try {
+      const targetCaptureMemberId = selectedMemberId
+        ? selectedHasPrimaryFp
+          ? `${selectedMemberId}__alt`
+          : selectedMemberId
+        : '';
       const cap = await captureBridgeFingerprint({
-        memberId: selectedMemberId || '',
+        memberId: targetCaptureMemberId,
         signal: controller.signal,
       });
       if (cap?.aborted) {
@@ -177,10 +187,14 @@ export default function UnknownFingerprintEnrollModal({
     setIsSaving(true);
     setErrorMsg('');
     try {
+      const targetSlot = selectedHasPrimaryFp ? 'alt' : 'primary';
+      const targetLabel = selectedHasPrimaryFp ? 'Alternativa' : 'Principal';
       const res = await onLinkFingerprint?.({
         member: selectedMember,
         fingerprintTemplate: finalTemplate,
         fingerprintId: finalHuellaId,
+        slot: targetSlot,
+        fingerLabel: targetLabel,
       });
       if (res && res.ok === false) {
         setErrorMsg(res.message || 'No se pudo guardar la huella en Supabase.');
@@ -311,7 +325,13 @@ export default function UnknownFingerprintEnrollModal({
               filteredMembers.map((m) => {
                 const isSelected = selectedMemberId === m.id;
                 const hasExistingFp = Boolean(
-                  m.huellaTemplate || m.fingerprint_template || m.huellaId || m.fingerprint_id
+                  m.huellaTemplate ||
+                    m.fingerprint_template ||
+                    m.huellaTemplateAlt ||
+                    m.fingerprint_template_alt ||
+                    (Array.isArray(m.memberFingerprints) && m.memberFingerprints.length > 0) ||
+                    m.huellaId ||
+                    m.fingerprint_id
                 );
                 return (
                   <button
@@ -361,6 +381,14 @@ export default function UnknownFingerprintEnrollModal({
               })
             )}
           </div>
+
+          {selectedMember && selectedHasPrimaryFp && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] font-semibold text-sky-900">
+              {selectedMember.nombre || selectedMember.name} ya tiene una huella principal. Esta nueva huella se guardará como{' '}
+              <span className="font-mono font-bold">fingerprint_template_alt</span> y en{' '}
+              <span className="font-mono font-bold">member_fingerprints</span> sin borrar su dedo actual.
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-200">
             {onRegisterNewMember ? (

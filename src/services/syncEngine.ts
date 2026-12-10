@@ -179,6 +179,13 @@ export function buildMemberCloudRow(
       return rawFpId && rawFpId.toUpperCase() !== 'ACTIVA' ? rawFpId : tpl ? String(member.id) : '';
     })(),
     fingerprint_template: member.fingerprint_template || member.huellaTemplate || '',
+    ...(String(member.fingerprint_template_alt || member.huellaTemplateAlt || '').trim()
+      ? {
+          fingerprint_template_alt: String(
+            member.fingerprint_template_alt || member.huellaTemplateAlt || ''
+          ).trim(),
+        }
+      : {}),
     routine: member.routine ?? member.rutinaSemanal ?? null,
     weight_history: Array.isArray(member.weight_history)
       ? member.weight_history
@@ -215,6 +222,8 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
       : '';
   const weightHist = Array.isArray(row.weight_history) ? row.weight_history : [];
   const fpTpl = typeof row.fingerprint_template === 'string' ? row.fingerprint_template : '';
+  const fpTplAlt =
+    typeof row.fingerprint_template_alt === 'string' ? row.fingerprint_template_alt : '';
   const fpId = String(row.fingerprint_id || row.huella_id || (fpTpl ? String(row.id) : '')).trim();
 
   return {
@@ -260,9 +269,12 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     photo_url: row.photo_url || '',
     fotoUrl: row.photo_url || '',
     fingerprint_template: fpTpl,
+    fingerprint_template_alt: fpTplAlt,
     fingerprint_id: fpId,
     huellaTemplate: fpTpl,
+    huellaTemplateAlt: fpTplAlt,
     huellaId: fpId,
+    ...(Array.isArray(row.memberFingerprints) ? { memberFingerprints: row.memberFingerprints } : {}),
     routine: row.routine ?? undefined,
     rutinaSemanal: row.routine ?? undefined,
     weight_history: weightHist,
@@ -397,11 +409,21 @@ export async function upsertMemberToCloud(
   const gymScope = row.gym_id;
 
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('members')
       .upsert(row, { onConflict: 'id' })
       .select()
       .single();
+    if (error && (error.code === 'PGRST204' || /fingerprint_template_alt|fingerprint_id/i.test(error.message || ''))) {
+      const { fingerprint_template_alt: _omitAlt, ...withoutAlt } = row as any;
+      const retry = await client
+        .from('members')
+        .upsert(withoutAlt, { onConflict: 'id' })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) {
       const code = error.code || 'MEMBER_UPSERT_ERROR';
       lastCloudSyncError = `[${code}] ${error.message}`;
@@ -467,11 +489,15 @@ export async function insertMemberToCloud(
       .select()
       .single();
 
-    if (error && (error.code === 'PGRST204' || /fingerprint_id/i.test(error.message || ''))) {
-      const { fingerprint_id: _omitFpId, ...withoutFpId } = row as any;
+    if (
+      error &&
+      (error.code === 'PGRST204' || /fingerprint_id|fingerprint_template_alt/i.test(error.message || ''))
+    ) {
+      const { fingerprint_id: _omitFpId, fingerprint_template_alt: _omitAlt, ...withoutFpExtra } =
+        row as any;
       const retry = await client
         .from('members')
-        .upsert(withoutFpId, { onConflict: 'id' })
+        .upsert(withoutFpExtra, { onConflict: 'id' })
         .select()
         .single();
       data = retry.data;
@@ -488,6 +514,23 @@ export async function insertMemberToCloud(
         isNetworkError: isNetworkFailureError(code, msg),
         message: msg,
       };
+    }
+
+    if (row.fingerprint_template) {
+      await client
+        .from('member_fingerprints')
+        .insert({
+          id: `fp-${String(row.id)}-${Date.now()}`,
+          gym_id: row.gym_id,
+          member_id: String(row.id),
+          fingerprint_id: String(row.fingerprint_id || row.id),
+          fingerprint_template: String(row.fingerprint_template).trim(),
+          finger_label: 'Principal',
+          created_at: nowIso,
+          updated_at: nowIso,
+        })
+        .then(() => {})
+        .catch(() => {});
     }
 
     lastCloudSyncAt = nowIso;
@@ -1475,19 +1518,33 @@ export async function upsertPaymentToCloud(
 }
 
 /**
- * Guarda `fingerprint_template` y `fingerprint_id` directo en `public.members` para un socio.
+ * Guarda `fingerprint_template` (o `fingerprint_template_alt` si el socio ya tenía un dedo)
+ * en `public.members` e inserta el registro en `public.member_fingerprints`.
  */
 export async function saveMemberFingerprintToCloud({
   memberId,
   gymId = 'default',
   fingerprintTemplate = '',
   fingerprintId = '',
+  existingMember = null,
+  slot = 'auto',
+  fingerLabel = '',
 }: {
   memberId: string;
   gymId?: string;
   fingerprintTemplate?: string;
   fingerprintId?: string;
-}): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string }> {
+  existingMember?: Record<string, any> | null;
+  slot?: 'auto' | 'primary' | 'alt';
+  fingerLabel?: string;
+}): Promise<{
+  ok: boolean;
+  slotUsed?: 'primary' | 'alt';
+  memberFingerprintRecord?: Record<string, any> | null;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
   const client = getSupabaseClient();
   if (!client || !memberId) {
     return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
@@ -1501,19 +1558,39 @@ export async function saveMemberFingerprintToCloud({
       : memberId
   ).trim();
 
+  const existingPrimary = String(
+    existingMember?.fingerprint_template || existingMember?.huellaTemplate || ''
+  ).trim();
+  const useAltSlot =
+    slot === 'alt' ||
+    (slot !== 'primary' && Boolean(existingPrimary) && existingPrimary !== cleanTpl);
+  const resolvedLabel =
+    String(fingerLabel || '').trim() || (useAltSlot ? 'Alternativa' : 'Principal');
+
   try {
+    const memberPatch: Record<string, any> = useAltSlot
+      ? {
+          fingerprint_template_alt: cleanTpl,
+          updated_at: nowIso,
+        }
+      : {
+          fingerprint_template: cleanTpl,
+          fingerprint_id: cleanId || memberId,
+          updated_at: nowIso,
+        };
+
     let { data, error } = await client
       .from('members')
-      .update({
-        fingerprint_template: cleanTpl,
-        fingerprint_id: cleanId || memberId,
-        updated_at: nowIso,
-      })
+      .update(memberPatch)
       .eq('id', memberId)
       .select()
       .single();
 
-    if (error && (error.code === 'PGRST204' || /fingerprint_id/i.test(error.message || ''))) {
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        /fingerprint_id|fingerprint_template_alt/i.test(error.message || ''))
+    ) {
       const retry = await client
         .from('members')
         .update({
@@ -1532,15 +1609,63 @@ export async function saveMemberFingerprintToCloud({
         ok: false,
         errorCode: error?.code || 'MEMBER_NOT_UPDATED',
         isNetworkError: isNetworkFailureError(error?.code, error?.message || ''),
-        message: error?.message || `No se pudo actualizar la huella del socio (${memberId}) en Supabase.`,
+        message:
+          error?.message || `No se pudo actualizar la huella del socio (${memberId}) en Supabase.`,
       };
+    }
+
+    // Insertar registro en `public.member_fingerprints` (`member_id` TEXT) para comparación 1:N multi-dedo
+    let insertedFpRow: Record<string, any> | null = null;
+    if (cleanTpl) {
+      const fpRow = {
+        id: `fp-${String(memberId)}-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+        gym_id: effectiveGymId,
+        member_id: String(memberId),
+        fingerprint_id: cleanId || String(memberId),
+        fingerprint_template: cleanTpl,
+        finger_label: resolvedLabel,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      const fpInsertRes = await client
+        .from('member_fingerprints')
+        .insert(fpRow)
+        .select()
+        .single();
+      if (!fpInsertRes.error && fpInsertRes.data) {
+        insertedFpRow = fpInsertRes.data;
+      } else if (
+        fpInsertRes.error &&
+        fpInsertRes.error.code !== '42P01' &&
+        fpInsertRes.error.code !== 'PGRST205'
+      ) {
+        // Fallback sin updated_at / created_at si el esquema remoto tiene columnas reducidas
+        const retryFp = await client
+          .from('member_fingerprints')
+          .insert({
+            id: fpRow.id,
+            gym_id: effectiveGymId,
+            member_id: String(memberId),
+            fingerprint_id: cleanId || String(memberId),
+            fingerprint_template: cleanTpl,
+          })
+          .select()
+          .single();
+        if (!retryFp.error && retryFp.data) {
+          insertedFpRow = retryFp.data;
+        }
+      }
     }
 
     lastCloudSyncAt = nowIso;
     lastCloudSyncError = '';
     return {
       ok: true,
-      message: 'Huella vinculada y guardada en Supabase.',
+      slotUsed: useAltSlot ? 'alt' : 'primary',
+      memberFingerprintRecord: insertedFpRow,
+      message: useAltSlot
+        ? '2da huella guardada en fingerprint_template_alt y member_fingerprints.'
+        : 'Huella vinculada y guardada en Supabase (members + member_fingerprints).',
     };
   } catch (err: any) {
     const msg = err instanceof Error ? err.message : 'Error guardando huella en Supabase.';
@@ -1668,6 +1793,9 @@ export async function pushOperationToSupabase(
         payload?.fingerprintTemplate || payload?.fingerprint_template || payload?.huellaTemplate || '',
       fingerprintId:
         payload?.fingerprintId || payload?.fingerprint_id || payload?.huellaId || targetId,
+      existingMember: payload?.memberSnapshot || findMember(targetId),
+      slot: payload?.slot || 'auto',
+      fingerLabel: payload?.fingerLabel || '',
     });
   }
 
@@ -2054,9 +2182,34 @@ export async function resolveGymBySlugOrIdFromCloud(slugOrId = 'default'): Promi
   }
 }
 
+export async function fetchMemberFingerprintsFromCloud(
+  gymId = 'default'
+): Promise<{ ok: boolean; fingerprints: Record<string, any>[] }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, fingerprints: [] };
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    const { data, error } = await client
+      .from('member_fingerprints')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .order('created_at', { ascending: false })
+      .limit(10000);
+    if (error) {
+      return { ok: error.code === '42P01' || error.code === 'PGRST205', fingerprints: [] };
+    }
+    return {
+      ok: true,
+      fingerprints: Array.isArray(data) ? data : [],
+    };
+  } catch {
+    return { ok: false, fingerprints: [] };
+  }
+}
+
 /**
  * Descarga las tablas reales de Supabase aisladas estrictamente por `gym_id`:
- * `public.members`, `public.checkins`, `public.announcements` y `public.gyms`.
+ * `public.members`, `public.member_fingerprints`, `public.checkins`, `public.announcements` y `public.gyms`.
  */
 export async function pullGymDataFromCloud(
   gymId = 'default',
@@ -2070,6 +2223,7 @@ export async function pullGymDataFromCloud(
   gymRecord?: Record<string, any> | null;
   branding?: Record<string, any> | null;
   members?: Record<string, any>[];
+  memberFingerprints?: Record<string, any>[];
   accessLogs?: Record<string, any>[];
   announcements?: Record<string, any>[];
   coachRequests?: Record<string, any>[];
@@ -2093,6 +2247,7 @@ export async function pullGymDataFromCloud(
       coachesRes,
       gymMachinesRes,
       memberRoutinesRes,
+      memberFingerprintsRes,
     ] = await Promise.all([
         client
           .from('members')
@@ -2118,6 +2273,7 @@ export async function pullGymDataFromCloud(
         fetchCoachesFromCloud(effectiveGymId),
         fetchGymMachinesFromCloud(effectiveGymId),
         fetchMemberRoutinesFromCloud(effectiveGymId),
+        fetchMemberFingerprintsFromCloud(effectiveGymId),
       ]);
 
     if (membersRes.error) {
@@ -2145,7 +2301,24 @@ export async function pullGymDataFromCloud(
       }
     }
 
-    const hydratedMembers = rawMembers.map(hydrateMemberFromSupabaseRow);
+    const extraFingerprints = Array.isArray(memberFingerprintsRes?.fingerprints)
+      ? memberFingerprintsRes.fingerprints
+      : [];
+    const fpsByMemberId = new Map<string, Record<string, any>[]>();
+    for (const fp of extraFingerprints) {
+      if (!fp || !fp.member_id || !fp.fingerprint_template) continue;
+      const mid = String(fp.member_id).trim();
+      const bucket = fpsByMemberId.get(mid) || [];
+      bucket.push(fp);
+      fpsByMemberId.set(mid, bucket);
+    }
+
+    const hydratedMembers = rawMembers.map((row: Record<string, any>) =>
+      hydrateMemberFromSupabaseRow({
+        ...row,
+        memberFingerprints: fpsByMemberId.get(String(row.id || '').trim()) || [],
+      })
+    );
 
     const accessLogs =
       !checkinsRes.error && Array.isArray(checkinsRes.data)
@@ -2188,6 +2361,7 @@ export async function pullGymDataFromCloud(
       gymRecord: gymLookupRes?.gym || null,
       branding: gymBrandingRes?.branding || null,
       members: hydratedMembers,
+      memberFingerprints: extraFingerprints,
       accessLogs,
       announcements,
       coachRequests: coachReqRes?.requests || [],
@@ -2247,6 +2421,11 @@ export function subscribeRealtimeGym(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'members', filter: gymFilter },
         (payload: any) => notifyTableChange('members', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'member_fingerprints', filter: gymFilter },
+        (payload: any) => notifyTableChange('member_fingerprints', payload)
       )
       .on(
         'postgres_changes',

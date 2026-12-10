@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS public.members (
   estatura_cm INTEGER,
   fingerprint_id TEXT DEFAULT '',
   fingerprint_template TEXT DEFAULT '',
+  fingerprint_template_alt TEXT DEFAULT '',
   phone TEXT DEFAULT '',
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -104,11 +105,25 @@ CREATE TABLE IF NOT EXISTS public.members (
 );
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS fingerprint_id TEXT DEFAULT '';
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS fingerprint_template TEXT DEFAULT '';
+ALTER TABLE public.members ADD COLUMN IF NOT EXISTS fingerprint_template_alt TEXT DEFAULT '';
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS phone TEXT DEFAULT '';
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS name TEXT DEFAULT '';
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS last_workout_completed_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_members_gym_id ON public.members(gym_id);
 CREATE INDEX IF NOT EXISTS idx_members_gym_vencimiento ON public.members(gym_id, fecha_vencimiento);
+
+-- 4B. Huellas múltiples por Socio (1:N RAM + dedo alternativo)
+CREATE TABLE IF NOT EXISTS public.member_fingerprints (
+  id TEXT PRIMARY KEY,
+  gym_id TEXT NOT NULL DEFAULT 'default',
+  member_id TEXT NOT NULL,
+  fingerprint_id TEXT DEFAULT '',
+  fingerprint_template TEXT NOT NULL,
+  finger_label TEXT DEFAULT 'Principal',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_member_fingerprints_gym_member ON public.member_fingerprints(gym_id, member_id);
 
 -- 5. Personal / Operadores por Gimnasio
 CREATE TABLE IF NOT EXISTS public.staff (
@@ -488,7 +503,7 @@ DECLARE
 BEGIN
   FOR tbl IN
     SELECT unnest(ARRAY[
-      'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'staff',
+      'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'member_fingerprints', 'staff',
       'inventory', 'products', 'movements', 'shifts', 'machines', 'gym_machines', 'routines', 'member_routines',
       'access_logs', 'checkins', 'announcements', 'coaches', 'coach_requests', 'gym_snapshots'
     ])
@@ -503,7 +518,7 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.movements, public.shifts, public.gym_machines, public.member_routines, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
+    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.member_fingerprints, public.movements, public.shifts, public.gym_machines, public.member_routines, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
   END IF;
 EXCEPTION WHEN OTHERS THEN
   NULL;

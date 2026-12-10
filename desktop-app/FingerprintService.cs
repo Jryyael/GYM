@@ -36,6 +36,18 @@ namespace JsoRecepcion
 
     public class FingerprintService : DPFP.Capture.EventHandler, IDisposable
     {
+        // PROBABILITY_ONE / 10000 (0x7FFFFFFF / 10000 ≈ 0.01% FAR): umbral equilibrado para gimnasio
+        private const int TargetFarRequested = 214748;
+
+        private sealed class IndexedTemplateEntry
+        {
+            public string CacheKey { get; set; } = "";
+            public string MemberId { get; set; } = "";
+            public string MemberName { get; set; } = "Socio";
+            public string FingerprintId { get; set; } = "";
+            public Template Template { get; set; }
+        }
+
         private readonly object lockObj = new object();
         private Capture capturer;
         private Enrollment enroller;
@@ -47,9 +59,10 @@ namespace JsoRecepcion
         private List<MemberCacheEntry> membersPool = new List<MemberCacheEntry>();
         private readonly ConcurrentDictionary<string, Template> binaryTemplates =
             new ConcurrentDictionary<string, Template>(StringComparer.OrdinalIgnoreCase);
+        private volatile List<IndexedTemplateEntry> indexedRamPool = new List<IndexedTemplateEntry>();
 
         public string HuellasFolder { get; private set; }
-        public int EnrolledTemplatesCount => binaryTemplates.Count;
+        public int EnrolledTemplatesCount => Math.Max(binaryTemplates.Count, indexedRamPool.Count);
         public bool IsReaderConnected { get; private set; }
         public bool IsCapturing
         {
@@ -97,6 +110,144 @@ namespace JsoRecepcion
             return Path.Combine(HuellasFolder, clean + ".fpt");
         }
 
+        private static string ExtractMemberIdFromKey(string cacheKey)
+        {
+            if (string.IsNullOrWhiteSpace(cacheKey)) return "";
+            string clean = cacheKey.Trim();
+            int sep = clean.IndexOf("__", StringComparison.Ordinal);
+            return sep > 0 ? clean.Substring(0, sep).Trim() : clean;
+        }
+
+        private static Template HydrateTemplateBase64(string templateBase64)
+        {
+            if (string.IsNullOrWhiteSpace(templateBase64)) return null;
+            try
+            {
+                byte[] tplBytes = Convert.FromBase64String(templateBase64.Trim());
+                using MemoryStream ms = new MemoryStream(tplBytes);
+                return new Template(ms);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void RebuildIndexedRamPool()
+        {
+            List<MemberCacheEntry> snapshot;
+            lock (lockObj)
+            {
+                snapshot = new List<MemberCacheEntry>(membersPool);
+            }
+
+            Dictionary<string, MemberCacheEntry> memberById = new Dictionary<string, MemberCacheEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (MemberCacheEntry m in snapshot)
+            {
+                if (m == null || string.IsNullOrWhiteSpace(m.id)) continue;
+                memberById[m.id.Trim()] = m;
+            }
+
+            List<IndexedTemplateEntry> nextIndex = new List<IndexedTemplateEntry>();
+            HashSet<string> seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (KeyValuePair<string, Template> kvp in binaryTemplates)
+            {
+                if (kvp.Value == null || string.IsNullOrWhiteSpace(kvp.Key)) continue;
+                string cacheKey = kvp.Key.Trim();
+                string memberId = ExtractMemberIdFromKey(cacheKey);
+                if (string.IsNullOrWhiteSpace(memberId)) continue;
+                seenKeys.Add(cacheKey);
+                memberById.TryGetValue(memberId, out MemberCacheEntry meta);
+                nextIndex.Add(new IndexedTemplateEntry
+                {
+                    CacheKey = cacheKey,
+                    MemberId = memberId,
+                    MemberName = !string.IsNullOrWhiteSpace(meta?.name) ? meta.name : "Socio",
+                    FingerprintId = !string.IsNullOrWhiteSpace(meta?.fingerprint_id) ? meta.fingerprint_id : memberId,
+                    Template = kvp.Value,
+                });
+            }
+
+            foreach (MemberCacheEntry m in snapshot)
+            {
+                if (m == null || string.IsNullOrWhiteSpace(m.id)) continue;
+                string memberId = m.id.Trim();
+                string memberName = !string.IsNullOrWhiteSpace(m.name) ? m.name : "Socio";
+                string fpId = !string.IsNullOrWhiteSpace(m.fingerprint_id) ? m.fingerprint_id : memberId;
+
+                if (!string.IsNullOrWhiteSpace(m.fingerprint_template) && !seenKeys.Contains(memberId))
+                {
+                    Template tpl = HydrateTemplateBase64(m.fingerprint_template);
+                    if (tpl != null)
+                    {
+                        seenKeys.Add(memberId);
+                        binaryTemplates[memberId] = tpl;
+                        SaveBinaryTemplateToDisk(memberId, tpl, skipRebuild: true);
+                        nextIndex.Add(new IndexedTemplateEntry
+                        {
+                            CacheKey = memberId,
+                            MemberId = memberId,
+                            MemberName = memberName,
+                            FingerprintId = fpId,
+                            Template = tpl,
+                        });
+                    }
+                }
+
+                string altKey = memberId + "__alt";
+                if (!string.IsNullOrWhiteSpace(m.fingerprint_template_alt) && !seenKeys.Contains(altKey))
+                {
+                    Template altTpl = HydrateTemplateBase64(m.fingerprint_template_alt);
+                    if (altTpl != null)
+                    {
+                        seenKeys.Add(altKey);
+                        binaryTemplates[altKey] = altTpl;
+                        SaveBinaryTemplateToDisk(altKey, altTpl, skipRebuild: true);
+                        nextIndex.Add(new IndexedTemplateEntry
+                        {
+                            CacheKey = altKey,
+                            MemberId = memberId,
+                            MemberName = memberName,
+                            FingerprintId = fpId,
+                            Template = altTpl,
+                        });
+                    }
+                }
+
+                if (m.fingerprint_templates != null)
+                {
+                    int extraIdx = 0;
+                    foreach (MemberFingerprintEntry extra in m.fingerprint_templates)
+                    {
+                        extraIdx++;
+                        if (extra == null || string.IsNullOrWhiteSpace(extra.fingerprint_template)) continue;
+                        string suffix = !string.IsNullOrWhiteSpace(extra.id)
+                            ? SanitizeMemberIdForFile(extra.id)
+                            : ("fp" + extraIdx);
+                        string extraKey = memberId + "__" + (string.IsNullOrWhiteSpace(suffix) ? ("fp" + extraIdx) : suffix);
+                        if (seenKeys.Contains(extraKey)) continue;
+                        Template extraTpl = HydrateTemplateBase64(extra.fingerprint_template);
+                        if (extraTpl != null)
+                        {
+                            seenKeys.Add(extraKey);
+                            binaryTemplates[extraKey] = extraTpl;
+                            nextIndex.Add(new IndexedTemplateEntry
+                            {
+                                CacheKey = extraKey,
+                                MemberId = memberId,
+                                MemberName = memberName,
+                                FingerprintId = !string.IsNullOrWhiteSpace(extra.fingerprint_id) ? extra.fingerprint_id : fpId,
+                                Template = extraTpl,
+                            });
+                        }
+                    }
+                }
+            }
+
+            indexedRamPool = nextIndex;
+        }
+
         public int LoadAllBinaryTemplatesFromDisk()
         {
             int loaded = 0;
@@ -108,11 +259,11 @@ namespace JsoRecepcion
                 {
                     try
                     {
-                        string memberId = Path.GetFileNameWithoutExtension(file);
-                        if (string.IsNullOrWhiteSpace(memberId)) continue;
+                        string cacheKey = Path.GetFileNameWithoutExtension(file);
+                        if (string.IsNullOrWhiteSpace(cacheKey)) continue;
                         using FileStream fs = File.OpenRead(file);
                         Template tpl = new Template(fs);
-                        binaryTemplates[memberId] = tpl;
+                        binaryTemplates[cacheKey] = tpl;
                         loaded++;
                     }
                     catch
@@ -122,24 +273,26 @@ namespace JsoRecepcion
                 }
             }
             catch { }
+            RebuildIndexedRamPool();
             return loaded;
         }
 
-        public bool SaveBinaryTemplateToDisk(string memberId, Template tpl)
+        public bool SaveBinaryTemplateToDisk(string cacheKey, Template tpl, bool skipRebuild = false)
         {
-            if (tpl == null || string.IsNullOrWhiteSpace(memberId)) return false;
+            if (tpl == null || string.IsNullOrWhiteSpace(cacheKey)) return false;
             try
             {
                 Directory.CreateDirectory(HuellasFolder);
-                string cleanId = memberId.Trim();
-                string filePath = GetTemplateFilePath(cleanId);
+                string cleanKey = cacheKey.Trim();
+                string filePath = GetTemplateFilePath(cleanKey);
                 if (string.IsNullOrWhiteSpace(filePath)) return false;
                 using (FileStream fs = File.Create(filePath))
                 {
                     tpl.Serialize(fs);
                     fs.Flush();
                 }
-                binaryTemplates[cleanId] = tpl;
+                binaryTemplates[cleanKey] = tpl;
+                if (!skipRebuild) RebuildIndexedRamPool();
                 return true;
             }
             catch
@@ -164,24 +317,36 @@ namespace JsoRecepcion
             }
         }
 
+        public bool SaveSecondaryBinaryTemplateBase64(string memberId, string slotOrFpId, string templateBase64)
+        {
+            if (string.IsNullOrWhiteSpace(memberId) || string.IsNullOrWhiteSpace(templateBase64)) return false;
+            string cleanSlot = SanitizeMemberIdForFile(string.IsNullOrWhiteSpace(slotOrFpId) ? "alt" : slotOrFpId);
+            string cacheKey = memberId.Trim() + "__" + (string.IsNullOrWhiteSpace(cleanSlot) ? "alt" : cleanSlot);
+            return SaveBinaryTemplateBase64(cacheKey, templateBase64);
+        }
+
         public bool DeleteBinaryTemplate(string memberId)
         {
             if (string.IsNullOrWhiteSpace(memberId)) return false;
             string cleanId = memberId.Trim();
-            binaryTemplates.TryRemove(cleanId, out _);
-            try
+            foreach (string key in binaryTemplates.Keys)
             {
-                string filePath = GetTemplateFilePath(cleanId);
-                if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+                if (string.Equals(ExtractMemberIdFromKey(key), cleanId, StringComparison.OrdinalIgnoreCase))
                 {
-                    File.Delete(filePath);
+                    binaryTemplates.TryRemove(key, out _);
+                    try
+                    {
+                        string filePath = GetTemplateFilePath(key);
+                        if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+                        {
+                            File.Delete(filePath);
+                        }
+                    }
+                    catch { }
                 }
-                return true;
             }
-            catch
-            {
-                return false;
-            }
+            RebuildIndexedRamPool();
+            return true;
         }
 
         public event EventHandler<FingerprintMatchEventArgs> FingerprintVerified;
@@ -207,6 +372,7 @@ namespace JsoRecepcion
             {
                 membersPool = members != null ? new List<MemberCacheEntry>(members) : new List<MemberCacheEntry>();
             }
+            RebuildIndexedRamPool();
         }
 
         public void RefreshReaderPresence()
@@ -463,23 +629,18 @@ namespace JsoRecepcion
                         FeatureSet dupCheckFs = ExtractFeatureSet(sample, DataPurpose.Verification);
                         if (dupCheckFs != null)
                         {
-                            Verification dupVerifier = new Verification { FARRequested = 21474 };
-                            foreach (KeyValuePair<string, Template> existingKvp in binaryTemplates)
+                            Verification dupVerifier = new Verification { FARRequested = TargetFarRequested };
+                            List<IndexedTemplateEntry> ramSnapshot = indexedRamPool;
+                            foreach (IndexedTemplateEntry existingEntry in ramSnapshot)
                             {
-                                if (existingKvp.Value == null || string.IsNullOrWhiteSpace(existingKvp.Key)) continue;
-                                if (string.Equals(existingKvp.Key, mid, StringComparison.OrdinalIgnoreCase)) continue;
+                                if (existingEntry?.Template == null || string.IsNullOrWhiteSpace(existingEntry.MemberId)) continue;
+                                if (string.Equals(existingEntry.MemberId, mid, StringComparison.OrdinalIgnoreCase)) continue;
                                 try
                                 {
                                     Verification.Result dupRes = new Verification.Result();
-                                    dupVerifier.Verify(dupCheckFs, existingKvp.Value, ref dupRes);
+                                    dupVerifier.Verify(dupCheckFs, existingEntry.Template, ref dupRes);
                                     if (dupRes.Verified)
                                     {
-                                        MemberCacheEntry existingMeta = membersPool.Find(m =>
-                                            m != null && string.Equals(m.id, existingKvp.Key, StringComparison.OrdinalIgnoreCase)
-                                        );
-                                        string existingName = !string.IsNullOrWhiteSpace(existingMeta?.name)
-                                            ? existingMeta.name
-                                            : existingKvp.Key;
                                         isEnrolling = false;
                                         enroller = null;
                                         enrollingMemberId = "";
@@ -490,8 +651,8 @@ namespace JsoRecepcion
                                             Step = 0,
                                             FeaturesNeeded = 4,
                                             Failed = true,
-                                            MemberId = existingKvp.Key,
-                                            Message = "Esta huella ya pertenece al socio " + existingName + " (" + existingKvp.Key + ")."
+                                            MemberId = existingEntry.MemberId,
+                                            Message = "Esta huella ya pertenece al socio " + existingEntry.MemberName + " (" + existingEntry.MemberId + ")."
                                         });
                                         return;
                                     }
@@ -589,7 +750,7 @@ namespace JsoRecepcion
             FeatureSet fs = ExtractFeatureSet(sample, DataPurpose.Verification);
             if (fs == null)
             {
-                ReaderStatusChanged?.Invoke(this, "Coloca el dedo firme en el centro del lector.");
+                ReaderStatusChanged?.Invoke(this, "Lectura vacía o muy tenue. Coloca el dedo en el lector.");
                 return;
             }
 
@@ -598,94 +759,54 @@ namespace JsoRecepcion
             string fpHash = ComputeSha256(fsBytes);
             string huellaId = "FP-" + fpHash.Substring(0, 12).ToUpperInvariant();
 
-            List<MemberCacheEntry> snapshot;
-            lock (lockObj)
+            List<IndexedTemplateEntry> ramPool = indexedRamPool;
+            if ((ramPool == null || ramPool.Count == 0) && (binaryTemplates.Count > 0 || membersPool.Count > 0))
             {
-                snapshot = new List<MemberCacheEntry>(membersPool);
+                RebuildIndexedRamPool();
+                ramPool = indexedRamPool;
             }
 
-            Verification verifier = new Verification { FARRequested = 21474 };
-            string bestMemberId = "";
-            string bestMemberName = "";
-            int bestFar = int.MaxValue;
-            Template bestHydratedTpl = null;
-            bool matchedFromBase64 = false;
+            Verification verifier = new Verification { FARRequested = TargetFarRequested };
+            string matchedMemberId = "";
+            string matchedMemberName = "";
+            string matchedFpId = "";
 
-            // 1) Evaluar TODOS los archivos locales C:\JSO-Recepcion\huellas\*.fpt y elegir el mejor score (FARAchieved más bajo)
-            foreach (KeyValuePair<string, Template> kvp in binaryTemplates)
+            // Búsqueda 1:N en memoria RAM pre-hidratada, deteniéndose en el primer match válido (cero delay de red)
+            if (ramPool != null)
             {
-                if (kvp.Value == null || string.IsNullOrWhiteSpace(kvp.Key)) continue;
-                try
+                foreach (IndexedTemplateEntry entry in ramPool)
                 {
-                    Verification.Result result = new Verification.Result();
-                    verifier.Verify(fs, kvp.Value, ref result);
-                    if (result.Verified && result.FARAchieved < bestFar)
+                    if (entry?.Template == null || string.IsNullOrWhiteSpace(entry.MemberId)) continue;
+                    try
                     {
-                        string candidateId = kvp.Key.Trim();
-                        MemberCacheEntry cachedMeta = snapshot.Find(m =>
-                            m != null && string.Equals(m.id, candidateId, StringComparison.OrdinalIgnoreCase)
-                        );
-                        bestFar = result.FARAchieved;
-                        bestMemberId = candidateId;
-                        bestMemberName = !string.IsNullOrWhiteSpace(cachedMeta?.name) ? cachedMeta.name : "Socio";
-                        bestHydratedTpl = null;
-                        matchedFromBase64 = false;
+                        Verification.Result result = new Verification.Result();
+                        verifier.Verify(fs, entry.Template, ref result);
+                        if (result.Verified)
+                        {
+                            matchedMemberId = entry.MemberId.Trim();
+                            matchedMemberName = !string.IsNullOrWhiteSpace(entry.MemberName) ? entry.MemberName : "Socio";
+                            matchedFpId = !string.IsNullOrWhiteSpace(entry.FingerprintId) ? entry.FingerprintId : matchedMemberId;
+                            break;
+                        }
+                    }
+                    catch
+                    {
+                        // Ignorar plantilla corrupta individual y continuar con la siguiente
                     }
                 }
-                catch
-                {
-                    // Ignorar plantilla corrupta individual y continuar con las demás
-                }
             }
 
-            // 2) Evaluar plantillas Base64 cacheadas que aún no están en disco y comparar score
-            foreach (MemberCacheEntry member in snapshot)
+            if (!string.IsNullOrWhiteSpace(matchedMemberId))
             {
-                if (member == null || string.IsNullOrWhiteSpace(member.id) || string.IsNullOrWhiteSpace(member.fingerprint_template))
-                {
-                    continue;
-                }
-                string candidateId = member.id.Trim();
-                if (binaryTemplates.ContainsKey(candidateId)) continue;
-
-                string savedTemplateBase64 = member.fingerprint_template.Trim();
-                try
-                {
-                    byte[] tplBytes = Convert.FromBase64String(savedTemplateBase64);
-                    using MemoryStream ms = new MemoryStream(tplBytes);
-                    Template hydratedTpl = new Template(ms);
-                    Verification.Result result = new Verification.Result();
-                    verifier.Verify(fs, hydratedTpl, ref result);
-                    if (result.Verified && result.FARAchieved < bestFar)
-                    {
-                        bestFar = result.FARAchieved;
-                        bestMemberId = candidateId;
-                        bestMemberName = !string.IsNullOrWhiteSpace(member.name) ? member.name : "Socio";
-                        bestHydratedTpl = hydratedTpl;
-                        matchedFromBase64 = true;
-                    }
-                }
-                catch
-                {
-                    // Ignorar plantilla Base64 inválida y continuar
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(bestMemberId))
-            {
-                if (matchedFromBase64 && bestHydratedTpl != null)
-                {
-                    SaveBinaryTemplateToDisk(bestMemberId, bestHydratedTpl);
-                }
                 ActivateCooldown(3.0);
                 FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
                 {
                     Matched = true,
-                    MemberId = bestMemberId,
-                    MemberName = bestMemberName,
+                    MemberId = matchedMemberId,
+                    MemberName = matchedMemberName,
                     TemplateBase64 = fsB64,
                     FpHash = fpHash,
-                    HuellaId = bestMemberId
+                    HuellaId = matchedFpId
                 });
                 return;
             }
@@ -709,7 +830,23 @@ namespace JsoRecepcion
                 CaptureFeedback feedback = CaptureFeedback.None;
                 FeatureSet fs = new FeatureSet();
                 fx.CreateFeatureSet(sample, purpose, ref feedback, ref fs);
-                return feedback == CaptureFeedback.Good ? fs : null;
+
+                // Descartar únicamente lecturas vacías o corruptas (NoFinger, TooLight, TooDark, None)
+                if (feedback == CaptureFeedback.None ||
+                    feedback == CaptureFeedback.NoFinger ||
+                    feedback == CaptureFeedback.TooLight ||
+                    feedback == CaptureFeedback.TooDark)
+                {
+                    return null;
+                }
+
+                if (purpose == DataPurpose.Enrollment && feedback == CaptureFeedback.NotEnoughFeatures)
+                {
+                    return null;
+                }
+
+                byte[] raw = fs?.Bytes;
+                return raw != null && raw.Length > 0 ? fs : null;
             }
             catch
             {
@@ -794,7 +931,11 @@ namespace JsoRecepcion
 
         public void OnSampleQuality(object CaptureObj, string ReaderSerialNumber, CaptureFeedback CaptureFeedback)
         {
-            if (CaptureFeedback != CaptureFeedback.Good)
+            if (CaptureFeedback == CaptureFeedback.None ||
+                CaptureFeedback == CaptureFeedback.NoFinger ||
+                CaptureFeedback == CaptureFeedback.TooLight ||
+                CaptureFeedback == CaptureFeedback.TooDark ||
+                CaptureFeedback == CaptureFeedback.NotEnoughFeatures)
             {
                 ReaderStatusChanged?.Invoke(this, "Ajusta el dedo en el centro del sensor.");
             }

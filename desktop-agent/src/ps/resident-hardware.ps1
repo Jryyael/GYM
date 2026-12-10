@@ -143,8 +143,17 @@ $dpfpMethods = if ($hasDpfp) {
       CaptureFeedback feedback = CaptureFeedback.None;
       var features = new FeatureSet();
       extractor.CreateFeatureSet(sample, purpose, ref feedback, ref features);
-      if (feedback == CaptureFeedback.Good) return features;
-      return null;
+      if (feedback == CaptureFeedback.None ||
+          feedback == CaptureFeedback.NoFinger ||
+          feedback == CaptureFeedback.TooLight ||
+          feedback == CaptureFeedback.TooDark) {
+        return null;
+      }
+      if (purpose == DataPurpose.Enrollment && feedback == CaptureFeedback.NotEnoughFeatures) {
+        return null;
+      }
+      byte[] raw = features != null ? features.Bytes : null;
+      return (raw != null && raw.Length > 0) ? features : null;
     }
 
     public void OnComplete(object CaptureObj, string ReaderSerialNumber, Sample Sample) {
@@ -288,6 +297,7 @@ $dpfpMethods = if ($hasDpfp) {
         var features = new FeatureSet(new MemoryStream(sampleBytes));
         string fpHash = Sha256Hex(sampleBytes);
         var verifier = new Verification();
+        verifier.FARRequested = 214748; // PROBABILITY_ONE / 10000 (~0.01% FAR)
         var res = new Verification.Result();
 
         if (arr != null) {

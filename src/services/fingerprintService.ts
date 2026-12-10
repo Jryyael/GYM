@@ -7,6 +7,33 @@ import {
   syncNativeMembersCache,
   waitForBridgeNextScan,
 } from './hardwareBridge';
+import { enrichMember } from '../utils/memberEnrich';
+
+export const SampleFormat = {
+  Intermediate: 'Intermediate',
+  PngImage: 'PngImage',
+} as const;
+
+export const BIOMETRIC_SAMPLE_FORMAT = SampleFormat.Intermediate;
+export const ACCEPTED_CAPTURE_QUALITY = ['Good', 'Fair'] as const;
+export const REJECTED_CAPTURE_QUALITY = ['NoFinger', 'TooLight', 'TooDark'] as const;
+export const PROBABILITY_ONE = 0x7fffffff;
+export const TARGET_FALSE_MATCH_RATE = Math.floor(PROBABILITY_ONE / 10000); // 214748 (~0.01% FAR)
+
+export interface IndexedRamFingerprint {
+  key: string;
+  id: string;
+  memberId: string;
+  memberName: string;
+  phone: string;
+  huellaId: string;
+  fingerprintId: string;
+  fingerLabel: string;
+  template: string;
+  status: string;
+  expiryDate: string;
+  allowed: boolean;
+}
 
 export interface FingerprintReaderState {
   started: boolean;
@@ -15,6 +42,9 @@ export interface FingerprintReaderState {
   reconnecting: boolean;
   restartPending: boolean;
   readerLabel: string;
+  sampleFormat: string;
+  targetFalseMatchRate: number;
+  ramTemplatesCount: number;
   lastError: string;
   lastStatus: Record<string, any> | null;
   updatedAt: number;
@@ -30,6 +60,55 @@ export interface FingerprintEventHandlers {
 
 const BACKOFF_RECONNECT_MS = 3000;
 
+export function isHardwareWindowAllowed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const pathname = String(window.location?.pathname || '').toLowerCase();
+    const search = String(window.location?.search || '').toLowerCase();
+    const params = new URLSearchParams(search);
+    const viewParam = String(params.get('view') || '').toLowerCase();
+    if (
+      viewParam === 'monitor' ||
+      /\/monitor(\/|$)/i.test(pathname) ||
+      /\/mi-gym(\/|$)/i.test(pathname) ||
+      /\/coach(\/|$)/i.test(pathname)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isAcceptableCaptureQuality(evt: Record<string, any> | null | undefined): boolean {
+  if (!evt || typeof evt !== 'object') return false;
+  if (evt.mode === 'enroll') return true;
+  const rawQuality = evt.quality ?? evt.sampleQuality ?? evt.captureFeedback ?? evt.Quality;
+  if (rawQuality !== undefined && rawQuality !== null && String(rawQuality).trim() !== '') {
+    const qNorm = String(rawQuality).trim().toLowerCase();
+    if (
+      qNorm === 'nofinger' ||
+      qNorm === 'toolight' ||
+      qNorm === 'toodark' ||
+      qNorm === 'none' ||
+      qNorm === 'corrupt' ||
+      qNorm === 'empty'
+    ) {
+      return false;
+    }
+    if (qNorm === 'good' || qNorm === 'fair' || qNorm === '0' || qNorm === '1' || qNorm === '2') {
+      return true;
+    }
+  }
+  const hasPayload = Boolean(
+    String(evt.sample || evt.templateBase64 || evt.template || '').trim() ||
+      evt.nativeMatch ||
+      evt.matched
+  );
+  return hasPayload;
+}
+
 class FingerprintSingletonService {
   private state: FingerprintReaderState = {
     started: false,
@@ -38,6 +117,9 @@ class FingerprintSingletonService {
     reconnecting: false,
     restartPending: false,
     readerLabel: 'DigitalPersona U.are.U 4500',
+    sampleFormat: BIOMETRIC_SAMPLE_FORMAT,
+    targetFalseMatchRate: TARGET_FALSE_MATCH_RATE,
+    ramTemplatesCount: 0,
     lastError: '',
     lastStatus: null,
     updatedAt: Date.now(),
@@ -45,6 +127,8 @@ class FingerprintSingletonService {
 
   private stateListeners = new Set<(st: FingerprintReaderState) => void>();
   private eventSubscribers = new Set<FingerprintEventHandlers>();
+  private ramTemplates: IndexedRamFingerprint[] = [];
+  private ramMembersById = new Map<string, Record<string, any>>();
   private unsubBridge: (() => void) | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pollAbort: AbortController | null = null;
@@ -196,7 +280,7 @@ class FingerprintSingletonService {
           });
           if (!this.state.started || controller.signal.aborted || nextScan?.aborted) break;
 
-          if (nextScan?.ok && nextScan?.sample) {
+          if (nextScan?.ok && nextScan?.sample && isAcceptableCaptureQuality(nextScan)) {
             this.emitState({ connected: true, capturing: true, reconnecting: false, lastError: '' });
             this.eventSubscribers.forEach((sub) => {
               try {
@@ -219,10 +303,19 @@ class FingerprintSingletonService {
   }
 
   /**
-   * Inicia la adquisición biométrica UNA sola vez de forma idempotente (Singleton).
-   * Cambiar entre pestañas o re-renderizar reutiliza la sesión activa sin reiniciar el SDK.
+   * Inicia la adquisición biométrica UNA sola vez de forma idempotente (Singleton)
+   * exclusivamente en la ventana principal de Recepción/Admin.
+   * El 2do Monitor (/monitor) y /mi-gym nunca inicializan el hardware USB.
    */
-  async startAcquisition({ forceRestart = false } = {}): Promise<FingerprintReaderState> {
+  async startAcquisition({
+    forceRestart = false,
+    isolatedMode = false,
+  }: { forceRestart?: boolean; isolatedMode?: boolean } = {}): Promise<FingerprintReaderState> {
+    if (isolatedMode || !isHardwareWindowAllowed()) {
+      await this.stopAcquisition({ keepDesiredStarted: false });
+      return this.getState();
+    }
+
     if (!forceRestart && this.state.started && this.unsubBridge) {
       if (this.state.capturing || this.state.connected) {
         return this.getState();
@@ -241,6 +334,8 @@ class FingerprintSingletonService {
       this.emitState({
         started: true,
         reconnecting: forceRestart,
+        sampleFormat: BIOMETRIC_SAMPLE_FORMAT,
+        targetFalseMatchRate: TARGET_FALSE_MATCH_RATE,
       });
 
       if (!this.unsubBridge) {
@@ -262,6 +357,9 @@ class FingerprintSingletonService {
             });
           },
           onScan: (evt) => {
+            if (!isAcceptableCaptureQuality(evt)) {
+              return;
+            }
             this.sseDeliveredOrConnected = true;
             this.emitState({ connected: true, capturing: true, reconnecting: false, lastError: '' });
             this.eventSubscribers.forEach((sub) => {
@@ -384,6 +482,10 @@ class FingerprintSingletonService {
    * Reinicio manual limpio en 1 clic: stopAcquisition() + RESTART_READER + startAcquisition().
    */
   async restartReader(): Promise<FingerprintReaderState> {
+    if (!isHardwareWindowAllowed()) {
+      await this.stopAcquisition({ keepDesiredStarted: false });
+      return this.getState();
+    }
     this.emitState({ restartPending: true, reconnecting: true, lastError: '' });
     try {
       await this.stopAcquisition({ keepDesiredStarted: true });
@@ -392,6 +494,8 @@ class FingerprintSingletonService {
         try {
           (window as any).chrome.webview.postMessage({
             type: 'RESTART_READER',
+            sampleFormat: BIOMETRIC_SAMPLE_FORMAT,
+            targetFalseMatchRate: TARGET_FALSE_MATCH_RATE,
             requestId: `wv-restart-${Date.now()}`,
           });
         } catch {
@@ -411,24 +515,180 @@ class FingerprintSingletonService {
   }
 
   /**
+   * Construye el índice en memoria RAM con TODAS las huellas del padrón:
+   * `fingerprint_template`, `fingerprint_template_alt` y registros de `public.member_fingerprints`.
+   */
+  syncRamTemplatesIndex({
+    gymId = 'default',
+    members = [],
+    memberFingerprints = [],
+    graceRuleEnabled = false,
+    graceDaysLimit = 1,
+  }: {
+    gymId?: string;
+    members?: Record<string, any>[];
+    memberFingerprints?: Record<string, any>[];
+    graceRuleEnabled?: boolean;
+    graceDaysLimit?: number;
+  } = {}): IndexedRamFingerprint[] {
+    const membersArr = Array.isArray(members) ? members : [];
+    const extraFpArr = Array.isArray(memberFingerprints) ? memberFingerprints : [];
+
+    const extraByMemberId = new Map<string, Record<string, any>[]>();
+    for (const row of extraFpArr) {
+      if (!row || !row.member_id || !row.fingerprint_template) continue;
+      const mid = String(row.member_id).trim();
+      const bucket = extraByMemberId.get(mid) || [];
+      bucket.push(row);
+      extraByMemberId.set(mid, bucket);
+    }
+
+    const nextIndex: IndexedRamFingerprint[] = [];
+    const seenTemplatePerMember = new Set<string>();
+    const nextMembersMap = new Map<string, Record<string, any>>();
+    const membersForNative: Record<string, any>[] = [];
+
+    for (const rawMember of membersArr) {
+      if (!rawMember?.id) continue;
+      const memberId = String(rawMember.id).trim();
+      const enriched = enrichMember(rawMember);
+      const allowed =
+        enriched.estadoVencimiento !== 'vencido' ||
+        (Boolean(graceRuleEnabled) && enriched.diasVencido <= (Number(graceDaysLimit) || 1));
+      const memberName = String(rawMember.nombre || rawMember.name || 'Socio').trim();
+      const phone = String(rawMember.telefono || rawMember.phone || '').trim();
+      const expiryDate = String(
+        rawMember.fechaVencimiento || rawMember.expiry_date || rawMember.expires_at || ''
+      ).slice(0, 10);
+      const status = String(rawMember.status || rawMember.estado || 'active');
+      const fpId = String(rawMember.fingerprint_id || rawMember.huellaId || memberId).trim();
+
+      const memberExtras = [
+        ...(Array.isArray(rawMember.memberFingerprints) ? rawMember.memberFingerprints : []),
+        ...(extraByMemberId.get(memberId) || []),
+      ];
+
+      nextMembersMap.set(memberId, rawMember);
+      membersForNative.push({
+        ...rawMember,
+        memberFingerprints: memberExtras,
+      });
+
+      const pushEntry = (tpl: string, fingerLabel: string, customId = '') => {
+        const cleanTpl = String(tpl || '').trim();
+        if (!cleanTpl) return;
+        const dedupKey = `${memberId}::${cleanTpl}`;
+        if (seenTemplatePerMember.has(dedupKey)) return;
+        seenTemplatePerMember.add(dedupKey);
+        nextIndex.push({
+          key: `${memberId}::${fingerLabel}::${nextIndex.length}`,
+          id: memberId,
+          memberId,
+          memberName,
+          phone,
+          huellaId: customId || fpId || memberId,
+          fingerprintId: customId || fpId || memberId,
+          fingerLabel,
+          template: cleanTpl,
+          status,
+          expiryDate,
+          allowed,
+        });
+      };
+
+      pushEntry(rawMember.huellaTemplate || rawMember.fingerprint_template || '', 'Principal', fpId);
+      pushEntry(
+        rawMember.huellaTemplateAlt || rawMember.fingerprint_template_alt || '',
+        'Alternativa',
+        fpId
+      );
+      for (const extra of memberExtras) {
+        pushEntry(
+          extra?.fingerprint_template || extra?.template || '',
+          extra?.finger_label || 'Adicional',
+          extra?.fingerprint_id || fpId
+        );
+      }
+    }
+
+    this.ramTemplates = nextIndex;
+    this.ramMembersById = nextMembersMap;
+
+    if (isNativeWebView2() && isHardwareWindowAllowed()) {
+      syncNativeMembersCache(gymId, membersForNative);
+    }
+
+    this.emitState({
+      ramTemplatesCount: nextIndex.length,
+      updatedAt: Date.now(),
+    });
+
+    return nextIndex;
+  }
+
+  getRamTemplates(): IndexedRamFingerprint[] {
+    return this.ramTemplates;
+  }
+
+  getRamMemberById(memberId: string): Record<string, any> | null {
+    if (!memberId) return null;
+    return this.ramMembersById.get(String(memberId).trim()) || null;
+  }
+
+  findDirectMatchInRam(scan: Record<string, any> | null | undefined): IndexedRamFingerprint | null {
+    if (!scan || this.ramTemplates.length === 0) return null;
+    const scanIdToken = String(scan.fingerprint_id || scan.huellaId || '').trim().toLowerCase();
+    const scanTplToken = String(scan.template || scan.templateBase64 || '').trim();
+    if (!scanIdToken && !scanTplToken) return null;
+
+    for (const entry of this.ramTemplates) {
+      const eId = String(entry.fingerprintId || entry.huellaId || '').trim().toLowerCase();
+      if (scanIdToken && eId && eId !== 'activa' && eId === scanIdToken) {
+        return entry;
+      }
+      if (scanTplToken && entry.template === scanTplToken) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  emitUnknownFingerprintGlobal(detail: Record<string, any>): void {
+    if (typeof window === 'undefined' || !isHardwareWindowAllowed()) return;
+    try {
+      window.dispatchEvent(new CustomEvent('jso:unknown-fingerprint', { detail }));
+    } catch {
+      // ignore event error
+    }
+  }
+
+  /**
    * Recarga de inmediato las plantillas biométricas en memoria y en el caché del lector
    * para que el siguiente toque reconozca al socio recién vinculado sin reiniciar la app.
    */
   async reloadTemplates({
     gymId = 'default',
     members = [],
+    memberFingerprints = [],
+    graceRuleEnabled = false,
+    graceDaysLimit = 1,
   }: {
     gymId?: string;
     members?: Record<string, any>[];
+    memberFingerprints?: Record<string, any>[];
+    graceRuleEnabled?: boolean;
+    graceDaysLimit?: number;
   } = {}): Promise<void> {
-    if (isNativeWebView2()) {
-      syncNativeMembersCache(gymId, members);
-    } else {
+    this.syncRamTemplatesIndex({
+      gymId,
+      members,
+      memberFingerprints,
+      graceRuleEnabled,
+      graceDaysLimit,
+    });
+    if (!isNativeWebView2() && isHardwareWindowAllowed()) {
       await setBridgeListenerMode('verify').catch(() => {});
     }
-    this.emitState({
-      updatedAt: Date.now(),
-    });
   }
 }
 
