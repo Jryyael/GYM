@@ -30,6 +30,7 @@ function createDraftMemberUuid() {
 
 export default function MemberFormModal({
   member,
+  initialFingerprint = null,
   planPrices,
   gymConfig,
   usbReader,
@@ -56,10 +57,15 @@ export default function MemberFormModal({
   );
   const [fotoUrl, setFotoUrl] = useState(member?.fotoUrl || '');
   const [huellaId, setHuellaId] = useState(
-    member?.huellaId || member?.fingerprint_id || ''
+    member?.huellaId ||
+      member?.fingerprint_id ||
+      (initialFingerprint?.huellaTemplate ? effectiveMemberId : '')
   );
   const [huellaTemplate, setHuellaTemplate] = useState(
-    member?.huellaTemplate || member?.fingerprint_template || ''
+    member?.huellaTemplate ||
+      member?.fingerprint_template ||
+      initialFingerprint?.huellaTemplate ||
+      ''
   );
   const [huellaFpHash, setHuellaFpHash] = useState(member?.huellaFpHash || '');
   const [huellaFormat, setHuellaFormat] = useState(member?.huellaFormat || '');

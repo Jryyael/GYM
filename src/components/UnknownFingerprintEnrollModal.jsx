@@ -1,10 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Check, Fingerprint, Search, UserCheck, X } from 'lucide-react';
+import { AlertCircle, Check, Fingerprint, Search, UserCheck, UserPlus, X } from 'lucide-react';
 import { normalizeText } from '../utils/memberEnrich';
-import {
-  captureBridgeFingerprint,
-  subscribeBridgeEvents,
-} from '../services/hardwareBridge';
+import { captureBridgeFingerprint } from '../services/hardwareBridge';
+import fingerprintService from '../services/fingerprintService';
 import SafeImage from './SafeImage';
 
 function isValidEnrolledTemplate(tpl) {
@@ -28,6 +26,7 @@ export default function UnknownFingerprintEnrollModal({
   pendingScan,
   members = [],
   onLinkFingerprint,
+  onRegisterNewMember,
   onClose,
 }) {
   const [search, setSearch] = useState('');
@@ -69,7 +68,7 @@ export default function UnknownFingerprintEnrollModal({
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    const unsub = subscribeBridgeEvents({
+    const unsub = fingerprintService.subscribeEvents({
       onScan: (evt) => {
         if (!evt || evt.mode !== 'enroll') return;
         if (evt.type === 'retry') {
@@ -209,17 +208,17 @@ export default function UnknownFingerprintEnrollModal({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg rounded-2xl border border-neutral-200 bg-white text-neutral-950 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
       >
-        <div className="flex items-center justify-between gap-3 bg-neutral-950 px-5 py-4 text-white">
+        <div className="flex items-center justify-between gap-3 bg-[#09090B] px-5 py-4 text-white border-b border-zinc-800">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-9 w-9 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0">
-              <Fingerprint className="h-5 w-5 text-amber-300" />
+            <div className="h-9 w-9 rounded-xl bg-[#E10600]/20 border border-[#E10600]/50 flex items-center justify-center shrink-0">
+              <Fingerprint className="h-5 w-5 text-[#E10600]" />
             </div>
             <div className="min-w-0">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                Torniquete bloqueado · Sin coincidencia previa
+              <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                Huella no registrada · Sin coincidencia en el padrón
               </div>
-              <h3 className="text-sm sm:text-base font-extrabold truncate">
-                Huella nueva detectada · ¿A qué socio deseas vincularla?
+              <h3 className="text-sm sm:text-base font-black text-white truncate">
+                ¿A quién quieres asociar esta huella?
               </h3>
             </div>
           </div>
@@ -363,31 +362,53 @@ export default function UnknownFingerprintEnrollModal({
             )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              disabled={!selectedMember || isSaving || isCapturingReader}
-              onClick={handleConfirmLink}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-45 cursor-pointer"
-            >
-              <UserCheck className="h-4 w-4" />
-              {isSaving
-                ? 'Guardando en Supabase...'
-                : isCapturingReader
-                ? `Enrolando (${enrollStep}/4)...`
-                : selectedMember
-                ? hasValidTemplate
-                  ? `Vincular a ${selectedMember.nombre || selectedMember.name}`
-                  : `Capturar (4 toques) y Vincular a ${selectedMember.nombre || selectedMember.name}`
-                : 'Selecciona un socio'}
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-200">
+            {onRegisterNewMember ? (
+              <button
+                type="button"
+                disabled={isSaving || isCapturingReader}
+                onClick={() =>
+                  onRegisterNewMember({
+                    huellaTemplate: hasValidTemplate ? capturedTemplate : '',
+                    huellaId: capturedId,
+                    sample: pendingScan?.sample || '',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#09090B] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-zinc-800 disabled:opacity-45 cursor-pointer"
+              >
+                <UserPlus className="h-4 w-4 text-[#E10600]" />
+                Registrar socio nuevo
+              </button>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-neutral-300 bg-white px-4 py-2 text-xs font-bold text-neutral-800 hover:bg-neutral-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!selectedMember || isSaving || isCapturingReader}
+                onClick={handleConfirmLink}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-45 cursor-pointer"
+              >
+                <UserCheck className="h-4 w-4" />
+                {isSaving
+                  ? 'Guardando en Supabase...'
+                  : isCapturingReader
+                  ? `Enrolando (${enrollStep}/4)...`
+                  : selectedMember
+                  ? hasValidTemplate
+                    ? `Asociar a ${selectedMember.nombre || selectedMember.name}`
+                    : `Capturar (4 toques) y Vincular a ${selectedMember.nombre || selectedMember.name}`
+                  : 'Selecciona un socio'}
+              </button>
+            </div>
           </div>
         </div>
       </div>

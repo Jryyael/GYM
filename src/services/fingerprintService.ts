@@ -4,6 +4,7 @@ import {
   requestNativeReadFingerprint,
   setBridgeListenerMode,
   subscribeBridgeEvents,
+  syncNativeMembersCache,
   waitForBridgeNextScan,
 } from './hardwareBridge';
 
@@ -407,6 +408,27 @@ class FingerprintSingletonService {
     } finally {
       this.emitState({ restartPending: false });
     }
+  }
+
+  /**
+   * Recarga de inmediato las plantillas biométricas en memoria y en el caché del lector
+   * para que el siguiente toque reconozca al socio recién vinculado sin reiniciar la app.
+   */
+  async reloadTemplates({
+    gymId = 'default',
+    members = [],
+  }: {
+    gymId?: string;
+    members?: Record<string, any>[];
+  } = {}): Promise<void> {
+    if (isNativeWebView2()) {
+      syncNativeMembersCache(gymId, members);
+    } else {
+      await setBridgeListenerMode('verify').catch(() => {});
+    }
+    this.emitState({
+      updatedAt: Date.now(),
+    });
   }
 }
 

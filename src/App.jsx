@@ -12,6 +12,7 @@ import ShiftHandoverConfirmModal from './components/ShiftHandoverConfirmModal';
 import SupportTicketModal from './components/SupportTicketModal';
 import ThermalReceiptPrintHost from './components/ThermalReceiptPrint';
 import UnknownFingerprintEnrollModal from './components/UnknownFingerprintEnrollModal';
+import MemberFormModal from './components/MemberFormModal';
 import JriCommandPage from './components/JriCommandPage';
 import BlackHorseLogo from './components/BlackHorseLogo';
 import JsoLogo from './components/JsoLogo';
@@ -304,6 +305,7 @@ export default function App() {
   const [missingPhoneAlertMember, setMissingPhoneAlertMember] = useState(null);
   const [isSavingMissingPhone, setIsSavingMissingPhone] = useState(false);
   const [pendingUnknownFingerprint, setPendingUnknownFingerprint] = useState(null);
+  const [newMemberFingerprintDraft, setNewMemberFingerprintDraft] = useState(null);
   const [preselectedMemberId, setPreselectedMemberId] = useState(null);
   const [initialPosTab, setInitialPosTab] = useState(null);
   const [initialCajaTab, setInitialCajaTab] = useState('inventario');
@@ -376,6 +378,10 @@ export default function App() {
   scopedMembersRef.current = scopedMembers;
   const handleSimulateCheckInRef = React.useRef(null);
   const showToastRef = React.useRef(null);
+  const pendingUnknownFingerprintRef = React.useRef(pendingUnknownFingerprint);
+  pendingUnknownFingerprintRef.current = pendingUnknownFingerprint;
+  const newMemberFingerprintDraftRef = React.useRef(newMemberFingerprintDraft);
+  newMemberFingerprintDraftRef.current = newMemberFingerprintDraft;
   const scopedMachines = useMemo(
     () => filterCollectionByGymId(gymState.machines, activeGymId),
     [gymState.machines, activeGymId]
@@ -1398,9 +1404,11 @@ export default function App() {
         !scan ||
         scan.ok === false ||
         !scan.sample ||
-        !autoCheckinEnabledRef.current ||
+        (userOverrodeAutoRef.current && !autoCheckinEnabledRef.current) ||
         enrollmentPausedRef.current ||
-        operatorLocked
+        operatorLocked ||
+        pendingUnknownFingerprintRef.current ||
+        newMemberFingerprintDraftRef.current
       ) {
         return;
       }
@@ -1464,6 +1472,10 @@ export default function App() {
           setAutoUnrecognizedAlert('Huella nueva detectada · Vincular en recepción');
           setPendingUnknownFingerprint({
             template: scan.template || scan.sample || '',
+            templateBase64:
+              scan.templateBase64 ||
+              (String(scan.template || '').length >= 800 ? scan.template : '') ||
+              '',
             sample: scan.sample || '',
             huellaId: scan.huellaId || `FP-${Date.now().toString().slice(-6)}`,
           });
@@ -1567,7 +1579,13 @@ export default function App() {
           return;
         }
 
-        if (res?.ok && !res?.verified) {
+        if (
+          !res?.verified &&
+          !res?.unreachable &&
+          !res?.timeout &&
+          !res?.aborted &&
+          !res?.pendingNativeTouch
+        ) {
           broadcastJsoCheckinDisplay({
             memberId: '',
             nombre: 'Huella nueva detectada',
@@ -1576,11 +1594,17 @@ export default function App() {
             timestamp: Date.now(),
           });
           setAutoUnrecognizedAlert('Huella nueva detectada · Vincular al socio');
-          setPendingUnknownFingerprint({
-            template: scan.template || scan.sample || '',
-            sample: scan.sample || '',
-            huellaId: scan.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-          });
+          if (!pendingUnknownFingerprintRef.current && !newMemberFingerprintDraftRef.current) {
+            setPendingUnknownFingerprint({
+              template: scan.template || scan.sample || '',
+              templateBase64:
+                scan.templateBase64 ||
+                (String(scan.template || '').length >= 800 ? scan.template : '') ||
+                '',
+              sample: scan.sample || '',
+              huellaId: scan.huellaId || `FP-${Date.now().toString().slice(-6)}`,
+            });
+          }
           setTimeout(() => {
             if (!cancelled) setAutoUnrecognizedAlert('');
           }, 3000);
@@ -1640,9 +1664,11 @@ export default function App() {
         if (
           cancelled ||
           !evt ||
-          !autoCheckinEnabledRef.current ||
+          (userOverrodeAutoRef.current && !autoCheckinEnabledRef.current) ||
           enrollmentPausedRef.current ||
-          operatorLocked
+          operatorLocked ||
+          pendingUnknownFingerprintRef.current ||
+          newMemberFingerprintDraftRef.current
         ) {
           return;
         }
@@ -1663,10 +1689,28 @@ export default function App() {
             }) || null;
 
           if (!exactMatchedMember) {
-            setAutoUnrecognizedAlert(`Huella (${cleanId}) sin socio vinculado en este gimnasio`);
+            const fallbackFpId =
+              cleanId && cleanId !== 'ACTIVA'
+                ? cleanId
+                : evt.huellaId || `FP-${Date.now().toString().slice(-6)}`;
+            const rawTpl = String(evt.templateBase64 || evt.sampleBase64 || '').trim();
+            broadcastJsoCheckinDisplay({
+              memberId: '',
+              nombre: 'Huella nueva detectada',
+              motivo: 'Torniquete cerrado · Selecciona al socio para vincularla.',
+              status: 'unknown',
+              timestamp: Date.now(),
+            });
+            setAutoUnrecognizedAlert(`Huella (${fallbackFpId}) sin socio vinculado en este gimnasio`);
+            setPendingUnknownFingerprint({
+              template: rawTpl,
+              templateBase64: String(evt.templateBase64 || '').trim(),
+              sample: evt.sampleBase64 || rawTpl,
+              huellaId: fallbackFpId,
+            });
             setTimeout(() => {
               if (!cancelled) setAutoUnrecognizedAlert('');
-            }, 3000);
+            }, 3500);
             return;
           }
 
@@ -1739,6 +1783,7 @@ export default function App() {
           return;
         }
 
+        const rawUnmatchedTpl = String(evt.templateBase64 || evt.sampleBase64 || '').trim();
         broadcastJsoCheckinDisplay({
           memberId: '',
           nombre: 'Huella nueva detectada',
@@ -1748,8 +1793,8 @@ export default function App() {
         });
         setAutoUnrecognizedAlert('Huella nueva detectada · Vincular al socio');
         setPendingUnknownFingerprint({
-          template: '',
-          templateBase64: '',
+          template: rawUnmatchedTpl,
+          templateBase64: String(evt.templateBase64 || '').trim(),
           sample: evt.sampleBase64 || evt.templateBase64 || '',
           huellaId: evt.huellaId || `FP-${Date.now().toString().slice(-6)}`,
         });
@@ -3363,6 +3408,221 @@ export default function App() {
     showToast(`${nombre} agregado al ticket de Caja. Confirma el cobro para aplicar.`);
   };
 
+  /** Guarda o actualiza un socio desde Recepción o desde el modal de huella no registrada. */
+  const handleSaveMemberFromReception = async (payload) => {
+    const isCreate = payload.isNewMember === true || !payload.id;
+    const shouldQueueInitialPayment = isCreate && payload.cobrarAhora !== false;
+    const savePayload = shouldQueueInitialPayment ? { ...payload, cobrarAhora: false } : payload;
+    const prevStateSnapshot = gymStateRef.current;
+    let ok = null;
+    let directSavedMember = null;
+    try {
+      const {
+        state: nextState,
+        member: createdOrUpdatedMember,
+        message,
+      } = saveMemberProfile(gymStateRef.current, savePayload);
+      commitGymState(nextState);
+      ok = nextState;
+      directSavedMember = createdOrUpdatedMember || null;
+      if (message) showToast(message);
+    } catch (err) {
+      const errMsg = err?.message || 'No se pudo guardar el socio.';
+      showToast({ message: errMsg, variant: 'error', durationMs: 5000 });
+      return { ok: false, message: errMsg };
+    }
+
+    if (ok) {
+      const targetMemberId = String(directSavedMember?.id || payload.id || '').trim();
+      const savedMemberRecord =
+        directSavedMember ||
+        (targetMemberId ? (ok.members || []).find((m) => m.id === targetMemberId) || null : null);
+      const explicitPin = payload.pinPortal ?? payload.pin;
+      const nowUpdatedAt = payload.updated_at || new Date().toISOString();
+      const mergedTemplate = String(
+        savedMemberRecord?.fingerprint_template ||
+          savedMemberRecord?.huellaTemplate ||
+          payload.huellaTemplate ||
+          ''
+      ).trim();
+      const rawFpId = String(
+        savedMemberRecord?.fingerprint_id || savedMemberRecord?.huellaId || payload.huellaId || ''
+      ).trim();
+      const mergedFpId =
+        rawFpId && rawFpId.toUpperCase() !== 'ACTIVA'
+          ? rawFpId
+          : mergedTemplate && targetMemberId
+          ? targetMemberId
+          : '';
+      const syncedMembersList = (ok.members || []).map((m) =>
+        m.id === targetMemberId
+          ? {
+              ...m,
+              fingerprint_id: mergedFpId || m.fingerprint_id || '',
+              huellaId: mergedFpId || m.huellaId || '',
+            }
+          : m
+      );
+      const syncedScopedMembers = filterCollectionByGymId(syncedMembersList, activeGymId);
+      scopedMembersRef.current = syncedScopedMembers;
+      const cloudMemberPayload = {
+        ...payload,
+        ...(savedMemberRecord || {}),
+        id: targetMemberId,
+        fingerprint_template: mergedTemplate,
+        huellaTemplate: mergedTemplate,
+        fingerprint_id: mergedFpId,
+        huellaId: mergedFpId,
+        updated_at: nowUpdatedAt,
+      };
+
+      syncNativeMembersCache(activeGymId, syncedMembersList);
+      if (mergedTemplate && targetMemberId) {
+        syncNativeMemberTemplate({
+          memberId: targetMemberId,
+          memberName: savedMemberRecord?.nombre || payload.nombre || 'Socio',
+          status: savedMemberRecord?.status || 'active',
+          fingerprint_template: mergedTemplate,
+          fingerprintId: mergedFpId || targetMemberId,
+          gymId: savedMemberRecord?.gym_id || activeGymId,
+        });
+      }
+      fingerprintService.reloadTemplates({ gymId: activeGymId, members: syncedScopedMembers });
+
+      if (!isCreate && targetMemberId) {
+        if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+          const cloudRes = await upsertMemberToCloud(cloudMemberPayload, ok);
+          if (!cloudRes?.ok) {
+            if (cloudRes?.isNetworkError) {
+              setCloudReachable(false);
+              syncOrQueueOperation('UPDATE_MEMBER', {
+                ...cloudMemberPayload,
+                member: cloudMemberPayload,
+              });
+            } else {
+              const errMsg = cloudRes?.message || 'Supabase rechazó la actualización del socio.';
+              setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
+              showToast({
+                message: `Error Supabase: ${errMsg}`,
+                variant: 'error',
+                durationMs: 5000,
+              });
+              return { ok: false, message: errMsg };
+            }
+          } else {
+            setCloudSyncBanner({
+              ok: true,
+              message: cloudRes.message || '✅ Socio actualizado en Supabase',
+            });
+          }
+        } else {
+          syncOrQueueOperation('UPDATE_MEMBER', {
+            ...cloudMemberPayload,
+            member: cloudMemberPayload,
+          });
+        }
+      } else {
+        const createdMember = savedMemberRecord;
+        const createPayload = {
+          id: createdMember?.id || targetMemberId,
+          nombre: createdMember?.nombre || payload.nombre,
+          telefono: createdMember?.telefono ?? payload.telefono,
+          ...(explicitPin ? { pinPortal: explicitPin, pin: explicitPin } : {}),
+          fotoUrl: payload.fotoUrl,
+          huellaId: mergedFpId,
+          fingerprint_id: mergedFpId,
+          huellaTemplate: mergedTemplate,
+          fingerprint_template: mergedTemplate,
+          huellaFpHash: payload.huellaFpHash,
+          huellaFormat: payload.huellaFormat,
+          huellaPuertoUsb: payload.huellaPuertoUsb,
+          sexo: payload.sexo,
+          objetivo: payload.objetivo,
+          nivel: payload.nivel,
+          estaturaCm: payload.estaturaCm,
+          tarifaHabitual: payload.feeType?.toLowerCase() || 'mensualidad',
+          montoMXN: 0,
+          metodo: payload.method?.toLowerCase() || 'efectivo',
+          cobrarAhora: false,
+          updated_at: createdMember?.updated_at || nowUpdatedAt,
+        };
+
+        if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+          const cloudRes = await insertMemberToCloud(cloudMemberPayload, ok);
+          if (!cloudRes?.ok) {
+            const errMsg = cloudRes?.message || 'Supabase rechazó el alta del socio.';
+            if (cloudRes?.isNetworkError) {
+              syncOrQueueOperation(
+                'CREATE_MEMBER',
+                {
+                  ...createPayload,
+                  member: cloudMemberPayload,
+                },
+                () => backendSync.createMember(createPayload)
+              );
+            } else {
+              commitGymState(prevStateSnapshot);
+              const revertedScoped = filterCollectionByGymId(
+                prevStateSnapshot?.members || [],
+                activeGymId
+              );
+              scopedMembersRef.current = revertedScoped;
+              fingerprintService.reloadTemplates({ gymId: activeGymId, members: revertedScoped });
+              setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
+              showToast({
+                message: `Error Supabase: ${errMsg}`,
+                variant: 'error',
+                durationMs: 5000,
+              });
+              return { ok: false, message: errMsg };
+            }
+          } else {
+            setCloudSyncBanner({
+              ok: true,
+              message: cloudRes.message || '✅ Socio registrado en Supabase',
+            });
+            if (backendOnline) {
+              backendSync.createMember(createPayload);
+            }
+          }
+        } else {
+          syncOrQueueOperation(
+            'CREATE_MEMBER',
+            {
+              ...createPayload,
+              member: cloudMemberPayload,
+            },
+            () => backendSync.createMember(createPayload)
+          );
+        }
+
+        if (shouldQueueInitialPayment && createdMember) {
+          const ticketPlan = payload.feeType || createdMember.tarifaHabitual || 'Mensualidad';
+          const configuredPrice =
+            gymStateRef.current?.gymConfig?.preciosPlanes?.[ticketPlan] ||
+            createdMember.montoHabitualMXN ||
+            750;
+          const ticketAmount = Math.max(
+            10,
+            Number(payload.amount) || Number(configuredPrice) || 750
+          );
+          const ticketMethod = payload.method || 'Efectivo';
+          pushMembershipToTicketAndOpenCaja({
+            nombre: `Membresía ${ticketPlan} - ${createdMember.nombre || payload.nombre || 'Socio'}`,
+            precioMXN: ticketAmount,
+            metodo: ticketMethod,
+            memberId: createdMember.id,
+            memberData: createdMember,
+            planId: ticketPlan,
+            planName: ticketPlan,
+            durationDays: payload.durationDays || null,
+          });
+        }
+      }
+    }
+    return Boolean(ok);
+  };
+
   /** Agrega un producto escaneado al ticket activo y salta directo a Caja -> Inventario / Mostrador. */
   const handleBarcodeMatchedProduct = (product) => {
     if (!product?.id) return;
@@ -3894,220 +4154,14 @@ export default function App() {
                 backendSync.cancelPaymentNotice(noticeId);
               }
             }}
-            onSaveMember={async (payload) => {
-              const isCreate = payload.isNewMember === true || !payload.id;
-              const shouldQueueInitialPayment = isCreate && payload.cobrarAhora !== false;
-              const savePayload = shouldQueueInitialPayment
-                ? { ...payload, cobrarAhora: false }
-                : payload;
-              const prevStateSnapshot = gymStateRef.current;
-              let ok = null;
-              let directSavedMember = null;
-              try {
-                const {
-                  state: nextState,
-                  member: createdOrUpdatedMember,
-                  message,
-                } = saveMemberProfile(gymStateRef.current, savePayload);
-                commitGymState(nextState);
-                ok = nextState;
-                directSavedMember = createdOrUpdatedMember || null;
-                if (message) showToast(message);
-              } catch (err) {
-                const errMsg = err?.message || 'No se pudo guardar el socio.';
-                showToast({ message: errMsg, variant: 'error', durationMs: 5000 });
-                return { ok: false, message: errMsg };
-              }
-
-              if (ok) {
-                const targetMemberId = String(directSavedMember?.id || payload.id || '').trim();
-                const savedMemberRecord =
-                  directSavedMember ||
-                  (targetMemberId ? (ok.members || []).find((m) => m.id === targetMemberId) || null : null);
-                const explicitPin = payload.pinPortal ?? payload.pin;
-                const nowUpdatedAt = payload.updated_at || new Date().toISOString();
-                const mergedTemplate = String(
-                  savedMemberRecord?.fingerprint_template ||
-                    savedMemberRecord?.huellaTemplate ||
-                    payload.huellaTemplate ||
-                    ''
-                ).trim();
-                const rawFpId = String(
-                  savedMemberRecord?.fingerprint_id ||
-                    savedMemberRecord?.huellaId ||
-                    payload.huellaId ||
-                    ''
-                ).trim();
-                const mergedFpId =
-                  rawFpId && rawFpId.toUpperCase() !== 'ACTIVA'
-                    ? rawFpId
-                    : mergedTemplate && targetMemberId
-                    ? targetMemberId
-                    : '';
-                const syncedMembersList = (ok.members || []).map((m) =>
-                  m.id === targetMemberId
-                    ? {
-                        ...m,
-                        fingerprint_id: mergedFpId || m.fingerprint_id || '',
-                        huellaId: mergedFpId || m.huellaId || '',
-                      }
-                    : m
-                );
-                const cloudMemberPayload = {
-                  ...payload,
-                  ...(savedMemberRecord || {}),
-                  id: targetMemberId,
-                  fingerprint_template: mergedTemplate,
-                  huellaTemplate: mergedTemplate,
-                  fingerprint_id: mergedFpId,
-                  huellaId: mergedFpId,
-                  updated_at: nowUpdatedAt,
-                };
-
-                syncNativeMembersCache(activeGymId, syncedMembersList);
-                if (mergedTemplate && targetMemberId) {
-                  syncNativeMemberTemplate({
-                    memberId: targetMemberId,
-                    memberName: savedMemberRecord?.nombre || payload.nombre || 'Socio',
-                    status: savedMemberRecord?.status || 'active',
-                    fingerprint_template: mergedTemplate,
-                    fingerprintId: mergedFpId || targetMemberId,
-                    gymId: savedMemberRecord?.gym_id || activeGymId,
-                  });
-                }
-
-                if (!isCreate && targetMemberId) {
-                  if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
-                    const cloudRes = await upsertMemberToCloud(cloudMemberPayload, ok);
-                    if (!cloudRes?.ok) {
-                      if (cloudRes?.isNetworkError) {
-                        setCloudReachable(false);
-                        syncOrQueueOperation('UPDATE_MEMBER', {
-                          ...cloudMemberPayload,
-                          member: cloudMemberPayload,
-                        });
-                      } else {
-                        const errMsg =
-                          cloudRes?.message || 'Supabase rechazó la actualización del socio.';
-                        setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
-                        showToast({
-                          message: `Error Supabase: ${errMsg}`,
-                          variant: 'error',
-                          durationMs: 5000,
-                        });
-                        return { ok: false, message: errMsg };
-                      }
-                    } else {
-                      setCloudSyncBanner({
-                        ok: true,
-                        message: cloudRes.message || `✅ Socio actualizado en Supabase`,
-                      });
-                    }
-                  } else {
-                    syncOrQueueOperation('UPDATE_MEMBER', {
-                      ...cloudMemberPayload,
-                      member: cloudMemberPayload,
-                    });
-                  }
-                } else {
-                  const createdMember = savedMemberRecord;
-                  const createPayload = {
-                    id: createdMember?.id || targetMemberId,
-                    nombre: createdMember?.nombre || payload.nombre,
-                    telefono: createdMember?.telefono ?? payload.telefono,
-                    ...(explicitPin ? { pinPortal: explicitPin, pin: explicitPin } : {}),
-                    fotoUrl: payload.fotoUrl,
-                    huellaId: mergedFpId,
-                    fingerprint_id: mergedFpId,
-                    huellaTemplate: mergedTemplate,
-                    fingerprint_template: mergedTemplate,
-                    huellaFpHash: payload.huellaFpHash,
-                    huellaFormat: payload.huellaFormat,
-                    huellaPuertoUsb: payload.huellaPuertoUsb,
-                    sexo: payload.sexo,
-                    objetivo: payload.objetivo,
-                    nivel: payload.nivel,
-                    estaturaCm: payload.estaturaCm,
-                    tarifaHabitual: payload.feeType?.toLowerCase() || 'mensualidad',
-                    montoMXN: 0,
-                    metodo: payload.method?.toLowerCase() || 'efectivo',
-                    cobrarAhora: false,
-                    updated_at: createdMember?.updated_at || nowUpdatedAt,
-                  };
-
-                  if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
-                    const cloudRes = await insertMemberToCloud(cloudMemberPayload, ok);
-                    if (!cloudRes?.ok) {
-                      const errMsg =
-                        cloudRes?.message || 'Supabase rechazó el alta del socio.';
-                      if (cloudRes?.isNetworkError) {
-                        syncOrQueueOperation(
-                          'CREATE_MEMBER',
-                          {
-                            ...createPayload,
-                            member: cloudMemberPayload,
-                          },
-                          () => backendSync.createMember(createPayload)
-                        );
-                      } else {
-                        commitGymState(prevStateSnapshot);
-                        setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
-                        showToast({
-                          message: `Error Supabase: ${errMsg}`,
-                          variant: 'error',
-                          durationMs: 5000,
-                        });
-                        return { ok: false, message: errMsg };
-                      }
-                    } else {
-                      setCloudSyncBanner({
-                        ok: true,
-                        message: cloudRes.message || `✅ Socio registrado en Supabase`,
-                      });
-                      if (backendOnline) {
-                        backendSync.createMember(createPayload);
-                      }
-                    }
-                  } else {
-                    syncOrQueueOperation(
-                      'CREATE_MEMBER',
-                      {
-                        ...createPayload,
-                        member: cloudMemberPayload,
-                      },
-                      () => backendSync.createMember(createPayload)
-                    );
-                  }
-
-                  if (shouldQueueInitialPayment && createdMember) {
-                    const ticketPlan =
-                      payload.feeType || createdMember.tarifaHabitual || 'Mensualidad';
-                    const configuredPrice =
-                      gymState.gymConfig?.preciosPlanes?.[ticketPlan] ||
-                      createdMember.montoHabitualMXN ||
-                      750;
-                    const ticketAmount =
-                      Math.max(10, Number(payload.amount) || Number(configuredPrice) || 750);
-                    const ticketMethod = payload.method || 'Efectivo';
-                    pushMembershipToTicketAndOpenCaja({
-                      nombre: `Membresía ${ticketPlan} - ${createdMember.nombre || payload.nombre || 'Socio'}`,
-                      precioMXN: ticketAmount,
-                      metodo: ticketMethod,
-                      memberId: createdMember.id,
-                      memberData: createdMember,
-                      planId: ticketPlan,
-                      planName: ticketPlan,
-                      durationDays: payload.durationDays || null,
-                    });
-                  }
-                }
-              }
-              return Boolean(ok);
-            }}
+            onSaveMember={handleSaveMemberFromReception}
             onRegisterFingerprint={async (payload) => {
               const ok = applyServiceTransition(registerMemberFingerprint, payload);
               if (ok && payload?.memberId) {
                 const updatedMember = (ok.members || []).find((m) => m.id === payload.memberId);
+                const nextScoped = filterCollectionByGymId(ok.members || [], activeGymId);
+                scopedMembersRef.current = nextScoped;
+                fingerprintService.reloadTemplates({ gymId: activeGymId, members: nextScoped });
                 const tpl = String(payload.huellaTemplate || '').trim();
                 const fpId = String(payload.huellaId || '').trim();
                 if (tpl) {
@@ -4320,7 +4374,8 @@ export default function App() {
                 handoverConfirmIntent ||
                 barcodeDraftForNewProduct ||
                 operatorLocked ||
-                pendingUnknownFingerprint
+                pendingUnknownFingerprint ||
+                newMemberFingerprintDraft
             )}
             onManualOpenTurnstile={(opts = {}) => {
               const pulseMs = Number(opts.pulseMs) || 600;
@@ -4597,48 +4652,118 @@ export default function App() {
           members={scopedMembers}
           onLinkFingerprint={async ({ member, fingerprintTemplate, fingerprintId }) => {
             if (!member?.id) return { ok: false, message: 'Socio inválido.' };
-            applyServiceTransition(registerMemberFingerprint, {
+            const resolvedFpId =
+              fingerprintId && String(fingerprintId).trim().toUpperCase() !== 'ACTIVA'
+                ? String(fingerprintId).trim()
+                : member.id;
+            const nextState = applyServiceTransition(registerMemberFingerprint, {
               memberId: member.id,
-              huellaId: fingerprintId,
+              huellaId: resolvedFpId,
               huellaTemplate: fingerprintTemplate,
               puertoUsb: gymStateRef.current?.gymConfig?.usbReader?.puerto || 'U.are.U 4500',
             });
+            if (nextState) {
+              const nextScopedMembers = filterCollectionByGymId(
+                nextState.members || [],
+                activeGymId
+              );
+              scopedMembersRef.current = nextScopedMembers;
+              syncNativeMembersCache(activeGymId, nextState.members || []);
+              fingerprintService.reloadTemplates({
+                gymId: activeGymId,
+                members: nextScopedMembers,
+              });
+            }
             syncNativeMemberTemplate({
               memberId: member.id,
               memberName: member.nombre || member.name || 'Socio',
               status: member.status || 'active',
               fingerprint_template: fingerprintTemplate,
-              fingerprintId,
+              fingerprintId: resolvedFpId,
               gymId: member.gym_id || activeGymId,
             });
-            const cloudRes = await saveMemberFingerprintToCloud({
-              memberId: member.id,
-              gymId: member.gym_id || activeGymId,
-              fingerprintTemplate,
-              fingerprintId,
-            });
-            if (cloudRes?.ok) {
-              setCloudSyncBanner({
-                ok: true,
-                message: `✅ Huella vinculada a ${member.nombre || member.name} en Supabase`,
+            let cloudRes = { ok: true };
+            if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+              cloudRes = await saveMemberFingerprintToCloud({
+                memberId: member.id,
+                gymId: member.gym_id || activeGymId,
+                fingerprintTemplate,
+                fingerprintId: resolvedFpId,
               });
-              showToast(`✅ Huella vinculada a ${member.nombre || member.name} (${fingerprintId})`);
+              if (cloudRes?.ok) {
+                setCloudSyncBanner({
+                  ok: true,
+                  message: `✅ Huella vinculada a ${member.nombre || member.name} en Supabase`,
+                });
+                showToast(
+                  `✅ Huella vinculada a ${member.nombre || member.name} (${resolvedFpId})`
+                );
+              } else if (cloudRes?.isNetworkError) {
+                setCloudReachable(false);
+                syncOrQueueOperation('UPDATE_FINGERPRINT', {
+                  id: member.id,
+                  memberId: member.id,
+                  gymId: member.gym_id || activeGymId,
+                  fingerprintTemplate,
+                  fingerprintId: resolvedFpId,
+                  memberSnapshot: member,
+                });
+                cloudRes = { ok: true, queuedOffline: true };
+                showToast(
+                  `✅ Huella vinculada localmente (${member.nombre || member.name}). Se sincronizará al volver la red.`
+                );
+              } else {
+                const errMsg = cloudRes?.message || 'Supabase rechazó la actualización de huella.';
+                setCloudSyncBanner({
+                  ok: false,
+                  message: `Error guardando huella en Supabase: ${errMsg}`,
+                });
+                showToast({
+                  message: `Error Supabase: ${errMsg}`,
+                  variant: 'error',
+                  durationMs: 5000,
+                });
+              }
             } else {
-              const errMsg = cloudRes?.message || 'Supabase rechazó la actualización de huella.';
-              setCloudSyncBanner({
-                ok: false,
-                message: `Error guardando huella en Supabase: ${errMsg}`,
-              });
-              showToast({
-                message: `Error Supabase: ${errMsg}`,
-                variant: 'error',
-                durationMs: 5000,
-              });
+              if (isSupabaseConfigured()) {
+                syncOrQueueOperation('UPDATE_FINGERPRINT', {
+                  id: member.id,
+                  memberId: member.id,
+                  gymId: member.gym_id || activeGymId,
+                  fingerprintTemplate,
+                  fingerprintId: resolvedFpId,
+                  memberSnapshot: member,
+                });
+              }
+              showToast(
+                `✅ Huella vinculada a ${member.nombre || member.name} (${resolvedFpId})`
+              );
             }
             setAutoUnrecognizedAlert('');
             return cloudRes;
           }}
+          onRegisterNewMember={(fpDraft) => {
+            setAutoUnrecognizedAlert('');
+            setPendingUnknownFingerprint(null);
+            setNewMemberFingerprintDraft(fpDraft);
+          }}
           onClose={() => setPendingUnknownFingerprint(null)}
+        />
+      )}
+
+      {newMemberFingerprintDraft && (
+        <MemberFormModal
+          member={null}
+          initialFingerprint={newMemberFingerprintDraft}
+          planPrices={gymState.gymConfig?.preciosPlanes}
+          gymConfig={gymState.gymConfig}
+          usbReader={gymState.gymConfig?.usbReader}
+          existingMembers={scopedMembers}
+          theme={theme}
+          isAdmin={isAdmin}
+          onClose={() => setNewMemberFingerprintDraft(null)}
+          onSaveMember={handleSaveMemberFromReception}
+          onProbeUsb={handleTestUsbReader}
         />
       )}
 
@@ -4730,7 +4855,13 @@ export default function App() {
           }
           isCashOpen={gymState.cashShiftSession?.isOpen !== false}
           isAdmin={isAdmin}
-          disabled={operatorLocked || monitorMode || Boolean(barcodeDraftForNewProduct)}
+          disabled={
+            operatorLocked ||
+            monitorMode ||
+            Boolean(barcodeDraftForNewProduct) ||
+            Boolean(pendingUnknownFingerprint) ||
+            Boolean(newMemberFingerprintDraft)
+          }
           onMemberQrOrBarcodeCheckin={(matchedMember) => {
             const res = handleSimulateCheckIn({
               memberId: matchedMember.id,
