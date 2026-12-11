@@ -54,19 +54,19 @@ import {
   fetchGymMachinesFromCloud,
   fetchGymSchedulesFromCloud,
   fetchLatestMemberCoachRequestFromCloud,
+  fetchLiveMemberPortalSnapshot,
   fetchMemberEffectiveRoutineFromCloud,
   fetchMembershipPlansFromCloud,
   fetchStreakRoulettesFromCloud,
   finalizeStreakRouletteSpinInCloud,
   isSupabaseConfigured,
   loadCachedGymBranding,
-  pullGymDataFromCloud,
   registerMemberQrCheckinInCloud,
   resolveBrandingGymId,
   saveMemberBiometricsToCloud,
   saveMemberExerciseProgressInCloud,
   spinStreakRouletteInCloud,
-  subscribeRealtimeStreakRoulettes,
+  subscribeRealtimeMemberPortal,
 } from '../services/syncEngine';
 import {
   analyzeWorkoutProgressAndStaleSessions,
@@ -122,6 +122,7 @@ import {
   loadCoachSession,
   loadPortalSession,
   normalizePhone,
+  purgeLegacyMobilePortalCache,
   recordPortalLoginFailure,
   resolveMemberPortalPin,
   sanitizeMemberForClientPortal,
@@ -209,7 +210,10 @@ export default function MemberPortalPage({
     [gymState?.accessLogs, gymId]
   );
 
-  const [portalSession, setPortalSession] = useState(() => loadPortalSession());
+  const [portalSession, setPortalSession] = useState(() => {
+    purgeLegacyMobilePortalCache();
+    return loadPortalSession();
+  });
   const [activeCoachAccount, setActiveCoachAccount] = useState(() => {
     const savedCoach = loadCoachSession();
     if (!savedCoach) return null;
@@ -226,47 +230,51 @@ export default function MemberPortalPage({
     }
     return 'member';
   });
+  const hasCloudPortal = !isOfflineEffective && isSupabaseConfigured();
   const [sessionMemberId, setSessionMemberId] = useState(() => portalSession?.memberId || '');
-  const [remoteMember, setRemoteMember] = useState(() => portalSession?.memberSnapshot || null);
+  const [isLoadingPortalData, setIsLoadingPortalData] = useState(
+    () => Boolean(portalSession?.memberId) && !isOfflineEffective && isSupabaseConfigured()
+  );
+  const [remoteMember, setRemoteMember] = useState(() =>
+    !isOfflineEffective && isSupabaseConfigured() ? null : portalSession?.memberSnapshot || null
+  );
   const [remotePlan, setRemotePlan] = useState(() => portalSession?.monthlyPlan || null);
   const [remoteNotices, setRemoteNotices] = useState(() => portalSession?.paymentNotices || null);
   const [remoteFrequencyRequests, setRemoteFrequencyRequests] = useState(
-    () => portalSession?.frequencyRequests || []
+    () => (!isOfflineEffective && isSupabaseConfigured() ? [] : portalSession?.frequencyRequests || [])
   );
   const [remoteGym, setRemoteGym] = useState(() => portalSession?.portalGym || null);
   const [remoteAttendance, setRemoteAttendance] = useState(
-    () => portalSession?.attendanceSummary || null
+    () => (!isOfflineEffective && isSupabaseConfigured() ? null : portalSession?.attendanceSummary || null)
   );
-  const [remoteMembersPool, setRemoteMembersPool] = useState(
-    () => (Array.isArray(portalSession?.gymMembers) ? portalSession.gymMembers : [])
+  const [remoteMembersPool, setRemoteMembersPool] = useState(() =>
+    !isOfflineEffective && isSupabaseConfigured()
+      ? []
+      : Array.isArray(portalSession?.gymMembers)
+      ? portalSession.gymMembers
+      : []
   );
-  const [remoteAccessLogs, setRemoteAccessLogs] = useState(
-    () => (Array.isArray(portalSession?.accessLogs) ? portalSession.accessLogs : [])
+  const [remoteAccessLogs, setRemoteAccessLogs] = useState(() =>
+    !isOfflineEffective && isSupabaseConfigured()
+      ? []
+      : Array.isArray(portalSession?.accessLogs)
+      ? portalSession.accessLogs
+      : []
   );
 
   const effectiveMembersList = useMemo(() => {
-    if (remoteMembersPool.length === 0) return membersList;
-    const byId = new Map();
-    membersList.forEach((m) => {
-      if (m?.id) byId.set(m.id, m);
-    });
-    remoteMembersPool.forEach((m) => {
-      if (m?.id) byId.set(m.id, m);
-    });
-    return Array.from(byId.values());
-  }, [membersList, remoteMembersPool]);
+    if (hasCloudPortal) {
+      return remoteMembersPool;
+    }
+    return remoteMembersPool.length > 0 ? remoteMembersPool : membersList;
+  }, [hasCloudPortal, membersList, remoteMembersPool]);
 
   const effectiveAccessLogsList = useMemo(() => {
-    if (remoteAccessLogs.length === 0) return accessLogsList;
-    const byId = new Map();
-    accessLogsList.forEach((l) => {
-      if (l?.id) byId.set(l.id, l);
-    });
-    remoteAccessLogs.forEach((l) => {
-      if (l?.id) byId.set(l.id, l);
-    });
-    return Array.from(byId.values());
-  }, [accessLogsList, remoteAccessLogs]);
+    if (hasCloudPortal) {
+      return remoteAccessLogs;
+    }
+    return remoteAccessLogs.length > 0 ? remoteAccessLogs : accessLogsList;
+  }, [hasCloudPortal, accessLogsList, remoteAccessLogs]);
 
   const [activeTab, setActiveTab] = useState(initialTab); // 'inicio' | 'rutinas' | 'qr' | 'comunidad' | 'perfil'
   const [routineSubTab, setRoutineSubTab] = useState(initialRoutineSubTab); // 'rutina' | 'peso' | 'progreso' | 'recomendaciones'
@@ -360,101 +368,175 @@ export default function MemberPortalPage({
   const [feedbackStatusMsg, setFeedbackStatusMsg] = useState('');
   const [feedbackErrorMsg, setFeedbackErrorMsg] = useState('');
 
-  // Mantener sesión del socio persistente durante recargas y actualizaciones Realtime (solo cerrar en Cerrar sesión)
+  // Consulta directa a Supabase y suscripción Realtime (`gym-realtime-sync`) sin pintar caché viejo
   useEffect(() => {
     const activeSession = portalSession || loadPortalSession();
     if (!activeSession?.memberId) {
+      setIsLoadingPortalData(false);
       return undefined;
     }
 
     if (!sessionMemberId) {
       setSessionMemberId(activeSession.memberId);
     }
-    if (!remoteMember && activeSession.memberSnapshot) {
-      setRemoteMember(sanitizeMemberForClientPortal(activeSession.memberSnapshot));
-    }
 
     if (!isOfflineEffective && isSupabaseConfigured()) {
       const targetGymId = activeSession.gym_id || gymId;
       let active = true;
-      fetchGymSchedulesFromCloud(targetGymId).then((schedRes) => {
-        if (active && schedRes?.ok && Array.isArray(schedRes.schedules)) {
-          setGymSchedules(schedRes.schedules);
-        }
-      });
-      fetchMembershipPlansFromCloud(targetGymId).then((plansRes) => {
-        if (active && plansRes?.ok && Array.isArray(plansRes.plans)) {
-          setMembershipPlans(plansRes.plans);
-        }
-      });
-      fetchStreakRoulettesFromCloud(targetGymId).then((roulRes) => {
-        if (active && roulRes?.ok && Array.isArray(roulRes.roulettes)) {
-          setStreakRoulettes(roulRes.roulettes);
-        }
-      });
-      const unsubRoulettes = subscribeRealtimeStreakRoulettes(targetGymId, (payload) => {
-        if (!active) return;
-        const nextRow = payload?.new;
-        const oldRow = payload?.old;
-        if (payload?.eventType === 'DELETE' && oldRow?.id) {
-          setStreakRoulettes((prev) => prev.filter((r) => r.id !== oldRow.id));
-        } else if (nextRow?.id) {
-          setStreakRoulettes((prev) => {
-            const exists = prev.some((r) => r.id === nextRow.id);
-            return exists
-              ? prev.map((r) => (r.id === nextRow.id ? nextRow : r))
-              : [...prev, nextRow];
-          });
-        } else {
-          fetchStreakRoulettesFromCloud(targetGymId).then((roulRes) => {
-            if (active && roulRes?.ok && Array.isArray(roulRes.roulettes)) {
-              setStreakRoulettes(roulRes.roulettes);
+      setIsLoadingPortalData((prev) => prev || !remoteMember);
+
+      fetchLiveMemberPortalSnapshot({
+        memberId: activeSession.memberId,
+        gymId: targetGymId,
+      })
+        .then((snapshot) => {
+          if (!active) return;
+          if (snapshot?.ok) {
+            setGymSchedules(snapshot.schedules || []);
+            setMembershipPlans(snapshot.plans || []);
+            setStreakRoulettes(snapshot.streakRoulettes || []);
+            setRemoteCoaches(snapshot.coaches || []);
+            setRemoteMachines(snapshot.machines || []);
+            setRemoteMemberRoutine(snapshot.memberRoutine || null);
+            setLatestCloudCoachReq(snapshot.latestCoachRequest || null);
+            if (Array.isArray(snapshot.coachRequests)) {
+              setRemoteFrequencyRequests(snapshot.coachRequests);
             }
-          });
-        }
-      });
-      pullGymDataFromCloud(targetGymId)
-        .then((cloudData) => {
-          if (!active || !cloudData?.ok) return;
-          if (Array.isArray(cloudData.streakRoulettes)) {
-            setStreakRoulettes(cloudData.streakRoulettes);
-          }
-          if (Array.isArray(cloudData.members) && cloudData.members.length > 0) {
-            setRemoteMembersPool(cloudData.members);
-            const freshMe = cloudData.members.find((m) => m.id === activeSession.memberId);
+            if (snapshot.gymRecord) {
+              setRemoteGym(snapshot.gymRecord);
+            }
+            setRemoteMembersPool(snapshot.members || []);
+            setRemoteAccessLogs(snapshot.accessLogs || []);
+
+            const freshMe = (snapshot.members || []).find((m) => m.id === activeSession.memberId);
             if (freshMe) {
               const sanitized = sanitizeMemberForClientPortal(enrichMember(freshMe));
               setRemoteMember(sanitized);
               try {
-                const updatedSess = savePortalSession({
+                savePortalSession({
                   ...activeSession,
                   memberSnapshot: sanitized,
-                  gymMembers: cloudData.members,
                 });
-                setPortalSession(updatedSess);
               } catch {
                 // ignore storage quota errors
               }
             }
           }
-          if (cloudData.gymConfig) {
-            setRemoteGym(cloudData.gymConfig);
-          }
-          if (Array.isArray(cloudData.accessLogs) && cloudData.accessLogs.length > 0) {
-            setRemoteAccessLogs(cloudData.accessLogs);
-          }
         })
         .catch(() => {
-          // Mantener la sesión actual aunque falle la recarga en segundo plano
+          // Mantener intento limpio sin inyectar datos ficticios
+        })
+        .finally(() => {
+          if (active) setIsLoadingPortalData(false);
         });
+
+      const unsubRealtime = subscribeRealtimeMemberPortal(targetGymId, (evt) => {
+        if (!active || !evt) return;
+        const { table, eventType, newRow, oldRow, hydratedMember, hydratedCheckin } = evt;
+
+        if (table === 'members') {
+          if (eventType === 'DELETE' && oldRow?.id) {
+            setRemoteMembersPool((prev) => (prev || []).filter((m) => m.id !== oldRow.id));
+            return;
+          }
+          if (hydratedMember?.id) {
+            setRemoteMembersPool((prev) => {
+              const list = Array.isArray(prev) ? prev : [];
+              const exists = list.some((m) => m.id === hydratedMember.id);
+              return exists
+                ? list.map((m) => (m.id === hydratedMember.id ? hydratedMember : m))
+                : [hydratedMember, ...list];
+            });
+            if (hydratedMember.id === activeSession.memberId) {
+              const sanitized = sanitizeMemberForClientPortal(enrichMember(hydratedMember));
+              setRemoteMember(sanitized);
+            }
+          }
+          return;
+        }
+
+        if (table === 'checkins') {
+          if (eventType === 'DELETE' && oldRow?.id) {
+            setRemoteAccessLogs((prev) => (prev || []).filter((l) => l.id !== oldRow.id));
+            return;
+          }
+          if (hydratedCheckin?.id) {
+            setRemoteAccessLogs((prev) => {
+              const list = Array.isArray(prev) ? prev : [];
+              if (list.some((l) => l.id === hydratedCheckin.id)) {
+                return list.map((l) => (l.id === hydratedCheckin.id ? hydratedCheckin : l));
+              }
+              return [hydratedCheckin, ...list];
+            });
+          }
+          return;
+        }
+
+        if (table === 'streak_roulettes') {
+          if (eventType === 'DELETE' && oldRow?.id) {
+            setStreakRoulettes((prev) => (prev || []).filter((r) => r.id !== oldRow.id));
+          } else if (newRow?.id) {
+            setStreakRoulettes((prev) => {
+              const list = Array.isArray(prev) ? prev : [];
+              const exists = list.some((r) => r.id === newRow.id);
+              return exists
+                ? list.map((r) => (r.id === newRow.id ? newRow : r))
+                : [...list, newRow];
+            });
+          }
+          return;
+        }
+
+        if (table === 'gym_coaches') {
+          fetchCoachesFromCloud(targetGymId, { activeOnly: true }).then((coachesRes) => {
+            if (active && coachesRes?.ok && Array.isArray(coachesRes.coaches)) {
+              setRemoteCoaches(coachesRes.coaches);
+            }
+          });
+          return;
+        }
+
+        if (table === 'member_routines') {
+          fetchMemberEffectiveRoutineFromCloud(activeSession.memberId, targetGymId).then((rRes) => {
+            if (active && rRes?.ok) {
+              setRemoteMemberRoutine(rRes.routine || null);
+            }
+          });
+          return;
+        }
+
+        if (table === 'coach_requests') {
+          Promise.all([
+            fetchCoachRequestsFromCloud(targetGymId),
+            fetchLatestMemberCoachRequestFromCloud({
+              memberId: activeSession.memberId,
+              gymId: targetGymId,
+            }),
+          ]).then(([reqsRes, latestReqRes]) => {
+            if (!active) return;
+            if (reqsRes?.ok && Array.isArray(reqsRes.requests)) {
+              setRemoteFrequencyRequests(reqsRes.requests);
+            }
+            if (latestReqRes?.latestRequest) {
+              setLatestCloudCoachReq(latestReqRes.latestRequest);
+            }
+          });
+        }
+      });
+
       return () => {
         active = false;
-        unsubRoulettes();
+        unsubRealtime();
       };
+    }
+
+    if (!remoteMember && activeSession.memberSnapshot) {
+      setRemoteMember(sanitizeMemberForClientPortal(activeSession.memberSnapshot));
     }
 
     if (activeSession.portalToken && !isOfflineEffective && hasRemoteBackendApi()) {
       let active = true;
+      setIsLoadingPortalData(true);
       backendSync
         .portalMe(activeSession.portalToken, gymId)
         .then((res) => {
@@ -468,17 +550,33 @@ export default function MemberPortalPage({
         })
         .catch(() => {
           // Mantener sesión estable
+        })
+        .finally(() => {
+          if (active) setIsLoadingPortalData(false);
         });
       return () => {
         active = false;
-        unsubRoulettes();
       };
     }
+    setIsLoadingPortalData(false);
     return undefined;
   }, [gymId, isOfflineEffective, sessionMemberId]);
 
   const rawMember = useMemo(() => {
     if (!sessionMemberId) return null;
+    if (hasCloudPortal) {
+      if (remoteMember && remoteMember.id === sessionMemberId) {
+        return sanitizeMemberForClientPortal(remoteMember);
+      }
+      const cloudHit = remoteMembersPool.find((m) => m.id === sessionMemberId);
+      if (cloudHit) {
+        return sanitizeMemberForClientPortal(enrichMember(cloudHit));
+      }
+      if (isLoadingPortalData) return null;
+      return portalSession?.memberSnapshot?.id === sessionMemberId
+        ? sanitizeMemberForClientPortal(portalSession.memberSnapshot)
+        : null;
+    }
     const localHit = membersList.find((m) => m.id === sessionMemberId);
     if (localHit) {
       const sanitizedLocal = sanitizeMemberForClientPortal(enrichMember(localHit));
@@ -493,7 +591,15 @@ export default function MemberPortalPage({
       return sanitizeMemberForClientPortal(portalSession.memberSnapshot);
     }
     return null;
-  }, [membersList, sessionMemberId, portalSession, remoteMember]);
+  }, [
+    hasCloudPortal,
+    isLoadingPortalData,
+    membersList,
+    sessionMemberId,
+    portalSession,
+    remoteMember,
+    remoteMembersPool,
+  ]);
   const member = useMemo(() => (rawMember ? enrichMember(rawMember) : null), [rawMember]);
 
   const todayISO = toISODate();
@@ -1217,10 +1323,13 @@ export default function MemberPortalPage({
 
   const handleLogout = () => {
     setSessionMemberId('');
+    setIsLoadingPortalData(false);
     setPortalSession(null);
     setActiveCoachAccount(null);
     setPortalViewMode('member');
     setRemoteMember(null);
+    setRemoteMembersPool([]);
+    setRemoteAccessLogs([]);
     setRemotePlan(null);
     setRemoteNotices(null);
     setRemoteFrequencyRequests([]);
@@ -1314,9 +1423,11 @@ export default function MemberPortalPage({
         is_active: true,
       },
     ];
-    const localActive = filterCollectionByGymId(gymState?.coaches || [], gymId).filter(
-      (c) => c && c.is_active !== false && !/^coach principal$/i.test(String(c.name || '').trim())
-    );
+    const localActive = hasCloudPortal
+      ? []
+      : filterCollectionByGymId(gymState?.coaches || [], gymId).filter(
+          (c) => c && c.is_active !== false && !/^coach principal$/i.test(String(c.name || '').trim())
+        );
     const byName = new Map();
     remoteCoaches.forEach((c) => {
       if (c?.id && c.is_active !== false && !/^coach principal$/i.test(String(c.name || '').trim())) {
@@ -1328,53 +1439,9 @@ export default function MemberPortalPage({
       if (c?.id && !byName.has(k)) byName.set(k, c);
     });
     const merged = Array.from(byName.values());
+    if (hasCloudPortal) return merged;
     return merged.length > 0 ? merged : fallbackBlackHorse;
-  }, [remoteCoaches, gymState?.coaches, gymId]);
-
-  useEffect(() => {
-    if (!member?.id || !isSupabaseConfigured()) return undefined;
-    let active = true;
-    Promise.all([
-      fetchCoachesFromCloud(gymId, { activeOnly: true }),
-      fetchGymMachinesFromCloud(gymId),
-      fetchMemberEffectiveRoutineFromCloud(member.id, gymId),
-      fetchCoachRequestsFromCloud(gymId),
-      fetchLatestMemberCoachRequestFromCloud({
-        memberId: member.id,
-        memberName: member.nombre || member.name || '',
-        gymId,
-      }),
-    ]).then(([coachesRes, machinesRes, routineRes, reqsRes, latestReqRes]) => {
-      if (!active) return;
-      if (coachesRes?.ok && Array.isArray(coachesRes.coaches)) {
-        setRemoteCoaches(coachesRes.coaches);
-      }
-      if (machinesRes?.ok && Array.isArray(machinesRes.machines)) {
-        setRemoteMachines(machinesRes.machines);
-      }
-      if (routineRes?.ok) {
-        setRemoteMemberRoutine(routineRes.routine || null);
-      }
-      if (latestReqRes?.latestRequest) {
-        setLatestCloudCoachReq(latestReqRes.latestRequest);
-      }
-      if (reqsRes?.ok && Array.isArray(reqsRes.requests)) {
-        setRemoteFrequencyRequests((prev) => {
-          const map = new Map();
-          reqsRes.requests.forEach((r) => {
-            if (r?.id) map.set(r.id, r);
-          });
-          (prev || []).forEach((r) => {
-            if (r?.id && !map.has(r.id)) map.set(r.id, r);
-          });
-          return Array.from(map.values());
-        });
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [member?.id, gymId]);
+  }, [hasCloudPortal, remoteCoaches, gymState?.coaches, gymId]);
 
   const matchedCoachProfile = useMemo(() => {
     if (!member || activeCoachesList.length === 0) return null;
@@ -2409,6 +2476,51 @@ export default function MemberPortalPage({
     );
   }
 
+  // Skeleton limpio mientras llegan datos en vivo desde public.members y public.checkins
+  if (sessionMemberId && isLoadingPortalData && !member) {
+    return (
+      <div
+        style={portalTheme.cssVars}
+        className="min-h-screen bg-[#09090B] text-zinc-100 p-4 sm:p-6 pb-20"
+      >
+        <div className="max-w-3xl mx-auto space-y-4">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+            <BlackHorseLogo
+              variant="horizontal"
+              brandName={effectiveGymName}
+              slogan={effectiveGymSlogan}
+              logoUrl={effectiveLogoUrl}
+              primaryColor={portalTheme.brandPrimary}
+              accentColor={portalTheme.brandAccent}
+              lightText
+              size="sm"
+            />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1 text-[11px] font-bold text-zinc-300">
+              <RefreshCw className="h-3 w-3 animate-spin text-[#E10600]" />
+              Sincronizando...
+            </span>
+          </div>
+
+          <div className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-4 animate-pulse">
+            <div className="flex items-center gap-3">
+              <div className="h-12 w-12 rounded-full bg-zinc-800" />
+              <div className="space-y-2 flex-1">
+                <div className="h-4 w-44 rounded bg-zinc-800" />
+                <div className="h-3 w-28 rounded bg-zinc-800/80" />
+              </div>
+            </div>
+            <div className="h-24 rounded-2xl bg-zinc-900/90 border border-zinc-800" />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="h-20 rounded-2xl bg-zinc-900/90 border border-zinc-800" />
+              <div className="h-20 rounded-2xl bg-zinc-900/90 border border-zinc-800" />
+            </div>
+            <div className="h-32 rounded-2xl bg-zinc-900/90 border border-zinc-800" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Unauthenticated login gate (/mi-gym) — cleanly separated from staff Panel de Recepción (/)
   if (!member) {
     return (
@@ -2634,11 +2746,16 @@ export default function MemberPortalPage({
   );
   const isSeasonChampion = championSeasons.length > 0;
 
+  const liveCheckinsCount = effectiveAccessLogsList.filter(
+    (l) => l && l.permitido !== false && l.tipo !== 'salida'
+  ).length;
+
   const streakRouletteWidgetProps = {
     activeRoulette: rouletteSelection.activeRoulette,
     nextRoulette: rouletteSelection.nextRoulette,
     lastFinishedRoulette: rouletteSelection.lastFinishedRoulette,
     eligibleParticipants: rouletteEligibleParticipants,
+    liveCheckinsCount,
     currentMember: member,
     currentMemberStreak: currentStreak,
     currentMemberRank: seasonTop100.currentMemberRank || myPosition?.rank || 0,

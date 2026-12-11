@@ -1337,7 +1337,6 @@ export default function App() {
             table === 'gyms' ||
             table === 'coach_requests' ||
             table === 'gym_coaches' ||
-            table === 'coaches' ||
             table === 'gym_machines' ||
             table === 'member_routines') &&
           newRow

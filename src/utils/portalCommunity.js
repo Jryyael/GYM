@@ -153,7 +153,6 @@ export function buildCommunityStreakRanking({
       Number(m.rachaHistorica) || 0
     );
     const totalVisitas = Math.max(allDates.size, Number(m.asistenciasMes) || 0);
-    const fallbackSeed = (hash32(m.id || m.nombre) % 9) + 2;
     const rawStreak =
       scope === 'historico'
         ? longestHist > 0
@@ -169,7 +168,6 @@ export function buildCommunityStreakRanking({
       fotoUrl: m.fotoUrl || '',
       objetivo: m.objetivo || 'Fitness',
       realStreak: rawStreak,
-      fallbackStreak: rawStreak > 0 ? rawStreak : m.enPiso ? Math.max(1, fallbackSeed) : fallbackSeed,
       diasMes: stats.diasEntrenadosMes,
       totalVisitas,
       isCurrentMember: m.id === currentMemberId,
@@ -177,23 +175,10 @@ export function buildCommunityStreakRanking({
     };
   });
 
-  const activeRealCount = realScores.filter((x) => x.hasRealLogs).length;
-  const useRealisticFallback = activeRealCount < 2;
-
-  const normalized = realScores.map((item) => {
-    const streakDays =
-      scope === 'historico'
-        ? Math.max(item.realStreak, useRealisticFallback ? item.fallbackStreak + 5 : item.realStreak)
-        : item.realStreak > 0
-        ? item.realStreak
-        : useRealisticFallback
-        ? item.fallbackStreak
-        : 0;
-    return {
-      ...item,
-      streakDays,
-    };
-  });
+  const normalized = realScores.map((item) => ({
+    ...item,
+    streakDays: Math.max(0, Number(item.realStreak) || 0),
+  }));
 
   normalized.sort((a, b) => {
     if (b.streakDays !== a.streakDays) return b.streakDays - a.streakDays;

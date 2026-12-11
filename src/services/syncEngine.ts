@@ -3181,11 +3181,6 @@ export function subscribeRealtimeGym(
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'coaches' },
-        (payload: any) => notifyTableChange('coaches', payload)
-      )
-      .on(
-        'postgres_changes',
         { event: '*', schema: 'public', table: 'gym_machines' },
         (payload: any) => notifyTableChange('gym_machines', payload)
       )
@@ -6320,5 +6315,342 @@ export async function fetchGymExercisesFromCloud(gymId = 'default'): Promise<{
     };
   } catch {
     return { ok: false, exercises: [] };
+  }
+}
+
+export function mapCheckinRowToPortalLog(row: Record<string, any>, fallbackGymId = 'default') {
+  let fecha = '';
+  let hora = '';
+  const createdRaw = String(row?.created_at || '').trim();
+  if (createdRaw) {
+    const parsed = new Date(createdRaw);
+    if (!Number.isNaN(parsed.getTime())) {
+      const yr = parsed.getFullYear();
+      const mo = String(parsed.getMonth() + 1).padStart(2, '0');
+      const dy = String(parsed.getDate()).padStart(2, '0');
+      fecha = `${yr}-${mo}-${dy}`;
+      hora = `${String(parsed.getHours()).padStart(2, '0')}:${String(parsed.getMinutes()).padStart(2, '0')}`;
+    } else {
+      fecha = createdRaw.slice(0, 10);
+      hora = createdRaw.slice(11, 16);
+    }
+  }
+  return {
+    id: String(row?.id || `CHK-${Date.now()}`),
+    gym_id: String(row?.gym_id || fallbackGymId),
+    memberId: String(row?.member_id || ''),
+    member_id: String(row?.member_id || ''),
+    nombre: String(row?.member_name || ''),
+    tipo: 'entrada',
+    metodo: String(row?.method || 'Huella'),
+    permitido: true,
+    motivo: 'Acceso concedido',
+    fecha,
+    hora,
+    created_at: createdRaw,
+  };
+}
+
+/**
+ * Consulta directa en vivo para `/mi-gym`: obtiene `public.members`, `public.checkins`,
+ * `public.streak_roulettes`, `public.gym_coaches`, horarios y planes sin depender de snapshots viejos.
+ */
+export async function fetchLiveMemberPortalSnapshot({
+  memberId = '',
+  gymId = 'default',
+}: {
+  memberId?: string;
+  gymId?: string;
+} = {}): Promise<{
+  ok: boolean;
+  members: Record<string, any>[];
+  accessLogs: Record<string, any>[];
+  streakRoulettes: Record<string, any>[];
+  coaches: Record<string, any>[];
+  machines: Record<string, any>[];
+  schedules: Record<string, any>[];
+  plans: Record<string, any>[];
+  coachRequests: Record<string, any>[];
+  memberRoutine: Record<string, any> | null;
+  latestCoachRequest: Record<string, any> | null;
+  gymRecord: Record<string, any> | null;
+  errorMessage?: string;
+}> {
+  const client = getSupabaseClient();
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  if (!client) {
+    return {
+      ok: false,
+      members: [],
+      accessLogs: [],
+      streakRoulettes: [],
+      coaches: [],
+      machines: [],
+      schedules: [],
+      plans: [],
+      coachRequests: [],
+      memberRoutine: null,
+      latestCoachRequest: null,
+      gymRecord: null,
+      errorMessage: 'Supabase no configurado.',
+    };
+  }
+
+  try {
+    const [
+      membersRes,
+      checkinsRes,
+      roulettesRes,
+      coachesRes,
+      machinesRes,
+      schedulesRes,
+      plansRes,
+      reqsRes,
+      routineRes,
+      latestReqRes,
+      gymRes,
+    ] = await Promise.all([
+      client
+        .from('members')
+        .select('*')
+        .eq('gym_id', effectiveGymId)
+        .order('updated_at', { ascending: false })
+        .limit(2000),
+      client
+        .from('checkins')
+        .select('*')
+        .eq('gym_id', effectiveGymId)
+        .order('created_at', { ascending: false })
+        .limit(500),
+      fetchStreakRoulettesFromCloud(effectiveGymId),
+      fetchCoachesFromCloud(effectiveGymId, { activeOnly: true }),
+      fetchGymMachinesFromCloud(effectiveGymId),
+      fetchGymSchedulesFromCloud(effectiveGymId),
+      fetchMembershipPlansFromCloud(effectiveGymId),
+      fetchCoachRequestsFromCloud(effectiveGymId),
+      memberId ? fetchMemberEffectiveRoutineFromCloud(memberId, effectiveGymId) : Promise.resolve({ ok: false, routine: null }),
+      memberId ? fetchLatestMemberCoachRequestFromCloud({ memberId, gymId: effectiveGymId }) : Promise.resolve({ latestRequest: null }),
+      resolveGymBySlugOrIdFromCloud(effectiveGymId),
+    ]);
+
+    if (membersRes.error) {
+      return {
+        ok: false,
+        members: [],
+        accessLogs: [],
+        streakRoulettes: [],
+        coaches: [],
+        machines: [],
+        schedules: [],
+        plans: [],
+        coachRequests: [],
+        memberRoutine: null,
+        latestCoachRequest: null,
+        gymRecord: null,
+        errorMessage: membersRes.error.message,
+      };
+    }
+
+    let rawMembers = Array.isArray(membersRes.data) ? membersRes.data : [];
+    if (rawMembers.length === 0 && effectiveGymId === 'default') {
+      const legacyMembersRes = await client
+        .from('members')
+        .select('*')
+        .eq('gym_id', DEFAULT_GYM_ID)
+        .order('updated_at', { ascending: false })
+        .limit(2000);
+      if (!legacyMembersRes.error && Array.isArray(legacyMembersRes.data)) {
+        rawMembers = legacyMembersRes.data;
+      }
+    }
+
+    let rawCheckins = !checkinsRes.error && Array.isArray(checkinsRes.data) ? checkinsRes.data : [];
+    if (rawCheckins.length === 0 && effectiveGymId === 'default') {
+      const legacyCheckinsRes = await client
+        .from('checkins')
+        .select('*')
+        .eq('gym_id', DEFAULT_GYM_ID)
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (!legacyCheckinsRes.error && Array.isArray(legacyCheckinsRes.data)) {
+        rawCheckins = legacyCheckinsRes.data;
+      }
+    }
+
+    const hydratedMembers = rawMembers.map((row: Record<string, any>) =>
+      hydrateMemberFromSupabaseRow(row)
+    );
+    const hydratedLogs = rawCheckins.map((row: Record<string, any>) =>
+      mapCheckinRowToPortalLog(row, effectiveGymId)
+    );
+
+    return {
+      ok: true,
+      members: hydratedMembers,
+      accessLogs: hydratedLogs,
+      streakRoulettes: roulettesRes?.ok && Array.isArray(roulettesRes.roulettes) ? roulettesRes.roulettes : [],
+      coaches: coachesRes?.ok && Array.isArray(coachesRes.coaches) ? coachesRes.coaches : [],
+      machines: machinesRes?.ok && Array.isArray(machinesRes.machines) ? machinesRes.machines : [],
+      schedules: schedulesRes?.ok && Array.isArray(schedulesRes.schedules) ? schedulesRes.schedules : [],
+      plans: plansRes?.ok && Array.isArray(plansRes.plans) ? plansRes.plans : [],
+      coachRequests: reqsRes?.ok && Array.isArray(reqsRes.requests) ? reqsRes.requests : [],
+      memberRoutine: routineRes?.ok ? routineRes.routine || null : null,
+      latestCoachRequest: latestReqRes?.latestRequest || null,
+      gymRecord: gymRes?.gym || null,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      members: [],
+      accessLogs: [],
+      streakRoulettes: [],
+      coaches: [],
+      machines: [],
+      schedules: [],
+      plans: [],
+      coachRequests: [],
+      memberRoutine: null,
+      latestCoachRequest: null,
+      gymRecord: null,
+      errorMessage: err instanceof Error ? err.message : 'Error consultando portal en vivo.',
+    };
+  }
+}
+
+/**
+ * Suscripción Realtime dedicada para `/mi-gym` (`supabase.channel('gym-realtime-sync')`).
+ * Escucha `postgres_changes` (`*`) en `public.members`, `public.checkins`,
+ * `public.streak_roulettes`, `public.gym_coaches`, `public.member_routines` y `public.coach_requests`.
+ */
+export function subscribeRealtimeMemberPortal(
+  gymId = 'default',
+  onRealtimeEvent?: (evt: {
+    table: string;
+    eventType: string;
+    newRow: Record<string, any> | null;
+    oldRow: Record<string, any> | null;
+    hydratedMember?: Record<string, any> | null;
+    hydratedCheckin?: Record<string, any> | null;
+  }) => void
+) {
+  const client = getSupabaseClient();
+  if (!client || typeof onRealtimeEvent !== 'function') return () => {};
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+
+  const matchesGym = (row: Record<string, any> | null) => {
+    const rowGymId = String(row?.gym_id || '').trim();
+    if (!rowGymId) return true;
+    if (effectiveGymId === 'default' && (rowGymId === 'default' || rowGymId === DEFAULT_GYM_ID)) {
+      return true;
+    }
+    return rowGymId === effectiveGymId;
+  };
+
+  try {
+    const channel = client
+      .channel('gym-realtime-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'members' },
+        (payload: any) => {
+          const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
+          const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
+          if (!matchesGym(nextRow || oldRow)) return;
+          onRealtimeEvent({
+            table: 'members',
+            eventType: String(payload?.eventType || ''),
+            newRow: nextRow,
+            oldRow,
+            hydratedMember: nextRow ? hydrateMemberFromSupabaseRow(nextRow) : null,
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'checkins' },
+        (payload: any) => {
+          const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
+          const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
+          if (!matchesGym(nextRow || oldRow)) return;
+          onRealtimeEvent({
+            table: 'checkins',
+            eventType: String(payload?.eventType || ''),
+            newRow: nextRow,
+            oldRow,
+            hydratedCheckin: nextRow ? mapCheckinRowToPortalLog(nextRow, effectiveGymId) : null,
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'streak_roulettes' },
+        (payload: any) => {
+          const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
+          const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
+          if (!matchesGym(nextRow || oldRow)) return;
+          onRealtimeEvent({
+            table: 'streak_roulettes',
+            eventType: String(payload?.eventType || ''),
+            newRow: nextRow,
+            oldRow,
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'gym_coaches' },
+        (payload: any) => {
+          const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
+          const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
+          if (!matchesGym(nextRow || oldRow)) return;
+          onRealtimeEvent({
+            table: 'gym_coaches',
+            eventType: String(payload?.eventType || ''),
+            newRow: nextRow,
+            oldRow,
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'member_routines' },
+        (payload: any) => {
+          const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
+          const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
+          if (!matchesGym(nextRow || oldRow)) return;
+          onRealtimeEvent({
+            table: 'member_routines',
+            eventType: String(payload?.eventType || ''),
+            newRow: nextRow,
+            oldRow,
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'coach_requests' },
+        (payload: any) => {
+          const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
+          const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
+          if (!matchesGym(nextRow || oldRow)) return;
+          onRealtimeEvent({
+            table: 'coach_requests',
+            eventType: String(payload?.eventType || ''),
+            newRow: nextRow,
+            oldRow,
+          });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      try {
+        client.removeChannel(channel);
+      } catch {
+        // ignore channel cleanup
+      }
+    };
+  } catch {
+    return () => {};
   }
 }

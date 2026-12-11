@@ -76,6 +76,7 @@ export default function StreakRouletteWidget({
   nextRoulette,
   lastFinishedRoulette,
   eligibleParticipants = [],
+  liveCheckinsCount = 0,
   currentMember = null,
   currentMemberStreak = 0,
   currentMemberRank = 0,
@@ -101,13 +102,25 @@ export default function StreakRouletteWidget({
     return () => clearInterval(timer);
   }, []);
 
+  const defaultDec21TargetIso = useMemo(() => {
+    const now = new Date();
+    const targetThisYear = new Date(now.getFullYear(), 11, 21, 20, 0, 0, 0);
+    if (targetThisYear.getTime() > now.getTime()) {
+      return targetThisYear.toISOString();
+    }
+    return new Date(now.getFullYear() + 1, 11, 21, 20, 0, 0, 0).toISOString();
+  }, []);
+
+  const hasActiveRoulette = Boolean(activeRoulette?.id);
+  const canOpenRouletteModal = hasActiveRoulette || Boolean(lastFinishedRoulette?.id);
+
   const displayRoulette = activeRoulette || lastFinishedRoulette || {
     season_label: 'T01',
     prize_name: 'Bote de Proteína BLACK HORSE',
-    prize_description: 'Sorteo entre clasificados Top 100 · #1 gana Mes Gratis',
+    prize_description: 'Sorteo 21 de diciembre entre clasificados Top 100 · #1 gana Mes Gratis',
     prize_image_url: '',
     min_streak_days: 1,
-    scheduled_at: new Date(Date.now() + 90 * 86400000).toISOString(),
+    scheduled_at: defaultDec21TargetIso,
     status: 'activa',
   };
 
@@ -115,8 +128,12 @@ export default function StreakRouletteWidget({
   const seasonTitle = formatSeasonPassTitle(seasonLabel);
   const prizeImageSrc = resolveSeasonPrizeImage(displayRoulette?.prize_image_url);
   const countdown = useMemo(
-    () => formatCountdownParts(activeRoulette?.scheduled_at || displayRoulette?.scheduled_at, nowMs),
-    [activeRoulette?.scheduled_at, displayRoulette?.scheduled_at, nowMs]
+    () =>
+      formatCountdownParts(
+        activeRoulette?.scheduled_at || displayRoulette?.scheduled_at || defaultDec21TargetIso,
+        nowMs
+      ),
+    [activeRoulette?.scheduled_at, displayRoulette?.scheduled_at, defaultDec21TargetIso, nowMs]
   );
 
   // Pool restringido estrictamente al Top 100 (#1 al #100)
@@ -474,13 +491,17 @@ export default function StreakRouletteWidget({
     );
   }
 
+  const CardContainer = canOpenRouletteModal ? 'button' : 'div';
+  const liveTicketCount = Math.max(top100Pool.length, Number(liveCheckinsCount) || 0);
+
   return (
     <>
       {/* Tarjeta Horizontal Compacta de Pase de Temporada */}
-      <button
-        type="button"
-        onClick={() => setIsModalOpen(true)}
-        className="w-full text-left group relative overflow-hidden rounded-2xl border border-amber-500/50 bg-gradient-to-r from-[#09090B] via-[#121216] to-[#1C0809] p-2.5 sm:p-3 shadow-lg hover:border-amber-400 transition cursor-pointer"
+      <CardContainer
+        {...(canOpenRouletteModal ? { type: 'button', onClick: () => setIsModalOpen(true) } : {})}
+        className={`w-full text-left group relative overflow-hidden rounded-2xl border border-amber-500/50 bg-gradient-to-r from-[#09090B] via-[#121216] to-[#1C0809] p-2.5 sm:p-3 shadow-lg transition ${
+          canOpenRouletteModal ? 'hover:border-amber-400 cursor-pointer' : ''
+        }`}
       >
         <span
           aria-hidden="true"
@@ -500,16 +521,18 @@ export default function StreakRouletteWidget({
             </span>
           </div>
 
-          {/* Derecha: Título corto + contador compacto + 2 pills en la misma fila */}
+          {/* Derecha: Título corto + contador vivo DD:HH:MM:SS + pills en tiempo real */}
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs sm:text-sm font-black tracking-wide uppercase text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-white truncate">
                 {seasonTitle}
               </div>
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-zinc-400 group-hover:text-amber-300 shrink-0">
-                <span>{isSpinningLive ? 'EN VIVO' : 'Ruleta'}</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </span>
+              {hasActiveRoulette && (
+                <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-zinc-300 group-hover:text-amber-300 shrink-0">
+                  <span>{isSpinningLive ? 'EN VIVO' : 'Ruleta'}</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </span>
+              )}
             </div>
 
             <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -517,11 +540,11 @@ export default function StreakRouletteWidget({
                 {displayRoulette?.prize_name || 'Bote de Proteína BLACK HORSE'}
               </span>
               <span className="font-mono font-black text-white tabular-nums shrink-0">
-                {pad2(countdown.days)}D : {pad2(countdown.hours)}H : {pad2(countdown.minutes)}M
+                {pad2(countdown.days)}D : {pad2(countdown.hours)}H : {pad2(countdown.minutes)}M : {pad2(countdown.seconds)}S
               </span>
             </div>
 
-            {/* Dos pills compactas en la misma fila */}
+            {/* Pills compactas: #1 + estado del socio + participantes/boletos en vivo */}
             <div className="flex items-center gap-1.5 flex-nowrap overflow-hidden">
               <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 whitespace-nowrap shrink-0">
                 <Crown className="h-2.5 w-2.5 text-amber-400 shrink-0" />
@@ -530,27 +553,28 @@ export default function StreakRouletteWidget({
 
               {currentMember ? (
                 memberInTop100 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/55 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-emerald-300 whitespace-nowrap truncate">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/55 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-emerald-300 whitespace-nowrap shrink-0">
                     <CheckCircle2 className="h-2.5 w-2.5 text-emerald-400 shrink-0" />
                     TOP 100 · {currentMemberStreak}D
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/55 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 whitespace-nowrap truncate">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/55 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 whitespace-nowrap shrink-0">
                     #{resolvedRank || '—'} · FUERA TOP 100
                   </span>
                 )
-              ) : (
-                <span className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-300 whitespace-nowrap truncate">
-                  Top 100 ({top100Pool.length})
-                </span>
-              )}
+              ) : null}
+
+              <span className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-200 whitespace-nowrap truncate">
+                <Users className="h-2.5 w-2.5 text-amber-400 shrink-0" />
+                {top100Pool.length} · {liveTicketCount} {liveTicketCount === 1 ? 'check-in' : 'check-ins'}
+              </span>
             </div>
           </div>
         </div>
-      </button>
+      </CardContainer>
 
-      {/* Modal Ruleta Horizontal Top 100 */}
-      {isModalOpen && (
+      {/* Modal Ruleta Horizontal Top 100 (solo si existe registro activo/finalizado en streak_roulettes) */}
+      {canOpenRouletteModal && isModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
