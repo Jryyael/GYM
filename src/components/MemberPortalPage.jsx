@@ -368,7 +368,7 @@ export default function MemberPortalPage({
   const [feedbackStatusMsg, setFeedbackStatusMsg] = useState('');
   const [feedbackErrorMsg, setFeedbackErrorMsg] = useState('');
 
-  // Consulta directa a Supabase y suscripción Realtime (`gym-realtime-sync`) sin pintar caché viejo
+  // Consulta directa a Supabase y suscripción Realtime (`mobile-gym-realtime`) sin pintar caché viejo
   useEffect(() => {
     const activeSession = portalSession || loadPortalSession();
     if (!activeSession?.memberId) {
@@ -1405,24 +1405,6 @@ export default function MemberPortalPage({
   }, [member, effectiveAccessLogsList, remoteAttendance, effectiveOpeningDays]);
 
   const activeCoachesList = useMemo(() => {
-    const fallbackBlackHorse = [
-      {
-        id: 'COACH-OSVALDO',
-        name: 'Osvaldo Sánchez',
-        phone: '9711000001',
-        pin: '3030',
-        specialty: 'Hipertrofia, Fuerza y Recomposición',
-        is_active: true,
-      },
-      {
-        id: 'COACH-JESUS-VILCHIS',
-        name: 'Jesús Vilchis',
-        phone: '9711000002',
-        pin: '4040',
-        specialty: 'Acondicionamiento Deportivo y Fuerza',
-        is_active: true,
-      },
-    ];
     const localActive = hasCloudPortal
       ? []
       : filterCollectionByGymId(gymState?.coaches || [], gymId).filter(
@@ -1438,9 +1420,7 @@ export default function MemberPortalPage({
       const k = normalizeText(c.name || c.id);
       if (c?.id && !byName.has(k)) byName.set(k, c);
     });
-    const merged = Array.from(byName.values());
-    if (hasCloudPortal) return merged;
-    return merged.length > 0 ? merged : fallbackBlackHorse;
+    return Array.from(byName.values());
   }, [hasCloudPortal, remoteCoaches, gymState?.coaches, gymId]);
 
   const matchedCoachProfile = useMemo(() => {

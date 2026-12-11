@@ -129,12 +129,14 @@ import {
 import {
   DEFAULT_GYM_ID,
   clearStaffSession,
+  createEmptyMobilePortalState,
   loadGymState,
   loadOperatorLock,
   loadPortalSession,
   loadPosCart,
   loadStaffSession,
   normalizePhone,
+  purgeLegacyMobilePortalCache,
   resetGymState,
   resetSystemToZero,
   saveGymState,
@@ -243,6 +245,10 @@ export default function App() {
   const [staffSession, setStaffSession] = useState(() => loadStaffSession());
   const [authReady, setAuthReady] = useState(false);
   const [gymState, setGymState] = useState(() => {
+    if (initialRoute.mode === 'portal') {
+      purgeLegacyMobilePortalCache();
+      return createEmptyMobilePortalState(initialRoute.gymSlug || DEFAULT_GYM_ID);
+    }
     const loaded = loadGymState();
     const sess = loadStaffSession();
     if (sess?.userId && (initialRoute.gymSlug || 'default') === 'default') {
@@ -276,11 +282,13 @@ export default function App() {
       typeof updaterOrNext === 'function' ? updaterOrNext(current) : updaterOrNext;
     if (!next) return current;
     gymStateRef.current = next;
-    saveGymState(next);
-    broadcastMonitorUpdate();
+    if (initialRoute.mode !== 'portal') {
+      saveGymState(next);
+      broadcastMonitorUpdate();
+    }
     setGymState(next);
     return next;
-  }, []);
+  }, [initialRoute.mode]);
 
   const [portalSession, setPortalSession] = useState(() => loadPortalSession());
   const [activeTab, setActiveTab] = useState('membresias');
@@ -1173,9 +1181,9 @@ export default function App() {
     return () => clearInterval(timer);
   }, [connectivityMode, navigatorOnline, pendingSyncCount, runCloudQueueWorker]);
 
-  // Real-time cloud pull on boot + Supabase Realtime subscription (members, checkins, announcements, gyms)
+  // Real-time cloud pull on boot + Supabase Realtime subscription (PC recepción/admin; /mi-gym usa su propio canal 100% cloud)
   useEffect(() => {
-    if (jriCommandMode || isOfflineEffective || !isSupabaseConfigured() || !tenantLookupDone || tenantNotFound) {
+    if (portalMode || jriCommandMode || isOfflineEffective || !isSupabaseConfigured() || !tenantLookupDone || tenantNotFound) {
       return undefined;
     }
     let active = true;
@@ -1351,7 +1359,7 @@ export default function App() {
       active = false;
       unsubRealtime();
     };
-  }, [activeGymId, activeTenantSlug, jriCommandMode, tenantLookupDone, tenantNotFound, isOfflineEffective, commitGymState, mergeCloudDataIntoState]);
+  }, [portalMode, activeGymId, activeTenantSlug, jriCommandMode, tenantLookupDone, tenantNotFound, isOfflineEffective, commitGymState, mergeCloudDataIntoState]);
 
   // Listen to enrollment-active event so verification pauses cleanly during 4-touch enrollment
   useEffect(() => {
@@ -1487,8 +1495,9 @@ export default function App() {
     };
   }, []);
 
-  // Local-First boot hydration from IndexedDB (`members`, `member_fingerprints`, `sync_queue`)
+  // Local-First boot hydration from IndexedDB (`members`, `member_fingerprints`, `sync_queue`) — solo PC recepción/admin
   useEffect(() => {
+    if (portalMode) return undefined;
     let active = true;
     loadMembersAndFingerprintsFromIndexedDB(activeGymId).then(({ members, memberFingerprints }) => {
       if (!active) return;
@@ -1546,7 +1555,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [activeGymId, commitGymState]);
+  }, [portalMode, activeGymId, commitGymState]);
 
   // Preload & sync indexed biometric templates into RAM & IndexedDB (isolated strictly to Reception/Admin window)
   useEffect(() => {
@@ -2045,11 +2054,12 @@ export default function App() {
     }
   };
 
-  // Safe localStorage persistence + notify 2nd monitor (direct mutations handle cloud upsert; zero loop re-queuing)
+  // Safe localStorage persistence + notify 2nd monitor (solo PC recepción/admin; /mi-gym es 100% cloud-only)
   useEffect(() => {
+    if (portalMode) return;
     saveGymState(gymState);
     broadcastMonitorUpdate();
-  }, [gymState]);
+  }, [portalMode, gymState]);
 
   useEffect(() => {
     if (!toast) return;

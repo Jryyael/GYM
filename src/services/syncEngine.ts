@@ -6518,7 +6518,7 @@ export async function fetchLiveMemberPortalSnapshot({
 }
 
 /**
- * Suscripción Realtime dedicada para `/mi-gym` (`supabase.channel('gym-realtime-sync')`).
+ * Suscripción Realtime dedicada para `/mi-gym` (`supabase.channel('mobile-gym-realtime')`).
  * Escucha `postgres_changes` (`*`) en `public.members`, `public.checkins`,
  * `public.streak_roulettes`, `public.gym_coaches`, `public.member_routines` y `public.coach_requests`.
  */
@@ -6548,7 +6548,7 @@ export function subscribeRealtimeMemberPortal(
 
   try {
     const channel = client
-      .channel('gym-realtime-sync')
+      .channel('mobile-gym-realtime')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'members' },

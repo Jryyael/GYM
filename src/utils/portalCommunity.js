@@ -231,7 +231,7 @@ export function buildCommunityStreakRanking({
     top3: ranking.slice(0, 3),
     rest: ranking.slice(3),
     currentUserEntry,
-    usingFallbackBaseline: useRealisticFallback,
+    usingFallbackBaseline: false,
   };
 }
 

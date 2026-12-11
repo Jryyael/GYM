@@ -103,12 +103,7 @@ export default function StreakRouletteWidget({
   }, []);
 
   const defaultDec21TargetIso = useMemo(() => {
-    const now = new Date();
-    const targetThisYear = new Date(now.getFullYear(), 11, 21, 20, 0, 0, 0);
-    if (targetThisYear.getTime() > now.getTime()) {
-      return targetThisYear.toISOString();
-    }
-    return new Date(now.getFullYear() + 1, 11, 21, 20, 0, 0, 0).toISOString();
+    return new Date(2026, 11, 21, 18, 0, 0, 0).toISOString();
   }, []);
 
   const hasActiveRoulette = Boolean(activeRoulette?.id);

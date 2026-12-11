@@ -18,7 +18,7 @@ import { mirrorStateToIndexedDB } from './syncQueue.js';
 import { getLocalDateString } from './memberEnrich.js';
 
 const STORAGE_KEY = 'gymflow_os_unified_v3';
-export const BLACKHORSE_CACHE_VERSION = 'v2-clean';
+export const BLACKHORSE_CACHE_VERSION = 'v3-cloud-only';
 export const MOBILE_CACHE_VERSION_KEY = 'blackhorse_mobile_cache_version';
 export const JSO_MASTER_GYMS_KEY = 'jso_master_gyms_v1';
 export const JSO_MASTER_REQUESTS_KEY = 'jso_master_requests_v1';
@@ -339,13 +339,6 @@ export function savePortalSession(session = {}) {
         telefono: cleanPhone,
         pin: session.pin || '',
       }),
-    memberSnapshot: session.memberSnapshot
-      ? sanitizeMemberForClientPortal(session.memberSnapshot)
-      : null,
-    monthlyPlan: session.monthlyPlan || null,
-    portalGym: session.portalGym || null,
-    paymentNotices: Array.isArray(session.paymentNotices) ? session.paymentNotices : null,
-    attendanceSummary: session.attendanceSummary || null,
     role: 'socio',
     tipo: 'cliente',
     loggedInAt: session.loggedInAt || new Date().toISOString(),
@@ -360,6 +353,32 @@ export function savePortalSession(session = {}) {
   return clean;
 }
 
+export function createEmptyMobilePortalState(gymId = DEFAULT_GYM_ID) {
+  return {
+    gymConfig: {
+      gym_id: gymId || DEFAULT_GYM_ID,
+      nombreGym: 'BLACK HORSE',
+      eslogan: 'WE MAKE PRO ATHLETES',
+    },
+    gyms: [],
+    members: [],
+    accessLogs: [],
+    coaches: [],
+    machines: [],
+    streakRoulettes: [],
+    frequencyRequests: [],
+    paymentNotices: [],
+    memberRoutines: [],
+    announcements: [],
+    products: [],
+    sales: [],
+    renewals: [],
+    expenses: [],
+    shiftHistory: [],
+    occupancyBase: {},
+  };
+}
+
 export function clearPortalSession() {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -372,8 +391,8 @@ export function clearPortalSession() {
 
 /**
  * Purga caché vieja acumulada en el navegador móvil (`/mi-gym`) cuando la versión
- * no coincide con `BLACKHORSE_CACHE_VERSION` (`'v2-clean'`), conservando únicamente
- * las credenciales mínimas de sesión para consultar datos en vivo desde Supabase.
+ * no coincide con `BLACKHORSE_CACHE_VERSION` (`'v3-cloud-only'`), desregistra Service Workers,
+ * limpia IndexedDB/CacheStorage y conserva únicamente las credenciales mínimas de sesión.
  */
 export function purgeLegacyMobilePortalCache() {
   try {
@@ -381,65 +400,101 @@ export function purgeLegacyMobilePortalCache() {
       return { purged: false };
     }
     const currentVersion = window.localStorage.getItem(MOBILE_CACHE_VERSION_KEY);
-    if (currentVersion === BLACKHORSE_CACHE_VERSION) {
-      return { purged: false, version: currentVersion };
-    }
+    const alreadyPurgedVersion = currentVersion === BLACKHORSE_CACHE_VERSION;
 
-    // 1. Limpiar blobs legacy locales de socios/asistencias en navegador móvil
-    [
-      STORAGE_KEY,
-      'gymflow_os_unified_v2',
-      'gymflow_os_unified_v1',
-      LEGACY_PORTAL_SESSION_KEY,
-    ].forEach((legacyKey) => {
+    if (!alreadyPurgedVersion) {
+      // 1. Limpiar blobs legacy locales de socios/asistencias en navegador móvil
+      [
+        STORAGE_KEY,
+        'gymflow_os_unified_v2',
+        'gymflow_os_unified_v1',
+        LEGACY_PORTAL_SESSION_KEY,
+      ].forEach((legacyKey) => {
+        try {
+          window.localStorage.removeItem(legacyKey);
+        } catch {
+          // ignore storage removal errors
+        }
+      });
+
+      // 2. Sanitizar `jso_member_session` dejando solo identidad mínima sin snapshots cacheados
       try {
-        window.localStorage.removeItem(legacyKey);
+        const rawSess = window.localStorage.getItem(PORTAL_SESSION_KEY);
+        if (rawSess) {
+          const parsed = JSON.parse(rawSess);
+          if (parsed && typeof parsed === 'object' && parsed.memberId) {
+            const minimalSession = {
+              gym_id: parsed.gym_id || DEFAULT_GYM_ID,
+              memberId: parsed.memberId,
+              nombre: parsed.nombre || '',
+              telefono: parsed.telefono || '',
+              portalToken: parsed.portalToken || '',
+              sessionProof: parsed.sessionProof || '',
+              role: 'socio',
+              tipo: 'cliente',
+              loggedInAt: parsed.loggedInAt || new Date().toISOString(),
+            };
+            window.localStorage.setItem(PORTAL_SESSION_KEY, JSON.stringify(minimalSession));
+          } else {
+            window.localStorage.removeItem(PORTAL_SESSION_KEY);
+          }
+        }
       } catch {
-        // ignore storage removal errors
-      }
-    });
-
-    // 2. Sanitizar `jso_member_session` dejando solo identidad mínima sin snapshots cacheados
-    try {
-      const rawSess = window.localStorage.getItem(PORTAL_SESSION_KEY);
-      if (rawSess) {
-        const parsed = JSON.parse(rawSess);
-        if (parsed && typeof parsed === 'object' && parsed.memberId) {
-          const minimalSession = {
-            gym_id: parsed.gym_id || DEFAULT_GYM_ID,
-            memberId: parsed.memberId,
-            nombre: parsed.nombre || '',
-            telefono: parsed.telefono || '',
-            portalToken: parsed.portalToken || '',
-            sessionProof: parsed.sessionProof || '',
-            role: 'socio',
-            tipo: 'cliente',
-            loggedInAt: parsed.loggedInAt || new Date().toISOString(),
-          };
-          window.localStorage.setItem(PORTAL_SESSION_KEY, JSON.stringify(minimalSession));
-        } else {
+        try {
           window.localStorage.removeItem(PORTAL_SESSION_KEY);
+        } catch {
+          // ignore
         }
       }
-    } catch {
+
+      // 3. Borrar IndexedDB móvil previa (`gymflow_os_db`) si existía copia vieja
       try {
-        window.localStorage.removeItem(PORTAL_SESSION_KEY);
+        if (typeof window.indexedDB !== 'undefined' && typeof window.indexedDB.deleteDatabase === 'function') {
+          window.indexedDB.deleteDatabase('gymflow_os_db');
+        }
       } catch {
-        // ignore
+        // ignore IndexedDB deletion errors on restricted mobile browsers
       }
+
+      // 4. Desregistrar cualquier Service Worker previo y limpiar CacheStorage
+      try {
+        if (window.navigator?.serviceWorker?.getRegistrations) {
+          window.navigator.serviceWorker
+            .getRegistrations()
+            .then((regs) => Promise.all((regs || []).map((reg) => reg.unregister())))
+            .catch(() => {});
+        }
+        if (typeof window.caches !== 'undefined' && typeof window.caches.keys === 'function') {
+          window.caches
+            .keys()
+            .then((keys) => Promise.all((keys || []).map((k) => window.caches.delete(k))))
+            .catch(() => {});
+        }
+      } catch {
+        // ignore SW / caches cleanup errors
+      }
+
+      window.localStorage.setItem(MOBILE_CACHE_VERSION_KEY, BLACKHORSE_CACHE_VERSION);
+      return { purged: true, version: BLACKHORSE_CACHE_VERSION };
     }
 
-    // 3. Borrar IndexedDB móvil previa (`gymflow_os_db`) si existía copia vieja
+    // Siempre desregistrar cualquier SW residual incluso en visitas posteriores en /mi-gym
     try {
-      if (typeof window.indexedDB !== 'undefined' && typeof window.indexedDB.deleteDatabase === 'function') {
-        window.indexedDB.deleteDatabase('gymflow_os_db');
+      if (window.navigator?.serviceWorker?.getRegistrations) {
+        window.navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => {
+            if (Array.isArray(regs) && regs.length > 0) {
+              regs.forEach((reg) => reg.unregister().catch(() => {}));
+            }
+          })
+          .catch(() => {});
       }
     } catch {
-      // ignore IndexedDB deletion errors on restricted mobile browsers
+      // ignore
     }
 
-    window.localStorage.setItem(MOBILE_CACHE_VERSION_KEY, BLACKHORSE_CACHE_VERSION);
-    return { purged: true, version: BLACKHORSE_CACHE_VERSION };
+    return { purged: false, version: currentVersion };
   } catch {
     return { purged: false };
   }
