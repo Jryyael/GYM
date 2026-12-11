@@ -227,6 +227,29 @@ export default function Navbar({
         ? liveNativeHw.fingerprintConnected || Boolean(liveNativeHw.nativeApp)
         : true
       : Boolean(usbReader.conectado));
+
+  const [debouncedFpOccupied, setDebouncedFpOccupied] = useState(false);
+  const rawFpOccupied = Boolean(
+    fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied
+  );
+  useEffect(() => {
+    if (!rawFpOccupied) {
+      setDebouncedFpOccupied(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setDebouncedFpOccupied(true), 1500);
+    return () => clearTimeout(timer);
+  }, [rawFpOccupied]);
+
+  const [debouncedFpDisconnected, setDebouncedFpDisconnected] = useState(false);
+  useEffect(() => {
+    if (!canUseHardwareBridge || usbConnected) {
+      setDebouncedFpDisconnected(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setDebouncedFpDisconnected(true), 1500);
+    return () => clearTimeout(timer);
+  }, [canUseHardwareBridge, usbConnected]);
   const hardwareNotDetected = canUseHardwareBridge && !hasHardwareBridgeActive;
   const usbLabel = hardwareNotDetected
     ? 'Hardware local no detectado en este equipo'
@@ -474,7 +497,13 @@ export default function Navbar({
                 {peripheralItems.map((hw) => {
                   const HwIcon = hw.icon;
                   const isFingerprint = hw.id === 'fingerprint';
-                  const fpReconnecting = isFingerprint && Boolean(fingerprintState?.reconnecting || fingerprintState?.restartPending);
+                  const fpReconnecting =
+                    isFingerprint &&
+                    Boolean(
+                      fingerprintState?.reconnecting ||
+                        fingerprintState?.restartPending ||
+                        (!hw.connected && !debouncedFpDisconnected)
+                    );
                   const fpStatusLabel = fpReconnecting
                     ? 'Reconectando lector...'
                     : hw.connected
@@ -506,18 +535,17 @@ export default function Navbar({
                     type="button"
                     disabled={Boolean(fingerprintState?.restartPending || fingerprintState?.releasePending)}
                     onClick={() =>
-                      (fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied) &&
-                      onReleaseAndRestartReader
+                      debouncedFpOccupied && onReleaseAndRestartReader
                         ? onReleaseAndRestartReader()
                         : onRestartFingerprintReader?.()
                     }
                     title={
-                      fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied
+                      debouncedFpOccupied
                         ? 'Liberar programa anterior y reiniciar lector/COM en 1 clic'
                         : 'Reiniciar lector U.are.U 4500 en 1 clic'
                     }
                     className={`whitespace-nowrap inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold disabled:opacity-50 transition cursor-pointer ${
-                      fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied
+                      debouncedFpOccupied
                         ? 'border-rose-500/70 bg-rose-600 text-white hover:bg-rose-700 animate-pulse'
                         : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 hover:text-white'
                     }`}
@@ -528,7 +556,7 @@ export default function Navbar({
                         fingerprintState?.releasePending ||
                         fingerprintState?.reconnecting
                           ? 'animate-spin text-amber-300'
-                          : fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied
+                          : debouncedFpOccupied
                           ? 'text-white'
                           : 'text-[#E10600]'
                       }`}
@@ -536,7 +564,7 @@ export default function Navbar({
                     <span className="hidden sm:inline">
                       {fingerprintState?.releasePending
                         ? 'Liberando...'
-                        : fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied
+                        : debouncedFpOccupied
                         ? 'Liberar Lector'
                         : 'Reiniciar lector'}
                     </span>

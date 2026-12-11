@@ -391,6 +391,20 @@ export default function App() {
   const [bridgeStatus, setBridgeStatus] = useState(null);
   const [nativeHardwareStatus, setNativeHardwareStatus] = useState(null);
   const [fingerprintState, setFingerprintState] = useState(() => fingerprintService.getState());
+  const [debouncedHardwareAlert, setDebouncedHardwareAlert] = useState(false);
+  const rawHardwareOccupied = Boolean(
+    fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied
+  );
+  useEffect(() => {
+    if (!rawHardwareOccupied) {
+      setDebouncedHardwareAlert(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedHardwareAlert(true);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [rawHardwareOccupied]);
   const [autoCheckinEnabled, setAutoCheckinEnabled] = useState(() => isNativeWebView2());
   const [autoListeningActive, setAutoListeningActive] = useState(false);
   const [autoUnrecognizedAlert, setAutoUnrecognizedAlert] = useState('');
@@ -4593,6 +4607,7 @@ export default function App() {
 
       <main className="flex-1 mx-auto w-full max-w-[1440px] min-w-0 overflow-x-hidden px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
         {canUseHardwareBridge &&
+          debouncedHardwareAlert &&
           (fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied) && (
             <div
               role="alert"

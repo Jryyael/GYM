@@ -230,8 +230,16 @@ export function machineMatchesSingleGroup(machine, targetGroup) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
+  const tNorm = String(targetGroup)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
   const pat = String(machine.patronMovimiento || '').trim();
-  const cat = String(machine.category || '').toLowerCase();
+  const cat = String(machine.category || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
   const name = String(machine.name || machine.nombre || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -244,79 +252,90 @@ export function machineMatchesSingleGroup(machine, targetGroup) {
   const explicitUpper =
     /pecho|espalda|hombro|bicep|tricep|brazo/.test(gNorm);
 
-  switch (targetGroup) {
-    case 'Pecho':
-      if (explicitLower) return false;
-      if (gNorm && !/pecho|general|upper|torso/.test(gNorm)) return /pecho|press\s*(banca|inclinado|declinado|plano|maquina|pecho)|peck|apertura|cristo|crossover/.test(name);
-      return gNorm === 'pecho' || /pecho|press.*banca|press\s*inclinado|peck|apertura|cristo/.test(name);
-    case 'Espalda':
-      if (explicitLower) return false;
-      if (gNorm && !/espalda|general|upper|torso/.test(gNorm)) return /espalda|jal[oó]n|remo|dominada|dorsal|pullover/.test(name);
-      return gNorm === 'espalda' || /espalda|jal[oó]n|remo|dominada|dorsal/.test(name);
-    case 'Hombro':
-      if (explicitLower) return false;
-      if (gNorm && !/hombro|deltoide/.test(gNorm)) return false;
-      return (
-        /hombro|deltoide/.test(gNorm) ||
-        /hombro|press\s*militar|press\s*arnold|elevaci[oó]n\s*(lateral|frontal)|p[aá]jaro|face\s*pull|deltoide/.test(name)
-      );
-    case 'Brazos':
-      if (explicitLower) return false;
-      if (gNorm && !/brazo|bicep|tricep/.test(gNorm)) return false;
-      return (
-        /brazo|bicep|tricep/.test(gNorm) ||
-        /bicep|tricep|curl|scott|predicador|martillo|fondo|extension.*tricep|copa|press\s*frances/.test(name)
-      );
-    case 'Tríceps':
-      if (explicitLower) return false;
-      if (gNorm && !/tricep|brazo/.test(gNorm)) return false;
-      return (
-        /tricep/.test(gNorm) ||
-        (/brazo/.test(gNorm) && /tricep|fondo|cuerda|copa|frances|extension/.test(name)) ||
-        /tricep|fondo|cuerda|copa|frances|patada\s*de\s*tricep|extension\s*en\s*polea/.test(name)
-      );
-    case 'Bíceps':
-      if (explicitLower) return false;
-      if (gNorm && !/bicep|brazo/.test(gNorm)) return false;
-      return (
-        /bicep/.test(gNorm) ||
-        (/brazo/.test(gNorm) && /bicep|curl|scott|predicador|martillo/.test(name)) ||
-        /bicep|scott|predicador|curl|martillo|concentrado/.test(name)
-      );
-    case 'Cuádriceps':
-      if (explicitUpper) return false;
-      return (
-        /cuadricep/.test(gNorm) ||
-        (gNorm === 'pierna' && pat === 'Dominante Rodilla') ||
-        /cuadricep|hack|prensa|sentadilla|extension\s*de\s*(pierna|cuadricep)|bulgara/.test(name) ||
-        (cat.includes('pierna') && !/femoral|gluteo|abductor|peso\s*muerto|gemelo|pantorrilla/.test(name))
-      );
-    case 'Femoral':
-      if (explicitUpper) return false;
-      return (
-        /femoral|isquio/.test(gNorm) ||
-        (gNorm === 'pierna' && pat === 'Dominante Cadera' && !/abductor|patada|hip\s*thrust/.test(name)) ||
-        /femoral|peso\s*muerto|isquio|curl\s*(femoral|acostado|sentado)/.test(name)
-      );
-    case 'Glúteos':
-      if (explicitUpper) return false;
-      return (
-        /gluteo/.test(gNorm) ||
-        /gluteo|hip\s*thrust|abductor|patada\s*(de\s*)?gluteo|puente/.test(name)
-      );
-    case 'Pierna':
-    case 'Pierna completa':
-      if (explicitUpper) return false;
-      return (
-        /pierna|cuadricep|femoral|gluteo|pantorrilla/.test(gNorm) ||
-        cat.includes('pierna') ||
-        cat.includes('gluteo')
-      );
-    case 'Cardio':
-      return gNorm === 'cardio' || cat.includes('cardio');
-    default:
-      return gNorm === String(targetGroup).toLowerCase();
+  if (tNorm === 'pecho') {
+    if (explicitLower || /espalda|gluteo/.test(gNorm)) return false;
+    if (gNorm && !/pecho|general|upper|torso/.test(gNorm)) {
+      return /pecho|press\s*(banca|inclinado|declinado|plano|maquina|pecho)|peck|apertura|cristo|crossover/.test(name);
+    }
+    return gNorm === 'pecho' || /pecho|press.*banca|press\s*inclinado|peck|apertura|cristo/.test(name);
   }
+  if (tNorm === 'espalda') {
+    if (explicitLower || /pecho|gluteo/.test(gNorm)) return false;
+    if (gNorm && !/espalda|general|upper|torso/.test(gNorm)) {
+      return /espalda|jal[oó]n|remo|dominada|dorsal|pullover/.test(name);
+    }
+    return gNorm === 'espalda' || /espalda|jal[oó]n|remo|dominada|dorsal/.test(name);
+  }
+  if (tNorm === 'hombro' || tNorm === 'deltoide' || tNorm === 'hombros') {
+    if (explicitLower || /espalda|pecho/.test(gNorm)) return false;
+    if (gNorm && !/hombro|deltoide/.test(gNorm)) return false;
+    return (
+      /hombro|deltoide/.test(gNorm) ||
+      /hombro|press\s*militar|press\s*arnold|elevaci[oó]n\s*(lateral|frontal)|p[aá]jaro|face\s*pull|deltoide/.test(name)
+    );
+  }
+  if (tNorm === 'brazos' || tNorm === 'brazo') {
+    if (explicitLower || /espalda|pecho/.test(gNorm)) return false;
+    if (gNorm && !/brazo|bicep|tricep/.test(gNorm)) return false;
+    return (
+      /brazo|bicep|tricep/.test(gNorm) ||
+      /bicep|tricep|curl|scott|predicador|martillo|fondo|extension.*tricep|copa|press\s*frances/.test(name)
+    );
+  }
+  if (tNorm === 'triceps' || tNorm === 'tricep') {
+    if (explicitLower || /espalda|pecho|bicep/.test(gNorm)) return false;
+    if (gNorm && !/tricep|brazo/.test(gNorm)) return false;
+    return (
+      /tricep/.test(gNorm) ||
+      (/brazo/.test(gNorm) && /tricep|fondo|cuerda|copa|frances|extension/.test(name)) ||
+      /tricep|fondo|cuerda|copa|frances|patada\s*de\s*tricep|extension\s*en\s*polea/.test(name)
+    );
+  }
+  if (tNorm === 'biceps' || tNorm === 'bicep') {
+    if (explicitLower || /espalda|pecho|tricep/.test(gNorm)) return false;
+    if (gNorm && !/bicep|brazo/.test(gNorm)) return false;
+    return (
+      /bicep/.test(gNorm) ||
+      (/brazo/.test(gNorm) && /bicep|curl|scott|predicador|martillo/.test(name)) ||
+      /bicep|scott|predicador|curl|martillo|concentrado/.test(name)
+    );
+  }
+  if (tNorm === 'cuadriceps' || tNorm === 'cuadricep') {
+    if (explicitUpper) return false;
+    return (
+      /cuadricep/.test(gNorm) ||
+      (gNorm === 'pierna' && pat === 'Dominante Rodilla') ||
+      /cuadricep|hack|prensa|sentadilla|extension\s*de\s*(pierna|cuadricep)|bulgara/.test(name) ||
+      (cat.includes('pierna') && !/femoral|gluteo|abductor|peso\s*muerto|gemelo|pantorrilla/.test(name))
+    );
+  }
+  if (tNorm === 'femoral' || tNorm === 'isquios' || tNorm === 'isquiotibiales') {
+    if (explicitUpper) return false;
+    return (
+      /femoral|isquio/.test(gNorm) ||
+      (gNorm === 'pierna' && pat === 'Dominante Cadera' && !/abductor|patada|hip\s*thrust/.test(name)) ||
+      /femoral|peso\s*muerto|isquio|curl\s*(femoral|acostado|sentado)/.test(name)
+    );
+  }
+  if (tNorm === 'gluteos' || tNorm === 'gluteo') {
+    if (explicitUpper) return false;
+    return (
+      /gluteo/.test(gNorm) ||
+      /gluteo|hip\s*thrust|abductor|patada\s*(de\s*)?gluteo|puente/.test(name)
+    );
+  }
+  if (tNorm === 'pierna' || tNorm === 'pierna completa') {
+    if (explicitUpper) return false;
+    return (
+      /pierna|cuadricep|femoral|gluteo|pantorrilla/.test(gNorm) ||
+      cat.includes('pierna') ||
+      cat.includes('gluteo')
+    );
+  }
+  if (tNorm === 'cardio') {
+    return gNorm === 'cardio' || cat.includes('cardio');
+  }
+  return gNorm === tNorm;
 }
 
 function classifyBiomechanicalTier(name = '', equipmentType = '') {

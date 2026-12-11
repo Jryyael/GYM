@@ -113,6 +113,17 @@ export default function TurnstilePage({
   const [searchQuery, setSearchQuery] = useState('');
   const [isScanning, setIsScanning] = useState(false);
   const [physicalScanError, setPhysicalScanError] = useState('');
+  const [debouncedPhysicalScanError, setDebouncedPhysicalScanError] = useState('');
+  useEffect(() => {
+    if (!physicalScanError) {
+      setDebouncedPhysicalScanError('');
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedPhysicalScanError(physicalScanError);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [physicalScanError]);
   const [showUsbPanel, setShowUsbPanel] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [hardwareNote, setHardwareNote] = useState('');
@@ -916,10 +927,10 @@ export default function TurnstilePage({
             </strong>
           </div>
 
-          {physicalScanError && (
+          {debouncedPhysicalScanError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-800 flex items-start gap-1.5">
               <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-              <span className="line-clamp-2">{physicalScanError}</span>
+              <span className="line-clamp-2">{debouncedPhysicalScanError}</span>
             </div>
           )}
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -18,6 +18,7 @@ import {
   Clock,
   CreditCard,
   Crown,
+  Download,
   Dumbbell,
   ExternalLink,
   Flame,
@@ -27,6 +28,7 @@ import {
   LogOut,
   MessageSquare,
   Phone,
+  Play,
   QrCode,
   RefreshCw,
   RotateCw,
@@ -160,6 +162,214 @@ const ADVISORY_GOALS = [
   'Fuerza General',
   'Rendimiento Deportivo',
 ];
+
+const BH_REST_TIMER_KEY = 'bh_rest_timer_end';
+const BH_REST_DURATION_KEY = 'bh_rest_timer_duration_sec';
+const BH_REST_MAX_EXPIRED_MS = 15 * 60 * 1000;
+const BH_WORKOUT_DONE_PREFIX = 'bh_workout_done_';
+
+const REST_TIMER_OPTIONS = [
+  { label: '60s', secs: 60 },
+  { label: '90s', secs: 90 },
+  { label: '2m', secs: 120 },
+  { label: '3m', secs: 180 },
+];
+
+function buildExerciseTechniqueGuide(exName = '', muscle = '', equipment = '') {
+  const mNorm = String(muscle || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const nNorm = String(exName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  if (/cardio|eliptica|caminadora|bici|remo/.test(mNorm) || /caminadora|bici|eliptica|escaladora/.test(nNorm)) {
+    return {
+      cues: [
+        'Ajusta resistencia o inclinación para mantener un ritmo constante y controlado.',
+        'Mantén la postura erguida, abdomen firme y respiración nasal-bucal fluida.',
+        'Evita sujetarte con fuerza excesiva de las barras; acompaña con braceo natural.',
+      ],
+      breath: 'Ritmo continuo y constante sin contener el aire.',
+      avoid: 'Encorvar la espalda lumbar o rebotar sobre la zancada.',
+    };
+  }
+  if (/pierna|cuadricep|femoral|gluteo/.test(mNorm)) {
+    return {
+      cues: [
+        'Alinea rodillas en dirección a las puntas de tus pies durante todo el recorrido.',
+        'Controla la fase excéntrica (bajada) en 2–3 segundos sin soltar la tensión abajo.',
+        'Empuja el suelo/plataforma con talón y planta completa, manteniendo zona media firme.',
+      ],
+      breath: 'Inhala antes de bajar y exhala al completar el empuje.',
+      avoid: 'Que las rodillas se metan hacia adentro (valgo) o despegar la cadera del respaldo.',
+    };
+  }
+  if (/espalda/.test(mNorm)) {
+    return {
+      cues: [
+        'Inicia el tirón deprimiendo y retrayendo escápulas antes de flexionar los codos.',
+        'Lleva el agarre hacia el pecho alto/abdomen dirigiendo los codos hacia atrás, no hacia arriba.',
+        'Estira por completo en la fase negativa controlando 2 segundos el regreso.',
+      ],
+      breath: 'Exhala al jalar hacia ti e inhala al extender lentamente.',
+      avoid: 'Balancear el torso hacia atrás o encoger los hombros hacia las orejas.',
+    };
+  }
+  if (/hombro|bicep|tricep|brazo/.test(mNorm)) {
+    return {
+      cues: [
+        'Fija los codos y evita compensar el peso con impulso de espalda baja o piernas.',
+        'Trabaja en rango completo con pausa de 1 segundo en el punto de máxima contracción.',
+        `Controla el retorno en ${equipment || 'cada repetición'} para aislar el músculo objetivo.`,
+      ],
+      breath: 'Exhala al subir o extender la carga; inhala al bajar con control.',
+      avoid: 'Balancear el cuerpo o recortar el recorrido a la mitad.',
+    };
+  }
+  return {
+    cues: [
+      'Retrae y fija escápulas contra el banco para proteger tus hombros durante el empuje.',
+      'Desciende la carga con control (2–3 segundos) manteniendo codos a ~45° del torso.',
+      'Empuja de forma explosiva pero controlada sin bloquear bruscamente las articulaciones.',
+    ],
+    breath: 'Inhala en el descenso y exhala en la mitad final del empuje.',
+    avoid: 'Rebotar la barra o elevar los glúteos fuera del banco.',
+  };
+}
+
+async function loadSelfieBitmapOrImage(file) {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      return await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      try {
+        return await createImageBitmap(file);
+      } catch {
+        // Fallback below
+      }
+    }
+  }
+  const objUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = objUrl;
+    });
+    return img;
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
+}
+
+async function renderStravaSelfieToCanvas({
+  canvas,
+  file,
+  dayLabel = 'HOY',
+  focusLabel = 'ENTRENAMIENTO',
+  doneCount = 0,
+  totalCount = 0,
+  streakDays = 0,
+  dateDisplay = '',
+}) {
+  if (!canvas || !file) return null;
+  const W = 1080;
+  const H = 1920;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const source = await loadSelfieBitmapOrImage(file);
+  const srcW = source.width || source.naturalWidth || W;
+  const srcH = source.height || source.naturalHeight || H;
+
+  // Fondo negro puro + recorte tipo cover centrado
+  ctx.fillStyle = '#0A0A0B';
+  ctx.fillRect(0, 0, W, H);
+  const scale = Math.max(W / srcW, H / srcH);
+  const drawW = srcW * scale;
+  const drawH = srcH * scale;
+  const dx = (W - drawW) / 2;
+  const dy = (H - drawH) / 2;
+  ctx.drawImage(source, dx, dy, drawW, drawH);
+  if (typeof source.close === 'function') {
+    try {
+      source.close();
+    } catch {
+      // ignore
+    }
+  }
+
+  // Viñetas superior e inferior oscuras para contraste Strava
+  const topGrad = ctx.createLinearGradient(0, 0, 0, 420);
+  topGrad.addColorStop(0, 'rgba(10,10,11,0.88)');
+  topGrad.addColorStop(1, 'rgba(10,10,11,0)');
+  ctx.fillStyle = topGrad;
+  ctx.fillRect(0, 0, W, 420);
+
+  const botGrad = ctx.createLinearGradient(0, H - 680, 0, H);
+  botGrad.addColorStop(0, 'rgba(10,10,11,0)');
+  botGrad.addColorStop(0.45, 'rgba(10,10,11,0.78)');
+  botGrad.addColorStop(1, 'rgba(10,10,11,0.95)');
+  ctx.fillStyle = botGrad;
+  ctx.fillRect(0, H - 680, W, 680);
+
+  // Marca BLACK | HORSE arriba a la izquierda (estilo minimalista transparente)
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 58px Inter, Arial, sans-serif';
+  const blackTxt = 'BLACK';
+  ctx.fillText(blackTxt, 68, 74);
+  const blackWidth = ctx.measureText(blackTxt).width;
+  ctx.fillStyle = '#DC2626';
+  ctx.fillRect(68 + blackWidth + 22, 74, 10, 56);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText('HORSE', 68 + blackWidth + 54, 74);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.76)';
+  ctx.font = '700 22px Inter, Arial, sans-serif';
+  ctx.fillText('WE MAKE PRO ATHLETES', 68, 148);
+
+  // Etiqueta del día / enfoque arriba de las métricas inferiores
+  ctx.fillStyle = '#DC2626';
+  ctx.fillRect(68, H - 470, 84, 8);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '900 44px Inter, Arial, sans-serif';
+  const focusHeadline = `${String(dayLabel || '').toUpperCase()} · ${String(
+    focusLabel || 'ENTRENAMIENTO'
+  ).toUpperCase()}`.slice(0, 34);
+  ctx.fillText(focusHeadline, 68, H - 442);
+
+  // Bloque inferior de métricas estilo Strava (Ejercicios, Racha, Fecha)
+  const metrics = [
+    { label: 'EJERCICIOS', value: `${doneCount}/${Math.max(doneCount, totalCount)}` },
+    { label: 'RACHA', value: `${streakDays} DÍAS` },
+    { label: 'FECHA', value: dateDisplay },
+  ];
+  const colW = (W - 136) / 3;
+  metrics.forEach((m, i) => {
+    const mx = 68 + i * colW;
+    ctx.fillStyle = 'rgba(255,255,255,0.68)';
+    ctx.font = '800 24px Inter, Arial, sans-serif';
+    ctx.fillText(m.label, mx, H - 300);
+
+    ctx.fillStyle = i === 1 ? '#DC2626' : '#FFFFFF';
+    ctx.font = '900 48px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(m.value, mx, H - 258);
+  });
+
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = '700 22px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText('RUTINA COMPLETADA · BLACK HORSE GYMFLOW', 68, H - 132);
+
+  return canvas.toDataURL('image/png');
+}
 
 function formatCountdown(ms) {
   const totalSec = Math.max(1, Math.ceil(ms / 1000));
@@ -338,19 +548,134 @@ export default function MemberPortalPage({
     initialRoutineSubTab === 'progreso' || initialRoutineSubTab === 'peso' ? 'progreso' : 'hoy'
   ); // 'hoy' | 'progreso'
   const [communityScope, setCommunityScope] = useState('mes'); // 'mes' | 'historico'
-  const [restTimerSeconds, setRestTimerSeconds] = useState(0);
+  const [restDurationSecs, setRestDurationSecs] = useState(() => {
+    try {
+      const saved =
+        typeof window !== 'undefined' && window.localStorage
+          ? Number(window.localStorage.getItem(BH_REST_DURATION_KEY))
+          : 90;
+      return [60, 90, 120, 180].includes(saved) ? saved : 90;
+    } catch {
+      return 90;
+    }
+  });
+  const [restTimerEndTs, setRestTimerEndTs] = useState(() => {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return null;
+      const raw = window.localStorage.getItem(BH_REST_TIMER_KEY);
+      if (!raw) return null;
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        window.localStorage.removeItem(BH_REST_TIMER_KEY);
+        return null;
+      }
+      if (Date.now() - parsed > BH_REST_MAX_EXPIRED_MS) {
+        window.localStorage.removeItem(BH_REST_TIMER_KEY);
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  });
+  const [restNowTs, setRestNowTs] = useState(() => Date.now());
   const [swappedDayExercises, setSwappedDayExercises] = useState({});
   const [coachTipsModalOpen, setCoachTipsModalOpen] = useState(false);
   const [selectedNoticeModal, setSelectedNoticeModal] = useState(null);
   const [selectedNoticePhotoIdx, setSelectedNoticePhotoIdx] = useState(0);
+  const noticeSwipeStartXRef = useRef(null);
+  const [selectedTechniqueExercise, setSelectedTechniqueExercise] = useState(null);
+  const [techniquePrepCountdown, setTechniquePrepCountdown] = useState(null);
+  const [workoutFinishModalOpen, setWorkoutFinishModalOpen] = useState(false);
+  const [selfiePreviewDataUrl, setSelfiePreviewDataUrl] = useState('');
+  const [isRenderingSelfie, setIsRenderingSelfie] = useState(false);
+  const [selfieShareFeedback, setSelfieShareFeedback] = useState('');
+  const finishCanvasRef = useRef(null);
+  const selfieFileInputRef = useRef(null);
+
+  const startRestTimer = useCallback((seconds) => {
+    const secs = Math.max(15, Number(seconds) || 90);
+    const endTs = Date.now() + secs * 1000;
+    setRestTimerEndTs(endTs);
+    setRestNowTs(Date.now());
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(BH_REST_TIMER_KEY, String(endTs));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const stopRestTimer = useCallback(() => {
+    setRestTimerEndTs(null);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem(BH_REST_TIMER_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleSelectRestDuration = useCallback(
+    (secs) => {
+      setRestDurationSecs(secs);
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(BH_REST_DURATION_KEY, String(secs));
+        }
+      } catch {
+        // ignore
+      }
+      if (restTimerEndTs !== null) {
+        startRestTimer(secs);
+      }
+    },
+    [restTimerEndTs, startRestTimer]
+  );
 
   useEffect(() => {
-    if (restTimerSeconds <= 0) return undefined;
-    const t = setInterval(() => {
-      setRestTimerSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    if (restTimerEndTs === null) return undefined;
+    const syncRestClock = () => {
+      const now = Date.now();
+      if (now - restTimerEndTs > BH_REST_MAX_EXPIRED_MS) {
+        stopRestTimer();
+        return;
+      }
+      setRestNowTs(now);
+    };
+    syncRestClock();
+    const t = setInterval(syncRestClock, 500);
+    const onVisibility = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        syncRestClock();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', syncRestClock);
+    }
+    return () => {
+      clearInterval(t);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', syncRestClock);
+      }
+    };
+  }, [restTimerEndTs, stopRestTimer]);
+
+  useEffect(() => {
+    if (techniquePrepCountdown === null || techniquePrepCountdown <= 0) return undefined;
+    const t = setTimeout(() => {
+      setTechniquePrepCountdown((prev) => (prev === null || prev <= 1 ? 0 : prev - 1));
     }, 1000);
-    return () => clearInterval(t);
-  }, [restTimerSeconds > 0]);
+    return () => clearTimeout(t);
+  }, [techniquePrepCountdown]);
 
   const [whatsappInput, setWhatsappInput] = useState('');
   const [pinInput, setPinInput] = useState('');
@@ -700,7 +1025,7 @@ export default function MemberPortalPage({
   ]);
   const member = useMemo(() => (rawMember ? enrichMember(rawMember) : null), [rawMember]);
 
-  const todayISO = toISODate();
+  const todayISO = getMexicoDateString();
   useEffect(() => {
     if (!member?.id) return;
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -726,12 +1051,16 @@ export default function MemberPortalPage({
     const initHeight = member?.estaturaCm ?? todayWeight?.estaturaCm;
     setHeightInput(initHeight ? String(initHeight) : '');
     try {
+      const bhDone =
+        typeof window !== 'undefined' && window.localStorage
+          ? window.localStorage.getItem(`${BH_WORKOUT_DONE_PREFIX}${member?.id}_${todayISO}`)
+          : '';
       const storedDone =
         typeof window !== 'undefined' && window.localStorage
           ? window.localStorage.getItem(`gymflow_portal_routine_done_${member?.id}_${todayISO}`)
           : '';
       const cloudDone = member?.routine?.completedDays?.[todayISO]?.status === 'completed';
-      setLocalRoutineCompletedToday(Boolean(storedDone === '1' || cloudDone));
+      setLocalRoutineCompletedToday(Boolean(bhDone === '1' || storedDone === '1' || cloudDone));
     } catch {
       setLocalRoutineCompletedToday(Boolean(member?.routine?.completedDays?.[todayISO]?.status === 'completed'));
     }
@@ -982,10 +1311,9 @@ export default function MemberPortalPage({
     const currentStatus = getExerciseStatus(ex, dayKey);
     const nextStatus = currentStatus === desiredStatus ? 'pendiente' : desiredStatus;
     if (nextStatus === 'hecho') {
-      const targetRest = Number(ex?.descansoSeg) > 0 ? Number(ex.descansoSeg) : 75;
-      setRestTimerSeconds(targetRest);
+      startRestTimer(restDurationSecs);
     } else if (nextStatus === 'pendiente' && desiredStatus === 'hecho') {
-      setRestTimerSeconds(0);
+      stopRestTimer();
     }
     const grupoMuscular = normalizeCanonicalMuscleGroup(
       ex?.muscle_group || ex?.grupoMuscular || ex?.machine?.zonaMuscular || dayPlan?.focusLabel || '',
@@ -2547,13 +2875,15 @@ export default function MemberPortalPage({
 
       try {
         if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(`${BH_WORKOUT_DONE_PREFIX}${member.id}_${todayISO}`, '1');
           window.localStorage.setItem(`gymflow_portal_routine_done_${member.id}_${todayISO}`, '1');
         }
       } catch {
         // ignore
       }
+      stopRestTimer();
       setLocalRoutineCompletedToday(true);
-      setRoutineCompleteMessage('✅ Rutina de hoy completada');
+      setRoutineCompleteMessage('✓ Entrenamiento de hoy finalizado');
       const nextMember = sanitizeMemberForClientPortal({
         ...rawMember,
         routine: updatedRoutine,
@@ -3083,6 +3413,106 @@ export default function MemberPortalPage({
   });
   const streakNextGoal = streakRank.nextTarget || Math.max(30, getNextStreakGoal(currentStreak));
   const streakProgressPct = streakRank.progressPct;
+
+  const formatMexicoDisplayDate = () => {
+    try {
+      const d = new Date(`${todayISO}T18:00:00.000Z`);
+      return d
+        .toLocaleDateString('es-MX', {
+          timeZone: 'America/Mexico_City',
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+        .toUpperCase()
+        .replace('.', '');
+    } catch {
+      return todayISO;
+    }
+  };
+
+  const handleSelectSelfieFile = async (file) => {
+    if (!file || !finishCanvasRef.current) return;
+    setIsRenderingSelfie(true);
+    setSelfieShareFeedback('');
+    try {
+      const renderedUrl = await renderStravaSelfieToCanvas({
+        canvas: finishCanvasRef.current,
+        file,
+        dayLabel: activeDayPlan?.dayLabel || 'HOY',
+        focusLabel: activeDayPlan?.focusLabel || 'ENTRENAMIENTO',
+        doneCount: doneCount > 0 ? doneCount : activeExercises.length,
+        totalCount: activeExercises.length,
+        streakDays: currentStreak,
+        dateDisplay: formatMexicoDisplayDate(),
+      });
+      if (renderedUrl) {
+        setSelfiePreviewDataUrl(renderedUrl);
+      }
+    } catch {
+      setSelfieShareFeedback('No se pudo procesar la foto. Intenta tomar otra o elige de galería.');
+    } finally {
+      setIsRenderingSelfie(false);
+    }
+  };
+
+  const triggerSelfiePngDownload = (canvasEl) => {
+    if (!canvasEl) return;
+    const url = canvasEl.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `BlackHorse_${todayISO}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const handleCompleteAndShareSelfie = async () => {
+    if (!finishCanvasRef.current) return;
+    setSelfieShareFeedback('');
+    await handleFinishDailyRoutine(activeDayPlan);
+    try {
+      const blob = await new Promise((resolve) =>
+        finishCanvasRef.current.toBlob((b) => resolve(b), 'image/png')
+      );
+      if (!blob) {
+        triggerSelfiePngDownload(finishCanvasRef.current);
+        setSelfieShareFeedback('Imagen descargada en PNG para compartir en tu historia.');
+        return;
+      }
+      const pngFile = new File([blob], `black-horse-${todayISO}.png`, { type: 'image/png' });
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        const canShareFiles =
+          typeof navigator.canShare === 'function' ? navigator.canShare({ files: [pngFile] }) : true;
+        if (canShareFiles) {
+          await navigator.share({
+            files: [pngFile],
+            title: 'Entrenamiento BLACK HORSE',
+            text: `Rutina completada en BLACK HORSE (${activeDayPlan?.focusLabel || 'Gym'}) · Racha ${currentStreak} días`,
+          });
+          setWorkoutFinishModalOpen(false);
+          return;
+        }
+      }
+      triggerSelfiePngDownload(finishCanvasRef.current);
+      setSelfieShareFeedback('Imagen PNG descargada. Súbela a tu Historia o WhatsApp.');
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      try {
+        triggerSelfiePngDownload(finishCanvasRef.current);
+        setSelfieShareFeedback('Imagen PNG descargada lista para compartir en Safari / WhatsApp.');
+      } catch {
+        setSelfieShareFeedback('Tu rutina quedó guardada. No se pudo abrir el menú de compartir.');
+      }
+    }
+  };
+
+  const handleFinalizeWorkoutOnly = async () => {
+    await handleFinishDailyRoutine(activeDayPlan);
+    setWorkoutFinishModalOpen(false);
+    setSelfiePreviewDataUrl('');
+    setSelfieShareFeedback('');
+  };
   const firstName = getFirstName(member?.nombre);
   const rawCodeToken = String(member?.huellaId || member?.id || 'SOCIO').trim();
   const cleanMemberIdToken = String(member?.id || '').trim();
@@ -3915,7 +4345,11 @@ export default function MemberPortalPage({
             {/* Sub-tab 1: Hoy */}
             {(routineSubTab === 'hoy' || routineSubTab === 'rutina') && (
               <div className="space-y-4">
-                <CoachWarmupBanner dark />
+                <CoachWarmupBanner
+                  dark
+                  focusLabel={activeDayPlan?.focusLabel}
+                  grupos={activeDayPlan?.grupos}
+                />
 
                 <div
                   role="status"
@@ -4279,29 +4713,73 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
-                  {/* Temporizador de descanso en vivo al marcar ✓ Hecho */}
-                  {restTimerSeconds > 0 && (
-                    <div
-                      role="status"
-                      className="rounded-2xl border border-[#DC2626]/70 bg-[#DC2626]/15 px-3.5 py-2.5 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-2 text-xs font-black text-white">
-                        <Timer className="h-4 w-4 text-[#DC2626] animate-pulse shrink-0" />
-                        <span className="font-mono">
-                          Descanso:{' '}
-                          {String(Math.floor(restTimerSeconds / 60)).padStart(2, '0')}:
-                          {String(restTimerSeconds % 60).padStart(2, '0')}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setRestTimerSeconds(0)}
-                        className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-white cursor-pointer"
-                      >
-                        Omitir
-                      </button>
+                  {/* Selector rápido de descanso + Cronómetro en segundo plano (Date.now) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[11px] font-bold text-zinc-400">
+                      Descanso entre series:
+                    </span>
+                    <div className="inline-flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-0.5">
+                      {REST_TIMER_OPTIONS.map((opt) => {
+                        const selected = restDurationSecs === opt.secs;
+                        return (
+                          <button
+                            key={opt.secs}
+                            type="button"
+                            onClick={() => handleSelectRestDuration(opt.secs)}
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-mono font-black transition cursor-pointer ${
+                              selected
+                                ? 'bg-[#DC2626] text-white'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
                     </div>
-                  )}
+                  </div>
+
+                  {restTimerEndTs !== null && (() => {
+                    const diffMs = restTimerEndTs - restNowTs;
+                    const isOvertime = diffMs <= 0;
+                    const absSecs = isOvertime
+                      ? Math.floor(Math.abs(diffMs) / 1000)
+                      : Math.ceil(diffMs / 1000);
+                    const mm = String(Math.floor(absSecs / 60)).padStart(2, '0');
+                    const ss = String(absSecs % 60).padStart(2, '0');
+                    return (
+                      <div
+                        role="status"
+                        className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                          isOvertime
+                            ? 'border-amber-500/70 bg-amber-950/50'
+                            : 'border-[#DC2626]/70 bg-[#DC2626]/15'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 text-xs font-black text-white">
+                          <Timer
+                            className={`h-4 w-4 shrink-0 ${
+                              isOvertime
+                                ? 'text-amber-400 animate-bounce'
+                                : 'text-[#DC2626] animate-pulse'
+                            }`}
+                          />
+                          <span className="font-mono">
+                            {isOvertime
+                              ? `¡Descanso cumplido! +${mm}:${ss} extra`
+                              : `Descanso: ${mm}:${ss}`}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={stopRestTimer}
+                          className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-white cursor-pointer shrink-0"
+                        >
+                          {isOvertime ? 'Listo' : 'Omitir'}
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   {activeDayPlan ? (
                     <div className="space-y-2.5">
@@ -4424,6 +4902,26 @@ export default function MemberPortalPage({
                                 </button>
                                 <button
                                   type="button"
+                                  onClick={() => {
+                                    setTechniquePrepCountdown(null);
+                                    setSelectedTechniqueExercise({
+                                      rawEx: ex,
+                                      dayPlan: activeDayPlan,
+                                      name: exName,
+                                      muscle: canonicalMuscle,
+                                      equipment: shortEquipment,
+                                      machineName: ex?.machine_name || '',
+                                      series: ex?.series ?? 4,
+                                      reps: ex?.reps || '8–12 reps',
+                                      note: showCoachNote ? rawNote : '',
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs font-bold text-zinc-200 hover:border-[#DC2626] hover:text-white cursor-pointer transition"
+                                >
+                                  <Play className="h-3 w-3 text-[#DC2626]" /> Técnica
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => handleSwapExercise(ex, idx)}
                                   title="Sustituir por otro ejercicio del mismo músculo si está ocupada la máquina"
                                   className="inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs font-bold text-zinc-200 hover:border-zinc-400 cursor-pointer transition"
@@ -4441,18 +4939,22 @@ export default function MemberPortalPage({
                           <button
                             type="button"
                             disabled={isTodayRoutineCompleted || isCompletingRoutine}
-                            onClick={() => handleFinishDailyRoutine(activeDayPlan)}
-                            className={`w-full rounded-2xl py-3 px-4 text-sm font-black transition ${
+                            onClick={() => {
+                              setSelfiePreviewDataUrl('');
+                              setSelfieShareFeedback('');
+                              setWorkoutFinishModalOpen(true);
+                            }}
+                            className={`w-full rounded-2xl py-3.5 px-4 text-sm font-black transition ${
                               isTodayRoutineCompleted
-                                ? 'bg-[#DC2626]/20 border border-[#DC2626]/60 text-red-200 cursor-default'
+                                ? 'bg-[#141417] border border-[#DC2626]/50 text-red-200 cursor-not-allowed opacity-85'
                                 : 'bg-[#DC2626] text-white hover:bg-red-700 cursor-pointer shadow-lg shadow-[#DC2626]/25 disabled:opacity-50'
                             }`}
                           >
                             {isCompletingRoutine
                               ? 'Guardando progreso...'
                               : isTodayRoutineCompleted
-                              ? '✅ Rutina de hoy completada'
-                              : 'He terminado mi rutina'}
+                              ? '✓ Entrenamiento de hoy finalizado'
+                              : 'Rutina de hoy completada'}
                           </button>
                           {routineCompleteMessage && !isTodayRoutineCompleted && (
                             <p className="text-center text-xs font-semibold text-red-200">
@@ -5609,7 +6111,26 @@ export default function MemberPortalPage({
               <div className="overflow-y-auto p-5 space-y-4">
                 {noticeImgs.length > 0 && (
                   <div className="space-y-2">
-                    <div className="relative rounded-2xl border border-zinc-800 bg-black overflow-hidden">
+                    <div
+                      className="relative rounded-2xl border border-zinc-800 bg-black overflow-hidden touch-pan-y"
+                      onTouchStart={(e) => {
+                        noticeSwipeStartXRef.current = e.touches?.[0]?.clientX ?? null;
+                      }}
+                      onTouchEnd={(e) => {
+                        if (noticeImgs.length <= 1 || noticeSwipeStartXRef.current === null) return;
+                        const endX = e.changedTouches?.[0]?.clientX ?? noticeSwipeStartXRef.current;
+                        const deltaX = endX - noticeSwipeStartXRef.current;
+                        noticeSwipeStartXRef.current = null;
+                        if (Math.abs(deltaX) < 35) return;
+                        if (deltaX < 0) {
+                          setSelectedNoticePhotoIdx((safeIdx + 1) % noticeImgs.length);
+                        } else {
+                          setSelectedNoticePhotoIdx(
+                            (safeIdx - 1 + noticeImgs.length) % noticeImgs.length
+                          );
+                        }
+                      }}
+                    >
                       <img
                         src={activePhoto}
                         alt={`${selectedNoticeModal.titulo} (${safeIdx + 1}/${noticeImgs.length})`}
@@ -5756,6 +6277,285 @@ export default function MemberPortalPage({
               >
                 <ExternalLink className="h-3.5 w-3.5" /> Consultar a {coachNombre} por WhatsApp
               </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Técnica por Ejercicio con Cuenta Regresiva 3-2-1 */}
+      {selectedTechniqueExercise && (() => {
+        const guide = buildExerciseTechniqueGuide(
+          selectedTechniqueExercise.name,
+          selectedTechniqueExercise.muscle,
+          selectedTechniqueExercise.equipment
+        );
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+            onClick={() => {
+              setSelectedTechniqueExercise(null);
+              setTechniquePrepCountdown(null);
+            }}
+          >
+            <div
+              className="w-full max-w-lg rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+                <div className="flex items-center gap-2">
+                  <Dumbbell className="h-4 w-4 text-[#DC2626]" />
+                  <span className="text-sm font-black uppercase tracking-wide text-white">
+                    Guía de Técnica
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTechniqueExercise(null);
+                    setTechniquePrepCountdown(null);
+                  }}
+                  className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                  aria-label="Cerrar guía de técnica"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto p-5 space-y-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                    <span className="rounded-full border border-[#DC2626]/50 bg-[#DC2626]/15 px-2.5 py-0.5 text-[10px] font-black uppercase text-red-200">
+                      {selectedTechniqueExercise.muscle}
+                    </span>
+                    <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-[10px] font-bold text-zinc-300">
+                      {selectedTechniqueExercise.equipment}
+                    </span>
+                  </div>
+                  <h3 className="text-lg font-black text-white leading-snug">
+                    {selectedTechniqueExercise.name}
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-1 font-mono">
+                    {selectedTechniqueExercise.series} series × {selectedTechniqueExercise.reps}
+                    {selectedTechniqueExercise.machineName
+                      ? ` · ${selectedTechniqueExercise.machineName}`
+                      : ''}
+                  </p>
+                </div>
+
+                {/* Bloque de cuenta regresiva 3-2-1 para arrancar la serie */}
+                <div className="rounded-2xl border border-[#DC2626]/50 bg-gradient-to-br from-[#1C0D10] via-[#141417] to-zinc-900 p-4 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[11px] font-black uppercase tracking-wider text-red-300">
+                      Arranque de serie
+                    </div>
+                    <div className="text-xs text-zinc-300 mt-0.5">
+                      {techniquePrepCountdown === null
+                        ? 'Prepárate en posición antes de levantar.'
+                        : techniquePrepCountdown > 0
+                        ? 'Respira profundo y fija postura...'
+                        : '¡A darle con técnica controlada!'}
+                    </div>
+                  </div>
+                  {techniquePrepCountdown !== null ? (
+                    <div className="h-12 min-w-16 rounded-2xl bg-[#DC2626] px-3 flex items-center justify-center font-mono text-xl font-black text-white shadow-lg">
+                      {techniquePrepCountdown > 0 ? techniquePrepCountdown : 'YA!'}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setTechniquePrepCountdown(3)}
+                      className="rounded-xl bg-[#DC2626] px-3.5 py-2 text-xs font-black text-white hover:bg-red-700 transition cursor-pointer shrink-0 inline-flex items-center gap-1.5"
+                    >
+                      <Play className="h-3.5 w-3.5" /> Iniciar 3-2-1
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  {guide.cues.map((cue, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-3 flex items-start gap-2.5"
+                    >
+                      <span className="h-5 w-5 rounded-full bg-[#DC2626] text-white font-mono text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                        {idx + 1}
+                      </span>
+                      <p className="text-xs text-zinc-200 leading-relaxed">{cue}</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                      Respiración
+                    </div>
+                    <p className="mt-1 text-zinc-200">{guide.breath}</p>
+                  </div>
+                  <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 p-3">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                      Evita
+                    </div>
+                    <p className="mt-1 text-amber-100">{guide.avoid}</p>
+                  </div>
+                </div>
+
+                {selectedTechniqueExercise.note && (
+                  <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-3 text-xs text-zinc-300">
+                    <strong className="text-white">Nota:</strong> {selectedTechniqueExercise.note}
+                  </div>
+                )}
+
+                {isViewingToday && !isTodayRoutineCompleted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleLogExerciseStatus(
+                        selectedTechniqueExercise.rawEx,
+                        selectedTechniqueExercise.dayPlan,
+                        'hecho'
+                      );
+                      setSelectedTechniqueExercise(null);
+                      setTechniquePrepCountdown(null);
+                    }}
+                    className="w-full rounded-xl bg-[#DC2626] py-3 px-4 text-xs font-black text-white hover:bg-red-700 transition inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Check className="h-4 w-4" /> Marcar ejercicio como hecho
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Cierre de Rutina con Selfie Estilo Strava (<canvas> local sin subir a nube) */}
+      {workoutFinishModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm p-4"
+          onClick={() => setWorkoutFinishModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+              <div className="flex items-center gap-2">
+                <Camera className="h-4 w-4 text-[#DC2626]" />
+                <span className="text-sm font-black uppercase tracking-wide text-white">
+                  Cierre de Entrenamiento
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWorkoutFinishModalOpen(false)}
+                className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                aria-label="Cerrar resumen de rutina"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-4">
+              <input
+                ref={selfieFileInputRef}
+                type="file"
+                accept="image/*"
+                capture="user"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    handleSelectSelfieFile(file);
+                  }
+                  e.target.value = '';
+                }}
+              />
+
+              <canvas
+                ref={finishCanvasRef}
+                className={
+                  selfiePreviewDataUrl
+                    ? 'w-full max-h-[52vh] aspect-[9/16] object-contain mx-auto rounded-2xl border border-zinc-800 bg-black shadow-xl'
+                    : 'hidden'
+                }
+              />
+
+              {!selfiePreviewDataUrl ? (
+                <div className="rounded-3xl border border-zinc-800 bg-[#0A0A0B] p-5 text-center space-y-4">
+                  <div className="mx-auto h-14 w-14 rounded-2xl bg-[#DC2626]/20 border border-[#DC2626]/50 flex items-center justify-center">
+                    <Camera className="h-7 w-7 text-[#DC2626]" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-base font-black text-white">
+                      ¡Excelente trabajo hoy, {firstName}!
+                    </h3>
+                    <p className="text-xs text-zinc-400">
+                      Toma o elige una selfie para generar al instante tu tarjeta estilo Strava con{' '}
+                      <strong className="text-white">BLACK HORSE</strong>, {doneCount > 0 ? doneCount : activeExercises.length}/{activeExercises.length} ejercicios y tu racha de{' '}
+                      <strong className="text-[#DC2626]">{currentStreak} días</strong> (100% privada en tu celular).
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isRenderingSelfie}
+                    onClick={() => selfieFileInputRef.current?.click()}
+                    className="w-full rounded-2xl bg-[#DC2626] py-3.5 px-4 text-sm font-black text-white hover:bg-red-700 transition inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#DC2626]/25 disabled:opacity-50"
+                  >
+                    <Camera className="h-4 w-4" />
+                    {isRenderingSelfie ? 'Procesando foto...' : 'Tomar o elegir Selfie'}
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={isCompletingRoutine}
+                    onClick={handleCompleteAndShareSelfie}
+                    className="w-full rounded-2xl bg-[#DC2626] py-3.5 px-4 text-sm font-black text-white hover:bg-red-700 transition inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#DC2626]/25 disabled:opacity-50"
+                  >
+                    <Share className="h-4 w-4" />
+                    Compartir en Historia / WhatsApp
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelfiePreviewDataUrl('');
+                        setSelfieShareFeedback('');
+                        selfieFileInputRef.current?.click();
+                      }}
+                      className="rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 px-3 text-xs font-extrabold text-zinc-200 hover:border-white transition inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" /> Repetir foto
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => triggerSelfiePngDownload(finishCanvasRef.current)}
+                      className="rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 px-3 text-xs font-extrabold text-zinc-200 hover:border-white transition inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Guardar PNG
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {selfieShareFeedback && (
+                <div className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-3.5 py-2.5 text-xs font-bold text-red-100 text-center">
+                  {selfieShareFeedback}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={isCompletingRoutine}
+                onClick={handleFinalizeWorkoutOnly}
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/70 py-2.5 px-4 text-xs font-bold text-zinc-300 hover:text-white hover:border-zinc-600 transition cursor-pointer disabled:opacity-50"
+              >
+                {selfiePreviewDataUrl ? 'Finalizar y cerrar' : 'Finalizar entrenamiento sin foto'}
+              </button>
             </div>
           </div>
         </div>
