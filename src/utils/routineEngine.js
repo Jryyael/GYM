@@ -225,78 +225,173 @@ export function resolveDayPlan({
 
 export function machineMatchesSingleGroup(machine, targetGroup) {
   if (!machine || !targetGroup) return false;
-  const g = String(machine.grupoMuscular || '').trim();
+  const gRaw = String(machine.muscle_group || machine.grupoMuscular || '').trim();
+  const gNorm = gRaw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
   const pat = String(machine.patronMovimiento || '').trim();
   const cat = String(machine.category || '').toLowerCase();
-  const name = String(machine.name || machine.nombre || '');
+  const name = String(machine.name || machine.nombre || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  // Protección estricta contra fugas entre tren inferior y superior
+  const explicitLower =
+    /gluteo|pierna|cuadricep|femoral|isquio|pantorrilla|gemelo/.test(gNorm) ||
+    /hip\s*thrust|patada.*gluteo|abductor|aductor|sentadilla|prensa|hack|femoral|cuadricep|peso\s*muerto/.test(name);
+  const explicitUpper =
+    /pecho|espalda|hombro|bicep|tricep|brazo/.test(gNorm);
 
   switch (targetGroup) {
     case 'Pecho':
-      return g === 'Pecho' || /pecho|press.*banca|peck|inclinado|cristo/i.test(name);
+      if (explicitLower) return false;
+      if (gNorm && !/pecho|general|upper|torso/.test(gNorm)) return /pecho|press\s*(banca|inclinado|declinado|plano|maquina|pecho)|peck|apertura|cristo|crossover/.test(name);
+      return gNorm === 'pecho' || /pecho|press.*banca|press\s*inclinado|peck|apertura|cristo/.test(name);
     case 'Espalda':
-      return g === 'Espalda' || /espalda|jal[oó]n|remo|dominada|dorsal/i.test(name);
+      if (explicitLower) return false;
+      if (gNorm && !/espalda|general|upper|torso/.test(gNorm)) return /espalda|jal[oó]n|remo|dominada|dorsal|pullover/.test(name);
+      return gNorm === 'espalda' || /espalda|jal[oó]n|remo|dominada|dorsal/.test(name);
     case 'Hombro':
+      if (explicitLower) return false;
+      if (gNorm && !/hombro|deltoide/.test(gNorm)) return false;
       return (
-        g === 'Hombro' ||
-        /hombro|militar|lateral|deltoide|mancuerna/i.test(name) ||
-        cat.includes('hombro')
+        /hombro|deltoide/.test(gNorm) ||
+        /hombro|press\s*militar|press\s*arnold|elevaci[oó]n\s*(lateral|frontal)|p[aá]jaro|face\s*pull|deltoide/.test(name)
       );
     case 'Brazos':
+      if (explicitLower) return false;
+      if (gNorm && !/brazo|bicep|tricep/.test(gNorm)) return false;
       return (
-        g === 'Brazos' ||
-        g === 'Full Body' ||
-        /b[ií]cep|tr[ií]cep|polea|mancuerna|scott|predicador/i.test(name) ||
-        cat.includes('brazos')
+        /brazo|bicep|tricep/.test(gNorm) ||
+        /bicep|tricep|curl|scott|predicador|martillo|fondo|extension.*tricep|copa|press\s*frances/.test(name)
       );
     case 'Tríceps':
+      if (explicitLower) return false;
+      if (gNorm && !/tricep|brazo/.test(gNorm)) return false;
       return (
-        g === 'Tríceps' ||
-        g === 'Brazos' ||
-        /tr[ií]cep|fondo|polea|cuerda/i.test(name)
+        /tricep/.test(gNorm) ||
+        (/brazo/.test(gNorm) && /tricep|fondo|cuerda|copa|frances|extension/.test(name)) ||
+        /tricep|fondo|cuerda|copa|frances|patada\s*de\s*tricep|extension\s*en\s*polea/.test(name)
       );
     case 'Bíceps':
+      if (explicitLower) return false;
+      if (gNorm && !/bicep|brazo/.test(gNorm)) return false;
       return (
-        g === 'Bíceps' ||
-        g === 'Brazos' ||
-        (/b[ií]cep|scott|predicador|curl|mancuerna/i.test(name) && g !== 'Pierna' && g !== 'Femoral')
+        /bicep/.test(gNorm) ||
+        (/brazo/.test(gNorm) && /bicep|curl|scott|predicador|martillo/.test(name)) ||
+        /bicep|scott|predicador|curl|martillo|concentrado/.test(name)
       );
     case 'Cuádriceps':
+      if (explicitUpper) return false;
       return (
-        g === 'Cuádriceps' ||
-        (g === 'Pierna' && pat === 'Dominante Rodilla') ||
-        /cu[aá]dricep|hack|prensa|sentadilla|extensi[oó]n/i.test(name) ||
-        cat.includes('pierna')
+        /cuadricep/.test(gNorm) ||
+        (gNorm === 'pierna' && pat === 'Dominante Rodilla') ||
+        /cuadricep|hack|prensa|sentadilla|extension\s*de\s*(pierna|cuadricep)|bulgara/.test(name) ||
+        (cat.includes('pierna') && !/femoral|gluteo|abductor|peso\s*muerto|gemelo|pantorrilla/.test(name))
       );
     case 'Femoral':
+      if (explicitUpper) return false;
       return (
-        g === 'Femoral' ||
-        (g === 'Pierna' && pat === 'Dominante Cadera' && !/abductor|patada/i.test(name)) ||
-        /femoral|peso muerto|isquio/i.test(name) ||
-        cat.includes('pierna')
+        /femoral|isquio/.test(gNorm) ||
+        (gNorm === 'pierna' && pat === 'Dominante Cadera' && !/abductor|patada|hip\s*thrust/.test(name)) ||
+        /femoral|peso\s*muerto|isquio|curl\s*(femoral|acostado|sentado)/.test(name)
       );
     case 'Glúteos':
+      if (explicitUpper) return false;
       return (
-        g === 'Glúteos' ||
-        /gl[uú]teo|hip thrust|abductor|patada/i.test(name) ||
-        cat.includes('glúteo') ||
-        cat.includes('gluteo')
+        /gluteo/.test(gNorm) ||
+        /gluteo|hip\s*thrust|abductor|patada\s*(de\s*)?gluteo|puente/.test(name)
       );
     case 'Pierna':
     case 'Pierna completa':
+      if (explicitUpper) return false;
       return (
-        g === 'Pierna' ||
-        g === 'Cuádriceps' ||
-        g === 'Femoral' ||
-        g === 'Glúteos' ||
+        /pierna|cuadricep|femoral|gluteo|pantorrilla/.test(gNorm) ||
         cat.includes('pierna') ||
-        cat.includes('glúteo') ||
         cat.includes('gluteo')
       );
     case 'Cardio':
-      return g === 'Cardio' || cat.includes('cardio');
+      return gNorm === 'cardio' || cat.includes('cardio');
     default:
-      return g === targetGroup;
+      return gNorm === String(targetGroup).toLowerCase();
   }
+}
+
+function classifyBiomechanicalTier(name = '', equipmentType = '') {
+  const txt = `${name} ${equipmentType}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  // 1 = Compuesto pesado | 2 = Máquina / Polea | 3 = Aislamiento
+  if (
+    /elevacion|lateral|frontal|pajaro|face\s*pull|curl|extension\s*(de\s*)?(cuadricep|tricep|polea)|copa|frances|martillo|scott|predicador|concentrado|patada|abductor|aductor|apertura|cristo|pec\s*deck|crunch|plancha|gemelo|pantorrilla/.test(
+      txt
+    )
+  ) {
+    return 3;
+  }
+  if (
+    /press\s*(militar|banca|plano|inclinado|declinado|arnold|hombro)|sentadilla|hack|prensa|peso\s*muerto|hip\s*thrust|dominada|remo\s*(con\s*)?(barra|mancuerna|t)|fondos/.test(
+      txt
+    ) &&
+    !/maquina|polea/.test(txt)
+  ) {
+    return 1;
+  }
+  if (/maquina|polea|cable|smith|jalon|remo\s*sentado|crossover|prensa|hack/.test(txt)) {
+    return 2;
+  }
+  return 2;
+}
+
+function resolveMovementPatternKey(name = '', muscleGroup = '') {
+  const txt = String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (/elevaci[oó]n\s*lateral|vuelo\s*lateral/.test(txt)) return 'hombro_lateral';
+  if (/elevaci[oó]n\s*frontal/.test(txt)) return 'hombro_frontal';
+  if (/p[aá]jaro|posterior|face\s*pull/.test(txt)) return 'hombro_posterior';
+  if (/press\s*(militar|hombro|arnold|vertical)/.test(txt)) return 'hombro_press_vertical';
+  if (/press\s*inclinado/.test(txt)) return 'pecho_press_inclinado';
+  if (/press\s*(plano|banca|pecho|maquina)/.test(txt)) return 'pecho_press_plano';
+  if (/apertura|cristo|pec\s*deck|crossover|contractor/.test(txt)) return 'pecho_aislamiento';
+  if (/jal[oó]n|dominada|pull\s*down/.test(txt)) return 'espalda_traccion_vertical';
+  if (/remo/.test(txt)) return 'espalda_traccion_horizontal';
+  if (/fondos/.test(txt)) return 'triceps_fondos';
+  if (/frances|rompecraneos/.test(txt)) return 'triceps_frances';
+  if (/copa/.test(txt)) return 'triceps_copa';
+  if (/extensi[oó]n.*(polea|cuerda|barra|tricep)/.test(txt)) return 'triceps_polea';
+  if (/martillo/.test(txt)) return 'biceps_martillo';
+  if (/scott|predicador/.test(txt)) return 'biceps_scott';
+  if (/curl/.test(txt)) return 'biceps_curl';
+  if (/sentadilla|hack/.test(txt)) return 'cuadriceps_sentadilla';
+  if (/prensa/.test(txt)) return 'cuadriceps_prensa';
+  if (/extensi[oó]n.*(cuadricep|pierna)/.test(txt)) return 'cuadriceps_extension';
+  if (/peso\s*muerto/.test(txt)) return 'femoral_bisagra';
+  if (/femoral|curl.*pierna/.test(txt)) return 'femoral_curl';
+  if (/hip\s*thrust|puente/.test(txt)) return 'gluteo_empuje';
+  if (/abductor/.test(txt)) return 'gluteo_abduccion';
+  if (/patada/.test(txt)) return 'gluteo_patada';
+  return `${String(muscleGroup || 'gen').toLowerCase()}:${txt.slice(0, 18)}`;
+}
+
+export function normalizeExerciseEquipmentLabel(rawType = '', name = '') {
+  const txt = `${rawType} ${name}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (/peso\s*corporal|calistenia|sin\s*equipo|lagartija|flexion|plancha|dominada|fondo|crunch|burpee|zancada/.test(txt)) {
+    return 'Peso corporal';
+  }
+  if (/polea|cable|cuerda|jalon|face\s*pull|crossover/.test(txt)) return 'Polea';
+  if (/mancuerna|kettlebell|pesa\s*rusa/.test(txt)) return 'Mancuernas';
+  if (/barra|olimpic|scott|predicador|peso\s*muerto/.test(txt)) return 'Barra';
+  if (/maquina|smith|prensa|hack|peck/.test(txt)) return 'Máquina';
+  return String(rawType || '').trim() || 'Máquina';
 }
 
 export function machineMatchesGroups(machine, targetGroups = []) {
@@ -659,10 +754,98 @@ export function generateSmartRoutine({
   const usedMachineIds = new Set();
   const pickedList = [];
 
-  // Pool curado desde public.gym_exercises estrictamente filtrado por grupo muscular del día
+  // Pool curado desde public.gym_exercises estrictamente filtrado (`is_active = true` y grupo del día)
   const strictCloudExercises = (Array.isArray(gymExercises) ? gymExercises : []).filter(
     (item) => item && item.is_active !== false && catalogExerciseMatchesGroups(item, dayPlan.grupos)
   );
+
+  // Si hay ejercicios reales en public.gym_exercises para los grupos del día, usar esas columnas reales
+  if (strictCloudExercises.length > 0) {
+    const usedPatterns = new Set();
+    const usedNames = new Set();
+    const sortedCandidates = [...strictCloudExercises].sort(
+      (a, b) =>
+        classifyBiomechanicalTier(a.name, a.equipment_type) -
+        classifyBiomechanicalTier(b.name, b.equipment_type)
+    );
+
+    const cloudPicked = [];
+    for (const ex of sortedCandidates) {
+      if (cloudPicked.length >= desiredCount) break;
+      const exName = String(ex.name || '').trim();
+      const nameLow = exName.toLowerCase();
+      const muscleGroup = String(ex.muscle_group || dayPlan.grupos[0] || 'General').trim();
+      const equipType = normalizeExerciseEquipmentLabel(ex.equipment_type, exName);
+      const patternKey = resolveMovementPatternKey(exName, muscleGroup);
+      if (!exName || usedNames.has(nameLow) || usedPatterns.has(patternKey)) continue;
+      usedNames.add(nameLow);
+      usedPatterns.add(patternKey);
+      const matchedMachine = (machines || []).find(
+        (m) =>
+          m &&
+          ex.machine_name &&
+          String(m.name || m.nombre || '').toLowerCase() === String(ex.machine_name).toLowerCase()
+      );
+      cloudPicked.push({
+        uid: `EX-GEX-${ex.id || cloudPicked.length + 1}`,
+        ordenOriginal: cloudPicked.length + 1,
+        ordenFinal: cloudPicked.length + 1,
+        ejercicio: exName,
+        grupoMuscular: muscleGroup,
+        muscle_group: muscleGroup,
+        equipment_type: equipType,
+        machine_name: ex.machine_name || '',
+        patronMovimiento: equipType,
+        biomechanicalTier: classifyBiomechanicalTier(exName, equipType),
+        series: String(muscleGroup).toLowerCase() === 'cardio' ? 1 : prescription.series,
+        reps: String(muscleGroup).toLowerCase() === 'cardio' ? '15–20 min' : prescription.reps,
+        descansoSeg: String(muscleGroup).toLowerCase() === 'cardio' ? 0 : prescription.descansoSeg,
+        machine: {
+          id: ex.id || `GEX-${cloudPicked.length + 1}`,
+          nombre: exName,
+          grupoMuscular: muscleGroup,
+          zona: equipType,
+          estado: matchedMachine && matchedMachine.is_active === false ? 'mantenimiento' : 'activa',
+          is_active: matchedMachine ? matchedMachine.is_active !== false : true,
+          ocupacionActual: 25,
+        },
+        enMantenimiento: Boolean(matchedMachine && matchedMachine.is_active === false),
+        movedInOrder: false,
+        wasSubstituted: false,
+        aiNote: '',
+        orderBadge: 'Orden óptimo',
+        estimatedMinutes: 8,
+      });
+    }
+
+    if (cloudPicked.length > 0) {
+      return {
+        esManualCoach: false,
+        coachNombre: coachNombre || 'Osvaldo Sánchez',
+        exercises: cloudPicked,
+        simulatedMachines,
+        dayContext: {
+          dayKey: dayPlan.dayKey,
+          dayLabel: dayPlan.dayLabel,
+          sexo: dayPlan.sexo,
+          focusLabel: dayPlan.label,
+          grupos: dayPlan.grupos,
+        },
+        summary: {
+          reorderedCount: 0,
+          substitutedCount: 0,
+          estimatedWaitSavedMin: 0,
+          totalDurationMin: cloudPicked.length * 8,
+          explanation: `Sesión ${dayPlan.label} (${dayPlan.dayLabel}): ${cloudPicked.length} ejercicios filtrados de gym_exercises.`,
+          goal,
+          level,
+          daysPerWeek,
+          memberName,
+          timeSlot,
+        },
+      };
+    }
+  }
 
   if (strictMatching.length === 0 && availableMachines.length === 0) {
     const cleanCatalog = buildGroupedExerciseCatalog(machines);
@@ -853,16 +1036,20 @@ export function generateSmartRoutine({
     }
   }
 
-  // Final anti-saturation sort: lowest occupancy stations first, >=75% at end
-  const reordered = [...pickedList].sort((a, b) => {
-    const aSat = a.machine.ocupacionActual >= 75 ? 1 : 0;
-    const bSat = b.machine.ocupacionActual >= 75 ? 1 : 0;
-    if (aSat !== bSat) return aSat - bSat;
-    if (a.machine.ocupacionActual !== b.machine.ocupacionActual) {
-      return a.machine.ocupacionActual - b.machine.ocupacionActual;
-    }
-    return a.ordenOriginal - b.ordenOriginal;
-  });
+  // Orden biomecánico estricto: Compuestos pesados (1) -> Máquinas/Poleas (2) -> Aislamiento (3), sin repetir patrón
+  const sortedByBiomechanics = [...pickedList].sort(
+    (a, b) =>
+      classifyBiomechanicalTier(a.ejercicio, a.equipment_type || a.machine?.zona) -
+      classifyBiomechanicalTier(b.ejercicio, b.equipment_type || b.machine?.zona)
+  );
+  const seenPatternSet = new Set();
+  const reordered = [];
+  for (const item of sortedByBiomechanics) {
+    const pKey = resolveMovementPatternKey(item.ejercicio, item.grupoMuscular);
+    if (seenPatternSet.has(pKey)) continue;
+    seenPatternSet.add(pKey);
+    reordered.push(item);
+  }
 
   let reorderedCount = 0;
   let substitutedCount = 0;
@@ -884,6 +1071,11 @@ export function generateSmartRoutine({
 
     return {
       ...item,
+      muscle_group: item.muscle_group || item.grupoMuscular || dayPlan.grupos[0] || 'General',
+      equipment_type: normalizeExerciseEquipmentLabel(
+        item.equipment_type || item.machine?.zona || item.patronMovimiento,
+        item.ejercicio
+      ),
       ordenFinal,
       movedInOrder,
       orderBadge: item.wasSubstituted
@@ -919,6 +1111,85 @@ export function generateSmartRoutine({
       daysPerWeek,
       memberName,
       timeSlot,
+    },
+  };
+}
+
+/**
+ * Busca un ejercicio equivalente activo (`is_active = true`) dentro del mismo `muscle_group`
+ * cuando el socio toca `↻ Cambiar` porque la máquina está ocupada.
+ */
+export function findEquivalentSwapExercise({
+  currentExercise,
+  currentSessionExercises = [],
+  allowedGroups = [],
+  gymExercises = [],
+  machines = [],
+}) {
+  if (!currentExercise) return null;
+  const currentName = String(currentExercise?.machine?.nombre || currentExercise?.ejercicio || '').trim();
+  const targetMuscle = String(
+    currentExercise?.muscle_group ||
+      currentExercise?.grupoMuscular ||
+      currentExercise?.machine?.zonaMuscular ||
+      allowedGroups[0] ||
+      ''
+  ).trim();
+
+  const usedNames = new Set(
+    (Array.isArray(currentSessionExercises) ? currentSessionExercises : [])
+      .map((ex) => String(ex?.machine?.nombre || ex?.ejercicio || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (currentName) usedNames.add(currentName.toLowerCase());
+
+  const activeGymExercises = (Array.isArray(gymExercises) ? gymExercises : [])
+    .filter((item) => item && item.is_active !== false)
+    .filter((item) => catalogExerciseMatchesGroups(item, targetMuscle ? [targetMuscle] : allowedGroups))
+    .map((item) => ({
+      id: item.id,
+      name: String(item.name || '').trim(),
+      muscle_group: String(item.muscle_group || targetMuscle || 'General').trim(),
+      equipment_type: normalizeExerciseEquipmentLabel(item.equipment_type, item.name),
+      machine_name: item.machine_name || '',
+    }));
+
+  const cleanCatalog = buildGroupedExerciseCatalog(machines);
+  const activeCatalogFallback = (cleanCatalog?.all || [])
+    .filter((item) => catalogExerciseMatchesGroups(item, targetMuscle ? [targetMuscle] : allowedGroups))
+    .map((item) => ({
+      id: item.machineId || item.key || item.name,
+      name: String(item.name || '').trim(),
+      muscle_group: String(item.muscle_group || item.muscle || targetMuscle || 'General').trim(),
+      equipment_type: normalizeExerciseEquipmentLabel(item.equipment_type || item.category, item.name),
+      machine_name: item.machine_name || '',
+    }));
+
+  const pool = [...activeGymExercises, ...activeCatalogFallback];
+  const candidate = pool.find(
+    (item) => item.name && !usedNames.has(item.name.toLowerCase())
+  );
+  if (!candidate) return null;
+
+  return {
+    ...currentExercise,
+    uid: `SWAP-${Date.now().toString(36)}-${candidate.id || 'EX'}`,
+    ejercicio: candidate.name,
+    grupoMuscular: candidate.muscle_group,
+    muscle_group: candidate.muscle_group,
+    equipment_type: candidate.equipment_type,
+    machine_name: candidate.machine_name,
+    patronMovimiento: candidate.equipment_type,
+    enMantenimiento: false,
+    machine: {
+      ...(currentExercise.machine || {}),
+      id: candidate.id || `SWAP-${Date.now()}`,
+      nombre: candidate.name,
+      grupoMuscular: candidate.muscle_group,
+      zona: candidate.equipment_type,
+      zonaMuscular: candidate.muscle_group,
+      estado: 'activa',
+      is_active: true,
     },
   };
 }

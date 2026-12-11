@@ -354,6 +354,158 @@ export function computeMemberAttendanceStats({
   };
 }
 
+/**
+ * Fuente única canónica de racha para Inicio, Mi Progreso, Comunidad y Perfil:
+ * lee directamente `member.streak` desde `public.members` para evitar discrepancias (`0 días` vs `7d`).
+ */
+export function resolveCanonicalMemberStreak(member, computedFallback = 0) {
+  if (member && member.streak !== undefined && member.streak !== null && member.streak !== '') {
+    return Math.max(0, Number(member.streak) || 0);
+  }
+  if (member && member.rachaActual !== undefined && member.rachaActual !== null && member.rachaActual !== '') {
+    return Math.max(0, Number(member.rachaActual) || 0);
+  }
+  return Math.max(0, Number(computedFallback) || 0);
+}
+
+/**
+ * Rangos oficiales Black Horse según días de racha:
+ * 1–6d: Iniciado | 7–14d: Constante | 15–29d: Bestia Black Horse | 30+d: Leyenda del Hierro
+ */
+export function getBlackHorseStreakRank(streakInput = 0) {
+  const streak = Math.max(0, Number(streakInput) || 0);
+  if (streak >= 30) {
+    return {
+      title: 'Leyenda del Hierro',
+      nextTitle: null,
+      nextTarget: null,
+      daysToNext: 0,
+      progressPct: 100,
+    };
+  }
+  if (streak >= 15) {
+    return {
+      title: 'Bestia Black Horse',
+      nextTitle: 'Leyenda del Hierro',
+      nextTarget: 30,
+      daysToNext: Math.max(1, 30 - streak),
+      progressPct: Math.min(99, Math.max(5, Math.round(((streak - 15) / 15) * 100))),
+    };
+  }
+  if (streak >= 7) {
+    return {
+      title: 'Constante',
+      nextTitle: 'Bestia Black Horse',
+      nextTarget: 15,
+      daysToNext: Math.max(1, 15 - streak),
+      progressPct: Math.min(99, Math.max(5, Math.round(((streak - 7) / 8) * 100))),
+    };
+  }
+  if (streak >= 1) {
+    return {
+      title: 'Iniciado',
+      nextTitle: 'Constante',
+      nextTarget: 7,
+      daysToNext: Math.max(1, 7 - streak),
+      progressPct: Math.min(99, Math.max(8, Math.round((streak / 7) * 100))),
+    };
+  }
+  return {
+    title: 'Iniciado',
+    nextTitle: 'Constante',
+    nextTarget: 7,
+    daysToNext: 7,
+    progressPct: 0,
+  };
+}
+
+const WEEK_STRIP_META = [
+  { key: 'lunes', short: 'L' },
+  { key: 'martes', short: 'M' },
+  { key: 'miercoles', short: 'M' },
+  { key: 'jueves', short: 'J' },
+  { key: 'viernes', short: 'V' },
+  { key: 'sabado', short: 'S' },
+  { key: 'domingo', short: 'D' },
+];
+
+/**
+ * Construye los 7 días de la semana actual (L M M J V S D en America/Mexico_City)
+ * mostrando fuego rojo en días asistidos y escudo en días cerrados.
+ */
+export function buildCurrentWeekStreakStrip({
+  member,
+  accessLogs = [],
+  diasApertura = DEFAULT_OPENING_DAYS,
+  announcements = [],
+  referenceDate = new Date(),
+} = {}) {
+  const todayISO = getMexicoDateString(referenceDate);
+  const openDays = normalizeOpeningDays(diasApertura);
+  const closedSet = extractClosedDatesFromAnnouncements(announcements);
+  const checkedInSet = extractCheckinDatesForMember(member?.id, accessLogs, '');
+
+  const lastCheckinRaw = member?.last_checkin || member?.ultimoCheckin || '';
+  const lastCheckinISO = lastCheckinRaw ? getMexicoDateString(lastCheckinRaw) : '';
+  if (lastCheckinISO) checkedInSet.add(lastCheckinISO);
+
+  const completedDays = member?.routine?.completedDays;
+  if (completedDays && typeof completedDays === 'object') {
+    for (const [k, v] of Object.entries(completedDays)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v?.status === 'external') {
+        checkedInSet.add(k);
+      }
+    }
+  }
+
+  // Si member.streak > 0 y la base de checkins históricos es parcial, proyectar días de racha vigente hacia atrás
+  const canonicalStreak = resolveCanonicalMemberStreak(member, 0);
+  if (canonicalStreak > 0) {
+    let remaining = canonicalStreak;
+    const anchorISO = lastCheckinISO && lastCheckinISO <= todayISO ? lastCheckinISO : todayISO;
+    for (let offset = 0; offset < 45 && remaining > 0; offset += 1) {
+      const candidateISO = shiftMexicoISODate(anchorISO, -offset);
+      const noon = getMexicoNoonFromISO(candidateISO);
+      const dayKey = JS_DAY_TO_KEY[noon.getUTCDay()];
+      const isClosed = closedSet.has(candidateISO) || !openDays[dayKey];
+      if (isClosed) continue;
+      if (offset === 0 && !lastCheckinISO) continue;
+      checkedInSet.add(candidateISO);
+      remaining -= 1;
+    }
+  }
+
+  const todayNoon = getMexicoNoonFromISO(todayISO);
+  const jsDay = todayNoon.getUTCDay(); // 0=Dom .. 6=Sáb
+  const offsetFromMonday = jsDay === 0 ? 6 : jsDay - 1;
+  const mondayISO = shiftMexicoISODate(todayISO, -offsetFromMonday);
+
+  return WEEK_STRIP_META.map((meta, idx) => {
+    const dateISO = shiftMexicoISODate(mondayISO, idx);
+    const isClosed = closedSet.has(dateISO) || !openDays[meta.key];
+    const attended = checkedInSet.has(dateISO);
+    const isToday = dateISO === todayISO;
+    let status = 'upcoming';
+    if (attended) {
+      status = 'attended';
+    } else if (isClosed) {
+      status = 'closed';
+    } else if (dateISO < todayISO) {
+      status = 'missed';
+    } else if (isToday) {
+      status = 'pending';
+    }
+    return {
+      ...meta,
+      dateISO,
+      isToday,
+      isClosed,
+      attended,
+      status,
+    };
+  });
+}
+
 export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') {
   const txt = `${rawGroup} ${exerciseName}`
     .normalize('NFD')

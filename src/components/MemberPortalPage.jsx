@@ -12,6 +12,8 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
   CreditCard,
@@ -20,19 +22,23 @@ import {
   ExternalLink,
   Flame,
   Home,
+  Info,
   Lock,
   LogOut,
   MessageSquare,
   Phone,
   QrCode,
   RefreshCw,
+  RotateCw,
   Scale,
   Send,
   Share,
+  Shield,
   ShieldCheck,
   Smartphone,
   Sparkles,
   Target,
+  Timer,
   Trophy,
   User,
   UserCheck,
@@ -70,6 +76,7 @@ import {
   saveExternalHomeWorkoutInCloud,
   saveMemberBiometricsToCloud,
   saveMemberExerciseProgressInCloud,
+  saveMemberMeasurementInCloud,
   savePushSubscriptionInCloud,
   spinStreakRouletteInCloud,
   subscribeRealtimeMemberPortal,
@@ -78,10 +85,13 @@ import {
   analyzeWorkoutProgressAndStaleSessions,
   applyMissedWorkoutAdjustment,
   buildAutoClosedIncompleteRoutine,
+  buildCurrentWeekStreakStrip,
   buildMemberWeeklySummary,
   computeMemberAttendanceStats,
+  getBlackHorseStreakRank,
   normalizeCanonicalMuscleGroup,
   normalizeOpeningDays,
+  resolveCanonicalMemberStreak,
 } from '../utils/attendanceUtils';
 import {
   PORTAL_MUSCLE_GROUPS,
@@ -105,6 +115,7 @@ import StreakRouletteWidget from './StreakRouletteWidget';
 import CoachWarmupBanner from './CoachWarmupBanner';
 import {
   enrichMember,
+  getMexicoDateString,
   normalizeGymSchedules,
   normalizeMembershipPlans,
   normalizeText,
@@ -115,8 +126,10 @@ import {
 import {
   WEEKDAY_LABELS,
   WEEKDAY_ORDER,
+  findEquivalentSwapExercise,
   generateSmartRoutine,
   getWeekdayKey,
+  normalizeExerciseEquipmentLabel,
 } from '../utils/routineEngine';
 import {
   DEFAULT_GYM_ID,
@@ -217,7 +230,7 @@ export default function MemberPortalPage({
   liveOccupancy,
   isOfflineEffective = false,
   initialTab = 'inicio',
-  initialRoutineSubTab = 'rutina',
+  initialRoutineSubTab = 'hoy',
   onSubmitPaymentNotice,
   onSaveWeight,
   onLogExercise,
@@ -321,8 +334,23 @@ export default function MemberPortalPage({
   }, [hasCloudPortal, accessLogsList, remoteAccessLogs]);
 
   const [activeTab, setActiveTab] = useState(initialTab); // 'inicio' | 'rutinas' | 'qr' | 'comunidad' | 'perfil'
-  const [routineSubTab, setRoutineSubTab] = useState(initialRoutineSubTab); // 'rutina' | 'peso' | 'progreso' | 'recomendaciones'
+  const [routineSubTab, setRoutineSubTab] = useState(() =>
+    initialRoutineSubTab === 'progreso' || initialRoutineSubTab === 'peso' ? 'progreso' : 'hoy'
+  ); // 'hoy' | 'progreso'
   const [communityScope, setCommunityScope] = useState('mes'); // 'mes' | 'historico'
+  const [restTimerSeconds, setRestTimerSeconds] = useState(0);
+  const [swappedDayExercises, setSwappedDayExercises] = useState({});
+  const [coachTipsModalOpen, setCoachTipsModalOpen] = useState(false);
+  const [selectedNoticeModal, setSelectedNoticeModal] = useState(null);
+  const [selectedNoticePhotoIdx, setSelectedNoticePhotoIdx] = useState(0);
+
+  useEffect(() => {
+    if (restTimerSeconds <= 0) return undefined;
+    const t = setInterval(() => {
+      setRestTimerSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [restTimerSeconds > 0]);
 
   const [whatsappInput, setWhatsappInput] = useState('');
   const [pinInput, setPinInput] = useState('');
@@ -410,9 +438,14 @@ export default function MemberPortalPage({
   const [noticeError, setNoticeError] = useState('');
   const [isSendingNotice, setIsSendingNotice] = useState(false);
 
-  // Daily weight & height state
+  // Daily weight & body measurements state (public.member_measurements)
+  const [remoteMeasurements, setRemoteMeasurements] = useState([]);
   const [weightInput, setWeightInput] = useState('');
   const [heightInput, setHeightInput] = useState('');
+  const [bicepsInput, setBicepsInput] = useState('');
+  const [chestInput, setChestInput] = useState('');
+  const [waistInput, setWaistInput] = useState('');
+  const [thighInput, setThighInput] = useState('');
   const [weightMessage, setWeightMessage] = useState('');
   const [weightError, setWeightError] = useState('');
   const [isSavingWeight, setIsSavingWeight] = useState(false);
@@ -456,6 +489,7 @@ export default function MemberPortalPage({
             setRemoteMachines(snapshot.machines || []);
             setRemoteExercises(snapshot.gymExercises || []);
             setRemoteAnnouncements(snapshot.announcements || []);
+            setRemoteMeasurements(snapshot.memberMeasurements || []);
             setRemoteMemberRoutine(snapshot.memberRoutine || null);
             setLatestCloudCoachReq(snapshot.latestCoachRequest || null);
             if (Array.isArray(snapshot.coachRequests)) {
@@ -936,20 +970,25 @@ export default function MemberPortalPage({
 
   const handleLogExerciseStatus = async (ex, dayPlan, desiredStatus) => {
     if (!member?.id) return;
-    const weekdayKeys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
-    const realTodayKey = weekdayKeys[new Date().getDay()] || 'lunes';
+    const realTodayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
     const dayKey = dayPlan?.dayKey || 'lunes';
     const isCompletedToday =
       localRoutineCompletedToday || member?.routine?.completedDays?.[todayISO]?.status === 'completed';
-    if (dayKey !== realTodayKey || isCompletedToday) {
+    if ((!dayPlan?.fromMemberRoutines && dayKey !== realTodayKey) || isCompletedToday) {
       return;
     }
     const exName = ex?.machine?.nombre || ex?.ejercicio || '';
     const uidKey = ex?.uid || ex?.machine?.id || `${dayKey}-${exName}`;
     const currentStatus = getExerciseStatus(ex, dayKey);
     const nextStatus = currentStatus === desiredStatus ? 'pendiente' : desiredStatus;
+    if (nextStatus === 'hecho') {
+      const targetRest = Number(ex?.descansoSeg) > 0 ? Number(ex.descansoSeg) : 75;
+      setRestTimerSeconds(targetRest);
+    } else if (nextStatus === 'pendiente' && desiredStatus === 'hecho') {
+      setRestTimerSeconds(0);
+    }
     const grupoMuscular = normalizeCanonicalMuscleGroup(
-      ex?.machine?.zonaMuscular || dayPlan?.focusLabel || '',
+      ex?.muscle_group || ex?.grupoMuscular || ex?.machine?.zonaMuscular || dayPlan?.focusLabel || '',
       exName
     );
 
@@ -1775,7 +1814,7 @@ export default function MemberPortalPage({
     });
   }, [rawMember, machinesList, remoteExercises, remotePlan, gymState?.timeSlot, gymConfig, effectiveMemberRoutine]);
 
-  const todayKey = getWeekdayKey();
+  const todayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
   const monthlyDays = useMemo(
     () =>
       effectiveMemberRoutine &&
@@ -1813,21 +1852,36 @@ export default function MemberPortalPage({
       .filter(
         (l) =>
           l &&
-          (l.memberId === member.id || l.socioId === member.id) &&
+          (l.memberId === member.id || l.member_id === member.id || l.socioId === member.id) &&
           l.tipo !== 'salida' &&
           l.tipoEvento !== 'salida'
       )
       .map((l, idx) => ({
         id: l.id || `ATT-${idx}`,
-        fecha: l.fecha || (typeof l.timestamp === 'string' ? l.timestamp.slice(0, 10) : todayISO),
+        fecha:
+          l.fecha ||
+          (l.created_at || l.timestamp ? getMexicoDateString(l.created_at || l.timestamp) : todayISO),
         hora: l.hora || '—',
         metodo: l.metodo || l.method || 'Check-in',
         permitido: l.permitido !== false,
       }));
-    const seenDates = new Set(fromLogs.map((a) => `${a.fecha}:${a.hora}`));
+    const seenDates = new Set(fromLogs.map((a) => a.fecha));
+    if (member?.last_checkin) {
+      const lastIso = getMexicoDateString(member.last_checkin);
+      if (lastIso && !seenDates.has(lastIso)) {
+        seenDates.add(lastIso);
+        fromLogs.push({
+          id: `LAST-${lastIso}`,
+          fecha: lastIso,
+          hora: 'Registrado',
+          metodo: 'Acceso biométrico / QR',
+          permitido: true,
+        });
+      }
+    }
     const remoteDates = Array.isArray(remoteAttendance?.checkedInDates)
       ? remoteAttendance.checkedInDates
-          .filter((d) => !seenDates.has(`${d}:—`))
+          .filter((d) => !seenDates.has(d))
           .map((d) => ({
             id: `REM-${d}`,
             fecha: d,
@@ -1839,19 +1893,45 @@ export default function MemberPortalPage({
     return [...fromLogs, ...remoteDates]
       .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))
       .slice(0, 15);
-  }, [accessLogsList, remoteAttendance?.checkedInDates, member?.id, todayISO]);
+  }, [effectiveAccessLogsList, remoteAttendance?.checkedInDates, member?.id, member?.last_checkin, todayISO]);
 
   const weightHistory = useMemo(() => {
+    const byDate = new Map();
     const rawHist =
       Array.isArray(rawMember?.weight_history) && rawMember.weight_history.length > 0
         ? rawMember.weight_history
         : Array.isArray(member?.pesoHistorial)
         ? member.pesoHistorial
         : [];
-    return rawHist
-      .filter((w) => w && w.fecha && Number(w.pesoKg) > 0)
-      .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
-  }, [rawMember?.weight_history, member?.pesoHistorial]);
+    rawHist.forEach((w) => {
+      if (w && w.fecha && Number(w.pesoKg) > 0) {
+        byDate.set(w.fecha, w);
+      }
+    });
+    (remoteMeasurements || []).forEach((m) => {
+      if (m && m.fecha && Number(m.weight_kg) > 0) {
+        byDate.set(m.fecha, {
+          fecha: m.fecha,
+          pesoKg: Number(m.weight_kg),
+          estaturaCm: Number(m.height_cm) || member?.estaturaCm || null,
+          bicepsCm: m.biceps_cm,
+          chestCm: m.chest_cm,
+          waistCm: m.waist_cm,
+          thighCm: m.thigh_cm,
+        });
+      }
+    });
+    return Array.from(byDate.values()).sort((a, b) =>
+      String(a.fecha).localeCompare(String(b.fecha))
+    );
+  }, [rawMember?.weight_history, member?.pesoHistorial, member?.estaturaCm, remoteMeasurements]);
+
+  const latestMeasurementEntry = useMemo(() => {
+    if (Array.isArray(remoteMeasurements) && remoteMeasurements.length > 0) {
+      return remoteMeasurements[remoteMeasurements.length - 1];
+    }
+    return null;
+  }, [remoteMeasurements]);
 
   const dailyQuote = useMemo(
     () =>
@@ -2373,6 +2453,33 @@ export default function MemberPortalPage({
         portalSession?.portalToken || ''
       );
 
+      const parseOptionalCm = (rawVal) => {
+        const cleaned = String(rawVal ?? '').trim();
+        if (!cleaned) return null;
+        const n = Number(cleaned);
+        return Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : null;
+      };
+      const bicepsCm = parseOptionalCm(bicepsInput);
+      const chestCm = parseOptionalCm(chestInput);
+      const waistCm = parseOptionalCm(waistInput);
+      const thighCm = parseOptionalCm(thighInput);
+
+      if (isSupabaseConfigured()) {
+        const measRes = await saveMemberMeasurementInCloud({
+          memberId: member.id,
+          weight_kg: roundedKg,
+          height_cm: roundedCm,
+          biceps_cm: bicepsCm,
+          chest_cm: chestCm,
+          waist_cm: waistCm,
+          thigh_cm: thighCm,
+          dateISO: todayISO,
+        });
+        if (measRes?.ok && measRes.measurement) {
+          setRemoteMeasurements((prev) => [...(prev || []), measRes.measurement]);
+        }
+      }
+
       const nextWeightHistory =
         cloudRes?.weight_history ||
         localRes?.member?.pesoHistorial || [
@@ -2396,10 +2503,7 @@ export default function MemberPortalPage({
       });
 
       setRemoteMember(nextMember);
-      if (portalSession && nextMember) {
-        savePortalSession({ ...portalSession, memberSnapshot: nextMember });
-      }
-      setWeightMessage('✅ Medidas guardadas en tu perfil');
+      setWeightMessage('✅ Peso y medidas guardados en tu perfil');
     } catch (err) {
       setWeightError(err?.message || 'Error al guardar las medidas de hoy.');
     } finally {
@@ -2743,7 +2847,7 @@ export default function MemberPortalPage({
     return (
       <div
         style={portalTheme.cssVars}
-        className="min-h-screen bg-[#09090B] text-zinc-100 flex flex-col justify-between p-4 sm:p-6"
+        className="min-h-screen bg-[#0A0A0B] text-zinc-100 flex flex-col justify-between p-4 sm:p-6"
       >
         <div className="w-full max-w-md mx-auto my-auto space-y-5">
           <div className="flex items-center justify-between gap-2">
@@ -2759,9 +2863,9 @@ export default function MemberPortalPage({
             />
             <span
               style={{
-                borderColor: 'var(--brand-primary, #E10600)',
+                borderColor: 'var(--brand-primary, #DC2626)',
                 color: 'var(--brand-accent, #FFFFFF)',
-                backgroundColor: 'rgba(225, 6, 0, 0.14)',
+                backgroundColor: 'rgba(220, 38, 38, 0.14)',
               }}
               className="rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider"
             >
@@ -2771,10 +2875,10 @@ export default function MemberPortalPage({
 
           <form
             onSubmit={handleLogin}
-            className="rounded-3xl border border-zinc-800 bg-[#121215] p-6 space-y-4 shadow-2xl"
+            className="rounded-3xl border border-zinc-800 bg-[#141417] p-6 space-y-4 shadow-2xl"
           >
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/90 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/90 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#DC2626]">
                 <Smartphone className="h-3.5 w-3.5" /> Portal Móvil de Socios (/mi-gym)
               </div>
               <h1 className="text-2xl font-black tracking-tight text-white">
@@ -2820,7 +2924,7 @@ export default function MemberPortalPage({
                 value={whatsappInput}
                 onChange={(e) => setWhatsappInput(e.target.value)}
                 placeholder="Ej. 971 116 0394"
-                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-3 text-base font-mono text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-3 text-base font-mono text-white placeholder-zinc-500 focus:border-[#DC2626] focus:outline-none"
               />
             </div>
 
@@ -2835,7 +2939,7 @@ export default function MemberPortalPage({
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="••••"
-                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-3 text-lg font-mono tracking-widest text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-3 text-lg font-mono tracking-widest text-white placeholder-zinc-500 focus:border-[#DC2626] focus:outline-none"
               />
               <p className="text-[11px] text-zinc-400 mt-1">
                 Ingresa el PIN de 4 dígitos asignado en recepción.
@@ -2845,7 +2949,7 @@ export default function MemberPortalPage({
             <button
               type="submit"
               disabled={isLoggingIn}
-              className="w-full rounded-xl bg-emerald-500 text-zinc-950 py-3.5 text-sm font-black hover:bg-emerald-400 disabled:opacity-50 transition cursor-pointer shadow-lg shadow-emerald-500/15"
+              className="w-full rounded-xl bg-[#DC2626] text-white py-3.5 text-sm font-black hover:bg-red-700 disabled:opacity-50 transition cursor-pointer shadow-lg shadow-[#DC2626]/20"
             >
               {isLoggingIn ? 'Verificando...' : 'Entrar a mi portal'}
             </button>
@@ -2885,18 +2989,50 @@ export default function MemberPortalPage({
   const recordedExitTime = latestExitToday?.hora || member.ultimaSalidaHora || '';
   const recordedStayLabel = latestExitToday?.tiempoEstancia || '';
 
-  const realWeekdayKeys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
-  const realTodayKey = realWeekdayKeys[new Date().getDay()] || todayKey;
+  const realTodayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
   const activeDayPlan =
     monthlyDays.find((d) => d.dayKey === selectedDayKey) || monthlyDays[0] || null;
   const isViewingToday = Boolean(activeDayPlan?.fromMemberRoutines) || activeDayPlan?.dayKey === realTodayKey;
   const isTodayRoutineCompleted =
     localRoutineCompletedToday ||
     member?.routine?.completedDays?.[todayISO]?.status === 'completed';
-  const activeExercises = activeDayPlan?.exercises ?? [];
+  const baseActiveExercises = activeDayPlan?.exercises ?? [];
+  const activeExercises =
+    activeDayPlan?.dayKey && Array.isArray(swappedDayExercises[activeDayPlan.dayKey])
+      ? swappedDayExercises[activeDayPlan.dayKey]
+      : baseActiveExercises;
   const doneCount = activeExercises.filter(
     (ex) => getExerciseStatus(ex, activeDayPlan?.dayKey) === 'hecho'
   ).length;
+
+  const handleSwapExercise = (ex, exIdx) => {
+    if (!activeDayPlan?.dayKey) return;
+    const dayKey = activeDayPlan.dayKey;
+    const currentList = Array.isArray(swappedDayExercises[dayKey])
+      ? swappedDayExercises[dayKey]
+      : baseActiveExercises;
+    const allowedGroups = activeDayPlan.focusLabel
+      ? String(activeDayPlan.focusLabel)
+          .split(/\s*(?:,|y|\/|-)\s*/i)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const replacement = findEquivalentSwapExercise({
+      currentExercise: ex,
+      currentSessionExercises: currentList,
+      allowedGroups,
+      gymExercises: remoteExercises,
+      machines: machinesList,
+    });
+    if (!replacement) return;
+    setSwappedDayExercises((prev) => {
+      const prevList = Array.isArray(prev[dayKey]) ? prev[dayKey] : baseActiveExercises;
+      return {
+        ...prev,
+        [dayKey]: prevList.map((item, idx) => (idx === exIdx ? replacement : item)),
+      };
+    });
+  };
 
   const todayWeightEntry = weightHistory.find((w) => w.fecha === todayISO) || null;
   const latestWeightKg =
@@ -2937,14 +3073,26 @@ export default function MemberPortalPage({
   })();
 
   const hasPendingNotice = memberPendingNotices.length > 0;
-  const currentStreak = attendanceStats?.rachaActual ?? 0;
-  const streakNextGoal = getNextStreakGoal(currentStreak);
-  const streakProgressPct = Math.min(
-    100,
-    Math.max(0, Math.round((currentStreak / Math.max(1, streakNextGoal)) * 100))
-  );
+  const currentStreak = resolveCanonicalMemberStreak(member, attendanceStats?.rachaActual ?? 0);
+  const streakRank = getBlackHorseStreakRank(currentStreak);
+  const currentWeekStrip = buildCurrentWeekStreakStrip({
+    member,
+    accessLogs: effectiveAccessLogsList,
+    diasApertura: effectiveOpeningDays,
+    announcements: remoteAnnouncements,
+  });
+  const streakNextGoal = streakRank.nextTarget || Math.max(30, getNextStreakGoal(currentStreak));
+  const streakProgressPct = streakRank.progressPct;
   const firstName = getFirstName(member?.nombre);
-  const memberCodeLabel = `#${member?.huellaId || member?.id || 'SOCIO'}`;
+  const rawCodeToken = String(member?.huellaId || member?.id || 'SOCIO').trim();
+  const cleanMemberIdToken = String(member?.id || '').trim();
+  const memberCodeLabel = rawCodeToken.startsWith('#') ? rawCodeToken : `#${rawCodeToken}`;
+  const memberDisplayCodeLine =
+    cleanMemberIdToken &&
+    rawCodeToken.toUpperCase() !== cleanMemberIdToken.toUpperCase() &&
+    rawCodeToken !== 'SOCIO'
+      ? `${memberCodeLabel} · ${cleanMemberIdToken}`
+      : memberCodeLabel;
 
   const top3 = communityRanking?.top3 ?? [];
   const restRanking = communityRanking?.rest ?? [];
@@ -3007,14 +3155,14 @@ export default function MemberPortalPage({
   return (
     <div
       style={portalTheme.cssVars}
-      className="min-h-screen bg-[#09090B] text-zinc-100 pb-28 overflow-x-hidden"
+      className="min-h-screen bg-[#0A0A0B] text-zinc-100 pb-28 overflow-x-hidden"
     >
       {/* Compact Sticky Top Bar */}
       <header
         className={`sticky top-0 z-30 border-b backdrop-blur-md ${
           isSeasonChampion
-            ? 'border-amber-500/45 bg-gradient-to-r from-[#120F07]/95 via-[#09090B]/95 to-[#09090B]/95'
-            : 'border-zinc-800/90 bg-[#09090B]/95'
+            ? 'border-amber-500/45 bg-gradient-to-r from-[#120F07]/95 via-[#0A0A0B]/95 to-[#0A0A0B]/95'
+            : 'border-zinc-800/90 bg-[#0A0A0B]/95'
         }`}
       >
         <div className="max-w-3xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
@@ -3154,27 +3302,27 @@ export default function MemberPortalPage({
 
         {/* Live In-Gym Status Bar */}
         {member?.enPiso ? (
-          <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-xs font-extrabold text-emerald-300">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+          <div className="rounded-2xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-xs font-extrabold text-red-200">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#DC2626] animate-pulse" />
               Entrenando ahora · Entrada {entryTimeLabel}
             </span>
             {effectiveExitMode !== 'huella' ? (
               <button
                 type="button"
                 onClick={handleSelfExitClick}
-                className="rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-black text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+                className="rounded-xl bg-[#DC2626] px-3 py-1.5 text-xs font-black text-white hover:bg-red-700 cursor-pointer"
               >
                 Ya salí del gym
               </button>
             ) : (
-              <span className="text-[11px] font-semibold text-emerald-300">
+              <span className="text-[11px] font-semibold text-red-200">
                 Marca tu huella en recepción al salir
               </span>
             )}
           </div>
         ) : recordedExitTime ? (
-          <div className="rounded-2xl border border-zinc-800 bg-[#121215] px-4 py-2 text-xs font-semibold text-zinc-300 flex items-center gap-2">
+          <div className="rounded-2xl border border-zinc-800 bg-[#141417] px-4 py-2 text-xs font-semibold text-zinc-300 flex items-center gap-2">
             <Clock className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
             <span>
               Última salida registrada: {recordedExitTime}
@@ -3184,7 +3332,7 @@ export default function MemberPortalPage({
         ) : null}
 
         {exitFeedback && (
-          <div className="rounded-xl border border-emerald-500/50 bg-emerald-950/60 px-4 py-2.5 text-xs font-bold text-emerald-200">
+          <div className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-4 py-2.5 text-xs font-bold text-red-100">
             {exitFeedback}
           </div>
         )}
@@ -3250,8 +3398,8 @@ export default function MemberPortalPage({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   {member?.routine?.completedDays?.[todayISO]?.status === 'external' ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-bold text-emerald-300">
-                      <Check className="h-3.5 w-3.5" /> Entreno por tu cuenta registrado hoy
+                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#DC2626]/60 bg-[#DC2626]/15 px-3 py-1.5 text-[11px] font-bold text-red-200">
+                      <Check className="h-3.5 w-3.5 text-[#DC2626]" /> Entreno por tu cuenta registrado hoy
                     </span>
                   ) : (
                     <button
@@ -3265,7 +3413,7 @@ export default function MemberPortalPage({
                     </button>
                   )}
                   {externalWorkoutMsg && (
-                    <span className="text-[11px] font-semibold text-emerald-300">
+                    <span className="text-[11px] font-semibold text-red-200">
                       {externalWorkoutMsg}
                     </span>
                   )}
@@ -3275,11 +3423,11 @@ export default function MemberPortalPage({
 
             {/* Tarjeta Compacta de Notificaciones Push (Android/Chrome + Guía 2 pasos Safari iOS) */}
             {pushUiState.checked && pushUiState.supported && !pushUiState.isSubscribed && (
-              <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-4 space-y-2.5">
+              <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-4 space-y-2.5">
                 {pushUiState.isIosSafariPrompt ? (
                   <div className="flex items-start gap-3">
-                    <span className="h-9 w-9 rounded-2xl border border-[#E10600]/40 bg-[#E10600]/15 flex items-center justify-center shrink-0">
-                      <Share className="h-4 w-4 text-[#E10600]" />
+                    <span className="h-9 w-9 rounded-2xl border border-[#DC2626]/40 bg-[#DC2626]/15 flex items-center justify-center shrink-0">
+                      <Share className="h-4 w-4 text-[#DC2626]" />
                     </span>
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="text-xs font-black uppercase tracking-wider text-white">
@@ -3295,8 +3443,8 @@ export default function MemberPortalPage({
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="h-9 w-9 rounded-2xl border border-[#E10600]/40 bg-[#E10600]/15 flex items-center justify-center shrink-0">
-                          <Bell className="h-4 w-4 text-[#E10600]" />
+                        <span className="h-9 w-9 rounded-2xl border border-[#DC2626]/40 bg-[#DC2626]/15 flex items-center justify-center shrink-0">
+                          <Bell className="h-4 w-4 text-[#DC2626]" />
                         </span>
                         <div className="min-w-0">
                           <div className="text-xs font-black text-white">
@@ -3311,7 +3459,7 @@ export default function MemberPortalPage({
                         type="button"
                         disabled={isSubscribingPush}
                         onClick={handleEnablePushNotifications}
-                        className="shrink-0 rounded-xl bg-[#E10600] px-3 py-2 text-[11px] font-black text-white hover:brightness-110 disabled:opacity-50 cursor-pointer transition"
+                        className="shrink-0 rounded-xl bg-[#DC2626] px-3 py-2 text-[11px] font-black text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer transition"
                       >
                         {isSubscribingPush
                           ? 'Activando...'
@@ -3324,7 +3472,7 @@ export default function MemberPortalPage({
                       </div>
                     )}
                     {pushSuccessMsg && (
-                      <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/60 px-3 py-2 text-[11px] font-semibold text-emerald-200">
+                      <div className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-3 py-2 text-[11px] font-semibold text-red-200">
                         {pushSuccessMsg}
                       </div>
                     )}
@@ -3333,16 +3481,18 @@ export default function MemberPortalPage({
               </section>
             )}
 
-            {/* Grid Central 2 Columnas: Racha + Aforo en Vivo con botón Mi entrenamiento -> */}
-            <div className="grid grid-cols-2 gap-3">
-              {/* Columna Izquierda: Racha */}
-              <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-4 flex flex-col justify-between gap-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
-                    Racha
-                  </span>
-                  <span className="h-7 w-7 rounded-xl bg-orange-500/15 border border-orange-500/30 flex items-center justify-center">
-                    <Flame className="h-4 w-4 text-orange-400" />
+            {/* Grid Central 2 Columnas: Racha (con Rango + L M M J V S D) + Aforo en Vivo */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Columna Izquierda: Racha oficial Black Horse */}
+              <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-4 flex flex-col justify-between gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-400 block">
+                      Racha · <strong className="text-white">{streakRank.title}</strong>
+                    </span>
+                  </div>
+                  <span className="h-7 w-7 rounded-xl bg-[#DC2626]/20 border border-[#DC2626]/40 flex items-center justify-center shrink-0">
+                    <Flame className="h-4 w-4 text-[#DC2626]" />
                   </span>
                 </div>
 
@@ -3352,34 +3502,76 @@ export default function MemberPortalPage({
                     <span className="text-sm font-bold text-zinc-400 ml-1">días</span>
                   </div>
                   <p className="text-[11px] text-zinc-400 mt-1">
-                    {currentStreak === 0
-                      ? 'Hoy es un gran día para empezar tu racha.'
-                      : `Faltan ${Math.max(1, streakNextGoal - currentStreak)} días para meta de ${streakNextGoal}.`}
+                    {streakRank.nextTitle
+                      ? `Faltan ${streakRank.daysToNext}d para rango ${streakRank.nextTitle}.`
+                      : '¡Rango máximo Black Horse alcanzado!'}
                   </p>
                 </div>
 
+                {/* Barra de progreso hacia siguiente rango */}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400">
-                    <span>Meta {streakNextGoal}d</span>
+                    <span>{streakRank.nextTitle ? `Meta: ${streakRank.nextTitle}` : 'Leyenda 30+d'}</span>
                     <span>{streakProgressPct}%</span>
                   </div>
                   <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-orange-500 to-amber-400 transition-all"
+                      className="h-full rounded-full bg-[#DC2626] transition-all"
                       style={{ width: `${streakProgressPct}%` }}
                     />
                   </div>
                 </div>
+
+                {/* 7 días de la semana (L M M J V S D) con fuego rojo y escudo en cerrados */}
+                <div className="grid grid-cols-7 gap-1 pt-1 border-t border-zinc-800/80">
+                  {currentWeekStrip.map((day) => (
+                    <div key={day.dateISO} className="flex flex-col items-center gap-1">
+                      <span
+                        className={`text-[9px] font-black ${
+                          day.isToday ? 'text-white' : 'text-zinc-500'
+                        }`}
+                      >
+                        {day.short}
+                      </span>
+                      <span
+                        title={
+                          day.attended
+                            ? `${day.dateISO}: Asistió`
+                            : day.isClosed
+                            ? `${day.dateISO}: Día cerrado / Protegido`
+                            : day.dateISO
+                        }
+                        className={`h-6 w-6 rounded-lg border flex items-center justify-center ${
+                          day.attended
+                            ? 'border-[#DC2626] bg-[#DC2626]/20 text-[#DC2626]'
+                            : day.isClosed
+                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                            : day.isToday
+                            ? 'border-zinc-500 border-dashed bg-zinc-900 text-zinc-400'
+                            : 'border-zinc-800 bg-zinc-900/70 text-zinc-600'
+                        }`}
+                      >
+                        {day.attended ? (
+                          <Flame className="h-3.5 w-3.5 fill-[#DC2626] text-[#DC2626]" />
+                        ) : day.isClosed ? (
+                          <Shield className="h-3 w-3 text-amber-300" />
+                        ) : (
+                          <span className="h-1 w-1 rounded-full bg-current" />
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </section>
 
               {/* Columna Derecha: Aforo en Vivo + Botón Mi entrenamiento -> */}
-              <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-4 flex flex-col justify-between gap-2.5">
+              <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-4 flex flex-col justify-between gap-2.5">
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-400 truncate">
                     Aforo en Vivo
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-black text-emerald-400 shrink-0">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#DC2626]/20 border border-[#DC2626]/50 px-2 py-0.5 text-[10px] font-black text-red-200 shrink-0">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626] animate-pulse" />
                     LIVE
                   </span>
                 </div>
@@ -3395,10 +3587,10 @@ export default function MemberPortalPage({
                     <div
                       className={`h-full rounded-full transition-all ${
                         occupancyPct >= 75
-                          ? 'bg-red-500'
+                          ? 'bg-[#DC2626]'
                           : occupancyPct >= 45
                           ? 'bg-amber-400'
-                          : 'bg-emerald-500'
+                          : 'bg-[#DC2626]'
                       }`}
                       style={{ width: `${occupancyPct}%` }}
                     />
@@ -3420,7 +3612,7 @@ export default function MemberPortalPage({
             </div>
 
             {/* Tarjeta de Membresía */}
-            <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-4">
+            <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
@@ -3436,7 +3628,7 @@ export default function MemberPortalPage({
                       ? 'border-red-500/60 bg-red-500/15 text-red-300'
                       : isExpiring
                       ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                      : 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                      : 'border-[#DC2626] bg-[#DC2626] text-white'
                   }`}
                 >
                   {isExpired ? 'Vencido' : isExpiring ? 'Por vencer' : 'Activo'}
@@ -3460,7 +3652,7 @@ export default function MemberPortalPage({
                 <div className="h-2.5 w-full rounded-full bg-zinc-800 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all ${
-                      isExpired ? 'bg-red-500' : isExpiring ? 'bg-amber-400' : 'bg-emerald-500'
+                      isExpired ? 'bg-red-700' : isExpiring ? 'bg-amber-400' : 'bg-[#DC2626]'
                     }`}
                     style={{ width: `${membershipProgressPct}%` }}
                   />
@@ -3478,7 +3670,7 @@ export default function MemberPortalPage({
                 }}
                 className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900 text-white py-2.5 text-xs font-bold hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer"
               >
-                <BellRing className="h-4 w-4 text-emerald-400" />
+                <BellRing className="h-4 w-4 text-[#DC2626]" />
                 {hasPendingNotice
                   ? 'Ya tienes un aviso pendiente de confirmación'
                   : 'Voy a renovar / Avisar pago'}
@@ -3494,7 +3686,7 @@ export default function MemberPortalPage({
               )}
 
               {noticeMessage && (
-                <div className="rounded-xl border border-emerald-500/50 bg-emerald-950/60 p-3 text-xs font-semibold text-emerald-200">
+                <div className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 p-3 text-xs font-semibold text-red-100">
                   {noticeMessage}
                 </div>
               )}
@@ -3589,7 +3781,7 @@ export default function MemberPortalPage({
                     <button
                       type="submit"
                       disabled={isSendingNotice}
-                      className="flex-1 rounded-lg bg-emerald-500 text-zinc-950 py-2 text-xs font-black cursor-pointer disabled:opacity-50"
+                      className="flex-1 rounded-lg bg-[#DC2626] text-white py-2 text-xs font-black hover:bg-red-700 cursor-pointer disabled:opacity-50"
                     >
                       {isSendingNotice ? 'Enviando...' : 'Enviar aviso'}
                     </button>
@@ -3598,73 +3790,70 @@ export default function MemberPortalPage({
               )}
             </section>
 
-            {/* Horarios del Gimnasio (public.gym_schedules ordenados Lunes a Domingo) */}
-            <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-3">
+            {/* Avisos y Eventos (tarjetas visuales con portada y apertura a Modal carrusel) */}
+            <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-emerald-400" /> Horarios de atención
-                </h2>
-                <span className="text-[11px] font-mono text-zinc-400">7 días</span>
-              </div>
-
-              <div className="divide-y divide-zinc-800/80 rounded-2xl border border-zinc-800/90 bg-zinc-900/60 overflow-hidden">
-                {effectiveSchedules.map((sched) => (
-                  <div
-                    key={`portal-sched-${sched.day_of_week}`}
-                    className="flex items-center justify-between px-3.5 py-2 text-xs"
-                  >
-                    <span className="font-bold text-zinc-200">{sched.day_name}</span>
-                    {sched.is_open ? (
-                      <span className="font-mono font-bold text-emerald-400">
-                        {sched.open_time} – {sched.close_time} hrs
-                      </span>
-                    ) : (
-                      <span className="rounded-full border border-red-500/40 bg-red-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase text-red-300">
-                        Cerrado
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* Sección Inferior: Avisos y Eventos */}
-            <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-2">
-                  <Calendar className="h-4 w-4 text-emerald-400" /> Avisos y Eventos
+                  <Calendar className="h-4 w-4 text-[#DC2626]" /> Avisos y Eventos
                 </h2>
                 <span className="text-[11px] font-mono text-zinc-400">
                   {gymNotices.length} activos
                 </span>
               </div>
 
-              <div className="space-y-2.5">
-                {gymNotices.map((notice) => (
-                  <div
-                    key={notice.id}
-                    className="rounded-2xl border border-zinc-800/90 bg-zinc-900/70 p-3.5 space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                          notice.day_status === 'closed'
-                            ? 'bg-red-950/70 border-red-500/50 text-red-300'
-                            : notice.day_status === 'special_hours'
-                            ? 'bg-amber-950/70 border-amber-500/50 text-amber-300'
-                            : 'bg-zinc-800 border-zinc-700 text-emerald-400'
-                        }`}
-                      >
-                        {notice.tipo}
-                      </span>
-                      <span className="text-[11px] font-mono text-zinc-400">{notice.fecha}</span>
-                    </div>
-                    <div className="text-sm font-bold text-white">{notice.titulo}</div>
-                    {notice.detalle && (
-                      <p className="text-xs text-zinc-400 leading-relaxed">{notice.detalle}</p>
-                    )}
-                  </div>
-                ))}
+              <div className="space-y-3">
+                {gymNotices.map((notice) => {
+                  const coverUrl = notice.images?.[0] || '';
+                  const extraCount = Math.max(0, (notice.images?.length || 0) - 1);
+                  return (
+                    <button
+                      key={notice.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedNoticeModal(notice);
+                        setSelectedNoticePhotoIdx(0);
+                      }}
+                      className="w-full text-left rounded-2xl border border-zinc-800/90 bg-zinc-900/75 hover:border-[#DC2626]/60 transition overflow-hidden cursor-pointer"
+                    >
+                      {coverUrl && (
+                        <div className="relative h-40 w-full bg-black overflow-hidden">
+                          <img
+                            src={coverUrl}
+                            alt={notice.titulo}
+                            className="h-full w-full object-cover"
+                          />
+                          {extraCount > 0 && (
+                            <span className="absolute bottom-2 right-2 rounded-full bg-black/80 border border-zinc-700 px-2.5 py-0.5 font-mono text-[10px] font-black text-white">
+                              +{extraCount} {extraCount === 1 ? 'foto' : 'fotos'}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <div className="p-3.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase ${
+                              notice.day_status === 'closed'
+                                ? 'bg-red-950/80 border-red-500/60 text-red-200'
+                                : notice.day_status === 'special_hours'
+                                ? 'bg-amber-950/70 border-amber-500/50 text-amber-200'
+                                : 'bg-[#DC2626]/20 border-[#DC2626]/50 text-red-200'
+                            }`}
+                          >
+                            {notice.tipo}
+                          </span>
+                          <span className="text-[11px] font-mono text-zinc-400">{notice.fecha}</span>
+                        </div>
+                        <div className="text-sm font-black text-white">{notice.titulo}</div>
+                        {notice.detalle && (
+                          <p className="text-xs text-zinc-400 leading-relaxed line-clamp-2">
+                            {notice.detalle}
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           </div>
@@ -3673,35 +3862,47 @@ export default function MemberPortalPage({
         {/* ==================== TAB 2: RUTINAS (MI ENTRENAMIENTO) ==================== */}
         {activeTab === 'rutinas' && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h1 className="text-lg font-black text-white">Mi Entrenamiento</h1>
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-lg font-black text-white">Mi Entrenamiento</h1>
+                  <button
+                    type="button"
+                    aria-label="Ver consejos del coach"
+                    title="Consejos del Coach"
+                    onClick={() => setCoachTipsModalOpen(true)}
+                    className="h-7 w-7 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-[#DC2626] hover:text-white inline-flex items-center justify-center cursor-pointer transition shrink-0"
+                  >
+                    <Info className="h-3.5 w-3.5" />
+                  </button>
+                </div>
                 <p className="text-xs text-zinc-400">
                   Objetivo: <strong className="text-zinc-200">{member?.objetivo || 'Fitness'}</strong> · Coach {coachNombre}
                 </p>
               </div>
-              <span className="rounded-xl border border-zinc-800 bg-[#121215] px-2.5 py-1 font-mono text-xs font-bold text-emerald-400">
+              <span className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-2.5 py-1 font-mono text-xs font-black text-white shrink-0">
                 {doneCount}/{activeExercises.length}
               </span>
             </div>
 
-            {/* Sub-navegación de Rutinas */}
-            <div className="grid grid-cols-4 gap-1.5 rounded-2xl border border-zinc-800 bg-[#121215] p-1">
+            {/* Navegación Segmentada de 2 Pestañas: Hoy | Mi Progreso */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-zinc-800 bg-[#141417] p-1">
               {[
-                { id: 'rutina', label: 'Mi Rutina' },
-                { id: 'peso', label: 'Peso' },
-                { id: 'progreso', label: 'Progreso' },
-                { id: 'recomendaciones', label: 'Consejos' },
+                { id: 'hoy', label: 'Hoy' },
+                { id: 'progreso', label: 'Mi Progreso' },
               ].map((st) => {
-                const active = routineSubTab === st.id;
+                const active =
+                  st.id === 'hoy'
+                    ? routineSubTab === 'hoy' || routineSubTab === 'rutina'
+                    : routineSubTab === 'progreso' || routineSubTab === 'peso';
                 return (
                   <button
                     key={st.id}
                     type="button"
                     onClick={() => setRoutineSubTab(st.id)}
-                    className={`rounded-xl py-2 px-1 text-[11px] font-extrabold transition cursor-pointer ${
+                    className={`rounded-xl py-2 px-3 text-xs font-black transition cursor-pointer ${
                       active
-                        ? 'bg-white text-zinc-950 shadow-xs'
+                        ? 'bg-[#DC2626] text-white shadow-xs'
                         : 'text-zinc-400 hover:text-white'
                     }`}
                   >
@@ -3711,8 +3912,8 @@ export default function MemberPortalPage({
               })}
             </div>
 
-            {/* Sub-tab 1: Mi Rutina */}
-            {routineSubTab === 'rutina' && (
+            {/* Sub-tab 1: Hoy */}
+            {(routineSubTab === 'hoy' || routineSubTab === 'rutina') && (
               <div className="space-y-4">
                 <CoachWarmupBanner dark />
 
@@ -3720,11 +3921,11 @@ export default function MemberPortalPage({
                   role="status"
                   className={`rounded-2xl border px-3.5 py-2.5 text-xs font-extrabold flex items-center gap-2 ${
                     routineOriginBadge.isPersonalized
-                      ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
-                      : 'border-sky-500/40 bg-sky-950/40 text-sky-100'
+                      ? 'border-[#DC2626]/50 bg-[#DC2626]/15 text-red-100'
+                      : 'border-zinc-700 bg-zinc-900/90 text-zinc-200'
                   }`}
                 >
-                  <Sparkles className="h-4 w-4 shrink-0" />
+                  <Sparkles className="h-4 w-4 shrink-0 text-[#DC2626]" />
                   <span>{routineOriginBadge.label}</span>
                 </div>
 
@@ -3888,7 +4089,7 @@ export default function MemberPortalPage({
                                     }}
                                     className={`text-left rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
                                       active
-                                        ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                                        ? 'border-[#DC2626] bg-[#DC2626]/20 text-red-100'
                                         : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600'
                                     }`}
                                   >
@@ -3929,7 +4130,7 @@ export default function MemberPortalPage({
                         </div>
                       )}
                       {freqStatusMsg && (
-                        <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/60 p-3 space-y-2.5 text-xs font-semibold text-emerald-200">
+                        <div className="rounded-xl border border-[#DC2626]/60 bg-[#DC2626]/15 p-3 space-y-2.5 text-xs font-semibold text-red-100">
                           <div>{freqStatusMsg}</div>
                           {lastSubmittedCoachReq && (
                             <a
@@ -3956,7 +4157,7 @@ export default function MemberPortalPage({
                               })()}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-zinc-950 hover:bg-emerald-400 transition shadow-sm"
+                              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#DC2626] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-red-700 transition shadow-sm"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
                               Enviar WhatsApp directo a{' '}
@@ -4012,7 +4213,7 @@ export default function MemberPortalPage({
                         onClick={() => handleSelectRoutineAdjustment('recuperar')}
                         className={`text-left rounded-xl border p-2.5 text-xs transition cursor-pointer ${
                           routineAdjustmentMode === 'recuperar'
-                            ? 'border-emerald-500 bg-emerald-500/15 text-white font-semibold'
+                            ? 'border-[#DC2626] bg-[#DC2626]/15 text-white font-semibold'
                             : 'border-zinc-700 bg-zinc-900 text-zinc-300'
                         }`}
                       >
@@ -4024,7 +4225,7 @@ export default function MemberPortalPage({
                         onClick={() => handleSelectRoutineAdjustment('normal')}
                         className={`text-left rounded-xl border p-2.5 text-xs transition cursor-pointer ${
                           routineAdjustmentMode !== 'recuperar'
-                            ? 'border-emerald-500 bg-emerald-500/15 text-white font-semibold'
+                            ? 'border-[#DC2626] bg-[#DC2626]/15 text-white font-semibold'
                             : 'border-zinc-700 bg-zinc-900 text-zinc-300'
                         }`}
                       >
@@ -4034,7 +4235,7 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-4 sm:p-5 space-y-3.5">
+                <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-4 sm:p-5 space-y-3.5">
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                     {monthlyDays.map((d) => {
                       const active = d.dayKey === activeDayPlan?.dayKey;
@@ -4045,7 +4246,7 @@ export default function MemberPortalPage({
                           onClick={() => setSelectedDayKey(d.dayKey)}
                           className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold border transition cursor-pointer ${
                             active
-                              ? 'border-emerald-500 bg-emerald-500 text-zinc-950'
+                              ? 'border-[#DC2626] bg-[#DC2626] text-white'
                               : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600'
                           }`}
                         >
@@ -4054,6 +4255,53 @@ export default function MemberPortalPage({
                       );
                     })}
                   </div>
+
+                  {/* Barra de progreso del entrenamiento de hoy */}
+                  {activeExercises.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
+                        <span>Progreso de la sesión</span>
+                        <span className="font-bold text-white">
+                          {doneCount}/{activeExercises.length}
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#DC2626] transition-all"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round((doneCount / Math.max(1, activeExercises.length)) * 100)
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Temporizador de descanso en vivo al marcar ✓ Hecho */}
+                  {restTimerSeconds > 0 && (
+                    <div
+                      role="status"
+                      className="rounded-2xl border border-[#DC2626]/70 bg-[#DC2626]/15 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2 text-xs font-black text-white">
+                        <Timer className="h-4 w-4 text-[#DC2626] animate-pulse shrink-0" />
+                        <span className="font-mono">
+                          Descanso:{' '}
+                          {String(Math.floor(restTimerSeconds / 60)).padStart(2, '0')}:
+                          {String(restTimerSeconds % 60).padStart(2, '0')}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setRestTimerSeconds(0)}
+                        className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-white cursor-pointer"
+                      >
+                        Omitir
+                      </button>
+                    </div>
+                  )}
 
                   {activeDayPlan ? (
                     <div className="space-y-2.5">
@@ -4084,10 +4332,13 @@ export default function MemberPortalPage({
                           const key = ex?.uid || ex?.machine?.id || `${activeDayPlan.dayKey}-${idx}`;
                           const status = getExerciseStatus(ex, activeDayPlan.dayKey);
                           const canonicalMuscle = normalizeCanonicalMuscleGroup(
-                            ex?.grupoMuscular || ex?.machine?.zonaMuscular || activeDayPlan.focusLabel,
+                            ex?.muscle_group || ex?.grupoMuscular || ex?.machine?.zonaMuscular || activeDayPlan.focusLabel,
                             exName
                           );
-                          const shortEquipment = resolveShortEquipmentLabel(ex);
+                          const shortEquipment = normalizeExerciseEquipmentLabel(
+                            ex?.equipment_type || ex?.machine?.zona || ex?.patronMovimiento,
+                            exName
+                          );
                           const isDone = status === 'hecho';
                           const isSkipped = status === 'saltado';
                           const isMaintenanceMachine = Boolean(
@@ -4111,10 +4362,10 @@ export default function MemberPortalPage({
                               key={key}
                               className={`w-full rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition ${
                                 isDone
-                                  ? 'border-emerald-500/60 bg-emerald-950/35 text-white'
+                                  ? 'border-[#DC2626]/70 bg-[#DC2626]/15 text-white'
                                   : isSkipped
                                   ? 'border-amber-500/50 bg-amber-950/30 text-zinc-100'
-                                  : 'border-zinc-800 bg-zinc-900/70 text-zinc-100'
+                                  : 'border-zinc-800 bg-zinc-900/75 text-zinc-100'
                               }`}
                             >
                               <div className="min-w-0 space-y-1">
@@ -4131,7 +4382,7 @@ export default function MemberPortalPage({
                                     </span>
                                   )}
                                 </div>
-                                <div className={`text-sm font-bold ${isDone ? 'line-through text-emerald-300' : 'text-white'}`}>
+                                <div className={`text-sm font-bold ${isDone ? 'line-through text-zinc-300' : 'text-white'}`}>
                                   {idx + 1}. {exName}
                                 </div>
                                 <div className="text-xs text-zinc-400">
@@ -4142,7 +4393,7 @@ export default function MemberPortalPage({
                                   <div className="text-[11px] text-zinc-400">{rawNote}</div>
                                 )}
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                 <button
                                   type="button"
                                   disabled={exerciseButtonsDisabled}
@@ -4151,8 +4402,8 @@ export default function MemberPortalPage({
                                     exerciseButtonsDisabled
                                       ? 'opacity-45 cursor-not-allowed border-zinc-800 bg-zinc-950 text-zinc-500'
                                       : isDone
-                                      ? 'border-emerald-400 bg-emerald-500 text-zinc-950 cursor-pointer'
-                                      : 'border-zinc-700 bg-zinc-950 text-white hover:border-emerald-500 cursor-pointer'
+                                      ? 'border-[#DC2626] bg-[#DC2626] text-white cursor-pointer'
+                                      : 'border-zinc-700 bg-zinc-950 text-white hover:border-[#DC2626] cursor-pointer'
                                   }`}
                                 >
                                   ✓ Hecho
@@ -4171,6 +4422,14 @@ export default function MemberPortalPage({
                                 >
                                   ✕ Saltar
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSwapExercise(ex, idx)}
+                                  title="Sustituir por otro ejercicio del mismo músculo si está ocupada la máquina"
+                                  className="inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs font-bold text-zinc-200 hover:border-zinc-400 cursor-pointer transition"
+                                >
+                                  ↻ Cambiar
+                                </button>
                               </div>
                             </div>
                           );
@@ -4185,8 +4444,8 @@ export default function MemberPortalPage({
                             onClick={() => handleFinishDailyRoutine(activeDayPlan)}
                             className={`w-full rounded-2xl py-3 px-4 text-sm font-black transition ${
                               isTodayRoutineCompleted
-                                ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 cursor-default'
-                                : 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400 cursor-pointer shadow-lg shadow-emerald-500/20 disabled:opacity-50'
+                                ? 'bg-[#DC2626]/20 border border-[#DC2626]/60 text-red-200 cursor-default'
+                                : 'bg-[#DC2626] text-white hover:bg-red-700 cursor-pointer shadow-lg shadow-[#DC2626]/25 disabled:opacity-50'
                             }`}
                           >
                             {isCompletingRoutine
@@ -4196,7 +4455,7 @@ export default function MemberPortalPage({
                               : 'He terminado mi rutina'}
                           </button>
                           {routineCompleteMessage && !isTodayRoutineCompleted && (
-                            <p className="text-center text-xs font-semibold text-emerald-300">
+                            <p className="text-center text-xs font-semibold text-red-200">
                               {routineCompleteMessage}
                             </p>
                           )}
@@ -4208,192 +4467,25 @@ export default function MemberPortalPage({
               </div>
             )}
 
-            {/* Sub-tab 2: Peso y Medidas */}
-            {routineSubTab === 'peso' && (
-              <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-black text-white flex items-center gap-1.5">
-                      <Scale className="h-4 w-4 text-emerald-400" />
-                      {todayWeightEntry
-                        ? `Peso de hoy: ${todayWeightEntry.pesoKg} kg`
-                        : 'Registrar peso y medidas'}
-                    </h2>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      Estatura:{' '}
-                      <strong className="text-white">
-                        {member?.estaturaCm ? `${member.estaturaCm} cm` : 'Sin definir'}
-                      </strong>
-                      {bmiValue ? ` · IMC ${bmiValue}` : ''}
-                    </p>
-                  </div>
-                  {weightDeltaPrevKg !== null && (
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-extrabold border ${
-                        weightDeltaPrevKg < 0
-                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                          : weightDeltaPrevKg > 0
-                          ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                          : 'border-zinc-700 bg-zinc-800 text-zinc-300'
-                      }`}
-                    >
-                      {weightDeltaPrevKg > 0 ? `+${weightDeltaPrevKg}` : weightDeltaPrevKg} kg vs anterior
-                    </span>
-                  )}
-                </div>
-
-                {weightError && (
-                  <div className="rounded-xl border border-red-500/60 bg-red-950/60 p-2.5 text-xs font-semibold text-red-200">
-                    {weightError}
-                  </div>
-                )}
-                {weightMessage && (
-                  <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/60 p-2.5 text-xs font-semibold text-emerald-200">
-                    {weightMessage}
-                  </div>
-                )}
-
-                <form onSubmit={handleSaveWeight} className="grid grid-cols-12 gap-2 items-end">
-                  <div className="col-span-5">
-                    <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                      Peso hoy (kg)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min={30}
-                      max={250}
-                      required
-                      value={weightInput}
-                      onChange={(e) => {
-                        setWeightError('');
-                        setWeightInput(e.target.value);
-                      }}
-                      placeholder="74.5"
-                      className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm font-mono font-bold text-white"
-                    />
-                  </div>
-                  <div className="col-span-4">
-                    <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                      Estatura (cm)
-                    </label>
-                    <input
-                      type="number"
-                      min={120}
-                      max={220}
-                      required
-                      value={heightInput}
-                      onChange={(e) => {
-                        setWeightError('');
-                        setHeightInput(e.target.value);
-                      }}
-                      placeholder="172"
-                      className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm font-mono text-white"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={isSavingWeight}
-                    className="col-span-3 rounded-xl bg-emerald-500 text-zinc-950 py-2.5 px-2 text-xs font-black hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
-                  >
-                    {isSavingWeight ? '...' : todayWeightEntry ? 'Editar' : 'Guardar'}
-                  </button>
-                </form>
-
-                {weightHistory.length === 0 ? (
-                  <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs text-zinc-400">
-                    Aún no tienes mediciones registradas. Ingresa tu peso de hoy para comenzar tu gráfica de progreso.
-                  </div>
-                ) : (
-                  <div className="space-y-2 pt-2 border-t border-zinc-800">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                      Historial reciente ({weightHistory.length} registros)
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {[...weightHistory].reverse().slice(0, 6).map((w) => (
-                        <div
-                          key={w.fecha}
-                          className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-2 font-mono text-xs flex items-center justify-between"
-                        >
-                          <span className="text-zinc-400">{w.fecha}</span>
-                          <strong className="text-white">{w.pesoKg} kg</strong>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </section>
-            )}
-
-            {/* Sub-tab 3: Progreso */}
-            {routineSubTab === 'progreso' && (
+            {/* Sub-tab 2: Mi Progreso (Calendario Asistencias + Peso y Medidas public.member_measurements) */}
+            {(routineSubTab === 'progreso' || routineSubTab === 'peso') && (
               <div className="space-y-4">
-                <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                      <Activity className="h-4 w-4 text-emerald-400" /> Evolución de Peso
-                    </h2>
-                    <span className="text-xs font-mono text-zinc-400">
-                      {weightHistory.length} registro(s)
-                    </span>
-                  </div>
-                  {recentWeightSeries.length === 0 ? (
-                    <p className="text-xs text-zinc-400">
-                      Registra al menos un peso en la sub-pestaña Peso para visualizar tu tendencia.
-                    </p>
-                  ) : (
-                    <svg
-                      viewBox="0 0 320 88"
-                      className="w-full h-24 rounded-2xl border border-zinc-800 bg-zinc-950"
-                      role="img"
-                      aria-label="Gráfica de evolución de peso"
-                    >
-                      {weightChartCoords.dots.length > 1 && (
-                        <polyline
-                          fill="none"
-                          stroke="#10B981"
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          points={weightChartCoords.pointsStr}
-                        />
-                      )}
-                      {weightChartCoords.dots.map((dot) => (
-                        <g key={dot.fecha}>
-                          <circle cx={dot.x} cy={dot.y} r="4" fill="#10B981" />
-                          <text
-                            x={dot.x}
-                            y={dot.y - 7}
-                            textAnchor="middle"
-                            fontSize="9"
-                            fontWeight="700"
-                            fill="#F4F4F5"
-                            fontFamily="ui-monospace, monospace"
-                          >
-                            {dot.pesoKg}
-                          </text>
-                        </g>
-                      ))}
-                    </svg>
-                  )}
-                </section>
-
                 {attendanceStats && (
-                  <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-3.5">
+                  <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3.5">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                          <CalendarCheck className="h-4 w-4 text-emerald-400" /> Asistencias ({attendanceStats.monthLabel})
+                          <CalendarCheck className="h-4 w-4 text-[#DC2626]" /> Calendario ({attendanceStats.monthLabel})
                         </h2>
                         <p className="text-xs text-zinc-400">
-                          Toca un día abierto para marcar día de descanso.
+                          Fuego rojo en asistencias · Escudo en días cerrados protegidos.
                         </p>
                       </div>
                       {onToggleRestDay && (
                         <button
                           type="button"
                           onClick={() => handleToggleDayRest(todayISO)}
-                          className="rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-300 cursor-pointer"
+                          className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-[#DC2626] cursor-pointer"
                         >
                           {(member?.diasDescanso ?? []).includes(todayISO)
                             ? 'Quitar descanso hoy'
@@ -4403,7 +4495,7 @@ export default function MemberPortalPage({
                     </div>
 
                     {restDayFeedback && (
-                      <div className="rounded-xl border border-sky-500/40 bg-sky-950/60 px-3 py-2 text-xs font-semibold text-sky-200">
+                      <div className="rounded-xl border border-[#DC2626]/40 bg-[#DC2626]/15 px-3 py-2 text-xs font-semibold text-red-100">
                         {restDayFeedback}
                       </div>
                     )}
@@ -4415,12 +4507,12 @@ export default function MemberPortalPage({
                         </div>
                         <div className="text-[11px] font-semibold text-zinc-400">Entrenados</div>
                       </div>
-                      <div className="rounded-xl border border-orange-500/40 bg-orange-500/15 p-3 text-center">
-                        <div className="font-mono text-xl font-black text-orange-300 inline-flex items-center gap-1">
-                          <Flame className="h-4 w-4" />
-                          {attendanceStats.rachaActual}
+                      <div className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 p-3 text-center">
+                        <div className="font-mono text-xl font-black text-white inline-flex items-center gap-1">
+                          <Flame className="h-4 w-4 text-[#DC2626]" />
+                          {currentStreak}
                         </div>
-                        <div className="text-[11px] font-semibold text-orange-200">Racha</div>
+                        <div className="text-[11px] font-semibold text-red-200">Racha</div>
                       </div>
                       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-center">
                         <div className="font-mono text-xl font-black text-white">
@@ -4434,18 +4526,32 @@ export default function MemberPortalPage({
                       {(attendanceStats.calendarDays ?? []).map((cd) => {
                         const badgeCls =
                           cd.status === 'asistio'
-                            ? 'bg-emerald-500 text-zinc-950 border-emerald-400'
+                            ? 'bg-[#DC2626]/20 text-white border-[#DC2626]'
                             : cd.status === 'falta'
-                            ? 'bg-red-950/60 text-red-300 border-red-500/50'
+                            ? 'bg-zinc-900/90 text-red-400/70 border-red-900/50'
                             : cd.status === 'descanso_socio'
-                            ? 'bg-sky-950/60 text-sky-300 border-sky-500/50'
+                            ? 'bg-zinc-900 text-zinc-200 border-zinc-600'
                             : cd.status === 'cerrado'
-                            ? 'bg-zinc-900 text-zinc-600 border-zinc-800 opacity-60'
+                            ? 'bg-amber-500/10 text-amber-300 border-amber-500/40'
                             : cd.status === 'pendiente'
                             ? 'bg-zinc-900 text-white border-white border-dashed'
-                            : 'bg-zinc-900 text-zinc-400 border-zinc-800';
+                            : 'bg-zinc-900 text-zinc-500 border-zinc-800';
                         const canToggleRest =
                           Boolean(onToggleRestDay) && cd.isOpen && cd.status !== 'asistio';
+                        const content =
+                          cd.status === 'asistio' ? (
+                            <span className="inline-flex items-center justify-center gap-0.5">
+                              <span>{cd.dayNum}</span>
+                              <Flame className="h-2.5 w-2.5 text-[#DC2626] fill-[#DC2626]" />
+                            </span>
+                          ) : cd.status === 'cerrado' ? (
+                            <span className="inline-flex items-center justify-center gap-0.5">
+                              <span>{cd.dayNum}</span>
+                              <Shield className="h-2.5 w-2.5 text-amber-300" />
+                            </span>
+                          ) : (
+                            cd.dayNum
+                          );
                         return canToggleRest ? (
                           <button
                             key={cd.dateISO}
@@ -4453,14 +4559,14 @@ export default function MemberPortalPage({
                             onClick={() => handleToggleDayRest(cd.dateISO)}
                             className={`rounded-lg border py-1.5 text-center font-mono text-[11px] font-bold cursor-pointer ${badgeCls}`}
                           >
-                            {cd.dayNum}
+                            {content}
                           </button>
                         ) : (
                           <div
                             key={cd.dateISO}
                             className={`rounded-lg border py-1.5 text-center font-mono text-[11px] font-bold ${badgeCls}`}
                           >
-                            {cd.dayNum}
+                            {content}
                           </div>
                         );
                       })}
@@ -4468,10 +4574,206 @@ export default function MemberPortalPage({
                   </section>
                 )}
 
+                {/* Peso y Medidas privadas (public.member_measurements) */}
+                <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-black text-white flex items-center gap-1.5">
+                        <Scale className="h-4 w-4 text-[#DC2626]" />
+                        {todayWeightEntry
+                          ? `Peso de hoy: ${todayWeightEntry.pesoKg} kg`
+                          : 'Peso y Medidas'}
+                      </h2>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Estatura:{' '}
+                        <strong className="text-white">
+                          {member?.estaturaCm ? `${member.estaturaCm} cm` : 'Sin definir'}
+                        </strong>
+                        {bmiValue ? ` · IMC ${bmiValue}` : ''}
+                      </p>
+                    </div>
+                    {weightDeltaPrevKg !== null && (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-extrabold border ${
+                          weightDeltaPrevKg !== 0
+                            ? 'border-[#DC2626]/50 bg-[#DC2626]/15 text-red-200'
+                            : 'border-zinc-700 bg-zinc-800 text-zinc-300'
+                        }`}
+                      >
+                        {weightDeltaPrevKg > 0 ? `+${weightDeltaPrevKg}` : weightDeltaPrevKg} kg vs anterior
+                      </span>
+                    )}
+                  </div>
+
+                  {weightError && (
+                    <div className="rounded-xl border border-red-500/60 bg-red-950/60 p-2.5 text-xs font-semibold text-red-200">
+                      {weightError}
+                    </div>
+                  )}
+                  {weightMessage && (
+                    <div className="rounded-xl border border-[#DC2626]/60 bg-[#DC2626]/15 p-2.5 text-xs font-semibold text-red-100">
+                      {weightMessage}
+                    </div>
+                  )}
+
+                  <form onSubmit={handleSaveWeight} className="space-y-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Peso (kg)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min={30}
+                          max={250}
+                          required
+                          value={weightInput}
+                          onChange={(e) => {
+                            setWeightError('');
+                            setWeightInput(e.target.value);
+                          }}
+                          placeholder="74.5"
+                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono font-bold text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Estatura (cm)
+                        </label>
+                        <input
+                          type="number"
+                          min={120}
+                          max={220}
+                          required
+                          value={heightInput}
+                          onChange={(e) => {
+                            setWeightError('');
+                            setHeightInput(e.target.value);
+                          }}
+                          placeholder="172"
+                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Bíceps (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={bicepsInput}
+                          onChange={(e) => setBicepsInput(e.target.value)}
+                          placeholder="36"
+                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Pecho (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={chestInput}
+                          onChange={(e) => setChestInput(e.target.value)}
+                          placeholder="102"
+                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Cintura (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={waistInput}
+                          onChange={(e) => setWaistInput(e.target.value)}
+                          placeholder="82"
+                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Muslo (cm)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={thighInput}
+                          onChange={(e) => setThighInput(e.target.value)}
+                          placeholder="58"
+                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isSavingWeight}
+                      className="w-full rounded-xl bg-[#DC2626] text-white py-2.5 px-4 text-xs sm:text-sm font-black hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSavingWeight ? 'Guardando...' : 'Guardar'}
+                    </button>
+                  </form>
+
+                  {/* Gráfica de evolución de peso (#DC2626) */}
+                  <div className="pt-2 border-t border-zinc-800 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-white flex items-center gap-1.5">
+                        <Activity className="h-3.5 w-3.5 text-[#DC2626]" /> Evolución de Peso
+                      </span>
+                      <span className="text-[11px] font-mono text-zinc-400">
+                        {weightHistory.length} registro(s)
+                      </span>
+                    </div>
+                    {recentWeightSeries.length === 0 ? (
+                      <p className="text-xs text-zinc-400">
+                        Registra tu peso para visualizar tu tendencia privada.
+                      </p>
+                    ) : (
+                      <svg
+                        viewBox="0 0 320 88"
+                        className="w-full h-24 rounded-2xl border border-zinc-800 bg-zinc-950"
+                        role="img"
+                        aria-label="Gráfica de evolución de peso"
+                      >
+                        {weightChartCoords.dots.length > 1 && (
+                          <polyline
+                            fill="none"
+                            stroke="#DC2626"
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            points={weightChartCoords.pointsStr}
+                          />
+                        )}
+                        {weightChartCoords.dots.map((dot) => (
+                          <g key={dot.fecha}>
+                            <circle cx={dot.x} cy={dot.y} r="4" fill="#DC2626" />
+                            <text
+                              x={dot.x}
+                              y={dot.y - 7}
+                              textAnchor="middle"
+                              fontSize="9"
+                              fontWeight="700"
+                              fill="#F4F4F5"
+                              fontFamily="ui-monospace, monospace"
+                            >
+                              {dot.pesoKg}
+                            </text>
+                          </g>
+                        ))}
+                      </svg>
+                    )}
+                  </div>
+                </section>
+
                 {weeklySummary && (
-                  <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-3">
+                  <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
                     <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                      <BarChart3 className="h-4 w-4 text-emerald-400" /> Resumen Semanal
+                      <BarChart3 className="h-4 w-4 text-[#DC2626]" /> Resumen Semanal
                     </h2>
                     <div className="grid grid-cols-3 gap-2 text-center">
                       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-2.5">
@@ -4480,11 +4782,11 @@ export default function MemberPortalPage({
                         </div>
                         <div className="text-[11px] text-zinc-400">Días / {weeklySummary.faltasSemana} faltas</div>
                       </div>
-                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5">
-                        <div className="font-mono text-lg font-black text-emerald-300">
+                      <div className="rounded-xl border border-[#DC2626]/40 bg-[#DC2626]/15 p-2.5">
+                        <div className="font-mono text-lg font-black text-white">
                           {weeklySummary.ejerciciosHechosSemana}
                         </div>
-                        <div className="text-[11px] text-emerald-200">Hechos</div>
+                        <div className="text-[11px] text-red-200">Hechos</div>
                       </div>
                       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-2.5">
                         <div className="font-mono text-lg font-black text-white">
@@ -4495,70 +4797,6 @@ export default function MemberPortalPage({
                     </div>
                   </section>
                 )}
-              </div>
-            )}
-
-            {/* Sub-tab 4: Recomendaciones */}
-            {routineSubTab === 'recomendaciones' && (
-              <div className="space-y-4">
-                <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h2 className="text-base font-black text-white flex items-center gap-1.5">
-                        <Target className="h-4 w-4 text-emerald-400" /> Recomendaciones
-                      </h2>
-                      <p className="text-xs font-semibold text-zinc-300 mt-0.5">
-                        {goalRecommendations.tituloMeta}
-                      </p>
-                      <p className="text-xs text-zinc-400">{goalRecommendations.subtitulo}</p>
-                    </div>
-                    <span className="shrink-0 rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-[10px] font-bold uppercase text-emerald-400">
-                      {goalRecommendations.objetivoActual}
-                    </span>
-                  </div>
-
-                  <ul className="space-y-2">
-                    {(goalRecommendations.tips ?? []).map((tip, idx) => (
-                      <li
-                        key={`goal-tip-${idx}`}
-                        className="rounded-2xl border border-zinc-800 bg-zinc-900/70 px-3.5 py-2.5 text-xs text-zinc-200 flex items-start gap-2.5"
-                      >
-                        <span className="mt-0.5 h-5 w-5 shrink-0 rounded-full bg-emerald-500 text-zinc-950 text-[10px] font-black flex items-center justify-center">
-                          {idx + 1}
-                        </span>
-                        <span>{tip}</span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  {(goalRecommendations.extraGymNote || goalRecommendations.extraMemberNote) && (
-                    <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/40 p-3.5 space-y-1 text-xs text-emerald-200">
-                      <div className="font-black text-white">Indicaciones asignadas de tu Coach</div>
-                      {goalRecommendations.extraGymNote && <p>{goalRecommendations.extraGymNote}</p>}
-                      {goalRecommendations.extraMemberNote && <p>{goalRecommendations.extraMemberNote}</p>}
-                    </div>
-                  )}
-                </section>
-
-                <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="h-10 w-10 rounded-xl border border-zinc-700 bg-zinc-900 flex items-center justify-center shrink-0">
-                      <UserCheck className="h-5 w-5 text-emerald-400" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs text-zinc-400">Tu Coach Asignado</div>
-                      <div className="text-sm font-black text-white truncate">{coachNombre}</div>
-                    </div>
-                  </div>
-                  <a
-                    href={coachWaHref}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 text-zinc-950 px-3.5 py-2 text-xs font-black hover:bg-emerald-400 transition"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" /> Asesoría
-                  </a>
-                </section>
               </div>
             )}
           </div>
@@ -4584,7 +4822,7 @@ export default function MemberPortalPage({
                 }}
                 className={`rounded-xl py-2 px-2 text-xs font-extrabold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                   qrSubTab === 'escanear'
-                    ? 'bg-emerald-500 text-zinc-950 shadow-xs'
+                    ? 'bg-[#DC2626] text-white shadow-xs'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
@@ -4628,7 +4866,7 @@ export default function MemberPortalPage({
                     role="status"
                     className={`rounded-2xl border p-3.5 text-xs font-bold text-center ${
                       qrScanFeedback.ok
-                        ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-200'
+                        ? 'border-[#DC2626]/60 bg-[#DC2626]/15 text-red-100'
                         : 'border-red-500/60 bg-red-950/60 text-red-200'
                     }`}
                   >
@@ -4692,7 +4930,7 @@ export default function MemberPortalPage({
                         ? 'border-red-500/60 bg-red-500/15 text-red-300'
                         : isExpiring
                         ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                        : 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                        : 'border-[#DC2626]/60 bg-[#DC2626]/15 text-red-200'
                     }`}
                   >
                     {isExpired ? 'Vencido' : isExpiring ? 'Por vencer' : 'Activo'}
@@ -4731,7 +4969,7 @@ export default function MemberPortalPage({
                     )}
                   </svg>
                   <div className="mt-2 text-[11px] font-mono font-bold text-zinc-900 tracking-wider">
-                    {memberCodeLabel} · {member?.id}
+                    {memberDisplayCodeLine}
                   </div>
                 </div>
 
@@ -4751,7 +4989,7 @@ export default function MemberPortalPage({
                 </div>
 
                 <div className="text-center text-[11px] text-zinc-400 flex items-center justify-center gap-1.5">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
                   <span>Pase único vinculado a {effectiveGymName}</span>
                 </div>
               </section>
@@ -4886,7 +5124,7 @@ export default function MemberPortalPage({
                       key={row.memberId}
                       className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 ${
                         row.isCurrentMember
-                          ? 'border-emerald-500/60 bg-emerald-950/35'
+                          ? 'border-[#DC2626]/60 bg-[#DC2626]/15'
                           : 'border-zinc-800/80 bg-zinc-900/60'
                       }`}
                     >
@@ -4909,7 +5147,7 @@ export default function MemberPortalPage({
                           <div className="text-xs sm:text-sm font-bold text-white truncate">
                             {row.nombre}
                             {row.isCurrentMember && (
-                              <span className="ml-1.5 text-[10px] font-black text-emerald-400 uppercase">
+                              <span className="ml-1.5 text-[10px] font-black text-red-400 uppercase">
                                 (Tú)
                               </span>
                             )}
@@ -4930,13 +5168,13 @@ export default function MemberPortalPage({
             </section>
 
             {/* Tarjeta fija de Tu Posición */}
-            <section className="rounded-3xl border border-emerald-500/50 bg-gradient-to-r from-emerald-950/80 via-[#121215] to-zinc-900 p-4 flex items-center justify-between gap-3 shadow-lg">
+            <section className="rounded-3xl border border-[#DC2626]/60 bg-gradient-to-r from-[#DC2626]/20 via-[#141417] to-zinc-900 p-4 flex items-center justify-between gap-3 shadow-lg">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="h-11 w-11 rounded-2xl bg-emerald-500 text-zinc-950 font-mono font-black text-sm flex items-center justify-center shrink-0">
+                <div className="h-11 w-11 rounded-2xl bg-[#DC2626] text-white font-mono font-black text-sm flex items-center justify-center shrink-0">
                   #{myPosition.rank}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-black uppercase tracking-wider text-emerald-400">
+                  <div className="text-xs font-black uppercase tracking-wider text-red-400">
                     Tu posición en {effectiveGymName}
                   </div>
                   <div className="text-xs text-zinc-200 mt-0.5">
@@ -4949,8 +5187,8 @@ export default function MemberPortalPage({
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <div className="font-mono text-base font-black text-orange-400">
-                  🔥 {myPosition.streakDays}d
+                <div className="font-mono text-base font-black text-[#DC2626]">
+                  🔥 {currentStreak}d
                 </div>
                 <div className="text-[10px] text-zinc-400">de {myPosition.totalMembers}</div>
               </div>
@@ -5010,13 +5248,13 @@ export default function MemberPortalPage({
                   >
                     {member?.nombre}
                   </h1>
-                  <div className="text-xs font-mono text-zinc-400">{memberCodeLabel} · {member?.id}</div>
+                  <div className="text-xs font-mono text-zinc-400">{memberDisplayCodeLine}</div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                         isSeasonChampion
                           ? 'border border-amber-400/60 bg-amber-500/15 text-amber-300'
-                          : 'bg-zinc-800 text-emerald-400'
+                          : 'bg-[#DC2626]/15 border border-[#DC2626]/40 text-red-300'
                       }`}
                     >
                       <Award className="h-3 w-3" /> {member?.objetivo || 'Fitness'} · {member?.nivel || 'Intermedio'}
@@ -5032,14 +5270,14 @@ export default function MemberPortalPage({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-zinc-800 text-xs">
                 <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3 flex items-center gap-2.5">
-                  <Phone className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <Phone className="h-4 w-4 text-[#DC2626] shrink-0" />
                   <div>
                     <div className="text-[10px] uppercase text-zinc-400">Teléfono / WhatsApp</div>
                     <div className="font-mono font-bold text-white">{member?.telefono || 'Sin registrar'}</div>
                   </div>
                 </div>
                 <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3 flex items-center gap-2.5">
-                  <Calendar className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <Calendar className="h-4 w-4 text-[#DC2626] shrink-0" />
                   <div>
                     <div className="text-[10px] uppercase text-zinc-400">Fecha de inscripción</div>
                     <div className="font-mono font-bold text-white">
@@ -5048,14 +5286,14 @@ export default function MemberPortalPage({
                   </div>
                 </div>
                 <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3 flex items-center gap-2.5">
-                  <UserCheck className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <UserCheck className="h-4 w-4 text-[#DC2626] shrink-0" />
                   <div>
                     <div className="text-[10px] uppercase text-zinc-400">Coach Asignado</div>
                     <div className="font-bold text-white">{coachNombre}</div>
                   </div>
                 </div>
                 <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3 flex items-center gap-2.5">
-                  <CreditCard className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <CreditCard className="h-4 w-4 text-[#DC2626] shrink-0" />
                   <div>
                     <div className="text-[10px] uppercase text-zinc-400">Plan y vencimiento</div>
                     <div className="font-bold text-white">
@@ -5066,14 +5304,87 @@ export default function MemberPortalPage({
               </div>
             </section>
 
+            {/* Resumen de Peso y Medidas en Perfil */}
+            <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                  <Scale className="h-4 w-4 text-[#DC2626]" /> Peso y Medidas Actuales
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('rutinas');
+                    setRoutineSubTab('progreso');
+                  }}
+                  className="text-[11px] font-black text-red-400 hover:text-red-300 cursor-pointer"
+                >
+                  Editar en Mi Progreso →
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                {[
+                  {
+                    label: 'Peso',
+                    val:
+                      latestMeasurementEntry?.weight_kg ?? latestWeightKg
+                        ? `${latestMeasurementEntry?.weight_kg ?? latestWeightKg} kg`
+                        : '—',
+                  },
+                  {
+                    label: 'Estatura',
+                    val:
+                      latestMeasurementEntry?.height_cm ?? member?.estaturaCm
+                        ? `${latestMeasurementEntry?.height_cm ?? member?.estaturaCm} cm`
+                        : '—',
+                  },
+                  {
+                    label: 'Bíceps',
+                    val: latestMeasurementEntry?.biceps_cm
+                      ? `${latestMeasurementEntry.biceps_cm} cm`
+                      : '—',
+                  },
+                  {
+                    label: 'Pecho',
+                    val: latestMeasurementEntry?.chest_cm
+                      ? `${latestMeasurementEntry.chest_cm} cm`
+                      : '—',
+                  },
+                  {
+                    label: 'Cintura',
+                    val: latestMeasurementEntry?.waist_cm
+                      ? `${latestMeasurementEntry.waist_cm} cm`
+                      : '—',
+                  },
+                  {
+                    label: 'Muslo',
+                    val: latestMeasurementEntry?.thigh_cm
+                      ? `${latestMeasurementEntry.thigh_cm} cm`
+                      : '—',
+                  },
+                ].map((stat) => (
+                  <div
+                    key={stat.label}
+                    className="rounded-2xl border border-zinc-800 bg-zinc-900/75 px-2.5 py-2.5"
+                  >
+                    <div className="text-[10px] uppercase tracking-wider text-zinc-400">
+                      {stat.label}
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs font-black text-white">
+                      {stat.val}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
             {/* Historial de últimas asistencias */}
-            <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-3">
+            <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                  <CalendarCheck className="h-4 w-4 text-emerald-400" /> Últimas asistencias
+                  <CalendarCheck className="h-4 w-4 text-[#DC2626]" /> Últimas asistencias
                 </h2>
                 <span className="text-[11px] font-mono text-zinc-400">
-                  {memberRecentAttendances.length} registros
+                  Racha: {currentStreak}d · {memberRecentAttendances.length} registros
                 </span>
               </div>
 
@@ -5097,8 +5408,8 @@ export default function MemberPortalPage({
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
                           att.permitido
-                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
-                            : 'bg-red-500/15 text-red-300 border border-red-500/40'
+                            ? 'bg-[#DC2626]/15 text-red-300 border border-[#DC2626]/40'
+                            : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
                         }`}
                       >
                         {att.permitido ? 'Acceso OK' : 'Denegado'}
@@ -5121,7 +5432,7 @@ export default function MemberPortalPage({
               </div>
 
               {feedbackStatusMsg && (
-                <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/60 px-3.5 py-2.5 text-xs font-bold text-emerald-200">
+                <div className="rounded-2xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-3.5 py-2.5 text-xs font-bold text-red-200">
                   {feedbackStatusMsg}
                 </div>
               )}
@@ -5220,15 +5531,15 @@ export default function MemberPortalPage({
                   <span
                     className={`h-13 w-13 rounded-2xl flex items-center justify-center border shadow-lg transition ${
                       active
-                        ? 'bg-emerald-400 border-emerald-300 text-zinc-950 scale-105 shadow-emerald-500/30'
-                        : 'bg-white border-zinc-200 text-zinc-950 group-hover:bg-emerald-400'
+                        ? 'bg-[#DC2626] border-red-400 text-white scale-105 shadow-[#DC2626]/30'
+                        : 'bg-white border-zinc-200 text-zinc-950 group-hover:bg-[#DC2626] group-hover:text-white group-hover:border-red-400'
                     }`}
                   >
                     <Icon className="h-6 w-6" />
                   </span>
                   <span
                     className={`text-[10px] font-black tracking-tight ${
-                      active ? 'text-emerald-400' : 'text-zinc-300'
+                      active ? 'text-[#DC2626]' : 'text-zinc-300'
                     }`}
                   >
                     {tab.label}
@@ -5242,7 +5553,7 @@ export default function MemberPortalPage({
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
-                  active ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
+                  active ? 'text-[#DC2626]' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 <Icon className="h-5 w-5" />
@@ -5252,6 +5563,203 @@ export default function MemberPortalPage({
           })}
         </div>
       </nav>
+
+      {/* Modal Detalle y Carrusel de Fotos de Aviso / Evento */}
+      {selectedNoticeModal && (() => {
+        const noticeImgs = Array.isArray(selectedNoticeModal.images)
+          ? selectedNoticeModal.images.filter(Boolean)
+          : [];
+        const safeIdx =
+          noticeImgs.length > 0
+            ? Math.min(Math.max(0, selectedNoticePhotoIdx), noticeImgs.length - 1)
+            : 0;
+        const activePhoto = noticeImgs[safeIdx] || '';
+        const noticeStatus = String(selectedNoticeModal.day_status || 'normal').toLowerCase();
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+            onClick={() => setSelectedNoticeModal(null)}
+          >
+            <div
+              className="w-full max-w-lg rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-800">
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase ${
+                    noticeStatus === 'closed'
+                      ? 'border-[#DC2626]/60 bg-[#DC2626]/20 text-red-200'
+                      : noticeStatus === 'special_hours'
+                      ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                      : 'border-zinc-700 bg-zinc-800 text-zinc-200'
+                  }`}
+                >
+                  {selectedNoticeModal.tipo || 'AVISO'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedNoticeModal(null)}
+                  className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                  aria-label="Cerrar aviso"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto p-5 space-y-4">
+                {noticeImgs.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="relative rounded-2xl border border-zinc-800 bg-black overflow-hidden">
+                      <img
+                        src={activePhoto}
+                        alt={`${selectedNoticeModal.titulo} (${safeIdx + 1}/${noticeImgs.length})`}
+                        className="w-full max-h-72 object-contain bg-black"
+                      />
+                      {noticeImgs.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedNoticePhotoIdx(
+                                (safeIdx - 1 + noticeImgs.length) % noticeImgs.length
+                              )
+                            }
+                            className="absolute left-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-black/75 border border-zinc-700 text-white flex items-center justify-center hover:bg-[#DC2626] transition cursor-pointer"
+                            aria-label="Foto anterior"
+                          >
+                            <ChevronLeft className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedNoticePhotoIdx((safeIdx + 1) % noticeImgs.length)
+                            }
+                            className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-black/75 border border-zinc-700 text-white flex items-center justify-center hover:bg-[#DC2626] transition cursor-pointer"
+                            aria-label="Siguiente foto"
+                          >
+                            <ChevronRight className="h-4 w-4" />
+                          </button>
+                          <span className="absolute bottom-2 right-2 rounded-full bg-black/80 border border-zinc-700 px-2.5 py-0.5 font-mono text-[10px] font-black text-white">
+                            {safeIdx + 1} / {noticeImgs.length}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    {noticeImgs.length > 1 && (
+                      <div className="flex items-center justify-center gap-1.5">
+                        {noticeImgs.map((_, dotIdx) => (
+                          <button
+                            key={dotIdx}
+                            type="button"
+                            onClick={() => setSelectedNoticePhotoIdx(dotIdx)}
+                            className={`h-2 rounded-full transition cursor-pointer ${
+                              dotIdx === safeIdx ? 'w-5 bg-[#DC2626]' : 'w-2 bg-zinc-700'
+                            }`}
+                            aria-label={`Ver foto ${dotIdx + 1}`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <div className="text-[11px] font-mono text-zinc-400">
+                    📅 {selectedNoticeModal.fecha || 'Vigente'}
+                  </div>
+                  <h3 className="mt-1 text-lg font-black text-white leading-snug">
+                    {selectedNoticeModal.titulo}
+                  </h3>
+                  {selectedNoticeModal.detalle && (
+                    <p className="mt-2.5 text-sm text-zinc-300 leading-relaxed whitespace-pre-line">
+                      {selectedNoticeModal.detalle}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal ⓘ Consejos y Nutrición según Objetivo */}
+      {coachTipsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+          onClick={() => setCoachTipsModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+              <div className="flex items-center gap-2">
+                <Info className="h-4 w-4 text-[#DC2626]" />
+                <span className="text-sm font-black uppercase tracking-wide text-white">
+                  Consejos del Coach
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCoachTipsModalOpen(false)}
+                className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                aria-label="Cerrar consejos"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-4">
+              <div>
+                <span className="rounded-full border border-[#DC2626]/50 bg-[#DC2626]/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-red-300">
+                  Objetivo: {goalRecommendations.objetivoActual}
+                </span>
+                <h3 className="mt-2 text-base font-black text-white">
+                  {goalRecommendations.tituloMeta}
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">{goalRecommendations.subtitulo}</p>
+              </div>
+
+              <div className="space-y-2">
+                {(goalRecommendations.tips || []).map((tip, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-3 flex items-start gap-2.5"
+                  >
+                    <span className="h-5 w-5 rounded-full bg-[#DC2626] text-white font-mono text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                      {idx + 1}
+                    </span>
+                    <p className="text-xs text-zinc-200 leading-relaxed">{tip}</p>
+                  </div>
+                ))}
+              </div>
+
+              {(goalRecommendations.extraGymNote || goalRecommendations.extraMemberNote) && (
+                <div className="rounded-2xl border border-[#DC2626]/40 bg-[#DC2626]/10 p-3.5 space-y-1.5 text-xs text-zinc-200">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-red-300">
+                    Notas de tu Coach ({coachNombre})
+                  </div>
+                  {goalRecommendations.extraGymNote && (
+                    <p>{goalRecommendations.extraGymNote}</p>
+                  )}
+                  {goalRecommendations.extraMemberNote && (
+                    <p className="text-zinc-300">{goalRecommendations.extraMemberNote}</p>
+                  )}
+                </div>
+              )}
+
+              <a
+                href={coachWaHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full rounded-xl bg-[#DC2626] py-2.5 px-4 text-xs font-black text-white hover:bg-red-700 transition inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> Consultar a {coachNombre} por WhatsApp
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

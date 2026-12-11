@@ -402,7 +402,7 @@ export default function StreakRouletteWidget({
                 key={`modal-chip-${p.id || idx}`}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold ${
                   currentMember?.id === p.id
-                    ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-200'
+                    ? 'border-[#DC2626]/70 bg-[#DC2626]/20 text-red-200'
                     : p.rank === 1
                     ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
                     : 'border-zinc-700 bg-zinc-950 text-zinc-200'
@@ -548,8 +548,8 @@ export default function StreakRouletteWidget({
 
               {currentMember ? (
                 memberInTop100 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/55 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-emerald-300 whitespace-nowrap shrink-0">
-                    <CheckCircle2 className="h-2.5 w-2.5 text-emerald-400 shrink-0" />
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#DC2626]/65 bg-[#DC2626]/20 px-2 py-0.5 text-[10px] font-black text-red-200 whitespace-nowrap shrink-0">
+                    <CheckCircle2 className="h-2.5 w-2.5 text-[#DC2626] shrink-0" />
                     TOP 100 · {currentMemberStreak}D
                   </span>
                 ) : (

@@ -1,10 +1,23 @@
-import React, { useEffect, useState } from 'react';
-import { Calendar, Check, Lock, Megaphone, Plus, Power, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Calendar,
+  Check,
+  Image as ImageIcon,
+  Lock,
+  Megaphone,
+  Pencil,
+  Plus,
+  Power,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   deleteAnnouncementInCloud,
   fetchAnnouncementsFromCloud,
   isSupabaseConfigured,
   resolveCloudGymFilterId,
+  uploadAnnouncementImagesToStorage,
   upsertAnnouncementToCloud,
 } from '../services/syncEngine';
 import { getMexicoDateString } from '../utils/memberEnrich';
@@ -43,12 +56,16 @@ export default function AnnouncementsAdminSection({
   );
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
+  const [editingId, setEditingId] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [eventDate, setEventDate] = useState(() => getMexicoDateString());
   const [dayStatus, setDayStatus] = useState('normal');
+  const [images, setImages] = useState([]);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -70,9 +87,61 @@ export default function AnnouncementsAdminSection({
     };
   }, [effectiveGymId]);
 
-  const handleCreate = async (e) => {
+  const resetForm = () => {
+    setEditingId('');
+    setTitle('');
+    setDescription('');
+    setEventDate(getMexicoDateString());
+    setDayStatus('normal');
+    setImages([]);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleFilesSelected = async (e) => {
+    const fileList = Array.from(e.target?.files || []);
+    if (fileList.length === 0) return;
+    setUploadingPhotos(true);
+    setFeedback(null);
+    try {
+      const uploadRes = await uploadAnnouncementImagesToStorage(fileList, effectiveGymId);
+      if (uploadRes.urls && uploadRes.urls.length > 0) {
+        setImages((prev) => [...prev, ...uploadRes.urls]);
+      }
+      if (!uploadRes.ok) {
+        setFeedback({
+          ok: false,
+          text:
+            uploadRes.errorMessage ||
+            'No se pudieron subir las fotos a announcements-media. Verifica que el bucket exista y sea público.',
+        });
+      } else {
+        setFeedback({
+          ok: true,
+          text: `${uploadRes.urls.length} foto(s) subida(s) a announcements-media ✓`,
+        });
+      }
+    } finally {
+      setUploadingPhotos(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleStartEdit = (item) => {
+    if (!item) return;
+    setEditingId(item.id);
+    setTitle(item.title || '');
+    setDescription(item.description || '');
+    setEventDate(item.event_date || getMexicoDateString());
+    setDayStatus(item.day_status || 'normal');
+    setImages(Array.isArray(item.images) ? item.images : []);
+    setFeedback(null);
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!isAdmin || saving) return;
+    if (!isAdmin || saving || uploadingPhotos) return;
     const cleanTitle = title.trim();
     if (!cleanTitle) {
       setFeedback({ ok: false, text: 'Escribe un título para el aviso o día especial.' });
@@ -81,17 +150,20 @@ export default function AnnouncementsAdminSection({
     setSaving(true);
     setFeedback(null);
 
+    const existingItem = editingId ? announcements.find((a) => a.id === editingId) : null;
     const draft = {
       id:
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        editingId ||
+        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
-          : `ANN-${Date.now()}`,
+          : `ANN-${Date.now()}`),
       title: cleanTitle,
       description: description.trim(),
       event_date: eventDate || getMexicoDateString(),
-      active: true,
+      active: existingItem ? existingItem.active !== false : true,
       gym_id: effectiveGymId,
       day_status: dayStatus,
+      images: Array.isArray(images) ? images.filter(Boolean) : [],
     };
 
     try {
@@ -111,16 +183,15 @@ export default function AnnouncementsAdminSection({
         onAnnouncementsChange?.(next);
         return next;
       });
-      setTitle('');
-      setDescription('');
-      setEventDate(getMexicoDateString());
-      setDayStatus('normal');
+      const wasEditing = Boolean(editingId);
+      resetForm();
       setFeedback({
         ok: true,
-        text:
-          dayStatus === 'closed'
-            ? 'Día cerrado guardado. La racha de todos los socios queda protegida automáticamente.'
-            : 'Aviso publicado en la nube para /mi-gym ✓',
+        text: wasEditing
+          ? 'Aviso actualizado en la nube ✓'
+          : dayStatus === 'closed'
+          ? 'Día cerrado guardado. La racha de todos los socios queda protegida automáticamente.'
+          : 'Aviso publicado en la nube para /mi-gym ✓',
       });
     } finally {
       setSaving(false);
@@ -152,6 +223,7 @@ export default function AnnouncementsAdminSection({
       setFeedback({ ok: false, text: res?.message || 'No se pudo eliminar el aviso.' });
       return;
     }
+    if (editingId === item.id) resetForm();
     setAnnouncements((prev) => {
       const next = (prev || []).filter((a) => a.id !== item.id);
       onAnnouncementsChange?.(next);
@@ -169,7 +241,7 @@ export default function AnnouncementsAdminSection({
             Avisos y Días Especiales (public.announcements)
           </h2>
           <p className="text-xs text-neutral-600 mt-0.5">
-            Publica avisos en tiempo real para /mi-gym o marca días cerrados para congelar y proteger la racha de los socios (zona America/Mexico_City).
+            Publica avisos con galería de fotos en <code>announcements-media</code> o marca días cerrados para congelar y proteger la racha de los socios (<code>America/Mexico_City</code>).
           </p>
         </div>
         <span className="rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[11px] font-mono font-bold text-neutral-700">
@@ -191,16 +263,29 @@ export default function AnnouncementsAdminSection({
 
       {isAdmin && (
         <form
-          onSubmit={handleCreate}
+          onSubmit={handleSubmit}
           className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 grid grid-cols-1 sm:grid-cols-12 gap-3"
         >
+          {editingId && (
+            <div className="sm:col-span-12 flex items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900">
+              <span>Editando aviso existente</span>
+              <button
+                type="button"
+                onClick={resetForm}
+                className="inline-flex items-center gap-1 text-neutral-700 hover:text-neutral-950 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" /> Cancelar edición
+              </button>
+            </div>
+          )}
+
           <div className="sm:col-span-5">
             <label className="block text-xs font-bold text-neutral-700 mb-1">Título</label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ej. Cerrado por Día Festivo / Horario Navideño"
+              placeholder="Ej. Cerrado por Día Festivo / Torneo Black Horse"
               className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
             />
           </div>
@@ -234,28 +319,85 @@ export default function AnnouncementsAdminSection({
             </select>
           </div>
 
-          <div className="sm:col-span-9">
+          <div className="sm:col-span-12">
             <label className="block text-xs font-bold text-neutral-700 mb-1">
-              Descripción
+              Descripción completa
             </label>
-            <input
-              type="text"
+            <textarea
+              rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Detalles para los socios (ej. Abrimos de 8:00 AM a 2:00 PM o tu racha queda protegida)."
+              placeholder="Detalles completos para mostrar en el modal del portal móvil..."
               className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
             />
+          </div>
+
+          {/* Galería de fotos en bucket announcements-media */}
+          <div className="sm:col-span-9 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*"
+                onChange={handleFilesSelected}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={uploadingPhotos}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-800 hover:border-neutral-950 disabled:opacity-50 cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {uploadingPhotos ? 'Subiendo fotos...' : 'Subir 1 o múltiples fotos'}
+              </button>
+              <span className="text-[11px] text-neutral-500">
+                Bucket público: <code>announcements-media</code> ({images.length} foto(s))
+              </span>
+            </div>
+
+            {images.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {images.map((url, idx) => (
+                  <div
+                    key={`${url}-${idx}`}
+                    className="relative h-14 w-14 rounded-lg border border-neutral-300 bg-white overflow-hidden"
+                  >
+                    <img
+                      src={url}
+                      alt={`Foto aviso ${idx + 1}`}
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Quitar foto ${idx + 1}`}
+                      onClick={() =>
+                        setImages((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="absolute top-0.5 right-0.5 rounded-full bg-black/80 p-0.5 text-white hover:bg-red-600 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="sm:col-span-3 flex items-end">
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || uploadingPhotos}
               style={theme?.buttonStyle}
               className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold hover:opacity-90 disabled:opacity-50 cursor-pointer"
             >
               <Plus className="h-4 w-4 shrink-0" />
-              {saving ? 'Publicando...' : 'Publicar aviso'}
+              {saving
+                ? 'Guardando...'
+                : editingId
+                ? 'Guardar cambios'
+                : 'Publicar aviso'}
             </button>
           </div>
         </form>
@@ -272,6 +414,7 @@ export default function AnnouncementsAdminSection({
           {announcements.map((item) => {
             const opt =
               DAY_STATUS_OPTIONS.find((o) => o.value === item.day_status) || DAY_STATUS_OPTIONS[0];
+            const itemImages = Array.isArray(item.images) ? item.images : [];
             return (
               <div
                 key={item.id}
@@ -281,36 +424,66 @@ export default function AnnouncementsAdminSection({
                     : 'border-neutral-200 bg-neutral-100/75 opacity-75'
                 }`}
               >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${opt.badgeClass}`}
-                    >
-                      {item.day_status === 'closed' && <Lock className="h-3 w-3" />}
-                      {opt.badge}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] font-bold text-neutral-700">
-                      <Calendar className="h-3 w-3" />
-                      {item.event_date || 'Sin fecha'}
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                        item.active !== false
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-neutral-200 text-neutral-600'
-                      }`}
-                    >
-                      {item.active !== false ? 'Activo' : 'Pausado'}
-                    </span>
-                  </div>
-                  <div className="text-sm font-bold text-neutral-950">{item.title}</div>
-                  {item.description && (
-                    <p className="text-xs text-neutral-600">{item.description}</p>
+                <div className="flex items-start gap-3 min-w-0">
+                  {itemImages[0] && (
+                    <div className="relative h-14 w-14 rounded-lg border border-neutral-200 overflow-hidden shrink-0">
+                      <img
+                        src={itemImages[0]}
+                        alt={item.title}
+                        className="h-full w-full object-cover"
+                      />
+                      {itemImages.length > 1 && (
+                        <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 py-0.2 font-mono text-[9px] font-bold text-white">
+                          +{itemImages.length - 1}
+                        </span>
+                      )}
+                    </div>
                   )}
+
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${opt.badgeClass}`}
+                      >
+                        {item.day_status === 'closed' && <Lock className="h-3 w-3" />}
+                        {opt.badge}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] font-bold text-neutral-700">
+                        <Calendar className="h-3 w-3" />
+                        {item.event_date || 'Sin fecha'}
+                      </span>
+                      {itemImages.length > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] font-bold text-neutral-700">
+                          <ImageIcon className="h-3 w-3" />
+                          {itemImages.length}
+                        </span>
+                      )}
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          item.active !== false
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-neutral-200 text-neutral-600'
+                        }`}
+                      >
+                        {item.active !== false ? 'Activo' : 'Pausado'}
+                      </span>
+                    </div>
+                    <div className="text-sm font-bold text-neutral-950">{item.title}</div>
+                    {item.description && (
+                      <p className="text-xs text-neutral-600 line-clamp-2">{item.description}</p>
+                    )}
+                  </div>
                 </div>
 
                 {isAdmin && (
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleStartEdit(item)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" /> Editar
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleToggleActive(item)}

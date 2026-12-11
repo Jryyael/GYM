@@ -3,6 +3,7 @@ import {
   computeMemberAttendanceStats,
   extractCheckinDatesForMember,
   normalizeOpeningDays,
+  resolveCanonicalMemberStreak,
 } from './attendanceUtils';
 
 function hash32(str = '') {
@@ -155,14 +156,11 @@ export function buildCommunityStreakRanking({
       Number(m.rachaHistorica) || 0
     );
     const totalVisitas = Math.max(allDates.size, Number(m.asistenciasMes) || 0);
+    const canonicalStreak = resolveCanonicalMemberStreak(m, stats.rachaActual);
     const rawStreak =
       scope === 'historico'
-        ? longestHist > 0
-          ? longestHist
-          : Number(m.rachaActual) || 0
-        : stats.rachaActual > 0
-        ? stats.rachaActual
-        : Number(m.rachaActual) || 0;
+        ? Math.max(longestHist, canonicalStreak)
+        : canonicalStreak;
 
     return {
       memberId: m.id,
@@ -244,10 +242,10 @@ export function resolveGymPortalNotices(gymConfig = {}, cloudAnnouncements = [])
       const dayStatus = String(a.day_status || 'normal').toLowerCase();
       const tipoLabel =
         dayStatus === 'closed'
-          ? 'Cerrado · Racha protegida'
+          ? 'DÍA CERRADO · RACHA PROTEGIDA'
           : dayStatus === 'special_hours'
-          ? 'Horario especial'
-          : 'Aviso';
+          ? 'HORARIO ESPECIAL'
+          : 'EVENTO';
       return {
         id: a.id || `ANN-${idx + 1}`,
         tipo: tipoLabel,
@@ -255,6 +253,7 @@ export function resolveGymPortalNotices(gymConfig = {}, cloudAnnouncements = [])
         titulo: a.title || 'Comunicado del gimnasio',
         detalle: a.description || '',
         fecha: a.event_date || 'Vigente',
+        images: Array.isArray(a.images) ? a.images.filter(Boolean) : [],
       };
     });
 

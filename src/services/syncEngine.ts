@@ -1531,6 +1531,22 @@ export function hydrateAnnouncementRow(row: Record<string, any>) {
   const rawStatus = String(row?.day_status || 'normal').trim().toLowerCase();
   const dayStatus =
     rawStatus === 'closed' || rawStatus === 'special_hours' ? rawStatus : 'normal';
+  const rawImages = Array.isArray(row?.images)
+    ? row.images
+    : typeof row?.images === 'string' && row.images.trim().startsWith('[')
+    ? (() => {
+        try {
+          const parsed = JSON.parse(row.images);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      })()
+    : [];
+  const images = rawImages
+    .map((u: any) => String(u || '').trim())
+    .filter(Boolean);
+
   return {
     id: String(row?.id || ''),
     title: String(row?.title || '').trim(),
@@ -1539,11 +1555,64 @@ export function hydrateAnnouncementRow(row: Record<string, any>) {
     active: row?.active !== false,
     gym_id: row?.gym_id ?? null,
     day_status: dayStatus,
+    images,
   };
 }
 
 /**
- * Consulta avisos reales en `public.announcements` (esquema exacto: id, title, description, event_date, active, gym_id, day_status).
+ * Sube una o múltiples fotos de avisos al bucket público `announcements-media` de Supabase Storage.
+ */
+export async function uploadAnnouncementImagesToStorage(
+  files: File[] = [],
+  gymId = 'default'
+): Promise<{ ok: boolean; urls: string[]; errorMessage?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, urls: [], errorMessage: 'Supabase no configurado.' };
+  }
+  const safeFiles = Array.from(files || []).filter(Boolean);
+  if (safeFiles.length === 0) return { ok: true, urls: [] };
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  const uploadedUrls: string[] = [];
+
+  try {
+    for (const file of safeFiles) {
+      const extMatch = String(file.name || '').match(/\.([a-z0-9]+)$/i);
+      const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
+      const storagePath = `${effectiveGymId}/${Date.now()}-${ensureValidUuid().slice(0, 8)}.${ext}`;
+      const { error: uploadErr } = await client.storage
+        .from('announcements-media')
+        .upload(storagePath, file, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: file.type || `image/${ext}`,
+        });
+      if (uploadErr) {
+        return {
+          ok: uploadedUrls.length > 0,
+          urls: uploadedUrls,
+          errorMessage: `Error subiendo imagen a announcements-media: ${uploadErr.message}`,
+        };
+      }
+      const { data: publicUrlData } = client.storage
+        .from('announcements-media')
+        .getPublicUrl(storagePath);
+      if (publicUrlData?.publicUrl) {
+        uploadedUrls.push(publicUrlData.publicUrl);
+      }
+    }
+    return { ok: true, urls: uploadedUrls };
+  } catch (err: any) {
+    return {
+      ok: false,
+      urls: uploadedUrls,
+      errorMessage: err instanceof Error ? err.message : 'Error subiendo imágenes a Storage.',
+    };
+  }
+}
+
+/**
+ * Consulta avisos reales en `public.announcements` (esquema exacto: id, title, description, event_date, active, gym_id, day_status, images).
  */
 export async function fetchAnnouncementsFromCloud(
   gymId = 'default',
@@ -1559,7 +1628,7 @@ export async function fetchAnnouncementsFromCloud(
   try {
     let query = client
       .from('announcements')
-      .select('id, title, description, event_date, active, gym_id, day_status');
+      .select('id, title, description, event_date, active, gym_id, day_status, images');
 
     if (effectiveGymId) {
       query = query.or(`gym_id.eq.${effectiveGymId},gym_id.is.null`);
@@ -1606,6 +1675,9 @@ export async function upsertAnnouncementToCloud(
   const dayStatus =
     rawStatus === 'closed' || rawStatus === 'special_hours' ? rawStatus : 'normal';
   const rawEventDate = String(announcement?.event_date || getMexicoDateString()).trim();
+  const images = Array.isArray(announcement?.images)
+    ? announcement.images.map((u: any) => String(u || '').trim()).filter(Boolean)
+    : [];
   const row = {
     id: String(announcement?.id || ensureValidUuid()),
     title: String(announcement?.title || 'Aviso del gimnasio').trim(),
@@ -1617,13 +1689,14 @@ export async function upsertAnnouncementToCloud(
         ? null
         : resolveCloudGymFilterId(announcement?.gym_id || 'default'),
     day_status: dayStatus,
+    images,
   };
 
   try {
     const { data, error } = await client
       .from('announcements')
       .upsert(row, { onConflict: 'id' })
-      .select('id, title, description, event_date, active, gym_id, day_status')
+      .select('id, title, description, event_date, active, gym_id, day_status, images')
       .single();
     if (error) {
       const code = error.code || 'ANNOUNCEMENT_ERROR';
@@ -6437,6 +6510,7 @@ export async function fetchLiveMemberPortalSnapshot({
   machines: Record<string, any>[];
   gymExercises: Record<string, any>[];
   announcements: Record<string, any>[];
+  memberMeasurements: Record<string, any>[];
   schedules: Record<string, any>[];
   plans: Record<string, any>[];
   coachRequests: Record<string, any>[];
@@ -6457,6 +6531,7 @@ export async function fetchLiveMemberPortalSnapshot({
       machines: [],
       gymExercises: [],
       announcements: [],
+      memberMeasurements: [],
       schedules: [],
       plans: [],
       coachRequests: [],
@@ -6482,6 +6557,7 @@ export async function fetchLiveMemberPortalSnapshot({
       routineRes,
       latestReqRes,
       gymRes,
+      measurementsRes,
     ] = await Promise.all([
       client
         .from('members')
@@ -6506,6 +6582,7 @@ export async function fetchLiveMemberPortalSnapshot({
       memberId ? fetchMemberEffectiveRoutineFromCloud(memberId, effectiveGymId) : Promise.resolve({ ok: false, routine: null }),
       memberId ? fetchLatestMemberCoachRequestFromCloud({ memberId, gymId: effectiveGymId }) : Promise.resolve({ latestRequest: null }),
       resolveGymBySlugOrIdFromCloud(effectiveGymId),
+      memberId ? fetchMemberMeasurementsFromCloud(memberId) : Promise.resolve({ ok: false, measurements: [] }),
     ]);
 
     if (membersRes.error) {
@@ -6518,6 +6595,7 @@ export async function fetchLiveMemberPortalSnapshot({
         machines: [],
         gymExercises: [],
         announcements: [],
+        memberMeasurements: [],
         schedules: [],
         plans: [],
         coachRequests: [],
@@ -6570,6 +6648,7 @@ export async function fetchLiveMemberPortalSnapshot({
       machines: machinesRes?.ok && Array.isArray(machinesRes.machines) ? machinesRes.machines : [],
       gymExercises: exercisesRes?.ok && Array.isArray(exercisesRes.exercises) ? exercisesRes.exercises : [],
       announcements: announcementsRes?.ok && Array.isArray(announcementsRes.announcements) ? announcementsRes.announcements : [],
+      memberMeasurements: measurementsRes?.ok && Array.isArray(measurementsRes.measurements) ? measurementsRes.measurements : [],
       schedules: schedulesRes?.ok && Array.isArray(schedulesRes.schedules) ? schedulesRes.schedules : [],
       plans: plansRes?.ok && Array.isArray(plansRes.plans) ? plansRes.plans : [],
       coachRequests: reqsRes?.ok && Array.isArray(reqsRes.requests) ? reqsRes.requests : [],
@@ -6587,6 +6666,7 @@ export async function fetchLiveMemberPortalSnapshot({
       machines: [],
       gymExercises: [],
       announcements: [],
+      memberMeasurements: [],
       schedules: [],
       plans: [],
       coachRequests: [],
@@ -6893,5 +6973,130 @@ export async function checkPushSubscriptionExistsInCloud({
     return !error && Array.isArray(data) && data.length > 0;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Consulta historial privado de peso y medidas en `public.member_measurements`.
+ */
+export async function fetchMemberMeasurementsFromCloud(memberId: string): Promise<{
+  ok: boolean;
+  measurements: Record<string, any>[];
+  errorMessage?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return { ok: false, measurements: [] };
+  }
+  try {
+    let { data, error } = await client
+      .from('member_measurements')
+      .select('id, member_id, weight_kg, height_cm, biceps_cm, chest_cm, waist_cm, thigh_cm, recorded_at, created_at')
+      .eq('member_id', memberId)
+      .order('created_at', { ascending: true })
+      .limit(120);
+
+    if (error && (error.code === 'PGRST204' || error.code === '42703')) {
+      const retry = await client
+        .from('member_measurements')
+        .select('*')
+        .eq('member_id', memberId)
+        .limit(120);
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error || !Array.isArray(data)) {
+      return { ok: false, measurements: [], errorMessage: error?.message };
+    }
+
+    return {
+      ok: true,
+      measurements: data.map((row: any) => ({
+        id: String(row.id || ''),
+        member_id: String(row.member_id || memberId),
+        weight_kg: row.weight_kg !== null && row.weight_kg !== undefined ? Number(row.weight_kg) : null,
+        height_cm: row.height_cm !== null && row.height_cm !== undefined ? Number(row.height_cm) : null,
+        biceps_cm: row.biceps_cm !== null && row.biceps_cm !== undefined ? Number(row.biceps_cm) : null,
+        chest_cm: row.chest_cm !== null && row.chest_cm !== undefined ? Number(row.chest_cm) : null,
+        waist_cm: row.waist_cm !== null && row.waist_cm !== undefined ? Number(row.waist_cm) : null,
+        thigh_cm: row.thigh_cm !== null && row.thigh_cm !== undefined ? Number(row.thigh_cm) : null,
+        fecha: getMexicoDateString(row.recorded_at || row.created_at || new Date()),
+        created_at: row.recorded_at || row.created_at || '',
+      })),
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      measurements: [],
+      errorMessage: err instanceof Error ? err.message : 'Error consultando medidas.',
+    };
+  }
+}
+
+/**
+ * Inserta o actualiza una medición física en `public.member_measurements`.
+ */
+export async function saveMemberMeasurementInCloud({
+  memberId,
+  weight_kg,
+  height_cm,
+  biceps_cm,
+  chest_cm,
+  waist_cm,
+  thigh_cm,
+  dateISO,
+}: {
+  memberId: string;
+  weight_kg?: number | null;
+  height_cm?: number | null;
+  biceps_cm?: number | null;
+  chest_cm?: number | null;
+  waist_cm?: number | null;
+  thigh_cm?: number | null;
+  dateISO?: string;
+}): Promise<{ ok: boolean; measurement?: Record<string, any>; message?: string }> {
+  const client = getSupabaseClient();
+  const targetDate = dateISO || getMexicoDateString();
+  const nowIso = new Date().toISOString();
+  const payload = {
+    member_id: memberId,
+    weight_kg: Number.isFinite(Number(weight_kg)) && Number(weight_kg) > 0 ? Number(weight_kg) : null,
+    height_cm: Number.isFinite(Number(height_cm)) && Number(height_cm) > 0 ? Number(height_cm) : null,
+    biceps_cm: Number.isFinite(Number(biceps_cm)) && Number(biceps_cm) > 0 ? Number(biceps_cm) : null,
+    chest_cm: Number.isFinite(Number(chest_cm)) && Number(chest_cm) > 0 ? Number(chest_cm) : null,
+    waist_cm: Number.isFinite(Number(waist_cm)) && Number(waist_cm) > 0 ? Number(waist_cm) : null,
+    thigh_cm: Number.isFinite(Number(thigh_cm)) && Number(thigh_cm) > 0 ? Number(thigh_cm) : null,
+  };
+
+  if (!client || !memberId) {
+    return { ok: false, message: 'Supabase no configurado.' };
+  }
+
+  try {
+    const { data, error } = await client
+      .from('member_measurements')
+      .insert(payload)
+      .select('id, member_id, weight_kg, height_cm, biceps_cm, chest_cm, waist_cm, thigh_cm, created_at')
+      .single();
+
+    if (error) {
+      return { ok: false, message: error.message };
+    }
+
+    return {
+      ok: true,
+      measurement: {
+        ...(data || payload),
+        fecha: targetDate,
+        created_at: data?.created_at || nowIso,
+      },
+      message: 'Medidas guardadas en tu historial privado.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error guardando en member_measurements.',
+    };
   }
 }
