@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Award,
   BarChart3,
+  Bell,
   BellRing,
   Calendar,
   CalendarCheck,
@@ -27,6 +28,7 @@ import {
   RefreshCw,
   Scale,
   Send,
+  Share,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -44,10 +46,12 @@ import {
   authenticateCoachPortalInSupabase,
   authenticateMemberPortalInSupabase,
   autoCloseStaleMemberRoutineInCloud,
+  checkPushSubscriptionExistsInCloud,
   createCoachRequestInCloud,
   createGymFeedbackInCloud,
   completeMemberDailyRoutineInCloud,
   evaluateCoachRequestCooldown,
+  fetchAnnouncementsFromCloud,
   fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
   fetchGymBrandingFromCloud,
@@ -63,8 +67,10 @@ import {
   loadCachedGymBranding,
   registerMemberQrCheckinInCloud,
   resolveBrandingGymId,
+  saveExternalHomeWorkoutInCloud,
   saveMemberBiometricsToCloud,
   saveMemberExerciseProgressInCloud,
+  savePushSubscriptionInCloud,
   spinStreakRouletteInCloud,
   subscribeRealtimeMemberPortal,
 } from '../services/syncEngine';
@@ -164,6 +170,44 @@ function getNextStreakGoal(streakDays = 0) {
 function getFirstName(fullName = '') {
   const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
   return parts[0] || 'Socio';
+}
+
+function urlBase64ToUint8Array(base64String = '') {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = typeof window !== 'undefined' ? window.atob(base64) : '';
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+function resolveShortEquipmentLabel(ex) {
+  const raw = [
+    ex?.equipment_type,
+    ex?.machine?.zona,
+    ex?.patronMovimiento,
+    ex?.machine?.nombre,
+    ex?.ejercicio,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (/calistenia|peso corporal|sin equipo|lagartija|flexi[oó]n|plancha|dominada|fondo|crunch|burpee|zancada|desplante/.test(raw)) {
+    return 'Peso corporal';
+  }
+  if (/polea|cable|cuerda|jal[oó]n|face\s*pull|tr[ií]cep.*polea/.test(raw)) {
+    return 'Polea';
+  }
+  if (/mancuerna|pesa\s*rusa|kettlebell|martillo/.test(raw)) {
+    return 'Mancuernas';
+  }
+  if (/barra|disco|ol[ií]mpic|scott|predicador|peso muerto/.test(raw)) {
+    return 'Barra';
+  }
+  return 'Máquina';
 }
 
 export default function MemberPortalPage({
@@ -325,6 +369,19 @@ export default function MemberPortalPage({
   const [isCoachRequestExpanded, setIsCoachRequestExpanded] = useState(false);
   const [latestCloudCoachReq, setLatestCloudCoachReq] = useState(null);
   const [remoteCoaches, setRemoteCoaches] = useState([]);
+  const [remoteAnnouncements, setRemoteAnnouncements] = useState([]);
+  const [remoteExercises, setRemoteExercises] = useState([]);
+  const [isSavingExternalWorkout, setIsSavingExternalWorkout] = useState(false);
+  const [externalWorkoutMsg, setExternalWorkoutMsg] = useState('');
+  const [pushUiState, setPushUiState] = useState({
+    supported: false,
+    isIosSafariPrompt: false,
+    isSubscribed: false,
+    checked: false,
+  });
+  const [isSubscribingPush, setIsSubscribingPush] = useState(false);
+  const [pushErrorMsg, setPushErrorMsg] = useState('');
+  const [pushSuccessMsg, setPushSuccessMsg] = useState('');
   const [cloudBranding, setCloudBranding] = useState(() =>
     loadCachedGymBranding(tenantSlug || gymConfig?.gym_id || 'default')
   );
@@ -397,6 +454,8 @@ export default function MemberPortalPage({
             setStreakRoulettes(snapshot.streakRoulettes || []);
             setRemoteCoaches(snapshot.coaches || []);
             setRemoteMachines(snapshot.machines || []);
+            setRemoteExercises(snapshot.gymExercises || []);
+            setRemoteAnnouncements(snapshot.announcements || []);
             setRemoteMemberRoutine(snapshot.memberRoutine || null);
             setLatestCloudCoachReq(snapshot.latestCoachRequest || null);
             if (Array.isArray(snapshot.coachRequests)) {
@@ -412,14 +471,6 @@ export default function MemberPortalPage({
             if (freshMe) {
               const sanitized = sanitizeMemberForClientPortal(enrichMember(freshMe));
               setRemoteMember(sanitized);
-              try {
-                savePortalSession({
-                  ...activeSession,
-                  memberSnapshot: sanitized,
-                });
-              } catch {
-                // ignore storage quota errors
-              }
             }
           }
         })
@@ -521,6 +572,19 @@ export default function MemberPortalPage({
               setLatestCloudCoachReq(latestReqRes.latestRequest);
             }
           });
+          return;
+        }
+
+        if (table === 'announcements') {
+          if (eventType === 'DELETE' && oldRow?.id) {
+            setRemoteAnnouncements((prev) => (prev || []).filter((a) => a.id !== oldRow.id));
+          } else {
+            fetchAnnouncementsFromCloud(targetGymId, { activeOnly: true }).then((annRes) => {
+              if (active && annRes?.ok && Array.isArray(annRes.announcements)) {
+                setRemoteAnnouncements(annRes.announcements);
+              }
+            });
+          }
         }
       });
 
@@ -1384,8 +1448,9 @@ export default function MemberPortalPage({
       member,
       accessLogs: [...effectiveAccessLogsList, ...remoteDates],
       diasApertura: effectiveOpeningDays,
+      announcements: remoteAnnouncements,
     });
-  }, [member, effectiveAccessLogsList, remoteAttendance, effectiveOpeningDays]);
+  }, [member, effectiveAccessLogsList, remoteAttendance, effectiveOpeningDays, remoteAnnouncements]);
 
   const weeklySummary = useMemo(() => {
     if (!member) return null;
@@ -1689,6 +1754,7 @@ export default function MemberPortalPage({
       }
       const r = generateSmartRoutine({
         machines: machinesList,
+        gymExercises: remoteExercises,
         timeSlot: gymState?.timeSlot || 'pico',
         goal: rawMember.objetivo || 'Hipertrofia',
         level: rawMember.nivel || 'Intermedio',
@@ -1707,7 +1773,7 @@ export default function MemberPortalPage({
         exercises: r.exercises || [],
       };
     });
-  }, [rawMember, machinesList, remotePlan, gymState?.timeSlot, gymConfig, effectiveMemberRoutine]);
+  }, [rawMember, machinesList, remoteExercises, remotePlan, gymState?.timeSlot, gymConfig, effectiveMemberRoutine]);
 
   const todayKey = getWeekdayKey();
   const monthlyDays = useMemo(
@@ -1821,10 +1887,11 @@ export default function MemberPortalPage({
       members: membersPool,
       accessLogs: effectiveAccessLogsList,
       diasApertura: effectiveOpeningDays,
+      announcements: remoteAnnouncements,
       currentMemberId: member.id,
       scope: communityScope,
     });
-  }, [member, effectiveMembersList, effectiveAccessLogsList, effectiveOpeningDays, communityScope]);
+  }, [member, effectiveMembersList, effectiveAccessLogsList, effectiveOpeningDays, remoteAnnouncements, communityScope]);
 
   const rouletteSelection = useMemo(
     () => pickActiveNextAndLastRoulettes(streakRoulettes),
@@ -1853,9 +1920,179 @@ export default function MemberPortalPage({
   }, [gymId, member?.id, member?.telefono, member?.huellaId]);
 
   const gymNotices = useMemo(
-    () => resolveGymPortalNotices(remoteGym || gymConfig),
-    [remoteGym, gymConfig]
+    () => resolveGymPortalNotices(remoteGym || gymConfig, remoteAnnouncements),
+    [remoteGym, gymConfig, remoteAnnouncements]
   );
+
+  const todayClosedAnnouncement = useMemo(
+    () =>
+      (remoteAnnouncements || []).find(
+        (a) =>
+          a &&
+          a.active !== false &&
+          String(a.day_status || '').toLowerCase() === 'closed' &&
+          String(a.event_date || '') === todayISO
+      ) || null,
+    [remoteAnnouncements, todayISO]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !member?.id) return undefined;
+    const ua = window.navigator?.userAgent || '';
+    const isIos =
+      /iPad|iPhone|iPod/i.test(ua) ||
+      (window.navigator?.platform === 'MacIntel' && (window.navigator?.maxTouchPoints || 0) > 1);
+    const isStandalone =
+      Boolean(window.navigator?.standalone) ||
+      (typeof window.matchMedia === 'function' &&
+        window.matchMedia('(display-mode: standalone)').matches);
+
+    if (isIos && !isStandalone) {
+      setPushUiState({
+        supported: true,
+        isIosSafariPrompt: true,
+        isSubscribed: false,
+        checked: true,
+      });
+      return undefined;
+    }
+
+    const canPush =
+      'Notification' in window &&
+      'serviceWorker' in window.navigator &&
+      'PushManager' in window &&
+      Boolean(import.meta.env.VITE_VAPID_PUBLIC_KEY);
+
+    if (!canPush) {
+      setPushUiState({
+        supported: false,
+        isIosSafariPrompt: false,
+        isSubscribed: false,
+        checked: true,
+      });
+      return undefined;
+    }
+
+    let active = true;
+    window.navigator.serviceWorker
+      .register('/sw.js')
+      .then((reg) => reg.pushManager.getSubscription())
+      .then(async (sub) => {
+        if (!active) return;
+        if (!sub || window.Notification?.permission === 'denied') {
+          setPushUiState({
+            supported: true,
+            isIosSafariPrompt: false,
+            isSubscribed: false,
+            checked: true,
+          });
+          return;
+        }
+        const existsInCloud = await checkPushSubscriptionExistsInCloud({
+          memberId: member.id,
+          endpoint: sub.endpoint,
+        });
+        if (!active) return;
+        setPushUiState({
+          supported: true,
+          isIosSafariPrompt: false,
+          isSubscribed: Boolean(existsInCloud),
+          checked: true,
+        });
+      })
+      .catch(() => {
+        if (active) {
+          setPushUiState({
+            supported: true,
+            isIosSafariPrompt: false,
+            isSubscribed: false,
+            checked: true,
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [member?.id]);
+
+  const handleEnablePushNotifications = async () => {
+    if (!member?.id || isSubscribingPush) return;
+    setPushErrorMsg('');
+    setPushSuccessMsg('');
+    setIsSubscribingPush(true);
+    try {
+      const vapidKey = String(import.meta.env.VITE_VAPID_PUBLIC_KEY || '').trim();
+      if (!vapidKey) {
+        setPushErrorMsg('Falta configurar la llave pública VAPID del servidor.');
+        return;
+      }
+      const permission = await window.Notification.requestPermission();
+      if (permission !== 'granted') {
+        setPushErrorMsg(
+          'Permiso de notificaciones denegado. Habilítalo en ajustes del navegador para recibir recordatorios.'
+        );
+        return;
+      }
+      await window.navigator.serviceWorker.register('/sw.js');
+      const readyReg = await window.navigator.serviceWorker.ready;
+      let subscription = await readyReg.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await readyReg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        });
+      }
+      const res = await savePushSubscriptionInCloud({
+        memberId: member.id,
+        subscription: subscription.toJSON(),
+      });
+      if (!res?.ok) {
+        setPushErrorMsg(res?.message || 'No se pudo guardar la suscripción en la nube.');
+        return;
+      }
+      setPushSuccessMsg('Recordatorios activados correctamente ✓');
+      setPushUiState((prev) => ({
+        ...prev,
+        isSubscribed: true,
+        checked: true,
+      }));
+    } catch (err) {
+      setPushErrorMsg(err?.message || 'No se pudieron activar las notificaciones en este dispositivo.');
+    } finally {
+      setIsSubscribingPush(false);
+    }
+  };
+
+  const handleLogExternalHomeWorkout = async () => {
+    if (!member?.id || isSavingExternalWorkout) return;
+    setIsSavingExternalWorkout(true);
+    setExternalWorkoutMsg('');
+    try {
+      const res = await saveExternalHomeWorkoutInCloud({
+        memberId: member.id,
+        gymId: member.gym_id || gymId,
+        dateISO: todayISO,
+        existingRoutine: rawMember?.routine || member?.routine || {},
+        existingStreak: attendanceStats?.rachaActual ?? member?.streak ?? 0,
+      });
+      if (res?.routine) {
+        setRemoteMember((prev) =>
+          prev
+            ? sanitizeMemberForClientPortal({
+                ...prev,
+                routine: res.routine,
+                streak: res.streak ?? prev.streak,
+                rachaActual: res.streak ?? prev.rachaActual,
+              })
+            : prev
+        );
+      }
+      setExternalWorkoutMsg(res?.message || 'Entreno externo guardado hoy.');
+    } finally {
+      setIsSavingExternalWorkout(false);
+    }
+  };
 
   const handleFrequencySubmit = async () => {
     if (!member || isSubmittingFreq) return;
@@ -2989,6 +3226,113 @@ export default function MemberPortalPage({
               </section>
             )}
 
+            {/* Banner Día Cerrado + Racha Protegida + Entreno Externo Opcional */}
+            {todayClosedAnnouncement && (
+              <section
+                role="status"
+                className="rounded-3xl border border-amber-500/50 bg-gradient-to-br from-amber-950/60 via-[#15120D] to-zinc-950 p-4 space-y-2.5 shadow-lg"
+              >
+                <div className="flex items-start gap-2.5">
+                  <Lock className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-xs sm:text-sm font-black text-amber-200">
+                      Hoy Black Horse permanece cerrado — Tu racha está protegida automáticamente
+                    </div>
+                    {todayClosedAnnouncement.title && (
+                      <div className="text-xs text-zinc-300">
+                        {todayClosedAnnouncement.title}
+                        {todayClosedAnnouncement.description
+                          ? ` · ${todayClosedAnnouncement.description}`
+                          : ''}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {member?.routine?.completedDays?.[todayISO]?.status === 'external' ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-bold text-emerald-300">
+                      <Check className="h-3.5 w-3.5" /> Entreno por tu cuenta registrado hoy
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isSavingExternalWorkout}
+                      onClick={handleLogExternalHomeWorkout}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900/90 px-3 py-1.5 text-[11px] font-bold text-zinc-200 hover:border-amber-400 hover:text-white disabled:opacity-50 cursor-pointer transition"
+                    >
+                      <Dumbbell className="h-3.5 w-3.5 text-amber-400" />
+                      {isSavingExternalWorkout ? 'Guardando...' : 'Entrené por mi cuenta hoy'}
+                    </button>
+                  )}
+                  {externalWorkoutMsg && (
+                    <span className="text-[11px] font-semibold text-emerald-300">
+                      {externalWorkoutMsg}
+                    </span>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Tarjeta Compacta de Notificaciones Push (Android/Chrome + Guía 2 pasos Safari iOS) */}
+            {pushUiState.checked && pushUiState.supported && !pushUiState.isSubscribed && (
+              <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-4 space-y-2.5">
+                {pushUiState.isIosSafariPrompt ? (
+                  <div className="flex items-start gap-3">
+                    <span className="h-9 w-9 rounded-2xl border border-[#E10600]/40 bg-[#E10600]/15 flex items-center justify-center shrink-0">
+                      <Share className="h-4 w-4 text-[#E10600]" />
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-xs font-black uppercase tracking-wider text-white">
+                        Activa tus recordatorios en iPhone
+                      </div>
+                      <p className="text-xs text-zinc-300 leading-relaxed">
+                        1. Toca el botón <strong className="text-white">Compartir ⬆️</strong> → 2. Elige{' '}
+                        <strong className="text-white">&lsquo;Agregar a inicio&rsquo;</strong> para activar notificaciones.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="h-9 w-9 rounded-2xl border border-[#E10600]/40 bg-[#E10600]/15 flex items-center justify-center shrink-0">
+                          <Bell className="h-4 w-4 text-[#E10600]" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white">
+                            Recordatorios de racha y vencimiento
+                          </div>
+                          <p className="text-[11px] text-zinc-400">
+                            Aviso diario si no has registrado entrada y alertas antes de vencer.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isSubscribingPush}
+                        onClick={handleEnablePushNotifications}
+                        className="shrink-0 rounded-xl bg-[#E10600] px-3 py-2 text-[11px] font-black text-white hover:brightness-110 disabled:opacity-50 cursor-pointer transition"
+                      >
+                        {isSubscribingPush
+                          ? 'Activando...'
+                          : 'Activar recordatorios de racha y vencimiento'}
+                      </button>
+                    </div>
+                    {pushErrorMsg && (
+                      <div className="rounded-xl border border-red-500/60 bg-red-950/60 px-3 py-2 text-[11px] font-semibold text-red-200">
+                        {pushErrorMsg}
+                      </div>
+                    )}
+                    {pushSuccessMsg && (
+                      <div className="rounded-xl border border-emerald-500/60 bg-emerald-950/60 px-3 py-2 text-[11px] font-semibold text-emerald-200">
+                        {pushSuccessMsg}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
             {/* Grid Central 2 Columnas: Racha + Aforo en Vivo con botón Mi entrenamiento -> */}
             <div className="grid grid-cols-2 gap-3">
               {/* Columna Izquierda: Racha */}
@@ -3302,7 +3646,15 @@ export default function MemberPortalPage({
                     className="rounded-2xl border border-zinc-800/90 bg-zinc-900/70 p-3.5 space-y-1"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-full bg-zinc-800 border border-zinc-700 px-2.5 py-0.5 text-[10px] font-bold uppercase text-emerald-400">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                          notice.day_status === 'closed'
+                            ? 'bg-red-950/70 border-red-500/50 text-red-300'
+                            : notice.day_status === 'special_hours'
+                            ? 'bg-amber-950/70 border-amber-500/50 text-amber-300'
+                            : 'bg-zinc-800 border-zinc-700 text-emerald-400'
+                        }`}
+                      >
                         {notice.tipo}
                       </span>
                       <span className="text-[11px] font-mono text-zinc-400">{notice.fecha}</span>
@@ -3732,9 +4084,10 @@ export default function MemberPortalPage({
                           const key = ex?.uid || ex?.machine?.id || `${activeDayPlan.dayKey}-${idx}`;
                           const status = getExerciseStatus(ex, activeDayPlan.dayKey);
                           const canonicalMuscle = normalizeCanonicalMuscleGroup(
-                            ex?.machine?.zonaMuscular || activeDayPlan.focusLabel,
+                            ex?.grupoMuscular || ex?.machine?.zonaMuscular || activeDayPlan.focusLabel,
                             exName
                           );
+                          const shortEquipment = resolveShortEquipmentLabel(ex);
                           const isDone = status === 'hecho';
                           const isSkipped = status === 'saltado';
                           const isMaintenanceMachine = Boolean(
@@ -3742,6 +4095,16 @@ export default function MemberPortalPage({
                               ex?.machine?.is_active === false ||
                               (ex?.machine?.estado && ex.machine.estado !== 'activa')
                           );
+                          const rawNote = String(ex?.notas || '').trim();
+                          const showCoachNote =
+                            Boolean(rawNote) &&
+                            !/^flujo [óo]ptimo|^complemento de volumen|^ejercicio base/i.test(rawNote);
+                          const restSeconds = Number(ex?.descansoSeg);
+                          const displayRest = Number.isFinite(restSeconds) && restSeconds > 0
+                            ? restSeconds
+                            : String(canonicalMuscle).toLowerCase() === 'cardio'
+                            ? 0
+                            : 75;
                           const exerciseButtonsDisabled = !isViewingToday || isTodayRoutineCompleted;
                           return (
                             <div
@@ -3754,33 +4117,29 @@ export default function MemberPortalPage({
                                   : 'border-zinc-800 bg-zinc-900/70 text-zinc-100'
                               }`}
                             >
-                              <div className="min-w-0">
+                              <div className="min-w-0 space-y-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-950 text-zinc-300">
                                     {canonicalMuscle}
                                   </span>
-                                  {(ex?.machine_name || ex?.equipment_type || ex?.machine?.nombre) && (
-                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-900 text-amber-300">
-                                      {ex.machine_name || ex.equipment_type || ex.machine?.nombre}
-                                    </span>
-                                  )}
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-900 text-amber-300">
+                                    {shortEquipment}
+                                  </span>
                                   {isMaintenanceMachine && (
                                     <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-500/50 bg-amber-950/60 text-amber-300">
                                       Equipo en mantenimiento
                                     </span>
                                   )}
-                                  <div className={`text-sm font-bold ${isDone ? 'line-through text-emerald-300' : 'text-white'}`}>
-                                    {idx + 1}. {exName}
-                                  </div>
                                 </div>
-                                <div className="text-xs mt-1 text-zinc-400">
-                                  {ex?.series ?? 3} series × {ex?.reps || '10–12 reps'}
-                                  {(ex?.descansoSeg ?? 0) > 0 ? ` · ${ex.descansoSeg}s desc.` : ''}
+                                <div className={`text-sm font-bold ${isDone ? 'line-through text-emerald-300' : 'text-white'}`}>
+                                  {idx + 1}. {exName}
                                 </div>
-                                {(ex?.notas || ex?.aiNote) && (
-                                  <div className="text-[11px] mt-1 text-zinc-400">
-                                    {ex.notas || ex.aiNote}
-                                  </div>
+                                <div className="text-xs text-zinc-400">
+                                  {ex?.series ?? 4} series × {ex?.reps || '8–12 reps'}
+                                  {displayRest > 0 ? ` · ${displayRest}s desc.` : ''}
+                                </div>
+                                {showCoachNote && (
+                                  <div className="text-[11px] text-zinc-400">{rawNote}</div>
                                 )}
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
@@ -3796,7 +4155,7 @@ export default function MemberPortalPage({
                                       : 'border-zinc-700 bg-zinc-950 text-white hover:border-emerald-500 cursor-pointer'
                                   }`}
                                 >
-                                  <Check className="h-3.5 w-3.5" /> Sí hice este ejercicio
+                                  ✓ Hecho
                                 </button>
                                 <button
                                   type="button"
@@ -3810,7 +4169,7 @@ export default function MemberPortalPage({
                                       : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-amber-500 cursor-pointer'
                                   }`}
                                 >
-                                  <X className="h-3.5 w-3.5" /> Me salté este ejercicio
+                                  ✕ Saltar
                                 </button>
                               </div>
                             </div>

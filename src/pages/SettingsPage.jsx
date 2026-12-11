@@ -39,6 +39,7 @@ import {
   normalizeHexInput,
 } from '../utils/theme';
 import BlackHorseLogo from '../components/BlackHorseLogo';
+import AnnouncementsAdminSection from '../components/AnnouncementsAdminSection';
 import CoachesManagerSection from '../components/CoachesManagerSection';
 import ImagePickerField from '../components/ImagePickerField';
 import LocalBridgeConnectorCard from '../components/LocalBridgeConnectorCard';
@@ -340,6 +341,7 @@ export default function SettingsPage({
   onRestoreBackup,
   onImportMembersBulk,
   onResetSystemToZero,
+  onAnnouncementsChange,
 }) {
   const gymConfig = rawGymConfig || gymState?.gymConfig || {};
   const initialPrices = gymConfig.preciosPlanes || MEMBERSHIP_RATES;
@@ -2391,6 +2393,15 @@ export default function SettingsPage({
           </form>
         )}
       </section>
+
+      {/* AVISOS, HORARIOS ESPECIALES Y PROTECCIÓN DE RACHA (public.announcements) */}
+      <AnnouncementsAdminSection
+        gymId={gymConfig?.gym_id || 'default'}
+        initialAnnouncements={gymState?.announcements || []}
+        theme={theme}
+        isAdmin={isAdmin}
+        onAnnouncementsChange={onAnnouncementsChange}
+      />
 
       {/* GESTIÓN REAL DE COACHES EN SUPABASE (public.gym_coaches) */}
       {isAdmin && onSaveCoach && (

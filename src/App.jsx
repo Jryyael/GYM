@@ -5089,6 +5089,14 @@ export default function App() {
             onSaveCoach={handleSaveCoach}
             onToggleCoachActive={handleToggleCoachActive}
             onRefreshCoaches={handleRefreshCoaches}
+            onAnnouncementsChange={(nextAnnouncements) => {
+              commitGymState((prev) => ({
+                ...prev,
+                announcements: Array.isArray(nextAnnouncements)
+                  ? nextAnnouncements
+                  : prev.announcements,
+              }));
+            }}
           />
         )}
 
@@ -5145,6 +5153,14 @@ export default function App() {
             onSaveCoach={handleSaveCoach}
             onToggleCoachActive={handleToggleCoachActive}
             onRefreshCoaches={handleRefreshCoaches}
+            onAnnouncementsChange={(nextAnnouncements) => {
+              commitGymState((prev) => ({
+                ...prev,
+                announcements: Array.isArray(nextAnnouncements)
+                  ? nextAnnouncements
+                  : prev.announcements,
+              }));
+            }}
             onSaveGymConfig={async (patch, options = {}) => {
               const ok = applyServiceTransition(updateGymConfig, patch);
               if (!ok) {

@@ -456,12 +456,23 @@ export function purgeLegacyMobilePortalCache() {
         // ignore IndexedDB deletion errors on restricted mobile browsers
       }
 
-      // 4. Desregistrar cualquier Service Worker previo y limpiar CacheStorage
+      // 4. Desregistrar Service Workers legacy (conservando /sw.js dedicado a Web Push sin caché de datos)
+      const isPushOnlyServiceWorker = (reg) => {
+        const scriptUrl =
+          reg?.active?.scriptURL || reg?.installing?.scriptURL || reg?.waiting?.scriptURL || '';
+        return /\/sw\.js(\?|$)/i.test(String(scriptUrl));
+      };
       try {
         if (window.navigator?.serviceWorker?.getRegistrations) {
           window.navigator.serviceWorker
             .getRegistrations()
-            .then((regs) => Promise.all((regs || []).map((reg) => reg.unregister())))
+            .then((regs) =>
+              Promise.all(
+                (regs || [])
+                  .filter((reg) => !isPushOnlyServiceWorker(reg))
+                  .map((reg) => reg.unregister())
+              )
+            )
             .catch(() => {});
         }
         if (typeof window.caches !== 'undefined' && typeof window.caches.keys === 'function') {
@@ -478,14 +489,23 @@ export function purgeLegacyMobilePortalCache() {
       return { purged: true, version: BLACKHORSE_CACHE_VERSION };
     }
 
-    // Siempre desregistrar cualquier SW residual incluso en visitas posteriores en /mi-gym
+    // Siempre desregistrar cualquier SW legacy residual (respetando /sw.js de Web Push)
     try {
       if (window.navigator?.serviceWorker?.getRegistrations) {
         window.navigator.serviceWorker
           .getRegistrations()
           .then((regs) => {
             if (Array.isArray(regs) && regs.length > 0) {
-              regs.forEach((reg) => reg.unregister().catch(() => {}));
+              regs
+                .filter((reg) => {
+                  const scriptUrl =
+                    reg?.active?.scriptURL ||
+                    reg?.installing?.scriptURL ||
+                    reg?.waiting?.scriptURL ||
+                    '';
+                  return !/\/sw\.js(\?|$)/i.test(String(scriptUrl));
+                })
+                .forEach((reg) => reg.unregister().catch(() => {}));
             }
           })
           .catch(() => {});

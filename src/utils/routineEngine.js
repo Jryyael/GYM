@@ -304,6 +304,52 @@ export function machineMatchesGroups(machine, targetGroups = []) {
   return targetGroups.some((grp) => machineMatchesSingleGroup(machine, grp));
 }
 
+function catalogExerciseMatchesGroups(item, targetGroups = []) {
+  if (!item || !Array.isArray(targetGroups) || targetGroups.length === 0) return false;
+  const muscle = String(item.muscle_group || item.muscle || '').trim();
+  const name = String(item.name || item.nombre || '').trim();
+  const cat = String(item.equipment_type || item.category || '').trim();
+  const pseudoMachine = {
+    name,
+    nombre: name,
+    grupoMuscular: muscle,
+    patronMovimiento: '',
+    category: `${cat} ${muscle}`,
+  };
+  // Verificar explícitamente que el grupo muscular de gym_exercises o catálogo coincida con el día
+  const mLow = muscle
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const nLow = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  const isLowerBodyItem =
+    /gluteo|pierna|cuadricep|femoral|pantorrilla/.test(mLow) ||
+    /hip\s*thrust|patada.*gluteo|abductor|sentadilla|prensa|hack|femoral|extension\s*de\s*cuadriceps/.test(nLow);
+  const dayAllowsLowerBody = targetGroups.some((grp) =>
+    ['Cuádriceps', 'Femoral', 'Glúteos', 'Pierna', 'Pierna completa', 'Pantorrilla'].includes(grp)
+  );
+  if (isLowerBodyItem && !dayAllowsLowerBody) {
+    return false;
+  }
+  const isUpperBodyItem =
+    /pecho|espalda|hombro|bicep|tricep|brazo/.test(mLow);
+  if (isUpperBodyItem && dayAllowsLowerBody && !targetGroups.some((grp) => ['Pecho', 'Espalda', 'Hombro', 'Brazos', 'Bíceps', 'Tríceps'].includes(grp))) {
+    return false;
+  }
+
+  return targetGroups.some((grp) => {
+    if (grp === 'Brazos' && (/bicep|tricep|brazo/.test(mLow))) return true;
+    if (grp === 'Glúteos' && /gluteo/.test(mLow)) return true;
+    if (grp === 'Cuádriceps' && /cuadricep|pierna/.test(mLow) && !/femoral|gluteo/.test(mLow)) return true;
+    if (grp === 'Femoral' && /femoral|isquio/.test(mLow)) return true;
+    return machineMatchesSingleGroup(pseudoMachine, grp);
+  });
+}
+
 const PEAK_SURGE_IDS = new Set(['MAC-01', 'MAC-04', 'MAC-08', 'MAC-09', 'MAC-14']);
 
 export function isMachineOperational(machine) {
@@ -577,6 +623,7 @@ export function resolveManualCoachRoutine({
  */
 export function generateSmartRoutine({
   machines,
+  gymExercises = [],
   timeSlot = 'pico',
   goal = 'Hipertrofia',
   level = 'Intermedio',
@@ -612,24 +659,44 @@ export function generateSmartRoutine({
   const usedMachineIds = new Set();
   const pickedList = [];
 
+  // Pool curado desde public.gym_exercises estrictamente filtrado por grupo muscular del día
+  const strictCloudExercises = (Array.isArray(gymExercises) ? gymExercises : []).filter(
+    (item) => item && item.is_active !== false && catalogExerciseMatchesGroups(item, dayPlan.grupos)
+  );
+
   if (strictMatching.length === 0 && availableMachines.length === 0) {
     const cleanCatalog = buildGroupedExerciseCatalog(machines);
-    const catalogPool = (cleanCatalog?.all || []).slice(0, desiredCount);
-    const fallbackExercises = catalogPool.map((item, idx) => ({
+    const catalogStrict = (cleanCatalog?.all || []).filter((item) =>
+      catalogExerciseMatchesGroups(item, dayPlan.grupos)
+    );
+    const combinedPool = [...strictCloudExercises, ...catalogStrict];
+    const seenNames = new Set();
+    const dedupedPool = [];
+    for (const item of combinedPool) {
+      const nKey = String(item?.name || '').trim().toLowerCase();
+      if (!nKey || seenNames.has(nKey)) continue;
+      seenNames.add(nKey);
+      dedupedPool.push(item);
+      if (dedupedPool.length >= desiredCount) break;
+    }
+
+    const fallbackExercises = dedupedPool.map((item, idx) => ({
       uid: `EX-CAT-${idx + 1}`,
       ordenOriginal: idx + 1,
       ordenFinal: idx + 1,
       ejercicio: item.name,
-      grupoMuscular: item.muscle || dayPlan.grupos[0] || 'General',
-      patronMovimiento: item.category || 'Ejercicio',
+      grupoMuscular: item.muscle_group || item.muscle || dayPlan.grupos[0] || 'General',
+      patronMovimiento: item.equipment_type || item.category || 'Máquina',
+      equipment_type: item.equipment_type || item.category || 'Máquina',
+      machine_name: item.machine_name || '',
       series: item.category === 'Cardio' ? 1 : prescription.series,
       reps: item.defaultReps || prescription.reps,
       descansoSeg: prescription.descansoSeg,
       machine: {
         id: item.machineId || `CAT-${idx + 1}`,
         nombre: item.name,
-        grupoMuscular: item.muscle || 'General',
-        zona: item.category || 'Gimnasio',
+        grupoMuscular: item.muscle_group || item.muscle || dayPlan.grupos[0] || 'General',
+        zona: item.equipment_type || item.category || 'Máquina',
         estado: 'activa',
         is_active: true,
         ocupacionActual: 25,
@@ -637,7 +704,7 @@ export function generateSmartRoutine({
       enMantenimiento: false,
       movedInOrder: false,
       wasSubstituted: false,
-      aiNote: item.notes || 'Ejercicio base sin mobiliario',
+      aiNote: '',
       orderBadge: 'Orden óptimo',
       estimatedMinutes: 8,
     }));
@@ -658,7 +725,7 @@ export function generateSmartRoutine({
         substitutedCount: 0,
         estimatedWaitSavedMin: 0,
         totalDurationMin: fallbackExercises.length * 8,
-        explanation: `Sesión ${dayPlan.label} (${dayPlan.dayLabel}): ${fallbackExercises.length} ejercicios completos sin mobiliario.`,
+        explanation: `Sesión ${dayPlan.label} (${dayPlan.dayLabel}): ${fallbackExercises.length} ejercicios enfocados al grupo del día.`,
         goal,
         level,
         daysPerWeek,
@@ -702,7 +769,7 @@ export function generateSmartRoutine({
     let assignedMachine = fallbackInDay;
     let wasSubstituted = false;
     let waitSavedMin = 0;
-    let aiNote = `Flujo óptimo (${assignedMachine.ocupacionActual}% uso) en ${assignedMachine.zona}.`;
+    let aiNote = '';
 
     if (
       saturatedOrBrokenSameGroup &&
@@ -718,12 +785,8 @@ export function generateSmartRoutine({
               (saturatedOrBrokenSameGroup.ocupacionActual - assignedMachine.ocupacionActual) / 6
             )
           );
-      aiNote = !isMachineOperational(saturatedOrBrokenSameGroup)
-        ? `${saturatedOrBrokenSameGroup.nombre} fuera de servicio. Asignamos ${assignedMachine.nombre} (${assignedMachine.ocupacionActual}%).`
-        : `IA evitó fila en ${saturatedOrBrokenSameGroup.nombre} (${saturatedOrBrokenSameGroup.ocupacionActual}%): asignamos ${assignedMachine.nombre} (${assignedMachine.ocupacionActual}%).`;
     } else if (assignedMachine.ocupacionActual >= 75) {
       waitSavedMin = 4;
-      aiNote = `Estación demandada (${assignedMachine.ocupacionActual}%). Ubicada al cierre de la sesión.`;
     }
 
     usedMachineIds.add(assignedMachine.id);
@@ -746,30 +809,37 @@ export function generateSmartRoutine({
     });
   }
 
-  // Si el inventario filtrado tuvo menos de 7-8 aparatos para el grupo muscular, completar con peso libre/calistenia reales
+  // Completar hasta desiredCount usando exclusivamente ejercicios de public.gym_exercises / catálogo del mismo grupo muscular
   if (pickedList.length < desiredCount) {
     const cleanCatalog = buildGroupedExerciseCatalog(machines);
+    const catalogStrict = (cleanCatalog?.all || []).filter((item) =>
+      catalogExerciseMatchesGroups(item, dayPlan.grupos)
+    );
     const usedNames = new Set(pickedList.map((p) => String(p.ejercicio || '').toLowerCase()));
-    const extraPool = (cleanCatalog?.all || []).filter(
-      (item) => !usedNames.has(String(item.name || '').toLowerCase())
+    const extraPool = [...strictCloudExercises, ...catalogStrict].filter(
+      (item) => !usedNames.has(String(item?.name || '').toLowerCase())
     );
     for (const extra of extraPool) {
       if (pickedList.length >= desiredCount) break;
-      usedNames.add(String(extra.name || '').toLowerCase());
+      const exName = String(extra.name || '').trim();
+      if (!exName) continue;
+      usedNames.add(exName.toLowerCase());
       pickedList.push({
         uid: `EX-SUPP-${pickedList.length + 1}`,
         ordenOriginal: pickedList.length + 1,
-        ejercicio: extra.name,
-        grupoMuscular: extra.muscle || dayPlan.grupos[0] || 'General',
-        patronMovimiento: extra.category || 'Ejercicio',
+        ejercicio: exName,
+        grupoMuscular: extra.muscle_group || extra.muscle || dayPlan.grupos[0] || 'General',
+        patronMovimiento: extra.equipment_type || extra.category || 'Máquina',
+        equipment_type: extra.equipment_type || extra.category || 'Máquina',
+        machine_name: extra.machine_name || '',
         series: prescription.series,
         reps: extra.defaultReps || prescription.reps,
         descansoSeg: prescription.descansoSeg,
         machine: {
           id: extra.machineId || `SUPP-${pickedList.length + 1}`,
-          nombre: extra.name,
-          grupoMuscular: extra.muscle || 'General',
-          zona: extra.category || 'Peso libre / Calistenia',
+          nombre: exName,
+          grupoMuscular: extra.muscle_group || extra.muscle || dayPlan.grupos[0] || 'General',
+          zona: extra.equipment_type || extra.category || 'Máquina',
           estado: 'activa',
           is_active: true,
           ocupacionActual: 20,
@@ -777,7 +847,7 @@ export function generateSmartRoutine({
         originalPreferredMachine: null,
         wasSubstituted: false,
         wasSaturatedOriginally: false,
-        aiNote: extra.notes || 'Complemento de volumen óptimo (7-8 ejercicios)',
+        aiNote: '',
         waitSavedMin: 0,
       });
     }

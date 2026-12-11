@@ -129,6 +129,7 @@ export function buildCommunityStreakRanking({
   members = [],
   accessLogs = [],
   diasApertura = DEFAULT_OPENING_DAYS,
+  announcements = [],
   currentMemberId = '',
   scope = 'mes',
   referenceDate = new Date(),
@@ -144,6 +145,7 @@ export function buildCommunityStreakRanking({
       member: m,
       accessLogs: safeLogs,
       diasApertura: openDays,
+      announcements,
       referenceDate,
     });
     const allDates = extractCheckinDatesForMember(m.id, safeLogs, stats.todayISO);
@@ -235,7 +237,31 @@ export function buildCommunityStreakRanking({
   };
 }
 
-export function resolveGymPortalNotices(gymConfig = {}) {
+export function resolveGymPortalNotices(gymConfig = {}, cloudAnnouncements = []) {
+  const realActive = (Array.isArray(cloudAnnouncements) ? cloudAnnouncements : [])
+    .filter((a) => a && a.active !== false)
+    .map((a, idx) => {
+      const dayStatus = String(a.day_status || 'normal').toLowerCase();
+      const tipoLabel =
+        dayStatus === 'closed'
+          ? 'Cerrado · Racha protegida'
+          : dayStatus === 'special_hours'
+          ? 'Horario especial'
+          : 'Aviso';
+      return {
+        id: a.id || `ANN-${idx + 1}`,
+        tipo: tipoLabel,
+        day_status: dayStatus,
+        titulo: a.title || 'Comunicado del gimnasio',
+        detalle: a.description || '',
+        fecha: a.event_date || 'Vigente',
+      };
+    });
+
+  if (realActive.length > 0) {
+    return realActive;
+  }
+
   const custom = Array.isArray(gymConfig?.avisosYEventos)
     ? gymConfig.avisosYEventos
     : Array.isArray(gymConfig?.avisosPortal)
@@ -248,6 +274,7 @@ export function resolveGymPortalNotices(gymConfig = {}) {
     return custom.map((item, idx) => ({
       id: item?.id || `NOTICE-${idx + 1}`,
       tipo: item?.tipo || 'Aviso',
+      day_status: item?.day_status || 'normal',
       titulo: item?.titulo || 'Comunicado del Gimnasio',
       detalle: item?.detalle || item?.descripcion || '',
       fecha: item?.fecha || 'Vigente',
@@ -261,6 +288,7 @@ export function resolveGymPortalNotices(gymConfig = {}) {
     {
       id: 'EVT-HORARIO',
       tipo: 'Horario',
+      day_status: 'normal',
       titulo: `Horario general de entrenamiento (${apertura} – ${cierre})`,
       detalle: 'Consulta el aforo en vivo antes de salir para entrenar sin filas en máquinas.',
       fecha: 'Lunes a Sábado',
@@ -268,16 +296,10 @@ export function resolveGymPortalNotices(gymConfig = {}) {
     {
       id: 'EVT-RETO-RACHA',
       tipo: 'Evento',
+      day_status: 'normal',
       titulo: 'Reto Mensual de Constancia 🔥',
       detalle: 'Registra tu acceso con huella o QR cada sesión para subir en el Salón de la Fama.',
       fecha: 'Todo el mes',
-    },
-    {
-      id: 'EVT-REGLAMENTO',
-      tipo: 'Aviso',
-      titulo: 'Uso obligatorio de toalla y calzado deportivo limpio',
-      detalle: 'Recuerda colocar las mancuernas y discos en su rack al terminar tus series.',
-      fecha: 'Recepción',
     },
   ];
 }

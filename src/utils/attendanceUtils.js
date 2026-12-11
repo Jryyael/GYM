@@ -1,3 +1,5 @@
+import { getMexicoDateString } from './memberEnrich.js';
+
 export const WEEKDAY_KEYS_ORDER = [
   'lunes',
   'martes',
@@ -54,10 +56,31 @@ export function normalizeOpeningDays(raw = {}) {
 }
 
 function toLocalISODate(d) {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getMexicoDateString(d);
+}
+
+function getMexicoNoonFromISO(dateISO) {
+  return new Date(`${dateISO}T18:00:00.000Z`);
+}
+
+function shiftMexicoISODate(baseISO, deltaDays) {
+  const anchor = getMexicoNoonFromISO(baseISO);
+  return getMexicoDateString(new Date(anchor.getTime() + deltaDays * 86400000));
+}
+
+export function extractClosedDatesFromAnnouncements(announcements = []) {
+  const set = new Set();
+  if (!Array.isArray(announcements)) return set;
+  for (const item of announcements) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.active === false || item.activo === false) continue;
+    const status = String(item.day_status || '').trim().toLowerCase();
+    const eventDate = String(item.event_date || '').trim();
+    if (status === 'closed' && /^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+      set.add(eventDate);
+    }
+  }
+  return set;
 }
 
 export function extractCheckinDatesForMember(memberId, accessLogs = [], fallbackDateISO = '') {
@@ -68,21 +91,21 @@ export function extractCheckinDatesForMember(memberId, accessLogs = [], fallback
     if (!log || typeof log !== 'object') continue;
     if (log.tipo === 'checkout' || log.tipo === 'salida' || log.tipoEvento === 'salida') continue;
 
-    const logMemberId = log.memberId || log.socioId;
+    const logMemberId = log.memberId || log.member_id || log.socioId;
     if (logMemberId !== memberId) continue;
 
     const resultText = String(log.resultado || '').toLowerCase();
     const isAllowed =
       log.permitido === true ||
       (log.permitido !== false &&
-        (resultText.includes('concedido') || resultText.includes('permitido')));
+        (resultText.includes('concedido') || resultText.includes('permitido') || resultText === ''));
     if (!isAllowed) continue;
 
     let dateStr = '';
     if (typeof log.fecha === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(log.fecha)) {
       dateStr = log.fecha;
-    } else if (typeof log.timestamp === 'string' && /^\d{4}-\d{2}-\d{2}/.test(log.timestamp)) {
-      dateStr = log.timestamp.slice(0, 10);
+    } else if (typeof (log.created_at || log.timestamp) === 'string') {
+      dateStr = getMexicoDateString(log.created_at || log.timestamp);
     } else if (fallbackDateISO) {
       dateStr = fallbackDateISO;
     }
@@ -91,26 +114,114 @@ export function extractCheckinDatesForMember(memberId, accessLogs = [], fallback
   return dates;
 }
 
+/**
+ * Calcula la racha protegida al momento de registrar un check-in nuevo (huella o QR):
+ * - Cualquier día intermedio cerrado (domingo inhábil o `day_status = 'closed'`) congela y protege la racha.
+ * - Un segundo check-in el mismo día (`America/Mexico_City`) mantiene la racha sin duplicarla.
+ */
+export function computeProtectedStreakOnCheckin({
+  member,
+  accessLogs = [],
+  closedDates = [],
+  announcements = [],
+  diasApertura = DEFAULT_OPENING_DAYS,
+  now = new Date(),
+} = {}) {
+  const todayISO = getMexicoDateString(now);
+  const openDays = normalizeOpeningDays(diasApertura);
+  const closedSet = new Set([
+    ...extractClosedDatesFromAnnouncements(announcements),
+    ...(Array.isArray(closedDates)
+      ? closedDates.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      : []),
+  ]);
+
+  const storedStreak = Math.max(
+    0,
+    Number(member?.streak ?? member?.rachaActual) || 0
+  );
+  const lastCheckinRaw = member?.last_checkin || member?.ultimoCheckin || '';
+  const lastCheckinISO = lastCheckinRaw ? getMexicoDateString(lastCheckinRaw) : '';
+
+  const checkedInSet = extractCheckinDatesForMember(member?.id, accessLogs, '');
+  if (lastCheckinISO) checkedInSet.add(lastCheckinISO);
+  const completedDays = member?.routine?.completedDays;
+  if (completedDays && typeof completedDays === 'object') {
+    for (const [k, v] of Object.entries(completedDays)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v?.status === 'external') {
+        checkedInSet.add(k);
+      }
+    }
+  }
+
+  if (lastCheckinISO === todayISO) {
+    return Math.max(1, storedStreak);
+  }
+
+  for (let offset = 1; offset <= 60; offset += 1) {
+    const dISO = shiftMexicoISODate(todayISO, -offset);
+    const noonUtc = getMexicoNoonFromISO(dISO);
+    const dayKey = JS_DAY_TO_KEY[noonUtc.getUTCDay()];
+    const isGymClosed = closedSet.has(dISO) || !openDays[dayKey];
+    if (isGymClosed) {
+      continue;
+    }
+    if (checkedInSet.has(dISO)) {
+      return Math.max(1, storedStreak) + 1;
+    }
+    return 1;
+  }
+
+  return storedStreak > 0 && lastCheckinISO ? storedStreak + 1 : 1;
+}
+
 export function computeMemberAttendanceStats({
   member,
   accessLogs = [],
   diasApertura = DEFAULT_OPENING_DAYS,
+  closedDates = [],
+  announcements = [],
   referenceDate = new Date(),
 }) {
-  const ref = new Date(referenceDate);
-  const todayISO = toLocalISODate(ref);
+  const todayISO = toLocalISODate(referenceDate);
+  const refNoonUtc = getMexicoNoonFromISO(todayISO);
+  const refYear = refNoonUtc.getUTCFullYear();
+  const refMonthIdx = refNoonUtc.getUTCMonth();
+  const refDayOfMonth = refNoonUtc.getUTCDate();
+
   const openDays = normalizeOpeningDays(diasApertura);
+  const closedSet = new Set([
+    ...extractClosedDatesFromAnnouncements(announcements),
+    ...(Array.isArray(closedDates)
+      ? closedDates.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      : []),
+  ]);
   const daysPerWeek = Math.min(7, Math.max(1, Number(member?.diasPorSemana) || 5));
   const scheduledSet = new Set(WEEKDAY_KEYS_ORDER.slice(0, daysPerWeek));
   const checkedInSet = extractCheckinDatesForMember(member?.id, accessLogs, todayISO);
+  const lastCheckinRaw = member?.last_checkin || member?.ultimoCheckin || '';
+  if (lastCheckinRaw) {
+    const lastISO = getMexicoDateString(lastCheckinRaw);
+    if (lastISO) checkedInSet.add(lastISO);
+  }
+  const externalWorkoutDates = new Set();
+  const completedDays = member?.routine?.completedDays;
+  if (completedDays && typeof completedDays === 'object') {
+    for (const [k, v] of Object.entries(completedDays)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v?.status === 'external') {
+        externalWorkoutDates.add(k);
+        checkedInSet.add(k);
+      }
+    }
+  }
+
   const restDatesSet = new Set(
     Array.isArray(member?.diasDescanso)
       ? member.diasDescanso.filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
       : []
   );
 
-  const monthStart = new Date(ref.getFullYear(), ref.getMonth(), 1, 12, 0, 0);
-  const monthStartISO = toLocalISODate(monthStart);
+  const monthStartISO = `${refYear}-${String(refMonthIdx + 1).padStart(2, '0')}-01`;
   const memberStartISO =
     typeof member?.fechaInicioGym === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(member.fechaInicioGym)
       ? member.fechaInicioGym
@@ -121,11 +232,11 @@ export function computeMemberAttendanceStats({
   let diasEntrenadosMes = 0;
   let faltasMes = 0;
 
-  for (let dayNum = 1; dayNum <= ref.getDate(); dayNum += 1) {
-    const d = new Date(ref.getFullYear(), ref.getMonth(), dayNum, 12, 0, 0);
-    const dateISO = toLocalISODate(d);
-    const dayKey = JS_DAY_TO_KEY[d.getDay()];
-    const isOpen = Boolean(openDays[dayKey]);
+  for (let dayNum = 1; dayNum <= refDayOfMonth; dayNum += 1) {
+    const dateISO = `${refYear}-${String(refMonthIdx + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    const dNoon = getMexicoNoonFromISO(dateISO);
+    const dayKey = JS_DAY_TO_KEY[dNoon.getUTCDay()];
+    const isOpen = Boolean(openDays[dayKey]) && !closedSet.has(dateISO);
     const isScheduled = scheduledSet.has(dayKey);
     const attended = checkedInSet.has(dateISO);
     const isMemberRestDay = restDatesSet.has(dateISO);
@@ -161,14 +272,14 @@ export function computeMemberAttendanceStats({
     });
   }
 
-  // Current streak across scheduled & gym-open days (explicit rest days never break streak)
+  // Racha protegida: los días cerrados (`day_status = 'closed'` o descanso del gym) congelan la racha
   let rachaActual = 0;
   for (let offset = 0; offset < 60; offset += 1) {
-    const d = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() - offset, 12, 0, 0);
-    const dateISO = toLocalISODate(d);
+    const dateISO = shiftMexicoISODate(todayISO, -offset);
     if (dateISO < memberStartISO) break;
-    const dayKey = JS_DAY_TO_KEY[d.getDay()];
-    const isOpen = Boolean(openDays[dayKey]);
+    const dNoon = getMexicoNoonFromISO(dateISO);
+    const dayKey = JS_DAY_TO_KEY[dNoon.getUTCDay()];
+    const isOpen = Boolean(openDays[dayKey]) && !closedSet.has(dateISO);
     const isScheduled = scheduledSet.has(dayKey);
     const attended = checkedInSet.has(dateISO);
     const isRest = restDatesSet.has(dateISO);
@@ -179,21 +290,44 @@ export function computeMemberAttendanceStats({
       // Today hasn't ended yet; continue from yesterday without breaking streak
       continue;
     } else if (!isOpen || !isScheduled || isRest) {
-      // Closed gym day or rest day never breaks streak
+      // Closed gym day (`closed` announcement / Sunday) or rest day never breaks streak
       continue;
     } else {
       break;
     }
   }
 
-  // Detect if member missed their most recent scheduled workout on an open gym day
+  // Si no hay historial largo en accessLogs pero `members.streak` tiene racha vigente y no rompió ayer
+  const cloudStreakNum = Math.max(0, Number(member?.streak ?? member?.rachaActual) || 0);
+  if (cloudStreakNum > rachaActual && member?.last_checkin) {
+    const lastISO = getMexicoDateString(member.last_checkin);
+    let broken = false;
+    for (let offset = 1; offset <= 60; offset += 1) {
+      const dateISO = shiftMexicoISODate(todayISO, -offset);
+      if (dateISO <= lastISO) break;
+      const dNoon = getMexicoNoonFromISO(dateISO);
+      const dayKey = JS_DAY_TO_KEY[dNoon.getUTCDay()];
+      const isOpen = Boolean(openDays[dayKey]) && !closedSet.has(dateISO);
+      if (isOpen && scheduledSet.has(dayKey) && !restDatesSet.has(dateISO) && !checkedInSet.has(dateISO)) {
+        broken = true;
+        break;
+      }
+    }
+    if (!broken) {
+      rachaActual = cloudStreakNum;
+    }
+  }
+
+  // Detect if member missed their most recent scheduled workout on an open non-closed gym day
   let missedLastWorkout = null;
   for (let offset = 1; offset <= 7; offset += 1) {
-    const d = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() - offset, 12, 0, 0);
-    const dateISO = toLocalISODate(d);
+    const dateISO = shiftMexicoISODate(todayISO, -offset);
     if (dateISO < memberStartISO) break;
-    const dayKey = JS_DAY_TO_KEY[d.getDay()];
-    if (!openDays[dayKey] || !scheduledSet.has(dayKey) || restDatesSet.has(dateISO)) continue;
+    const dNoon = getMexicoNoonFromISO(dateISO);
+    const dayKey = JS_DAY_TO_KEY[dNoon.getUTCDay()];
+    if (closedSet.has(dateISO) || !openDays[dayKey] || !scheduledSet.has(dayKey) || restDatesSet.has(dateISO)) {
+      continue;
+    }
 
     if (!checkedInSet.has(dateISO)) {
       missedLastWorkout = {
@@ -207,12 +341,14 @@ export function computeMemberAttendanceStats({
 
   return {
     todayISO,
-    monthLabel: `${MONTH_NAMES[ref.getMonth()]} ${ref.getFullYear()}`,
+    monthLabel: `${MONTH_NAMES[refMonthIdx]} ${refYear}`,
     diasEntrenadosMes,
     faltasMes,
     rachaActual,
     calendarDays,
     checkedInDates: Array.from(checkedInSet).sort(),
+    externalWorkoutDates: Array.from(externalWorkoutDates).sort(),
+    closedDates: Array.from(closedSet).sort(),
     openDays,
     missedLastWorkout,
   };

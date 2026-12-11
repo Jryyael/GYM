@@ -1,4 +1,5 @@
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+export const MEXICO_TIMEZONE = 'America/Mexico_City';
 
 export function normalizeText(str = '') {
   return String(str)
@@ -8,12 +9,61 @@ export function normalizeText(str = '') {
     .trim();
 }
 
-export function toISODate(date = new Date()) {
-  const d = new Date(date);
+export function getMexicoDateString(date = new Date()) {
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+    return date.trim();
+  }
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: MEXICO_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(d);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && day) return `${y}-${m}-${day}`;
+  } catch {
+    // Fallback below
+  }
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+export function getMexicoYesterdayString(referenceDate = new Date()) {
+  const todayISO = getMexicoDateString(referenceDate);
+  if (!todayISO) return '';
+  const noonUtc = new Date(`${todayISO}T18:00:00.000Z`);
+  return getMexicoDateString(new Date(noonUtc.getTime() - MS_PER_DAY));
+}
+
+export function getMexicoTimeHHMM(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return '12:00';
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: MEXICO_TIMEZONE,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(d);
+    const hh = parts.find((p) => p.type === 'hour')?.value || '12';
+    const mm = parts.find((p) => p.type === 'minute')?.value || '00';
+    return `${hh}:${mm}`;
+  } catch {
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+}
+
+export function toISODate(date = new Date()) {
+  return getMexicoDateString(date) || getMexicoDateString(new Date());
 }
 
 export const getLocalDateString = toISODate;
