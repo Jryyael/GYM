@@ -210,11 +210,13 @@ CREATE TABLE IF NOT EXISTS public.products (
   stock_minimo INTEGER NOT NULL DEFAULT 5,
   unidad TEXT DEFAULT 'pieza',
   imagen_url TEXT DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (gym_id, id)
 );
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS barcode TEXT DEFAULT '';
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS sku TEXT DEFAULT '';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 CREATE INDEX IF NOT EXISTS idx_products_gym_id ON public.products(gym_id);
 
 -- 7. Movimientos de Caja (Ingresos y Egresos) por Gimnasio
@@ -237,20 +239,41 @@ CREATE TABLE IF NOT EXISTS public.movements (
 );
 CREATE INDEX IF NOT EXISTS idx_movements_gym_fecha ON public.movements(gym_id, fecha);
 
--- 7B. Gastos Operativos (Estado de Resultados / P&L en Reportes Admin)
+-- 7B. Gastos Operativos (Estado de Resultados / P&L y Caja Chica)
 CREATE TABLE IF NOT EXISTS public.gym_expenses (
   id TEXT PRIMARY KEY,
   gym_id TEXT NOT NULL DEFAULT 'default',
-  category TEXT NOT NULL DEFAULT 'Otros',
+  category TEXT NOT NULL DEFAULT 'otros',
   concept TEXT NOT NULL,
   amount NUMERIC(10,2) NOT NULL DEFAULT 0,
   expense_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  payment_method TEXT NOT NULL DEFAULT 'efectivo_caja',
   is_recurring BOOLEAN NOT NULL DEFAULT FALSE,
+  shift TEXT DEFAULT 'Matutino',
+  operator_name TEXT DEFAULT '',
   notes TEXT DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.gym_expenses ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'efectivo_caja';
+ALTER TABLE public.gym_expenses ADD COLUMN IF NOT EXISTS shift TEXT DEFAULT 'Matutino';
+ALTER TABLE public.gym_expenses ADD COLUMN IF NOT EXISTS operator_name TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_gym_expenses_gym_date ON public.gym_expenses(gym_id, expense_date DESC);
+
+-- 9c. Catálogo de 102 Ejercicios por Gimnasio (public.gym_exercises)
+CREATE TABLE IF NOT EXISTS public.gym_exercises (
+  id TEXT PRIMARY KEY,
+  gym_id TEXT NOT NULL DEFAULT 'default',
+  name TEXT NOT NULL,
+  muscle_group TEXT NOT NULL DEFAULT 'Pecho',
+  equipment_type TEXT NOT NULL DEFAULT 'Máquina',
+  machine_name TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_gym_exercises_muscle ON public.gym_exercises(muscle_group, equipment_type, sort_order);
 
 -- 8. Cortes de Caja y Turnos por Gimnasio
 CREATE TABLE IF NOT EXISTS public.shifts (
@@ -554,7 +577,7 @@ BEGIN
   FOR tbl IN
     SELECT unnest(ARRAY[
       'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'member_fingerprints', 'streak_roulettes', 'staff',
-      'inventory', 'products', 'movements', 'gym_expenses', 'shifts', 'machines', 'gym_machines', 'routines', 'member_routines',
+      'inventory', 'products', 'movements', 'gym_expenses', 'shifts', 'machines', 'gym_machines', 'gym_exercises', 'routines', 'member_routines',
       'access_logs', 'checkins', 'announcements', 'coaches', 'coach_requests', 'gym_snapshots'
     ])
   LOOP

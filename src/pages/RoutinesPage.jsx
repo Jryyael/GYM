@@ -19,15 +19,18 @@ import {
 } from 'lucide-react';
 import { analyzeWorkoutProgressAndStaleSessions } from '../utils/attendanceUtils';
 import {
+  EXERCISE_EQUIPMENT_TYPES,
   EXERCISE_GROUPS,
   EXERCISE_GROUP_CALISTHENICS,
   EXERCISE_GROUP_FREE_WEIGHTS,
   EXERCISE_GROUP_MACHINES,
+  EXERCISE_MUSCLE_GROUPS,
   ROUTINE_METHODOLOGIES,
   buildGroupedExerciseCatalog,
   buildMethodologyRoutineDays,
   isExerciseEquipmentRecord,
 } from '../utils/exerciseCatalog';
+import CoachWarmupBanner from '../components/CoachWarmupBanner';
 import { normalizeText } from '../utils/memberEnrich';
 import {
   buildMonthlyPdfWhatsAppLink,
@@ -45,6 +48,7 @@ const DAYS_PER_WEEK_OPTIONS = [3, 4, 5, 6];
 
 export default function RoutinesPage({
   machines = [],
+  gymExercises = [],
   members = [],
   coaches = [],
   memberRoutines = [],
@@ -67,6 +71,8 @@ export default function RoutinesPage({
   const [daysPerWeekDraft, setDaysPerWeekDraft] = useState(5);
   const [selectedDayIdx, setSelectedDayIdx] = useState(0);
   const [catalogGroupFilter, setCatalogGroupFilter] = useState('Todos');
+  const [catalogMuscleFilter, setCatalogMuscleFilter] = useState('Todos');
+  const [catalogEquipmentFilter, setCatalogEquipmentFilter] = useState('Todos');
 
   const [pdfScopeMode, setPdfScopeMode] = useState('weekly');
   const [waPreviewMode, setWaPreviewMode] = useState('weekly');
@@ -78,7 +84,10 @@ export default function RoutinesPage({
   const [editingMachine, setEditingMachine] = useState(null);
   const [showMachineModal, setShowMachineModal] = useState(false);
 
-  const exerciseCatalog = useMemo(() => buildGroupedExerciseCatalog(machines), [machines]);
+  const exerciseCatalog = useMemo(
+    () => buildGroupedExerciseCatalog(machines, gymExercises),
+    [machines, gymExercises]
+  );
 
   const selectedMember = useMemo(
     () => (members || []).find((m) => m.id === selectedMemberId) || null,
@@ -335,12 +344,25 @@ export default function RoutinesPage({
   }, [machines]);
 
   const filteredCatalogList = useMemo(() => {
-    if (catalogGroupFilter === 'Todos') return exerciseCatalog.all;
-    return exerciseCatalog.byGroup[catalogGroupFilter] || [];
-  }, [exerciseCatalog, catalogGroupFilter]);
+    const baseList =
+      catalogGroupFilter === 'Todos'
+        ? exerciseCatalog.all
+        : exerciseCatalog.byGroup[catalogGroupFilter] || [];
+    return baseList.filter((item) => {
+      if (catalogMuscleFilter !== 'Todos' && item.muscle_group !== catalogMuscleFilter) {
+        return false;
+      }
+      if (catalogEquipmentFilter !== 'Todos' && item.equipment_type !== catalogEquipmentFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [exerciseCatalog, catalogGroupFilter, catalogMuscleFilter, catalogEquipmentFilter]);
 
   return (
     <div className="w-full max-w-full overflow-x-hidden space-y-5">
+      <CoachWarmupBanner />
+
       {/* Encabezado Compacto y Limpio */}
       <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-2xs">
         <div className="flex flex-wrap items-center gap-3 min-w-0">
@@ -558,6 +580,7 @@ export default function RoutinesPage({
           mode="admin"
           members={members}
           machines={machines}
+          gymExercises={gymExercises}
           coaches={coaches}
           activeUser={activeUser}
           memberRoutines={memberRoutines}
@@ -921,22 +944,59 @@ export default function RoutinesPage({
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {['Todos', ...EXERCISE_GROUPS].map((grp) => (
-              <button
-                key={grp}
-                type="button"
-                onClick={() => setCatalogGroupFilter(grp)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  catalogGroupFilter === grp
-                    ? 'border-[#E10600] bg-[#E10600] text-white'
-                    : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-slate-400'
-                }`}
-              >
-                {grp === EXERCISE_GROUP_CALISTHENICS && <Flame className="h-3.5 w-3.5" />}
-                {grp}
-              </button>
-            ))}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap gap-1.5">
+              {['Todos', ...EXERCISE_GROUPS].map((grp) => (
+                <button
+                  key={grp}
+                  type="button"
+                  onClick={() => setCatalogGroupFilter(grp)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    catalogGroupFilter === grp
+                      ? 'border-[#E10600] bg-[#E10600] text-white'
+                      : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-slate-400'
+                  }`}
+                >
+                  {grp === EXERCISE_GROUP_CALISTHENICS && <Flame className="h-3.5 w-3.5" />}
+                  {grp}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {['Todos', ...EXERCISE_MUSCLE_GROUPS].map((mg) => (
+                <button
+                  key={`cat-mg-${mg}`}
+                  type="button"
+                  onClick={() => setCatalogMuscleFilter(mg)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                    catalogMuscleFilter === mg
+                      ? 'border-[#0F172A] bg-[#0F172A] text-white'
+                      : 'border-[#E2E8F0] bg-white text-slate-700 hover:border-slate-400'
+                  }`}
+                >
+                  {mg}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-500 mr-1">Equipo:</span>
+              {['Todos', ...EXERCISE_EQUIPMENT_TYPES].map((eq) => (
+                <button
+                  key={`cat-eq-${eq}`}
+                  type="button"
+                  onClick={() => setCatalogEquipmentFilter(eq)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                    catalogEquipmentFilter === eq
+                      ? 'border-amber-500 bg-amber-500 text-zinc-950'
+                      : 'border-[#E2E8F0] bg-slate-50 text-slate-700 hover:border-slate-400'
+                  }`}
+                >
+                  {eq}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
@@ -949,11 +1009,18 @@ export default function RoutinesPage({
                   key={item.key}
                   className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 flex items-start justify-between gap-2"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-1">
                     <div className="text-sm font-black text-[#0F172A] truncate">{item.name}</div>
-                    <div className="text-[11px] font-bold text-[#E10600] mt-0.5">{item.category}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-extrabold text-[#E10600]">
+                        {item.muscle_group || item.category}
+                      </span>
+                      <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                        {item.machine_name || item.equipment_type || item.category}
+                      </span>
+                    </div>
                     {item.notes && (
-                      <div className="text-xs text-slate-600 mt-1 line-clamp-2">{item.notes}</div>
+                      <div className="text-xs text-slate-600 line-clamp-2">{item.notes}</div>
                     )}
                   </div>
                   {rawMachine && isExerciseEquipmentRecord(rawMachine) && (

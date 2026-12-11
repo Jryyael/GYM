@@ -96,6 +96,7 @@ import {
   pickActiveNextAndLastRoulettes,
 } from '../utils/streakRoulette';
 import StreakRouletteWidget from './StreakRouletteWidget';
+import CoachWarmupBanner from './CoachWarmupBanner';
 import {
   enrichMember,
   normalizeGymSchedules,
@@ -3264,6 +3265,8 @@ export default function MemberPortalPage({
             {/* Sub-tab 1: Mi Rutina */}
             {routineSubTab === 'rutina' && (
               <div className="space-y-4">
+                <CoachWarmupBanner dark />
+
                 <div
                   role="status"
                   className={`rounded-2xl border px-3.5 py-2.5 text-xs font-extrabold flex items-center gap-2 ${
@@ -3659,6 +3662,11 @@ export default function MemberPortalPage({
                                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-950 text-zinc-300">
                                     {canonicalMuscle}
                                   </span>
+                                  {(ex?.machine_name || ex?.equipment_type || ex?.machine?.nombre) && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-900 text-amber-300">
+                                      {ex.machine_name || ex.equipment_type || ex.machine?.nombre}
+                                    </span>
+                                  )}
                                   {isMaintenanceMachine && (
                                     <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-500/50 bg-amber-950/60 text-amber-300">
                                       Equipo en mantenimiento

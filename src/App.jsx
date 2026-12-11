@@ -79,6 +79,7 @@ import {
   confirmMemberPaymentNotice,
   createMasterGymDatabase,
   createMemberPaymentNotice,
+  deleteCatalogProduct,
   deleteGymMachine,
   deleteGymMember,
   deleteStaffUser,
@@ -149,6 +150,7 @@ import {
   closeShiftResetCloudOccupancyAndRoutines,
   createCoachRequestInCloud,
   deleteGymExpenseInCloud,
+  deleteOrDeactivateProductInCloud,
   deleteStreakRouletteInCloud,
   ensureValidUuid,
   fetchCoachesFromCloud,
@@ -184,6 +186,7 @@ import {
   upsertGymMasterToCloud,
   upsertMemberRoutineInCloud,
   upsertMemberToCloud,
+  upsertProductToCloud,
   upsertStreakRouletteInCloud,
   verifyCloudMembersCount,
 } from './services/syncEngine';
@@ -453,6 +456,10 @@ export default function App() {
   const scopedGymExpenses = useMemo(
     () => filterCollectionByGymId(gymState.gymExpenses || [], activeGymId),
     [gymState.gymExpenses, activeGymId]
+  );
+  const scopedGymExercises = useMemo(
+    () => filterCollectionByGymId(gymState.gymExercises || [], activeGymId),
+    [gymState.gymExercises, activeGymId]
   );
 
   const theme = useMemo(
@@ -1055,6 +1062,22 @@ export default function App() {
           : {}),
         ...(Array.isArray(cloudData.gymExpenses)
           ? { gymExpenses: cloudData.gymExpenses }
+          : {}),
+        ...(Array.isArray(cloudData.gymExercises)
+          ? { gymExercises: cloudData.gymExercises }
+          : {}),
+        ...(Array.isArray(cloudData.products) && cloudData.products.length > 0
+          ? {
+              products: (() => {
+                const byId = new Map(cloudData.products.map((p) => [String(p.id), p]));
+                for (const lp of prev.products || []) {
+                  if (lp?.id && !byId.has(String(lp.id))) {
+                    byId.set(String(lp.id), lp);
+                  }
+                }
+                return Array.from(byId.values());
+              })(),
+            }
           : {}),
         accessLogs: nextLogs,
       };
@@ -2805,6 +2828,30 @@ export default function App() {
     return { ok: true };
   };
 
+  const handleRegisterQuickCajaExpense = async (payload) => {
+    const expenseId =
+      payload?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    const normalizedPm =
+      payload?.payment_method === 'transferencia' ? 'transferencia' : 'efectivo_caja';
+    const shiftOk = applyServiceTransition(registerShiftExpense, {
+      id: expenseId,
+      concepto: payload?.concept || payload?.concepto,
+      montoMXN: payload?.amount ?? payload?.montoMXN,
+      category: payload?.category || 'otros',
+      payment_method: normalizedPm,
+      metodo: normalizedPm === 'transferencia' ? 'Transferencia' : 'Efectivo',
+    });
+    if (!shiftOk) {
+      return { ok: false, message: 'Abre la caja del turno para registrar el gasto.' };
+    }
+    return handleSaveGymExpense({
+      ...payload,
+      id: expenseId,
+      payment_method: normalizedPm,
+      is_recurring: false,
+    });
+  };
+
   const handleOpenCashShift = (payload = {}) => {
     const cleanPayload = {
       ...payload,
@@ -3717,30 +3764,81 @@ export default function App() {
     performStaffLogout();
   };
 
-  /** Guarda o actualiza un producto de catálogo y sincroniza si el backend está en línea. */
-  const handleSaveProduct = (payload) => {
-    const exists = gymState.products.some((p) => p.id === payload.id);
-    const ok = applyServiceTransition(saveCatalogProduct, payload);
-    if (ok && backendOnline) {
-      if (exists && payload._movementType === 'Entrada de producto' && payload._addedUnits) {
-        backendSync.updateProduct(payload.id, {
-          sumarStock: payload._addedUnits,
-          precioMXN: payload.precioMXN,
-          ...(payload.costoMXN !== undefined ? { costoMXN: payload.costoMXN } : {}),
+  /** Guarda o actualiza un producto de catálogo y sincroniza con Supabase + caché local. */
+  const handleSaveProduct = async (payload) => {
+    const cleanPayload = {
+      ...payload,
+      gym_id: activeGymId,
+      is_active: payload?.is_active !== false && payload?.activo !== false,
+      activo: payload?.is_active !== false && payload?.activo !== false,
+    };
+    const exists = gymState.products.some((p) => p.id === cleanPayload.id);
+    const ok = applyServiceTransition(saveCatalogProduct, cleanPayload);
+    if (!ok) {
+      return { ok: false, message: 'No se pudo guardar el producto en el estado local.' };
+    }
+    if (backendOnline) {
+      if (exists && cleanPayload._movementType === 'Entrada de producto' && cleanPayload._addedUnits) {
+        backendSync.updateProduct(cleanPayload.id, {
+          sumarStock: cleanPayload._addedUnits,
+          precioMXN: cleanPayload.precioMXN,
+          ...(cleanPayload.costoMXN !== undefined ? { costoMXN: cleanPayload.costoMXN } : {}),
         });
       } else if (exists) {
-        backendSync.updateProduct(payload.id, {
-          nombre: payload.nombre,
-          precioMXN: payload.precioMXN,
-          stock: payload.stock,
-          imagenUrl: payload.imagenUrl,
-          ...(payload.costoMXN !== undefined ? { costoMXN: payload.costoMXN } : {}),
+        backendSync.updateProduct(cleanPayload.id, {
+          nombre: cleanPayload.nombre,
+          precioMXN: cleanPayload.precioMXN,
+          stock: cleanPayload.stock,
+          imagenUrl: cleanPayload.imagenUrl,
+          ...(cleanPayload.costoMXN !== undefined ? { costoMXN: cleanPayload.costoMXN } : {}),
         });
       } else {
-        backendSync.createProduct(payload);
+        backendSync.createProduct(cleanPayload);
       }
     }
-    return ok;
+    if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+      const cloudRes = await upsertProductToCloud(cleanPayload, activeGymId);
+      if (cloudRes && !cloudRes.ok) {
+        showToast(`Guardado localmente · Supabase: ${cloudRes.message || 'pendiente'}`, {
+          variant: 'warning',
+        });
+      } else {
+        showToast(`Producto "${cleanPayload.nombre}" guardado en tienda.`);
+      }
+    } else {
+      showToast(`Producto "${cleanPayload.nombre}" guardado localmente.`);
+    }
+    return { ok: true };
+  };
+
+  /** Elimina un producto (o aplica borrado lógico `is_active = false` si tiene historial de ventas). */
+  const handleDeleteProduct = async (product) => {
+    const targetId = typeof product === 'string' ? product : product?.id;
+    const targetName = typeof product === 'object' ? product?.nombre : targetId;
+    if (!targetId) return { ok: false, message: 'Producto sin ID.' };
+
+    let softDeleted = false;
+    if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+      const cloudRes = await deleteOrDeactivateProductInCloud(targetId, activeGymId);
+      if (cloudRes && !cloudRes.ok) {
+        showToast(cloudRes.message || 'No se pudo eliminar el producto en la nube.', {
+          variant: 'error',
+        });
+        return { ok: false, message: cloudRes.message };
+      }
+      softDeleted = Boolean(cloudRes?.softDeleted);
+    }
+
+    const ok = applyServiceTransition(deleteCatalogProduct, targetId, { softDelete: softDeleted });
+    if (!ok) {
+      return { ok: false, message: 'No tienes permiso o no se pudo eliminar localmente.' };
+    }
+    showToast(
+      softDeleted
+        ? `"${targetName}" ocultado de la tienda (conserva su historial de ventas).`
+        : `"${targetName}" eliminado de la tienda.`
+    );
+    return { ok: true, softDeleted };
   };
 
   /** Registra venta POS (productos + mensualidades pendientes) con sincronización offline-first. */
@@ -4779,6 +4877,7 @@ export default function App() {
 
         {activeTab === 'cash' && canReception && (
           <CajaPage
+            gymId={activeGymId}
             products={gymState.products}
             inventoryMovements={gymState.inventoryMovements}
             renewals={scopedRenewals}
@@ -4804,12 +4903,14 @@ export default function App() {
             onUpdateClosedCut={handleUpdateClosedCut}
             onCancelPosSale={handleCancelPosSale}
             onSaveProduct={handleSaveProduct}
+            onDeleteProduct={handleDeleteProduct}
             onCompleteSale={handleCompletePosSale}
             onSubmitPhysicalCount={(counts) => {
               const ok = applyServiceTransition(submitPhysicalCount, counts);
               if (ok && backendOnline) backendSync.submitPhysicalCount(counts);
             }}
             onRegisterPurchaseOrExpense={handleRegisterPurchaseOrExpense}
+            onRegisterQuickExpense={handleRegisterQuickCajaExpense}
             onGoToMembers={() => handleSelectTab('membresias')}
           />
         )}
@@ -4914,6 +5015,7 @@ export default function App() {
         {activeTab === 'routines' && (isAdmin || canReception || canEditCoach) && (
           <RoutinesPage
             machines={gymState.machines}
+            gymExercises={scopedGymExercises}
             members={gymState.members}
             coaches={scopedCoaches}
             memberRoutines={scopedMemberRoutines}
@@ -5468,12 +5570,12 @@ export default function App() {
           initialBarcode={barcodeDraftForNewProduct}
           theme={theme}
           onClose={() => setBarcodeDraftForNewProduct(null)}
-          onSaveProduct={(saved) => {
-            const ok = handleSaveProduct(saved);
-            if (ok !== false) {
+          onSaveProduct={async (saved) => {
+            const res = await handleSaveProduct(saved);
+            if (res !== false && res?.ok !== false) {
               setBarcodeDraftForNewProduct(null);
-              showToast(`Producto guardado (${saved.barcode || saved.nombre})`);
             }
+            return res;
           }}
         />
       )}

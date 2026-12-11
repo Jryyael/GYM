@@ -1004,6 +1004,7 @@ export default function CoachPortalPage({
             mode="coach"
             members={membersList}
             machines={allMachines}
+            gymExercises={gymState?.gymExercises || []}
             coaches={[]}
             coachSession={coachSession}
             activeUser={{ nombre: coachSession.name, rol: 'Coach' }}

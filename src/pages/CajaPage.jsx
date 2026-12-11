@@ -15,16 +15,19 @@ import {
   Landmark,
   Loader2,
   Lock,
+  MinusCircle,
   Printer,
   Scissors,
   Unlock,
   Wallet,
+  X,
 } from 'lucide-react';
 import { PAYMENT_METHODS } from '../data/mockData';
 import { computeCashSummary } from '../services/gymApi';
 import { printThermalTicket } from '../services/thermalPrinterService';
 import { exportCashRegisterToCSV } from '../utils/exportData';
 import { addDaysISO, toISODate } from '../utils/memberEnrich';
+import { PNL_EXPENSE_CATEGORY_ITEMS, PNL_PAYMENT_METHODS } from '../utils/pnlUtils';
 import { formatMXN } from '../utils/storage';
 import ProductCategoryBadge, {
   resolveProductCategoryKey,
@@ -42,6 +45,7 @@ const CAJA_MENU_ITEMS = [
 ];
 
 export default function CajaPage({
+  gymId = 'default',
   products = [],
   inventoryMovements = [],
   renewals = [],
@@ -67,9 +71,11 @@ export default function CajaPage({
   onUpdateClosedCut,
   onCancelPosSale,
   onSaveProduct,
+  onDeleteProduct,
   onCompleteSale,
   onSubmitPhysicalCount,
   onRegisterPurchaseOrExpense,
+  onRegisterQuickExpense,
   onGoToMembers,
 }) {
   const todayISO = toISODate();
@@ -114,6 +120,15 @@ export default function CajaPage({
   const [editingCutId, setEditingCutId] = useState(null);
   const [cutNetoDraft, setCutNetoDraft] = useState('');
   const [cutNoteDraft, setCutNoteDraft] = useState('');
+
+  // Modal rápido 4 campos: - Registrar Gasto (Caja Chica -> Corte + P&L)
+  const [quickExpOpen, setQuickExpOpen] = useState(false);
+  const [quickExpConcept, setQuickExpConcept] = useState('');
+  const [quickExpAmount, setQuickExpAmount] = useState('');
+  const [quickExpCategory, setQuickExpCategory] = useState(PNL_EXPENSE_CATEGORY_ITEMS[0].id);
+  const [quickExpPaymentMethod, setQuickExpPaymentMethod] = useState('efectivo_caja');
+  const [isSavingQuickExp, setIsSavingQuickExp] = useState(false);
+  const [quickExpError, setQuickExpError] = useState('');
 
   useEffect(() => {
     if (initialCajaTab) {
@@ -174,9 +189,18 @@ export default function CajaPage({
   const cashExpensesEfectivo = useMemo(
     () =>
       visibleExpenses
-        .filter((e) => (e.metodo || 'Efectivo') === 'Efectivo')
+        .filter((e) =>
+          e.payment_method
+            ? e.payment_method === 'efectivo_caja'
+            : (e.metodo || 'Efectivo') === 'Efectivo'
+        )
         .reduce((sum, e) => sum + (Number(e.montoMXN) || 0), 0),
     [visibleExpenses]
+  );
+
+  const activeProducts = useMemo(
+    () => (products || []).filter((p) => p && p.is_active !== false && p.activo !== false),
+    [products]
   );
 
   const effectiveFondoInicialMXN =
@@ -201,12 +225,12 @@ export default function CajaPage({
   const cashToWithdrawMXN = Math.max(0, baseDrawerForWithdrawal - effectiveNextShiftFloatMXN);
 
   const waterProducts = useMemo(() => {
-    const literalWaters = (products || []).filter(
+    const literalWaters = activeProducts.filter(
       (p) => resolveProductCategoryKey(p.categoria, p.nombre) === 'agua'
     );
     if (literalWaters.length > 0) return literalWaters;
-    return (products || []).filter((p) => p.categoria === 'Bebidas');
-  }, [products]);
+    return activeProducts.filter((p) => p.categoria === 'Bebidas');
+  }, [activeProducts]);
   const expectedWaterStock = useMemo(
     () => waterProducts.reduce((sum, p) => sum + (Number(p.stock) || 0), 0),
     [waterProducts]
@@ -232,11 +256,69 @@ export default function CajaPage({
 
   const lowStockProducts = useMemo(
     () =>
-      (products || []).filter(
+      activeProducts.filter(
         (p) => Number(p.stock || 0) <= Math.max(2, Number(p.stockMinimo ?? 5))
       ),
-    [products]
+    [activeProducts]
   );
+
+  const handleQuickExpenseSubmit = async (e) => {
+    e.preventDefault();
+    if (isSavingQuickExp) return;
+    if (!isCashOpen) {
+      setQuickExpError('La caja está cerrada. Abre un turno primero para registrar un gasto.');
+      return;
+    }
+    const cleanConcept = quickExpConcept.trim();
+    const numericAmount = Number(quickExpAmount);
+    if (!cleanConcept) {
+      setQuickExpError('Ingresa el concepto del gasto.');
+      return;
+    }
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setQuickExpError('Ingresa un monto válido mayor a $0 MXN.');
+      return;
+    }
+    setIsSavingQuickExp(true);
+    setQuickExpError('');
+    try {
+      const payload = {
+        gym_id: gymId,
+        concept: cleanConcept,
+        concepto: cleanConcept,
+        amount: Math.round(numericAmount * 100) / 100,
+        montoMXN: Math.round(numericAmount * 100) / 100,
+        category: quickExpCategory,
+        payment_method: quickExpPaymentMethod,
+        metodo: quickExpPaymentMethod === 'transferencia' ? 'Transferencia' : 'Efectivo',
+        expense_date: todayISO,
+        shift: resolvedShift,
+        operator_name: activeUser?.nombre || 'Recepción',
+      };
+      if (onRegisterQuickExpense) {
+        const res = await onRegisterQuickExpense(payload);
+        if (res?.ok === false) {
+          setQuickExpError(res.message || 'No se pudo guardar el gasto.');
+          return;
+        }
+      } else {
+        await onRegisterPurchaseOrExpense?.(payload);
+      }
+      setQuickExpOpen(false);
+      setQuickExpConcept('');
+      setQuickExpAmount('');
+      setQuickExpPaymentMethod('efectivo_caja');
+      showTempMessage(
+        `Gasto registrado (${quickExpPaymentMethod === 'transferencia' ? 'Transferencia' : 'Efectivo de Caja'}): -${formatMXN(
+          numericAmount
+        )}`
+      );
+    } catch (err) {
+      setQuickExpError(err?.message || 'Error al registrar el gasto.');
+    } finally {
+      setIsSavingQuickExp(false);
+    }
+  };
 
   const handlePurchaseSubmit = async (e) => {
     e.preventDefault();
@@ -575,6 +657,17 @@ export default function CajaPage({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setQuickExpError('');
+                setQuickExpOpen(true);
+              }}
+              className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-[#E10600]/60 bg-[#E10600]/15 px-2.5 py-1 text-[11px] font-extrabold text-red-200 hover:bg-[#E10600] hover:text-white transition cursor-pointer"
+            >
+              <MinusCircle className="h-3 w-3" />
+              <span>- Registrar Gasto</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowTotalTurnoDetails((v) => !v)}
@@ -1702,7 +1795,7 @@ export default function CajaPage({
             <CounterPOSPage
               embedded
               gymName={gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'BLACK HORSE'}
-              products={products}
+              products={activeProducts}
               inventoryMovements={inventoryMovements}
               transactions={transactions}
               shiftHistory={shiftHistory}
@@ -1716,6 +1809,7 @@ export default function CajaPage({
               initialPosTab={initialPosTab}
               onClearInitialPosTab={onClearInitialPosTab}
               onSaveProduct={onSaveProduct}
+              onDeleteProduct={onDeleteProduct}
               onCompleteSale={onCompleteSale}
               onSubmitPhysicalCount={onSubmitPhysicalCount}
               onRegisterPurchaseOrExpense={onRegisterPurchaseOrExpense}
@@ -1924,6 +2018,136 @@ export default function CajaPage({
           )}
         </section>
       </div>
+
+      {/* Modal Rápido 4 Campos: - Registrar Gasto (Caja Chica -> Corte + P&L) */}
+      {quickExpOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Registrar Gasto de Caja Chica"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          onClick={() => {
+            if (!isSavingQuickExp) setQuickExpOpen(false);
+          }}
+        >
+          <form
+            onSubmit={handleQuickExpenseSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
+              <div>
+                <h3 className="text-base font-black text-neutral-950">Registrar Gasto</h3>
+                <p className="text-[11px] text-neutral-500">
+                  Se refleja en el Corte de Caja (si es efectivo) y en Estado de Resultados
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingQuickExp}
+                onClick={() => setQuickExpOpen(false)}
+                className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {quickExpError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-800">
+                {quickExpError}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">Concepto</label>
+                <input
+                  type="text"
+                  required
+                  value={quickExpConcept}
+                  onChange={(e) => setQuickExpConcept(e.target.value)}
+                  placeholder="Ej. Jabón y cloro, Recibo de luz CFE, Garrafones"
+                  className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-xs font-semibold text-neutral-950 focus:border-[#E10600] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Monto ($ MXN)
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  value={quickExpAmount}
+                  onChange={(e) => setQuickExpAmount(e.target.value)}
+                  placeholder="0.00"
+                  className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-sm font-mono font-bold text-neutral-950 focus:border-[#E10600] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">Categoría</label>
+                <select
+                  value={quickExpCategory}
+                  onChange={(e) => setQuickExpCategory(e.target.value)}
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-950 focus:border-[#E10600] focus:outline-none"
+                >
+                  {PNL_EXPENSE_CATEGORY_ITEMS.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 mb-1">
+                  Método / Origen
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {PNL_PAYMENT_METHODS.map((pm) => {
+                    const active = quickExpPaymentMethod === pm.id;
+                    return (
+                      <button
+                        key={pm.id}
+                        type="button"
+                        onClick={() => setQuickExpPaymentMethod(pm.id)}
+                        className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
+                          active
+                            ? 'border-[#E10600] bg-[#E10600] text-white shadow-xs'
+                            : 'border-neutral-300 bg-neutral-50 text-neutral-800 hover:border-neutral-500'
+                        }`}
+                      >
+                        {pm.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-200">
+              <button
+                type="button"
+                disabled={isSavingQuickExp}
+                onClick={() => setQuickExpOpen(false)}
+                className="rounded-xl border border-neutral-300 px-4 py-2 text-xs font-bold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingQuickExp}
+                className="rounded-xl bg-[#E10600] px-4 py-2 text-xs font-black text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingQuickExp ? 'Procesando...' : 'Guardar Gasto'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

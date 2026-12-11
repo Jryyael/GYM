@@ -15,9 +15,14 @@ import {
 import { exportPnlToCSV } from '../utils/exportData';
 import {
   PNL_EXPENSE_CATEGORIES,
+  PNL_EXPENSE_CATEGORY_ITEMS,
+  PNL_PAYMENT_METHODS,
   buildClonedRecurringExpenses,
   computePnlMonthlyComparativeSeries,
   computePnlStatement,
+  getExpensePaymentMethodLabel,
+  getPnlExpenseCategoryLabel,
+  normalizeExpensePaymentMethod,
   normalizePnlExpenseCategory,
 } from '../utils/pnlUtils';
 import { toISODate } from '../utils/memberEnrich';
@@ -60,6 +65,7 @@ export default function ProfitAndLossSection({
   const [category, setCategory] = useState(PNL_EXPENSE_CATEGORIES[0]);
   const [concept, setConcept] = useState('');
   const [amount, setAmount] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('efectivo_caja');
   const [expenseDate, setExpenseDate] = useState(todayISO);
   const [isRecurring, setIsRecurring] = useState(false);
   const [notes, setNotes] = useState('');
@@ -115,6 +121,7 @@ export default function ProfitAndLossSection({
     setCategory(PNL_EXPENSE_CATEGORIES[0]);
     setConcept('');
     setAmount('');
+    setPaymentMethod('efectivo_caja');
     const defaultDate =
       selectedPeriodKey && /^\d{4}-\d{2}$/.test(selectedPeriodKey) && !todayISO.startsWith(selectedPeriodKey)
         ? `${selectedPeriodKey}-01`
@@ -130,6 +137,7 @@ export default function ProfitAndLossSection({
     setCategory(normalizePnlExpenseCategory(exp.category || exp.categoria));
     setConcept(String(exp.concept || exp.concepto || ''));
     setAmount(String(exp.amount ?? exp.montoMXN ?? ''));
+    setPaymentMethod(normalizeExpensePaymentMethod(exp.payment_method || exp.metodo));
     setExpenseDate(String(exp.expense_date || exp.fecha || todayISO).slice(0, 10));
     setIsRecurring(Boolean(exp.is_recurring));
     setNotes(String(exp.notes || ''));
@@ -158,6 +166,7 @@ export default function ProfitAndLossSection({
         category,
         concept: cleanConcept,
         amount: numericAmount,
+        payment_method: paymentMethod,
         expense_date: expenseDate || todayISO,
         is_recurring: Boolean(isRecurring),
         notes: notes.trim(),
@@ -226,12 +235,12 @@ export default function ProfitAndLossSection({
       return;
     }
 
-    const expenseRowsHtml = PNL_EXPENSE_CATEGORIES.map(
+    const expenseRowsHtml = PNL_EXPENSE_CATEGORY_ITEMS.map(
       (cat) => `
       <tr>
-        <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">${escapeHtml(cat)}</td>
+        <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">${escapeHtml(cat.label)}</td>
         <td style="padding:8px 10px;border-bottom:1px solid #e5e7eb;text-align:right;font-family:monospace;color:#b91c1c;">-${escapeHtml(
-          formatMXN(pnl.expenses.byCategory[cat] || 0)
+          formatMXN(pnl.expenses.byCategory[cat.id] || 0)
         )} MXN</td>
       </tr>`
     ).join('');
@@ -484,11 +493,11 @@ export default function ProfitAndLossSection({
                   (-) Gastos Operativos por Categoría
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-                  {PNL_EXPENSE_CATEGORIES.map((cat) => (
-                    <div key={cat} className="px-3.5 py-2 flex items-center justify-between">
-                      <span className="font-semibold text-slate-700">{cat}</span>
+                  {PNL_EXPENSE_CATEGORY_ITEMS.map((cat) => (
+                    <div key={cat.id} className="px-3.5 py-2 flex items-center justify-between">
+                      <span className="font-semibold text-slate-700">{cat.label}</span>
                       <span className="font-mono font-bold text-red-700">
-                        -{formatMXN(pnl.expenses.byCategory[cat] || 0)} MXN
+                        -{formatMXN(pnl.expenses.byCategory[cat.id] || 0)} MXN
                       </span>
                     </div>
                   ))}
@@ -672,7 +681,17 @@ export default function ProfitAndLossSection({
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-md bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-white">
-                      {normalizePnlExpenseCategory(exp.category)}
+                      {getPnlExpenseCategoryLabel(exp.category)}
+                    </span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                        normalizeExpensePaymentMethod(exp.payment_method || exp.metodo) ===
+                        'efectivo_caja'
+                          ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                          : 'bg-sky-50 border border-sky-200 text-sky-800'
+                      }`}
+                    >
+                      {getExpensePaymentMethodLabel(exp.payment_method || exp.metodo)}
                     </span>
                     <span className="font-bold text-slate-900 truncate">{exp.concept}</span>
                     {exp.is_recurring && (
@@ -755,19 +774,36 @@ export default function ProfitAndLossSection({
             </div>
 
             <div className="space-y-3">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Categoría</label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#E10600] focus:outline-none"
-                >
-                  {PNL_EXPENSE_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-slate-700">Categoría</label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#E10600] focus:outline-none"
+                  >
+                    {PNL_EXPENSE_CATEGORY_ITEMS.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-slate-700">Método / Origen</label>
+                  <select
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#E10600] focus:outline-none"
+                  >
+                    {PNL_PAYMENT_METHODS.map((pm) => (
+                      <option key={pm.id} value={pm.id}>
+                        {pm.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="space-y-1">

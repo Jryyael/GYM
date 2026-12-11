@@ -1,13 +1,38 @@
 import { toISODate } from './memberEnrich';
 
-export const PNL_EXPENSE_CATEGORIES = [
-  'Servicios: Luz/Agua/Internet',
-  'Renta',
-  'Nómina',
-  'Inventario/Insumos',
-  'Mantenimiento',
-  'Otros',
+export const PNL_EXPENSE_CATEGORY_ITEMS = [
+  { id: 'limpieza_insumos', label: 'Limpieza e Insumos' },
+  { id: 'servicios', label: 'Servicios (Luz/Agua/Internet)' },
+  { id: 'inventario', label: 'Inventario' },
+  { id: 'mantenimiento', label: 'Mantenimiento' },
+  { id: 'nomina', label: 'Nómina' },
+  { id: 'renta', label: 'Renta' },
+  { id: 'otros', label: 'Otros' },
 ];
+
+export const PNL_EXPENSE_CATEGORIES = PNL_EXPENSE_CATEGORY_ITEMS.map((c) => c.id);
+
+export const PNL_PAYMENT_METHODS = [
+  { id: 'efectivo_caja', label: 'Efectivo de Caja' },
+  { id: 'transferencia', label: 'Transferencia' },
+];
+
+export function getPnlExpenseCategoryLabel(raw = '') {
+  const cleanId = normalizePnlExpenseCategory(raw);
+  return PNL_EXPENSE_CATEGORY_ITEMS.find((c) => c.id === cleanId)?.label || 'Otros';
+}
+
+export function normalizeExpensePaymentMethod(raw = '') {
+  const lower = String(raw || '').trim().toLowerCase();
+  if (lower.includes('transf')) return 'transferencia';
+  return 'efectivo_caja';
+}
+
+export function getExpensePaymentMethodLabel(raw = '') {
+  return normalizeExpensePaymentMethod(raw) === 'transferencia'
+    ? 'Transferencia'
+    : 'Efectivo de Caja';
+}
 
 const SHORT_MONTHS_ES = [
   'Ene',
@@ -26,17 +51,22 @@ const SHORT_MONTHS_ES = [
 
 export function normalizePnlExpenseCategory(raw = '') {
   const clean = String(raw || '').trim();
-  const exact = PNL_EXPENSE_CATEGORIES.find((c) => c.toLowerCase() === clean.toLowerCase());
-  if (exact) return exact;
+  const exact = PNL_EXPENSE_CATEGORY_ITEMS.find(
+    (c) => c.id === clean.toLowerCase() || c.label.toLowerCase() === clean.toLowerCase()
+  );
+  if (exact) return exact.id;
   const lower = clean.toLowerCase();
-  if (/luz|agua|internet|servicio|cfe|telmex/.test(lower)) return 'Servicios: Luz/Agua/Internet';
-  if (/renta|alquiler|local/.test(lower)) return 'Renta';
-  if (/nomina|nómina|sueldo|salario|coach|personal/.test(lower)) return 'Nómina';
-  if (/inventario|insumo|producto|suplemento|proteina|proteína|agua embotellada/.test(lower)) {
-    return 'Inventario/Insumos';
+  if (/limpieza|jabon|jabón|cloro|insumo|garrafon|garrafón|papel/.test(lower)) {
+    return 'limpieza_insumos';
   }
-  if (/mantenimiento|reparacion|reparación|limpieza|equipo/.test(lower)) return 'Mantenimiento';
-  return 'Otros';
+  if (/luz|agua|internet|servicio|cfe|telmex/.test(lower)) return 'servicios';
+  if (/renta|alquiler|local/.test(lower)) return 'renta';
+  if (/nomina|nómina|sueldo|salario|coach|personal/.test(lower)) return 'nomina';
+  if (/inventario|producto|suplemento|proteina|proteína|surtido/.test(lower)) {
+    return 'inventario';
+  }
+  if (/mantenimiento|reparacion|reparación|equipo/.test(lower)) return 'mantenimiento';
+  return 'otros';
 }
 
 function classifyIncomeBucket(origen = '', concepto = '', plan = '') {
@@ -75,7 +105,6 @@ export function computeIncomeBreakdownForPeriod({
   let visitas = 0;
   let inventario = 0;
 
-  // Turno abierto (transacciones activas)
   (Array.isArray(transactions) ? transactions : []).forEach((t) => {
     if (!t || t.anulada) return;
     if (!matchesPeriod(t.fecha || fallbackToday, periodKey, fallbackToday)) return;
@@ -87,7 +116,6 @@ export function computeIncomeBreakdownForPeriod({
     else membresias += amt;
   });
 
-  // Cortes cerrados históricos
   (Array.isArray(shiftHistory) ? shiftHistory : []).forEach((cut) => {
     if (!cut) return;
     const cutDate = resolveCutDateISO(cut);
@@ -143,17 +171,25 @@ export function computeOperatingExpensesForPeriod({
     });
 
   let totalExpenses = 0;
+  let cashDrawerExpenses = 0;
+  let transferExpenses = 0;
+
   for (const exp of filtered) {
     const amt = Math.max(0, Number(exp.amount ?? exp.montoMXN) || 0);
     const cat = normalizePnlExpenseCategory(exp.category || exp.categoria);
+    const pm = normalizeExpensePaymentMethod(exp.payment_method || exp.metodo);
     byCategory[cat] = (byCategory[cat] || 0) + amt;
     totalExpenses += amt;
+    if (pm === 'transferencia') transferExpenses += amt;
+    else cashDrawerExpenses += amt;
   }
 
   return {
     items: filtered,
     byCategory,
     totalExpenses,
+    cashDrawerExpenses,
+    transferExpenses,
   };
 }
 
@@ -290,6 +326,7 @@ export function buildClonedRecurringExpenses({
       concept,
       amount: Math.max(0, Number(src.amount) || 0),
       expense_date: clonedDate,
+      payment_method: normalizeExpensePaymentMethod(src.payment_method || src.metodo),
       is_recurring: true,
       notes: String(src.notes || '').trim(),
       created_at: nowIso,

@@ -2711,11 +2711,14 @@ export async function upsertGymExpenseInCloud(
   const row = {
     id: String(expense?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
     gym_id: effectiveGymId,
-    category: String(expense?.category || 'Otros').trim(),
+    category: String(expense?.category || 'otros').trim(),
     concept: String(expense?.concept || '').trim(),
     amount: Math.max(0, Number(expense?.amount) || 0),
     expense_date: String(expense?.expense_date || nowIso.slice(0, 10)).slice(0, 10),
+    payment_method: String(expense?.payment_method || 'efectivo_caja').trim(),
     is_recurring: Boolean(expense?.is_recurring),
+    shift: String(expense?.shift || 'Matutino').trim(),
+    operator_name: String(expense?.operator_name || '').trim(),
     notes: String(expense?.notes || '').trim(),
     created_at: expense?.created_at || nowIso,
     updated_at: nowIso,
@@ -2724,11 +2727,29 @@ export async function upsertGymExpenseInCloud(
     return { ok: true, expense: row, message: 'Gasto guardado localmente.' };
   }
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('gym_expenses')
       .upsert(row, { onConflict: 'id' })
       .select()
       .single();
+    if (
+      error &&
+      (error.code === 'PGRST204' || /payment_method|shift|operator_name/i.test(error.message || ''))
+    ) {
+      const {
+        payment_method: _omitPm,
+        shift: _omitSh,
+        operator_name: _omitOp,
+        ...legacyRow
+      } = row as any;
+      const retry = await client
+        .from('gym_expenses')
+        .upsert(legacyRow, { onConflict: 'id' })
+        .select()
+        .single();
+      data = retry.data ? { ...retry.data, payment_method: row.payment_method } : row;
+      error = retry.error;
+    }
     if (error) {
       const missingTable =
         error.code === '42P01' ||
@@ -2769,11 +2790,14 @@ export async function upsertGymExpensesBatchInCloud(
   const rows = safeList.map((expense) => ({
     id: String(expense?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
     gym_id: resolveCloudGymFilterId(expense?.gym_id || 'default'),
-    category: String(expense?.category || 'Otros').trim(),
+    category: String(expense?.category || 'otros').trim(),
     concept: String(expense?.concept || '').trim(),
     amount: Math.max(0, Number(expense?.amount) || 0),
     expense_date: String(expense?.expense_date || nowIso.slice(0, 10)).slice(0, 10),
+    payment_method: String(expense?.payment_method || 'efectivo_caja').trim(),
     is_recurring: Boolean(expense?.is_recurring),
+    shift: String(expense?.shift || 'Matutino').trim(),
+    operator_name: String(expense?.operator_name || '').trim(),
     notes: String(expense?.notes || '').trim(),
     created_at: expense?.created_at || nowIso,
     updated_at: nowIso,
@@ -2783,10 +2807,21 @@ export async function upsertGymExpensesBatchInCloud(
     return { ok: true, expenses: rows, message: 'Gastos fijos clonados localmente.' };
   }
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('gym_expenses')
       .upsert(rows, { onConflict: 'id' })
       .select();
+    if (
+      error &&
+      (error.code === 'PGRST204' || /payment_method|shift|operator_name/i.test(error.message || ''))
+    ) {
+      const legacyRows = rows.map(
+        ({ payment_method: _p, shift: _s, operator_name: _o, ...rest }) => rest
+      );
+      const retry = await client.from('gym_expenses').upsert(legacyRows, { onConflict: 'id' }).select();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) {
       const missingTable = error.code === '42P01' || error.code === 'PGRST205';
       if (missingTable) {
@@ -2898,6 +2933,8 @@ export async function pullGymDataFromCloud(
   coachRequests?: Record<string, any>[];
   coaches?: Record<string, any>[];
   machines?: Record<string, any>[];
+  gymExercises?: Record<string, any>[];
+  products?: Record<string, any>[];
   memberRoutines?: Record<string, any>[];
 } | null> {
   const client = getSupabaseClient();
@@ -2919,6 +2956,8 @@ export async function pullGymDataFromCloud(
       memberFingerprintsRes,
       streakRoulettesRes,
       gymExpensesRes,
+      gymExercisesRes,
+      productsRes,
     ] = await Promise.all([
         client
           .from('members')
@@ -2947,6 +2986,8 @@ export async function pullGymDataFromCloud(
         fetchMemberFingerprintsFromCloud(effectiveGymId),
         fetchStreakRoulettesFromCloud(effectiveGymId),
         fetchGymExpensesFromCloud(effectiveGymId),
+        fetchGymExercisesFromCloud(effectiveGymId),
+        fetchProductsFromCloud(effectiveGymId),
       ]);
 
     if (membersRes.error) {
@@ -3042,6 +3083,12 @@ export async function pullGymDataFromCloud(
       coachRequests: coachReqRes?.requests || [],
       coaches: coachesRes?.coaches || [],
       ...(gymMachinesRes?.ok ? { machines: gymMachinesRes.machines } : {}),
+      ...(gymExercisesRes?.ok && gymExercisesRes.exercises.length > 0
+        ? { gymExercises: gymExercisesRes.exercises }
+        : {}),
+      ...(productsRes?.ok && productsRes.products.length > 0
+        ? { products: productsRes.products }
+        : {}),
       ...(memberRoutinesRes?.ok ? { memberRoutines: memberRoutinesRes.routines } : {}),
       message: `✅ Sincronizado en la nube: ${hydratedMembers.length} socios`,
     };
@@ -5976,4 +6023,302 @@ export async function markMachineRepairedInCloud({
   }
 
   return { ok: true, machine: repairedMachine };
+}
+
+function hydrateProductCloudRow(row: Record<string, any>) {
+  return {
+    id: String(row.id),
+    gym_id: row.gym_id || 'default',
+    nombre: String(row.nombre ?? row.name ?? 'Producto').trim(),
+    categoria: String(row.categoria ?? row.category ?? 'General').trim(),
+    barcode: String(row.barcode ?? '').trim(),
+    sku: String(row.sku ?? '').trim(),
+    precioMXN: Number(row.precio_mxn ?? row.price ?? row.precioMXN ?? 0) || 0,
+    ...(row.costo_mxn !== undefined && row.costo_mxn !== null
+      ? { costoMXN: Number(row.costo_mxn) || 0 }
+      : row.cost !== undefined && row.cost !== null
+      ? { costoMXN: Number(row.cost) || 0 }
+      : {}),
+    stock: Number(row.stock ?? 0) || 0,
+    stockMinimo: Number(row.stock_minimo ?? row.min_stock ?? row.stockMinimo ?? 5) || 5,
+    unidad: String(row.unidad ?? row.unit ?? 'unidad').trim(),
+    imagenUrl: String(row.imagen_url ?? row.image_url ?? row.imagenUrl ?? '').trim(),
+    is_active: row.is_active !== false && row.activo !== false,
+    activo: row.is_active !== false && row.activo !== false,
+    updated_at: row.updated_at || '',
+  };
+}
+
+export async function fetchProductsFromCloud(gymId = 'default'): Promise<{
+  ok: boolean;
+  products: Record<string, any>[];
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, products: [] };
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+
+  for (const tableName of ['gym_products', 'products']) {
+    try {
+      let { data, error } = await client
+        .from(tableName)
+        .select('*')
+        .eq('gym_id', effectiveGymId)
+        .limit(1000);
+      if (
+        error &&
+        (error.code === 'PGRST204' || error.code === '42703' || /gym_id/i.test(error.message || ''))
+      ) {
+        const retry = await client.from(tableName).select('*').limit(1000);
+        data = retry.data;
+        error = retry.error;
+      }
+      if (error) {
+        const missingTable =
+          error.code === '42P01' ||
+          error.code === 'PGRST205' ||
+          /relation .* does not exist|could not find the table/i.test(error.message || '');
+        if (missingTable) continue;
+        return { ok: false, products: [] };
+      }
+      if (Array.isArray(data)) {
+        return {
+          ok: true,
+          products: data.map(hydrateProductCloudRow),
+        };
+      }
+    } catch {
+      continue;
+    }
+  }
+  return { ok: false, products: [] };
+}
+
+export async function upsertProductToCloud(
+  product: Record<string, any>,
+  gymId = 'default'
+): Promise<{ ok: boolean; product: Record<string, any>; message?: string }> {
+  const nowIso = new Date().toISOString();
+  const effectiveGymId = resolveCloudGymFilterId(gymId || product?.gym_id);
+  const cleanId = String(
+    product?.id || `PRD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`
+  );
+  const hydrated = hydrateProductCloudRow({
+    ...product,
+    id: cleanId,
+    gym_id: effectiveGymId,
+    is_active: product?.is_active !== false && product?.activo !== false,
+    updated_at: nowIso,
+  });
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: true, product: hydrated, message: 'Producto guardado localmente.' };
+  }
+
+  for (const tableName of ['gym_products', 'products']) {
+    try {
+      const payload =
+        tableName === 'gym_products'
+          ? {
+              id: hydrated.id,
+              gym_id: effectiveGymId,
+              name: hydrated.nombre,
+              category: hydrated.categoria,
+              price: hydrated.precioMXN,
+              cost: hydrated.costoMXN ?? 0,
+              stock: hydrated.stock,
+              min_stock: hydrated.stockMinimo,
+              unit: hydrated.unidad,
+              image_url: hydrated.imagenUrl,
+              barcode: hydrated.barcode,
+              sku: hydrated.sku,
+              is_active: hydrated.is_active,
+              updated_at: nowIso,
+            }
+          : {
+              id: hydrated.id,
+              gym_id: effectiveGymId,
+              nombre: hydrated.nombre,
+              categoria: hydrated.categoria,
+              precio_mxn: hydrated.precioMXN,
+              costo_mxn: hydrated.costoMXN ?? 0,
+              stock: hydrated.stock,
+              stock_minimo: hydrated.stockMinimo,
+              unidad: hydrated.unidad,
+              imagen_url: hydrated.imagenUrl,
+              barcode: hydrated.barcode,
+              sku: hydrated.sku,
+              is_active: hydrated.is_active,
+              updated_at: nowIso,
+            };
+
+      let { data, error } = await client
+        .from(tableName)
+        .upsert(payload, { onConflict: tableName === 'products' ? 'gym_id,id' : 'id' })
+        .select()
+        .single();
+
+      if (error && (error.code === 'PGRST204' || error.code === '42703')) {
+        const {
+          is_active: _omitActive,
+          barcode: _omitBc,
+          sku: _omitSku,
+          ...compatPayload
+        } = payload as any;
+        const retry = await client
+          .from(tableName)
+          .upsert(compatPayload, { onConflict: tableName === 'products' ? 'gym_id,id' : 'id' })
+          .select()
+          .single();
+        data = retry.data;
+        error = retry.error;
+      }
+
+      if (error) {
+        const missingTable =
+          error.code === '42P01' ||
+          error.code === 'PGRST205' ||
+          /relation .* does not exist|could not find the table/i.test(error.message || '');
+        if (missingTable) continue;
+        return { ok: false, product: hydrated, message: error.message };
+      }
+
+      return {
+        ok: true,
+        product: data ? hydrateProductCloudRow(data) : hydrated,
+        message: 'Producto guardado en Supabase.',
+      };
+    } catch {
+      continue;
+    }
+  }
+  return { ok: true, product: hydrated, message: 'Producto guardado localmente.' };
+}
+
+export async function deleteOrDeactivateProductInCloud(
+  productId: string,
+  gymId = 'default'
+): Promise<{ ok: boolean; softDeleted?: boolean; message?: string }> {
+  if (!productId) return { ok: false, message: 'ID de producto faltante.' };
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: true, softDeleted: false, message: 'Producto eliminado localmente.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const nowIso = new Date().toISOString();
+
+  for (const tableName of ['gym_products', 'products']) {
+    try {
+      const { error } = await client
+        .from(tableName)
+        .delete()
+        .eq('id', productId)
+        .eq('gym_id', effectiveGymId);
+
+      if (!error) {
+        return { ok: true, softDeleted: false, message: 'Producto eliminado de la tienda.' };
+      }
+
+      const missingTable =
+        error.code === '42P01' ||
+        error.code === 'PGRST205' ||
+        /relation .* does not exist|could not find the table/i.test(error.message || '');
+      if (missingTable) continue;
+
+      const isFkViolation =
+        error.code === '23503' ||
+        /foreign key|violates foreign key constraint|referenced/i.test(error.message || '');
+      if (isFkViolation) {
+        const soft = await client
+          .from(tableName)
+          .update({ is_active: false, updated_at: nowIso })
+          .eq('id', productId)
+          .eq('gym_id', effectiveGymId);
+        if (!soft.error) {
+          return {
+            ok: true,
+            softDeleted: true,
+            message: 'Producto desactivado (`is_active = false`) manteniendo historial de ventas.',
+          };
+        }
+        return { ok: false, message: soft.error.message };
+      }
+
+      // If column gym_id caused filter error, try by id only
+      if (error.code === '42703' || /gym_id/i.test(error.message || '')) {
+        const retryDel = await client.from(tableName).delete().eq('id', productId);
+        if (!retryDel.error) return { ok: true, softDeleted: false, message: 'Producto eliminado.' };
+        const fk2 =
+          retryDel.error.code === '23503' ||
+          /foreign key|violates foreign key constraint/i.test(retryDel.error.message || '');
+        if (fk2) {
+          const soft2 = await client
+            .from(tableName)
+            .update({ is_active: false, updated_at: nowIso })
+            .eq('id', productId);
+          if (!soft2.error) {
+            return { ok: true, softDeleted: true, message: 'Producto archivado (borrado lógico).' };
+          }
+        }
+      }
+      return { ok: false, message: error.message };
+    } catch {
+      continue;
+    }
+  }
+  return { ok: true, softDeleted: true, message: 'Producto ocultado localmente.' };
+}
+
+export async function fetchGymExercisesFromCloud(gymId = 'default'): Promise<{
+  ok: boolean;
+  exercises: Record<string, any>[];
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, exercises: [] };
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    let { data, error } = await client
+      .from('gym_exercises')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .order('sort_order', { ascending: true })
+      .limit(500);
+
+    if (
+      error &&
+      (error.code === 'PGRST204' || error.code === '42703' || /gym_id|sort_order/i.test(error.message || ''))
+    ) {
+      const retry = await client.from('gym_exercises').select('*').limit(500);
+      data = retry.data;
+      error = retry.error;
+    }
+    if (!error && Array.isArray(data) && data.length === 0) {
+      // Global gym_exercises rows without specific gym_id
+      const globalRes = await client.from('gym_exercises').select('*').limit(500);
+      if (!globalRes.error && Array.isArray(globalRes.data) && globalRes.data.length > 0) {
+        data = globalRes.data;
+      }
+    }
+    if (error || !Array.isArray(data)) {
+      return { ok: false, exercises: [] };
+    }
+    return {
+      ok: true,
+      exercises: data
+        .filter((e: any) => e && e.is_active !== false)
+        .map((row: any, idx: number) => ({
+          id: String(row.id || `EX-${idx + 1}`),
+          gym_id: row.gym_id || effectiveGymId,
+          name: String(row.name || row.nombre || 'Ejercicio').trim(),
+          muscle_group: String(row.muscle_group || row.muscle || 'Pecho').trim(),
+          equipment_type: String(row.equipment_type || 'Máquina').trim(),
+          machine_name: String(row.machine_name || row.equipment_name || '').trim(),
+          notes: String(row.notes || '').trim(),
+          is_active: row.is_active !== false,
+          sort_order: Number(row.sort_order ?? idx + 1) || idx + 1,
+        })),
+    };
+  } catch {
+    return { ok: false, exercises: [] };
+  }
 }

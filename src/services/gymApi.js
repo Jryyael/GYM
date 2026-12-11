@@ -796,24 +796,37 @@ export function saveMemberProfile(state, payload) {
   };
 }
 
-export function registerShiftExpense(state, { concepto, montoMXN, metodo = 'Efectivo' }) {
+export function registerShiftExpense(
+  state,
+  { id = '', concepto, montoMXN, metodo = 'Efectivo', category = 'otros', payment_method = '' }
+) {
   assertCashRegisterOpen(state);
   const clean = (concepto || '').trim();
-  const amount = Math.max(1, Number(montoMXN) || 0);
+  const amount = Math.round((Number(montoMXN) || 0) * 100) / 100;
   if (!clean) {
     throw new Error('Describe el concepto del gasto.');
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('Ingresa un monto válido mayor a $0 MXN.');
   }
 
   const activeUser = getActiveUser(state);
   const turno = getActiveShiftName(state);
   const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const normalizedPm =
+    payment_method ||
+    (String(metodo || '').toLowerCase().includes('transf') ? 'transferencia' : 'efectivo_caja');
+  const displayMetodo = normalizedPm === 'transferencia' ? 'Transferencia' : 'Efectivo';
+
   const expense = {
-    id: `GAS-${Date.now().toString().slice(-4)}`,
+    id: id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
     gym_id: gymId,
     fecha: toISODate(),
     hora: formatShortTimeNow(),
     concepto: clean,
-    metodo,
+    category,
+    metodo: displayMetodo,
+    payment_method: normalizedPm,
     montoMXN: amount,
     turno,
     trabajadorId: activeUser.id,
@@ -824,12 +837,13 @@ export function registerShiftExpense(state, { concepto, montoMXN, metodo = 'Efec
   return {
     state: {
       ...state,
-      expenses: [expense, ...state.expenses],
+      expenses: [expense, ...(state.expenses || [])],
       auditTrail: appendAudit(state.auditTrail, {
         accion: 'GASTO_CAJA',
-        detalle: `${clean} · -${formatMXN(amount)} (${metodo})`,
+        detalle: `${clean} · -${formatMXN(amount)} (${displayMetodo})`,
       }),
     },
+    expense,
     message: `Gasto registrado: -${formatMXN(amount)}.`,
   };
 }
@@ -1500,6 +1514,36 @@ export function saveCatalogProduct(state, productPayload) {
       }),
     },
     message: `Producto "${cleanProduct.nombre}" guardado.`,
+  };
+}
+
+export function deleteCatalogProduct(state, productId, { softDelete = false } = {}) {
+  assertAdmin(state, 'eliminar productos de tienda');
+  const cleanId = String(productId || '').trim();
+  const target = (state.products || []).find((p) => String(p.id) === cleanId);
+  if (!target) {
+    return { state, message: 'Producto no encontrado.' };
+  }
+  const activeUser = getActiveUser(state);
+  const nextProducts = softDelete
+    ? (state.products || []).map((p) =>
+        String(p.id) === cleanId ? { ...p, is_active: false, activo: false } : p
+      )
+    : (state.products || []).filter((p) => String(p.id) !== cleanId);
+
+  return {
+    state: {
+      ...state,
+      products: nextProducts,
+      auditTrail: appendAudit(state.auditTrail, {
+        actor: activeUser.nombre,
+        accion: softDelete ? 'ARCHIVAR_PRODUCTO' : 'ELIMINAR_PRODUCTO',
+        detalle: `${target.nombre} (${cleanId})`,
+      }),
+    },
+    message: softDelete
+      ? `Producto "${target.nombre}" archivado (borrado lógico) manteniendo historial de ventas.`
+      : `Producto "${target.nombre}" eliminado de la tienda.`,
   };
 }
 

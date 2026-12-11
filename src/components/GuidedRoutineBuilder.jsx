@@ -15,13 +15,16 @@ import {
   Wand2,
 } from 'lucide-react';
 import {
+  EXERCISE_EQUIPMENT_TYPES,
   EXERCISE_GROUPS,
   EXERCISE_GROUP_CALISTHENICS,
+  EXERCISE_MUSCLE_GROUPS,
   ROUTINE_METHODOLOGIES,
   buildGroupedExerciseCatalog,
   buildMethodologyRoutineDays,
   parseVoiceRoutineTranscript,
 } from '../utils/exerciseCatalog';
+import CoachWarmupBanner from './CoachWarmupBanner';
 import { normalizeText } from '../utils/memberEnrich';
 
 const SERIES_QUICK_OPTIONS = ['3', '4', '5'];
@@ -52,6 +55,9 @@ function cloneDays(days = []) {
           sourceType: ex?.sourceType === 'calistenia' || !ex?.machineId ? 'calistenia' : 'machine',
           machineId: ex?.machineId || null,
           category: ex?.category || '',
+          muscle_group: ex?.muscle_group || ex?.muscle || '',
+          equipment_type: ex?.equipment_type || '',
+          machine_name: ex?.machine_name || '',
           name: ex?.name || ex?.nombre || 'Ejercicio',
           series: String(ex?.series || '4'),
           reps: String(ex?.reps || '12'),
@@ -72,6 +78,7 @@ export default function GuidedRoutineBuilder({
   mode = 'admin', // 'admin' | 'coach'
   members = [],
   machines = [],
+  gymExercises = [],
   coaches = [],
   coachSession = null,
   activeUser = null,
@@ -85,7 +92,10 @@ export default function GuidedRoutineBuilder({
 }) {
   const isCoachPanel = mode === 'coach';
 
-  const exerciseCatalog = useMemo(() => buildGroupedExerciseCatalog(machines), [machines]);
+  const exerciseCatalog = useMemo(
+    () => buildGroupedExerciseCatalog(machines, gymExercises),
+    [machines, gymExercises]
+  );
 
   const activeCoaches = useMemo(
     () => (coaches || []).filter((c) => c && c.is_active !== false),
@@ -139,7 +149,10 @@ export default function GuidedRoutineBuilder({
   const [methodologyId, setMethodologyId] = useState('weider');
   const [days, setDays] = useState(() => [createEmptyDay(1)]);
   const [activeDayIdx, setActiveDayIdx] = useState(0);
-  const [selectedCategory, setSelectedCategory] = useState(EXERCISE_GROUPS[0]);
+  const [selectedCategory, setSelectedCategory] = useState('Todos');
+  const [selectedMuscleFilter, setSelectedMuscleFilter] = useState('Todos');
+  const [selectedEquipmentFilter, setSelectedEquipmentFilter] = useState('Todos');
+  const [exerciseSearch, setExerciseSearch] = useState('');
   const [resolveOpenRequests, setResolveOpenRequests] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -277,10 +290,31 @@ export default function GuidedRoutineBuilder({
 
   const activeDay = days[activeDayIdx] || days[0] || createEmptyDay(1);
 
-  const visibleCatalogItems = useMemo(
-    () => exerciseCatalog.byGroup[selectedCategory] || [],
-    [exerciseCatalog, selectedCategory]
-  );
+  const visibleCatalogItems = useMemo(() => {
+    const base =
+      selectedCategory === 'Todos'
+        ? exerciseCatalog.all || []
+        : exerciseCatalog.byGroup[selectedCategory] || [];
+    const q = normalizeText(exerciseSearch);
+    return base.filter((item) => {
+      if (selectedMuscleFilter !== 'Todos' && item.muscle_group !== selectedMuscleFilter) {
+        return false;
+      }
+      if (selectedEquipmentFilter !== 'Todos' && item.equipment_type !== selectedEquipmentFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return normalizeText(
+        `${item.name} ${item.muscle_group || ''} ${item.machine_name || ''} ${item.equipment_type || ''} ${item.notes || ''}`
+      ).includes(q);
+    });
+  }, [
+    exerciseCatalog,
+    selectedCategory,
+    selectedMuscleFilter,
+    selectedEquipmentFilter,
+    exerciseSearch,
+  ]);
 
   const handleApplyMethodologyTemplate = (tpl) => {
     setMethodologyId(tpl.id);
@@ -329,6 +363,9 @@ export default function GuidedRoutineBuilder({
       sourceType: item.sourceType,
       machineId: item.machineId,
       category: item.category,
+      muscle_group: item.muscle_group || item.muscle || '',
+      equipment_type: item.equipment_type || '',
+      machine_name: item.machine_name || '',
       name: item.name,
       series: item.defaultSeries || '4',
       reps: item.defaultReps || (/cardio/i.test(item.name) ? '15 min' : '12'),
@@ -551,6 +588,8 @@ export default function GuidedRoutineBuilder({
 
   return (
     <div className="space-y-4">
+      <CoachWarmupBanner />
+
       {/* Encabezado + Selector de Socio, Objetivo y Metodología */}
       <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -864,23 +903,39 @@ export default function GuidedRoutineBuilder({
           </div>
         )}
 
-        {/* Categorías Agrupadas: Máquinas | Peso libre | Calistenia / Sin equipo */}
+        {/* Catálogo 102 Ejercicios: Filtrado por Grupo Muscular y Tipo de Equipo */}
         <div className="space-y-2.5">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-[#E10600]" />
-            2. Elige grupo y haz clic para agregar a {activeDay.label} (catálogo real sin mobiliario)
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-[#E10600]" />
+              2. Elige grupo muscular o equipo ({visibleCatalogItems.length} ejercicios)
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={exerciseSearch}
+                onChange={(e) => setExerciseSearch(e.target.value)}
+                placeholder="Buscar ejercicio o máquina..."
+                className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-2.5 py-1.5 text-xs font-semibold text-[#0F172A] focus:bg-white focus:border-[#E10600] focus:outline-none"
+              />
+            </div>
           </div>
+
           <div className="flex flex-wrap gap-1.5">
-            {EXERCISE_GROUPS.map((cat) => {
+            {['Todos', ...EXERCISE_GROUPS].map((cat) => {
               const active = selectedCategory === cat;
               const isCal = cat === EXERCISE_GROUP_CALISTHENICS;
-              const count = (exerciseCatalog.byGroup[cat] || []).length;
+              const count =
+                cat === 'Todos'
+                  ? (exerciseCatalog.all || []).length
+                  : (exerciseCatalog.byGroup[cat] || []).length;
               return (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setSelectedCategory(cat)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-extrabold transition cursor-pointer ${
                     active
                       ? 'border-[#E10600] bg-[#E10600] text-white'
                       : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:border-slate-400'
@@ -896,13 +951,57 @@ export default function GuidedRoutineBuilder({
             })}
           </div>
 
-          {/* Chips de Ejercicios */}
+          {/* Filtro por Grupo Muscular (10 grupos) */}
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-[10px] font-extrabold uppercase text-slate-400 mr-1">Músculo:</span>
+            {['Todos', ...EXERCISE_MUSCLE_GROUPS].map((mg) => {
+              const active = selectedMuscleFilter === mg;
+              return (
+                <button
+                  key={`builder-mg-${mg}`}
+                  type="button"
+                  onClick={() => setSelectedMuscleFilter(mg)}
+                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+                    active
+                      ? 'border-[#0F172A] bg-[#0F172A] text-white'
+                      : 'border-[#E2E8F0] bg-white text-slate-700 hover:border-slate-400'
+                  }`}
+                >
+                  {mg}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Filtro por Tipo de Equipo */}
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-[10px] font-extrabold uppercase text-slate-400 mr-1">Equipo:</span>
+            {['Todos', ...EXERCISE_EQUIPMENT_TYPES].map((eq) => {
+              const active = selectedEquipmentFilter === eq;
+              return (
+                <button
+                  key={`builder-eq-${eq}`}
+                  type="button"
+                  onClick={() => setSelectedEquipmentFilter(eq)}
+                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+                    active
+                      ? 'border-amber-500 bg-amber-500 text-zinc-950'
+                      : 'border-[#E2E8F0] bg-slate-50 text-slate-700 hover:border-slate-400'
+                  }`}
+                >
+                  {eq}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Tarjetas de Ejercicios con etiqueta discreta de máquina/equipo */}
           {visibleCatalogItems.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] p-4 text-xs text-slate-500">
-              No hay ejercicios disponibles en <strong>{selectedCategory}</strong>.
+              No hay ejercicios disponibles con los filtros seleccionados.
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-80 overflow-y-auto pr-0.5">
               {visibleCatalogItems.map((item) => (
                 <button
                   key={item.key}
@@ -910,13 +1009,17 @@ export default function GuidedRoutineBuilder({
                   onClick={() => handleAddCatalogItem(item)}
                   className="text-left rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#E10600] hover:bg-white p-2.5 flex items-center justify-between gap-2 transition cursor-pointer group"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-0.5">
                     <div className="text-xs font-extrabold text-[#0F172A] truncate">
                       {item.name}
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate">
-                      {item.notes || item.muscle || item.category}
-                      {item.quantity ? ` · ${item.quantity} u.` : ''}
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[10px] font-bold text-[#E10600]">
+                        {item.muscle_group || item.muscle || item.category}
+                      </span>
+                      <span className="rounded-md border border-slate-200 bg-white px-1.5 py-0.2 text-[10px] font-semibold text-slate-600 truncate max-w-[155px]">
+                        {item.machine_name || item.equipment_type || item.category}
+                      </span>
                     </div>
                   </div>
                   <span className="shrink-0 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#0F172A] text-white text-xs font-bold group-hover:bg-[#E10600] transition">

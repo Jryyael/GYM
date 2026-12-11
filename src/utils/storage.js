@@ -767,6 +767,7 @@ export function getDefaultGymState() {
     shiftHistory: [],
     inventoryMovements: [],
     machines: [],
+    gymExercises: [],
     accessLogs: [],
     paymentNotices: [],
     frequencyRequests: [],
@@ -1183,6 +1184,10 @@ export function normalizeLoadedState(parsed) {
     ),
     gymExpenses: stampCollectionGymId(
       Array.isArray(parsed.gymExpenses) ? parsed.gymExpenses : [],
+      activeGymId
+    ),
+    gymExercises: stampCollectionGymId(
+      Array.isArray(parsed.gymExercises) ? parsed.gymExercises : [],
       activeGymId
     ),
     coaches: stampCollectionGymId(

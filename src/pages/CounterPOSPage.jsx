@@ -49,10 +49,13 @@ export default function CounterPOSPage({
   initialPosTab,
   onClearInitialPosTab,
   onSaveProduct,
+  onDeleteProduct,
   onCompleteSale,
   onSubmitPhysicalCount,
   onRegisterPurchaseOrExpense,
 }) {
+  const [confirmDeleteProdId, setConfirmDeleteProdId] = useState(null);
+  const [deletingProdId, setDeletingProdId] = useState(null);
   const [posTab, setPosTab] = useState(initialPosTab || 'ventas');
   const [movFilter, setMovFilter] = useState('Todos');
   const [movSearch, setMovSearch] = useState('');
@@ -120,9 +123,14 @@ export default function CounterPOSPage({
     return undefined;
   }, [posTab, showProductModal]);
 
+  const activeProducts = useMemo(
+    () => (products || []).filter((p) => p && p.is_active !== false && p.activo !== false),
+    [products]
+  );
+
   const filteredProducts = useMemo(() => {
     const q = String(posScanQuery || '').trim().toLowerCase();
-    return products.filter((p) => {
+    return activeProducts.filter((p) => {
       if (category !== 'Todo' && resolveProductCategoryKey(p.categoria, p.nombre) !== category) {
         return false;
       }
@@ -130,12 +138,12 @@ export default function CounterPOSPage({
       const hay = `${p.nombre || ''} ${p.barcode || ''} ${p.sku || ''} ${p.categoria || ''}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [products, category, posScanQuery]);
+  }, [activeProducts, category, posScanQuery]);
 
   const handlePosBarcodeSubmit = (rawCode) => {
     const code = String(rawCode || posScanQuery || '').trim();
     if (!code) return;
-    const exact = findProductByBarcode(products, code);
+    const exact = findProductByBarcode(activeProducts, code);
     const match =
       exact ||
       (filteredProducts.length === 1 && code.length >= 3 ? filteredProducts[0] : null);
@@ -165,8 +173,8 @@ export default function CounterPOSPage({
   };
 
   const lowStockCount = useMemo(() => {
-    return products.filter((p) => Number(p.stock) <= Number(p.stockMinimo ?? 5)).length;
-  }, [products]);
+    return activeProducts.filter((p) => Number(p.stock) <= Number(p.stockMinimo ?? 5)).length;
+  }, [activeProducts]);
 
   const filteredInventoryMovements = useMemo(() => {
     const q = String(movSearch || '').trim().toLowerCase();
@@ -189,13 +197,13 @@ export default function CounterPOSPage({
       ['agua', 'energetica', 'electrolitos'].includes(
         resolveProductCategoryKey(product?.categoria, product?.nombre)
       );
-    const ordered = [...products].sort((a, b) => {
+    const ordered = [...activeProducts].sort((a, b) => {
       const aDrink = isDrinkCategory(a) ? 0 : 1;
       const bDrink = isDrinkCategory(b) ? 0 : 1;
       return aDrink - bDrink;
     });
     return ordered.filter((p) => (onlyDrinksFilter ? isDrinkCategory(p) : true));
-  }, [products, onlyDrinksFilter]);
+  }, [activeProducts, onlyDrinksFilter]);
 
   const countPreview = useMemo(() => {
     let missingUnits = 0;
@@ -574,7 +582,7 @@ export default function CounterPOSPage({
               className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold hover:opacity-90 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
-              Nueva mercancía
+              Nuevo Producto
             </button>
           )}
         </div>
@@ -1266,19 +1274,61 @@ export default function CounterPOSPage({
                   }`}
                 >
                   {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setEditingProduct(p);
-                        setShowProductModal(true);
-                      }}
-                      title="Editar producto o precio"
-                      className="absolute top-3 right-3 z-10 rounded-lg border border-neutral-200 bg-white/95 p-1.5 text-neutral-600 hover:border-neutral-950 hover:text-neutral-950 cursor-pointer shadow-xs"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setEditingProduct(p);
+                          setShowProductModal(true);
+                        }}
+                        title="Editar producto o precio"
+                        className="rounded-lg border border-neutral-200 bg-white/95 p-1.5 text-neutral-600 hover:border-neutral-950 hover:text-neutral-950 cursor-pointer shadow-xs"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      {onDeleteProduct && (
+                        <button
+                          type="button"
+                          disabled={deletingProdId === p.id}
+                          onClick={async (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (confirmDeleteProdId !== p.id) {
+                              setConfirmDeleteProdId(p.id);
+                              setTimeout(() => {
+                                setConfirmDeleteProdId((cur) => (cur === p.id ? null : cur));
+                              }, 3500);
+                              return;
+                            }
+                            setDeletingProdId(p.id);
+                            try {
+                              await onDeleteProduct(p);
+                              setConfirmDeleteProdId(null);
+                            } finally {
+                              setDeletingProdId(null);
+                            }
+                          }}
+                          title={
+                            confirmDeleteProdId === p.id
+                              ? 'Clic de nuevo para confirmar eliminación'
+                              : 'Eliminar producto'
+                          }
+                          className={`rounded-lg border p-1.5 cursor-pointer shadow-xs transition ${
+                            confirmDeleteProdId === p.id
+                              ? 'border-red-600 bg-red-600 text-white px-2 text-[10px] font-black'
+                              : 'border-neutral-200 bg-white/95 text-neutral-500 hover:border-red-500 hover:text-red-600'
+                          }`}
+                        >
+                          {confirmDeleteProdId === p.id ? (
+                            'Confirmar'
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
+                    </div>
                   )}
 
                   <button
@@ -1544,27 +1594,44 @@ export default function CounterPOSPage({
       {showProductModal && (
         <ProductFormModal
           product={editingProduct}
-          products={products}
+          products={activeProducts}
           theme={theme}
           onClose={() => {
             setShowProductModal(false);
             setEditingProduct(null);
           }}
-          onSaveProduct={(saved) => {
-            onSaveProduct(saved);
-            setShowProductModal(false);
-            setEditingProduct(null);
+          onSaveProduct={async (saved) => {
+            const res = await onSaveProduct?.(saved);
+            if (res !== false && res?.ok !== false) {
+              setShowProductModal(false);
+              setEditingProduct(null);
+            }
+            return res;
           }}
-          onRestockAndPrice={({ product, addUnits, newPrice }) => {
-            onSaveProduct({
+          onDeleteProduct={
+            onDeleteProduct
+              ? async (prod) => {
+                  const res = await onDeleteProduct(prod);
+                  if (res !== false && res?.ok !== false) {
+                    setShowProductModal(false);
+                    setEditingProduct(null);
+                  }
+                  return res;
+                }
+              : undefined
+          }
+          onRestockAndPrice={async ({ product, addUnits, newPrice }) => {
+            const res = await onSaveProduct?.({
               ...product,
               stock: (Number(product.stock) || 0) + addUnits,
               precioMXN: newPrice,
               _movementType: 'Entrada de producto',
               _addedUnits: addUnits,
             });
-            setShowProductModal(false);
-            setEditingProduct(null);
+            if (res !== false && res?.ok !== false) {
+              setShowProductModal(false);
+              setEditingProduct(null);
+            }
           }}
         />
       )}

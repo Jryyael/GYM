@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Barcode, PackagePlus, X } from 'lucide-react';
+import { Barcode, PackagePlus, Trash2, X } from 'lucide-react';
 import { formatMXN } from '../utils/storage';
 import ImagePickerField from './ImagePickerField';
 import ProductCategoryBadge, {
@@ -15,6 +15,7 @@ export default function ProductFormModal({
   theme,
   onClose,
   onSaveProduct,
+  onDeleteProduct,
   onRestockAndPrice,
 }) {
   const isEditing = Boolean(product);
@@ -43,6 +44,8 @@ export default function ProductFormModal({
 
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const handleSelectExisting = (id) => {
     setSelectedExistingId(id);
@@ -50,9 +53,9 @@ export default function ProductFormModal({
     if (found) setUpdatedPrice(found.precioMXN);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || isDeleting) return;
 
     if (!isEditing && mode === 'restock') {
       if (!selectedExisting) {
@@ -72,14 +75,17 @@ export default function ProductFormModal({
 
       setIsSubmitting(true);
       setError('');
-      setTimeout(() => {
-        onRestockAndPrice?.({
+      try {
+        await onRestockAndPrice?.({
           product: selectedExisting,
           addUnits: Math.round(qtyToAdd),
           newPrice: Math.round(nextPrice),
         });
+      } catch (err) {
+        setError(err?.message || 'No se pudo actualizar el stock.');
+      } finally {
         setIsSubmitting(false);
-      }, 160);
+      }
       return;
     }
 
@@ -92,10 +98,14 @@ export default function ProductFormModal({
     setIsSubmitting(true);
     setError('');
 
-    setTimeout(() => {
+    try {
       const categoryLabel = getCategoryDisplayLabel(categoria, cleanName);
-      onSaveProduct({
-        id: product?.id || `PRD-${Math.floor(20 + Math.random() * 79)}`,
+      const generatedId = `PRD-${Date.now().toString(36).toUpperCase()}-${Math.random()
+        .toString(36)
+        .slice(2, 5)
+        .toUpperCase()}`;
+      const res = await onSaveProduct({
+        id: product?.id || generatedId,
         barcode: barcode.trim(),
         sku: sku.trim(),
         nombre: cleanName,
@@ -110,9 +120,36 @@ export default function ProductFormModal({
           : {}),
         imagenUrl,
         activo: product?.activo !== false,
+        is_active: product?.is_active !== false,
       });
+      if (res === false || res?.ok === false) {
+        setError(res?.message || 'No se pudo guardar el producto.');
+      }
+    } catch (err) {
+      setError(err?.message || 'Error al guardar producto.');
+    } finally {
       setIsSubmitting(false);
-    }, 180);
+    }
+  };
+
+  const handleDeleteClick = async () => {
+    if (!product?.id || !onDeleteProduct || isDeleting || isSubmitting) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setIsDeleting(true);
+    setError('');
+    try {
+      const res = await onDeleteProduct(product);
+      if (res === false || res?.ok === false) {
+        setError(res?.message || 'No se pudo eliminar el producto.');
+      }
+    } catch (err) {
+      setError(err?.message || 'Error al eliminar producto.');
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -397,28 +434,53 @@ export default function ProductFormModal({
             </>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-200">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              style={theme?.buttonStyle}
-              className="rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50 hover:opacity-90 cursor-pointer"
-            >
-              {isSubmitting
-                ? 'Guardando...'
-                : !isEditing && mode === 'restock'
-                ? 'Actualizar stock y precio'
-                : isEditing
-                ? 'Guardar cambios'
-                : 'Crear mercancía'}
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-200">
+            <div>
+              {isEditing && onDeleteProduct && (
+                <button
+                  type="button"
+                  disabled={isDeleting || isSubmitting}
+                  onClick={handleDeleteClick}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
+                    confirmDelete
+                      ? 'border-red-600 bg-red-600 text-white hover:bg-red-700'
+                      : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                  }`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {isDeleting
+                    ? 'Eliminando...'
+                    : confirmDelete
+                    ? 'Confirmar eliminar'
+                    : 'Eliminar'}
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                disabled={isSubmitting || isDeleting}
+                onClick={onClose}
+                className="rounded-xl border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting || isDeleting}
+                style={theme?.buttonStyle}
+                className="rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50 hover:opacity-90 cursor-pointer"
+              >
+                {isSubmitting
+                  ? 'Guardando...'
+                  : !isEditing && mode === 'restock'
+                  ? 'Actualizar stock y precio'
+                  : isEditing
+                  ? 'Guardar cambios'
+                  : 'Crear producto'}
+              </button>
+            </div>
           </div>
         </form>
       </div>

@@ -1,4 +1,5 @@
 import { toISODate } from './memberEnrich.js';
+import { getExpensePaymentMethodLabel, getPnlExpenseCategoryLabel } from './pnlUtils.js';
 
 function escapeCsvCell(value) {
   const str = String(value ?? '');
@@ -177,7 +178,11 @@ export function exportPnlToCSV({ periodLabel = '', periodKey = 'todos', pnl }) {
 
   const byCat = pnl.expenses?.byCategory || {};
   Object.entries(byCat).forEach(([cat, amt]) => {
-    rows.push([cat, 'Gasto Operativo (-)', (-Math.abs(Number(amt) || 0)).toFixed(2)]);
+    rows.push([
+      getPnlExpenseCategoryLabel(cat),
+      'Gasto Operativo (-)',
+      (-Math.abs(Number(amt) || 0)).toFixed(2),
+    ]);
   });
   rows.push([
     'TOTAL GASTOS OPERATIVOS (-)',
@@ -195,15 +200,15 @@ export function exportPnlToCSV({ periodLabel = '', periodKey = 'todos', pnl }) {
   if (items.length > 0) {
     rows.push(['', '', '']);
     rows.push(['DETALLE DE GASTOS OPERATIVOS DEL PERIODO', '', '']);
-    rows.push(['Fecha', 'Categoría', 'Concepto', 'Fijo Recurrente', 'Monto MXN', 'Notas']);
+    rows.push(['Fecha', 'Categoría', 'Concepto', 'Método / Origen', 'Fijo Recurrente', 'Monto MXN']);
     items.forEach((exp) => {
       rows.push([
         exp.expense_date || '',
-        exp.category || '',
+        getPnlExpenseCategoryLabel(exp.category),
         exp.concept || '',
+        getExpensePaymentMethodLabel(exp.payment_method || exp.metodo),
         exp.is_recurring ? 'Sí' : 'No',
         Number(exp.amount || 0).toFixed(2),
-        exp.notes || '',
       ]);
     });
   }

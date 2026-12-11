@@ -1,4 +1,17 @@
+import {
+  COACH_OSVALDO_WARMUP_NOTICE,
+  EXERCISE_EQUIPMENT_TYPES,
+  EXERCISE_MUSCLE_GROUPS,
+  PRELOADED_102_EXERCISES,
+} from '../data/gymExercises102.js';
 import { normalizeText } from './memberEnrich.js';
+
+export {
+  COACH_OSVALDO_WARMUP_NOTICE,
+  EXERCISE_EQUIPMENT_TYPES,
+  EXERCISE_MUSCLE_GROUPS,
+  PRELOADED_102_EXERCISES,
+};
 
 export const EXERCISE_GROUP_MACHINES = 'Máquinas';
 export const EXERCISE_GROUP_FREE_WEIGHTS = 'Peso libre';
@@ -439,21 +452,80 @@ function resolveCatalogGroupForMachine(machine) {
   return EXERCISE_GROUP_MACHINES;
 }
 
-/**
- * Agrupa el catálogo real desde `public.gym_machines` filtrado en:
- * `Máquinas`, `Peso libre` y `Calistenia / Sin equipo`.
- */
-export function buildGroupedExerciseCatalog(machines = []) {
-  const activeRealMachines = [...(machines || [])]
-    .filter(
-      (m) =>
-        m &&
-        m.is_active !== false &&
-        (!m.estado || m.estado === 'activa') &&
-        isExerciseEquipmentRecord(m)
-    )
-    .sort((a, b) => Number(a?.sort_order ?? 999) - Number(b?.sort_order ?? 999));
+function resolveEquipmentTypeForItem(rawType = '', name = '') {
+  const combined = normalizeText(`${rawType} ${name}`);
+  if (combined.includes('smith')) return 'Smith';
+  if (combined.includes('polea') || combined.includes('crossover') || combined.includes('jalon') || combined.includes('face pull')) {
+    return 'Polea';
+  }
+  if (combined.includes('mancuerna')) return 'Mancuernas';
+  if (combined.includes('barra')) return 'Barra';
+  if (
+    combined.includes('peso corporal') ||
+    combined.includes('calisten') ||
+    combined.includes('sin equipo') ||
+    /lagartija|flexion|plancha|dominada|fondo|burpee|escalador|ab wheel|rueda/i.test(combined)
+  ) {
+    return 'Peso Corporal';
+  }
+  return 'Máquina';
+}
 
+function resolveMuscleGroupForItem(rawMuscle = '', name = '') {
+  const cleanRaw = normalizeText(rawMuscle);
+  const direct = EXERCISE_MUSCLE_GROUPS.find((mg) => normalizeText(mg) === cleanRaw);
+  if (direct) return direct;
+  const hay = normalizeText(`${rawMuscle} ${name}`);
+  if (hay.includes('femoral') || hay.includes('isquio') || hay.includes('peso muerto')) return 'Femoral';
+  if (hay.includes('gluteo') || hay.includes('hip thrust') || hay.includes('abduccion') || hay.includes('patada')) {
+    return 'Glúteos';
+  }
+  if (
+    hay.includes('cuadriceps') ||
+    hay.includes('sentadilla') ||
+    hay.includes('prensa') ||
+    hay.includes('hack') ||
+    hay.includes('extension de cuadriceps') ||
+    hay.includes('desplante') ||
+    hay.includes('zancada')
+  ) {
+    return 'Cuádriceps';
+  }
+  if (hay.includes('pantorrilla') || hay.includes('gemelo') || hay.includes('talones') || hay.includes('soleo')) {
+    return 'Pantorrilla';
+  }
+  if (hay.includes('pecho') || hay.includes('pectoral') || hay.includes('peck deck') || hay.includes('lagartija')) {
+    return 'Pecho';
+  }
+  if (hay.includes('espalda') || hay.includes('dorsal') || hay.includes('remo') || hay.includes('jalon') || hay.includes('dominada')) {
+    return 'Espalda';
+  }
+  if (hay.includes('hombro') || hay.includes('deltoid') || hay.includes('militar') || hay.includes('arnold') || hay.includes('lateral')) {
+    return 'Hombro';
+  }
+  if (hay.includes('bicep') || hay.includes('martillo') || hay.includes('scott') || hay.includes('chin-up')) {
+    return 'Bíceps';
+  }
+  if (hay.includes('tricep') || hay.includes('frances') || hay.includes('copa') || hay.includes('fondo')) {
+    return 'Tríceps';
+  }
+  if (hay.includes('abdomen') || hay.includes('crunch') || hay.includes('plancha') || hay.includes('oblicuo') || hay.includes('core')) {
+    return 'Abdomen';
+  }
+  return 'Pecho';
+}
+
+function mapEquipmentTypeToCatalogGroup(eqType = '') {
+  if (eqType === 'Peso Corporal') return EXERCISE_GROUP_CALISTHENICS;
+  if (eqType === 'Barra' || eqType === 'Mancuernas') return EXERCISE_GROUP_FREE_WEIGHTS;
+  return EXERCISE_GROUP_MACHINES;
+}
+
+/**
+ * Agrupa el catálogo real desde `public.gym_exercises` (102 ejercicios) + `public.gym_machines`
+ * sin mobiliario, clasificado por `muscle_group`, `equipment_type` y grupo general.
+ */
+export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
   const machineItems = [];
   const freeWeightItems = [];
   const calisthenicsItems = [];
@@ -466,16 +538,67 @@ export function buildGroupedExerciseCatalog(machines = []) {
     targetArr.push(item);
   };
 
+  // 1. Priorizar catálogo oficial de 102 ejercicios (`public.gym_exercises` o fallback local)
+  const sourceExercises =
+    Array.isArray(gymExercises) && gymExercises.length > 0
+      ? gymExercises.filter((e) => e && e.is_active !== false)
+      : PRELOADED_102_EXERCISES;
+
+  sourceExercises.forEach((ex, idx) => {
+    const name = String(ex.name || ex.nombre || 'Ejercicio').trim();
+    const eqType = resolveEquipmentTypeForItem(ex.equipment_type, name);
+    const muscleGroup = resolveMuscleGroupForItem(ex.muscle_group || ex.muscle, name);
+    const group = mapEquipmentTypeToCatalogGroup(eqType);
+    const machineName = String(ex.machine_name || eqType).trim();
+    const entry = {
+      key: `ex102-${ex.id || idx + 1}`,
+      sourceType: group === EXERCISE_GROUP_CALISTHENICS ? 'calistenia' : 'machine',
+      machineId: null,
+      exerciseId: ex.id || `EX-${idx + 1}`,
+      category: group,
+      muscle: muscleGroup,
+      muscle_group: muscleGroup,
+      equipment_type: eqType,
+      machine_name: machineName,
+      name,
+      notes: String(ex.notes || '').trim(),
+      quantity: null,
+      defaultSeries: '4',
+      defaultReps: /plancha|seg|min/i.test(`${name} ${ex.notes || ''}`) ? '45 seg' : '10-12',
+      defaultRest: '60s',
+      fromCloud: Boolean(Array.isArray(gymExercises) && gymExercises.length > 0),
+    };
+    if (group === EXERCISE_GROUP_FREE_WEIGHTS) registerItem(entry, freeWeightItems);
+    else if (group === EXERCISE_GROUP_CALISTHENICS) registerItem(entry, calisthenicsItems);
+    else registerItem(entry, machineItems);
+  });
+
+  // 2. Complementar con máquinas activas propias de `public.gym_machines` (excluyendo mobiliario)
+  const activeRealMachines = [...(machines || [])]
+    .filter(
+      (m) =>
+        m &&
+        m.is_active !== false &&
+        (!m.estado || m.estado === 'activa') &&
+        isExerciseEquipmentRecord(m)
+    )
+    .sort((a, b) => Number(a?.sort_order ?? 999) - Number(b?.sort_order ?? 999));
+
   activeRealMachines.forEach((m) => {
     const group = resolveCatalogGroupForMachine(m);
     const name = String(m.name || m.nombre || 'Equipo').trim();
+    const eqType = resolveEquipmentTypeForItem(m.equipment_type || m.category, name);
+    const muscleGroup = resolveMuscleGroupForItem(m.grupoMuscular || m.category, name);
     const entry = {
       key: `db-${m.id || name}`,
       sourceType: group === EXERCISE_GROUP_CALISTHENICS ? 'calistenia' : 'machine',
       machineId: m.id || null,
       category: group,
       originalCategory: m.category || '',
-      muscle: m.grupoMuscular || '',
+      muscle: muscleGroup,
+      muscle_group: muscleGroup,
+      equipment_type: eqType,
+      machine_name: name,
       name,
       notes: String(m.notes || m.notas || '').trim(),
       quantity: Number(m.quantity ?? m.unidadesTotales ?? 1) || 1,
@@ -489,29 +612,6 @@ export function buildGroupedExerciseCatalog(machines = []) {
     else if (group === EXERCISE_GROUP_CALISTHENICS) registerItem(entry, calisthenicsItems);
     else registerItem(entry, machineItems);
   });
-
-  if (machineItems.length === 0) {
-    PRELOADED_FALLBACK_MACHINES.forEach((ex) =>
-      registerItem(
-        { ...ex, sourceType: 'machine', machineId: null, quantity: null, fromCloud: false },
-        machineItems
-      )
-    );
-  }
-
-  PRELOADED_FREE_WEIGHT_EXERCISES.forEach((ex) =>
-    registerItem(
-      { ...ex, sourceType: 'calistenia', machineId: null, quantity: null, fromCloud: false },
-      freeWeightItems
-    )
-  );
-
-  PRELOADED_CALISTHENICS_EXERCISES.forEach((ex) =>
-    registerItem(
-      { ...ex, sourceType: 'calistenia', machineId: null, quantity: null, fromCloud: false },
-      calisthenicsItems
-    )
-  );
 
   return {
     byGroup: {
