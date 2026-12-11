@@ -2656,6 +2656,164 @@ export async function deleteStreakRouletteInCloud(id: string): Promise<{ ok: boo
   }
 }
 
+export async function fetchGymExpensesFromCloud(gymId = 'default'): Promise<{
+  ok: boolean;
+  expenses: Record<string, any>[];
+  errorCode?: string;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, expenses: [], errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    const { data, error } = await client
+      .from('gym_expenses')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .order('expense_date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(2000);
+    if (error) {
+      return {
+        ok: error.code === '42P01' || error.code === 'PGRST205',
+        expenses: [],
+        errorCode: error.code,
+        message: error.message,
+      };
+    }
+    return {
+      ok: true,
+      expenses: Array.isArray(data) ? data : [],
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      expenses: [],
+      message: err instanceof Error ? err.message : 'Error consultando gastos operativos.',
+    };
+  }
+}
+
+export async function upsertGymExpenseInCloud(
+  expense: Record<string, any>
+): Promise<{
+  ok: boolean;
+  expense?: Record<string, any> | null;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const client = getSupabaseClient();
+  const nowIso = new Date().toISOString();
+  const effectiveGymId = resolveCloudGymFilterId(expense?.gym_id || 'default');
+  const row = {
+    id: String(expense?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
+    gym_id: effectiveGymId,
+    category: String(expense?.category || 'Otros').trim(),
+    concept: String(expense?.concept || '').trim(),
+    amount: Math.max(0, Number(expense?.amount) || 0),
+    expense_date: String(expense?.expense_date || nowIso.slice(0, 10)).slice(0, 10),
+    is_recurring: Boolean(expense?.is_recurring),
+    notes: String(expense?.notes || '').trim(),
+    created_at: expense?.created_at || nowIso,
+    updated_at: nowIso,
+  };
+  if (!client) {
+    return { ok: true, expense: row, message: 'Gasto guardado localmente.' };
+  }
+  try {
+    const { data, error } = await client
+      .from('gym_expenses')
+      .upsert(row, { onConflict: 'id' })
+      .select()
+      .single();
+    if (error) {
+      const missingTable =
+        error.code === '42P01' ||
+        error.code === 'PGRST205' ||
+        /relation .*gym_expenses.* does not exist/i.test(error.message || '');
+      if (missingTable) {
+        return { ok: true, expense: row, message: 'Gasto guardado localmente (pendiente tabla SQL).' };
+      }
+      return {
+        ok: false,
+        errorCode: error.code || 'EXPENSE_UPSERT_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+    return { ok: true, expense: data || row, message: 'Gasto operativo guardado en la nube.' };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error guardando gasto operativo.';
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+export async function upsertGymExpensesBatchInCloud(
+  expenses: Record<string, any>[] = []
+): Promise<{
+  ok: boolean;
+  expenses?: Record<string, any>[];
+  message: string;
+}> {
+  const safeList = Array.isArray(expenses) ? expenses.filter((e) => e && e.concept) : [];
+  if (safeList.length === 0) return { ok: true, expenses: [], message: 'Sin gastos para clonar.' };
+  const nowIso = new Date().toISOString();
+  const rows = safeList.map((expense) => ({
+    id: String(expense?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
+    gym_id: resolveCloudGymFilterId(expense?.gym_id || 'default'),
+    category: String(expense?.category || 'Otros').trim(),
+    concept: String(expense?.concept || '').trim(),
+    amount: Math.max(0, Number(expense?.amount) || 0),
+    expense_date: String(expense?.expense_date || nowIso.slice(0, 10)).slice(0, 10),
+    is_recurring: Boolean(expense?.is_recurring),
+    notes: String(expense?.notes || '').trim(),
+    created_at: expense?.created_at || nowIso,
+    updated_at: nowIso,
+  }));
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: true, expenses: rows, message: 'Gastos fijos clonados localmente.' };
+  }
+  try {
+    const { data, error } = await client
+      .from('gym_expenses')
+      .upsert(rows, { onConflict: 'id' })
+      .select();
+    if (error) {
+      const missingTable = error.code === '42P01' || error.code === 'PGRST205';
+      if (missingTable) {
+        return { ok: true, expenses: rows, message: 'Gastos fijos clonados localmente.' };
+      }
+      return { ok: false, message: error.message };
+    }
+    return { ok: true, expenses: Array.isArray(data) ? data : rows, message: 'Gastos fijos clonados en la nube.' };
+  } catch (err: any) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Error clonando gastos.' };
+  }
+}
+
+export async function deleteGymExpenseInCloud(id: string): Promise<{ ok: boolean; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client || !id) return { ok: false };
+  try {
+    const { error } = await client.from('gym_expenses').delete().eq('id', id);
+    if (error && (error.code === '42P01' || error.code === 'PGRST205')) {
+      return { ok: true };
+    }
+    return { ok: !error, message: error?.message };
+  } catch (err: any) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Error eliminando gasto.' };
+  }
+}
+
 export function subscribeRealtimeStreakRoulettes(
   gymId: string,
   onRemoteRoulettesChange: (payload: any) => void
@@ -2734,6 +2892,7 @@ export async function pullGymDataFromCloud(
   members?: Record<string, any>[];
   memberFingerprints?: Record<string, any>[];
   streakRoulettes?: Record<string, any>[];
+  gymExpenses?: Record<string, any>[];
   accessLogs?: Record<string, any>[];
   announcements?: Record<string, any>[];
   coachRequests?: Record<string, any>[];
@@ -2759,6 +2918,7 @@ export async function pullGymDataFromCloud(
       memberRoutinesRes,
       memberFingerprintsRes,
       streakRoulettesRes,
+      gymExpensesRes,
     ] = await Promise.all([
         client
           .from('members')
@@ -2786,6 +2946,7 @@ export async function pullGymDataFromCloud(
         fetchMemberRoutinesFromCloud(effectiveGymId),
         fetchMemberFingerprintsFromCloud(effectiveGymId),
         fetchStreakRoulettesFromCloud(effectiveGymId),
+        fetchGymExpensesFromCloud(effectiveGymId),
       ]);
 
     if (membersRes.error) {
@@ -2875,6 +3036,7 @@ export async function pullGymDataFromCloud(
       members: hydratedMembers,
       memberFingerprints: extraFingerprints,
       ...(streakRoulettesRes?.ok ? { streakRoulettes: streakRoulettesRes.roulettes } : {}),
+      ...(gymExpensesRes?.ok ? { gymExpenses: gymExpensesRes.expenses } : {}),
       accessLogs,
       announcements,
       coachRequests: coachReqRes?.requests || [],
@@ -2984,6 +3146,11 @@ export function subscribeRealtimeGym(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'member_routines' },
         (payload: any) => notifyTableChange('member_routines', payload)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'gym_expenses', filter: gymFilter },
+        (payload: any) => notifyTableChange('gym_expenses', payload)
       )
       .subscribe();
 

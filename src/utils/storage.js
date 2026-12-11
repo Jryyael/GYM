@@ -682,6 +682,7 @@ export function syncScopedGymStorage(state) {
       JSON.stringify({
         transactions: byGym(state.transactions),
         expenses: byGym(state.expenses),
+        gymExpenses: byGym(state.gymExpenses),
         inventoryMovements: byGym(state.inventoryMovements),
       })
     );
@@ -762,6 +763,7 @@ export function getDefaultGymState() {
     apparelEnabled: true,
     transactions: [],
     expenses: [],
+    gymExpenses: [],
     shiftHistory: [],
     inventoryMovements: [],
     machines: [],
@@ -1177,6 +1179,10 @@ export function normalizeLoadedState(parsed) {
     ),
     streakRoulettes: stampCollectionGymId(
       Array.isArray(parsed.streakRoulettes) ? parsed.streakRoulettes : [],
+      activeGymId
+    ),
+    gymExpenses: stampCollectionGymId(
+      Array.isArray(parsed.gymExpenses) ? parsed.gymExpenses : [],
       activeGymId
     ),
     coaches: stampCollectionGymId(

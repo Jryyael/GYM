@@ -237,6 +237,21 @@ CREATE TABLE IF NOT EXISTS public.movements (
 );
 CREATE INDEX IF NOT EXISTS idx_movements_gym_fecha ON public.movements(gym_id, fecha);
 
+-- 7B. Gastos Operativos (Estado de Resultados / P&L en Reportes Admin)
+CREATE TABLE IF NOT EXISTS public.gym_expenses (
+  id TEXT PRIMARY KEY,
+  gym_id TEXT NOT NULL DEFAULT 'default',
+  category TEXT NOT NULL DEFAULT 'Otros',
+  concept TEXT NOT NULL,
+  amount NUMERIC(10,2) NOT NULL DEFAULT 0,
+  expense_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  is_recurring BOOLEAN NOT NULL DEFAULT FALSE,
+  notes TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_gym_expenses_gym_date ON public.gym_expenses(gym_id, expense_date DESC);
+
 -- 8. Cortes de Caja y Turnos por Gimnasio
 CREATE TABLE IF NOT EXISTS public.shifts (
   id TEXT NOT NULL,
@@ -539,7 +554,7 @@ BEGIN
   FOR tbl IN
     SELECT unnest(ARRAY[
       'gyms', 'support_tickets', 'gym_requests', 'gym_settings', 'members', 'member_fingerprints', 'streak_roulettes', 'staff',
-      'inventory', 'products', 'movements', 'shifts', 'machines', 'gym_machines', 'routines', 'member_routines',
+      'inventory', 'products', 'movements', 'gym_expenses', 'shifts', 'machines', 'gym_machines', 'routines', 'member_routines',
       'access_logs', 'checkins', 'announcements', 'coaches', 'coach_requests', 'gym_snapshots'
     ])
   LOOP
@@ -553,7 +568,7 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
-    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.member_fingerprints, public.streak_roulettes, public.movements, public.shifts, public.gym_machines, public.member_routines, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
+    EXECUTE 'ALTER PUBLICATION supabase_realtime ADD TABLE public.gyms, public.support_tickets, public.gym_requests, public.gym_settings, public.members, public.member_fingerprints, public.streak_roulettes, public.movements, public.gym_expenses, public.shifts, public.gym_machines, public.member_routines, public.access_logs, public.checkins, public.announcements, public.coaches, public.coach_requests, public.gym_snapshots';
   END IF;
 EXCEPTION WHEN OTHERS THEN
   NULL;

@@ -148,6 +148,7 @@ import {
   closeSeasonAndCrownChampionInCloud,
   closeShiftResetCloudOccupancyAndRoutines,
   createCoachRequestInCloud,
+  deleteGymExpenseInCloud,
   deleteStreakRouletteInCloud,
   ensureValidUuid,
   fetchCoachesFromCloud,
@@ -177,6 +178,8 @@ import {
   updateMemberPhoneInCloud,
   updateMemberProfileInCloud,
   upsertCoachInCloud,
+  upsertGymExpenseInCloud,
+  upsertGymExpensesBatchInCloud,
   upsertGymMachineInCloud,
   upsertGymMasterToCloud,
   upsertMemberRoutineInCloud,
@@ -446,6 +449,10 @@ export default function App() {
   const scopedStreakRoulettes = useMemo(
     () => filterCollectionByGymId(gymState.streakRoulettes || [], activeGymId),
     [gymState.streakRoulettes, activeGymId]
+  );
+  const scopedGymExpenses = useMemo(
+    () => filterCollectionByGymId(gymState.gymExpenses || [], activeGymId),
+    [gymState.gymExpenses, activeGymId]
   );
 
   const theme = useMemo(
@@ -1045,6 +1052,9 @@ export default function App() {
           : {}),
         ...(Array.isArray(cloudData.streakRoulettes)
           ? { streakRoulettes: cloudData.streakRoulettes }
+          : {}),
+        ...(Array.isArray(cloudData.gymExpenses)
+          ? { gymExpenses: cloudData.gymExpenses }
           : {}),
         accessLogs: nextLogs,
       };
@@ -2713,6 +2723,86 @@ export default function App() {
       await deleteStreakRouletteInCloud(id);
     }
     showToast('Ruleta eliminada de la cola.');
+  };
+
+  const handleSaveGymExpense = async (payload) => {
+    const nowIso = new Date().toISOString();
+    const localId =
+      payload?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    const draft = {
+      ...payload,
+      id: localId,
+      gym_id: activeGymId,
+      created_at: payload?.created_at || nowIso,
+      updated_at: nowIso,
+    };
+
+    commitGymState((prev) => {
+      const prevList = Array.isArray(prev.gymExpenses) ? prev.gymExpenses : [];
+      return {
+        ...prev,
+        gymExpenses: [draft, ...prevList.filter((e) => e.id !== localId)],
+      };
+    });
+
+    if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+      const cloudRes = await upsertGymExpenseInCloud(draft);
+      if (cloudRes?.ok && cloudRes.expense) {
+        commitGymState((prev) => {
+          const prevList = Array.isArray(prev.gymExpenses) ? prev.gymExpenses : [];
+          return {
+            ...prev,
+            gymExpenses: [
+              cloudRes.expense,
+              ...prevList.filter((e) => e.id !== cloudRes.expense.id && e.id !== localId),
+            ],
+          };
+        });
+        return { ok: true, expense: cloudRes.expense };
+      }
+      if (cloudRes && !cloudRes.ok) {
+        return { ok: false, message: cloudRes.message };
+      }
+    }
+    return { ok: true, expense: draft };
+  };
+
+  const handleCloneRecurringExpenses = async (clonedList = []) => {
+    const safeList = (Array.isArray(clonedList) ? clonedList : []).map((e) => ({
+      ...e,
+      gym_id: activeGymId,
+    }));
+    if (safeList.length === 0) return { ok: true, expenses: [] };
+
+    commitGymState((prev) => {
+      const prevList = Array.isArray(prev.gymExpenses) ? prev.gymExpenses : [];
+      const ids = new Set(safeList.map((e) => e.id));
+      return {
+        ...prev,
+        gymExpenses: [...safeList, ...prevList.filter((e) => !ids.has(e.id))],
+      };
+    });
+
+    if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+      const cloudRes = await upsertGymExpensesBatchInCloud(safeList);
+      if (!cloudRes?.ok) {
+        return { ok: false, message: cloudRes?.message || 'Error clonando en Supabase.' };
+      }
+      return { ok: true, expenses: cloudRes.expenses || safeList };
+    }
+    return { ok: true, expenses: safeList };
+  };
+
+  const handleDeleteGymExpense = async (expenseId) => {
+    if (!expenseId) return { ok: false };
+    commitGymState((prev) => ({
+      ...prev,
+      gymExpenses: (prev.gymExpenses || []).filter((e) => e.id !== expenseId),
+    }));
+    if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+      await deleteGymExpenseInCloud(expenseId);
+    }
+    return { ok: true };
   };
 
   const handleOpenCashShift = (payload = {}) => {
@@ -4909,12 +4999,17 @@ export default function App() {
 
         {activeTab === 'reports' && isAdmin && canViewCharts && (
           <ReportsAndCutsPage
+            gymId={activeGymId}
             transactions={gymState.transactions}
             expenses={gymState.expenses}
+            gymExpenses={scopedGymExpenses}
             shiftHistory={gymState.shiftHistory}
             accessLogs={scopedAccessLogs}
             members={scopedMembers}
             theme={theme}
+            onSaveGymExpense={handleSaveGymExpense}
+            onCloneRecurringExpenses={handleCloneRecurringExpenses}
+            onDeleteGymExpense={handleDeleteGymExpense}
             onCancelPosSale={
               canDeleteHistory
                 ? (saleId) => {

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Award, BarChart3, Clock, FileDown, TrendingUp, UserCheck, Users, X } from 'lucide-react';
+import ProfitAndLossSection from '../components/ProfitAndLossSection';
 import RevenueMembersChart from '../components/RevenueMembersChart';
 import { computeCashSummary } from '../services/gymApi';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
@@ -71,13 +72,18 @@ function resolveCutMethodMap(cut) {
 }
 
 export default function ReportsAndCutsPage({
+  gymId = 'default',
   transactions = [],
   expenses = [],
+  gymExpenses = [],
   shiftHistory = [],
   accessLogs = [],
   members = [],
   theme,
   onCancelPosSale,
+  onSaveGymExpense,
+  onCloneRecurringExpenses,
+  onDeleteGymExpense,
 }) {
   const [periodFilter, setPeriodFilter] = useState('todos'); // 'todos' | 'este_mes' | 'mes_pasado'
   const [dateFilter, setDateFilter] = useState('');
@@ -226,8 +232,12 @@ export default function ReportsAndCutsPage({
       const m = iso.slice(0, 7);
       if (/^\d{4}-\d{2}$/.test(m)) months.add(m);
     });
+    (gymExpenses || []).forEach((exp) => {
+      const m = String(exp?.expense_date || exp?.fecha || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(m)) months.add(m);
+    });
     return Array.from(months).sort((a, b) => b.localeCompare(a));
-  }, [transactions, shiftHistory, currentMonthPrefix, prevMonthPrefix]);
+  }, [transactions, shiftHistory, gymExpenses, currentMonthPrefix, prevMonthPrefix]);
 
   // Comparativa por Turno y por Método de Pago filtrada por mes
   const comparisonStats = useMemo(() => {
@@ -488,6 +498,21 @@ export default function ReportsAndCutsPage({
           </div>
         </div>
       </section>
+
+      {/* Módulo Completo Estado de Resultados (P&L) - Solo Admin */}
+      <ProfitAndLossSection
+        gymId={gymId}
+        transactions={transactions}
+        shiftHistory={shiftHistory}
+        gymExpenses={gymExpenses}
+        selectedPeriodKey={comparisonMonth}
+        onChangePeriodKey={setComparisonMonth}
+        availableMonths={availableComparisonMonths}
+        formatPeriodLabel={formatMonthLabel}
+        onSaveGymExpense={onSaveGymExpense}
+        onCloneRecurringExpenses={onCloneRecurringExpenses}
+        onDeleteGymExpense={onDeleteGymExpense}
+      />
 
       {/* Comparativo de Ingresos por Turno y Método de Pago */}
       <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4 shadow-2xs">

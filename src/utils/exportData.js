@@ -163,6 +163,58 @@ export function exportCashRegisterToCSV(payload) {
   return triggerBrowserDownload(filename, csv, 'text/csv;charset=utf-8;');
 }
 
+export function exportPnlToCSV({ periodLabel = '', periodKey = 'todos', pnl }) {
+  if (!pnl) return false;
+  const rows = [
+    ['ESTADO DE RESULTADOS (P&L) · BLACK HORSE', periodLabel || periodKey, ''],
+    ['Concepto / Rubro', 'Tipo / Categoría', 'Monto MXN'],
+    ['Membresías y Planes', 'Ingreso (+)', Number(pnl.income?.membresias || 0).toFixed(2)],
+    ['Visitas / Pases del Día', 'Ingreso (+)', Number(pnl.income?.visitas || 0).toFixed(2)],
+    ['Inventario / Tienda', 'Ingreso (+)', Number(pnl.income?.inventario || 0).toFixed(2)],
+    ['TOTAL INGRESOS (+)', 'Subtotal Ingresos', Number(pnl.income?.totalIncome || 0).toFixed(2)],
+    ['', '', ''],
+  ];
+
+  const byCat = pnl.expenses?.byCategory || {};
+  Object.entries(byCat).forEach(([cat, amt]) => {
+    rows.push([cat, 'Gasto Operativo (-)', (-Math.abs(Number(amt) || 0)).toFixed(2)]);
+  });
+  rows.push([
+    'TOTAL GASTOS OPERATIVOS (-)',
+    'Subtotal Gastos',
+    (-Math.abs(Number(pnl.expenses?.totalExpenses || 0))).toFixed(2),
+  ]);
+  rows.push(['', '', '']);
+  rows.push([
+    pnl.netProfit >= 0 ? 'UTILIDAD NETA (=)' : 'PÉRDIDA NETA (=)',
+    `Margen Neto: ${Number(pnl.netMarginPct || 0).toFixed(1)}%`,
+    Number(pnl.netProfit || 0).toFixed(2),
+  ]);
+
+  const items = Array.isArray(pnl.expenses?.items) ? pnl.expenses.items : [];
+  if (items.length > 0) {
+    rows.push(['', '', '']);
+    rows.push(['DETALLE DE GASTOS OPERATIVOS DEL PERIODO', '', '']);
+    rows.push(['Fecha', 'Categoría', 'Concepto', 'Fijo Recurrente', 'Monto MXN', 'Notas']);
+    items.forEach((exp) => {
+      rows.push([
+        exp.expense_date || '',
+        exp.category || '',
+        exp.concept || '',
+        exp.is_recurring ? 'Sí' : 'No',
+        Number(exp.amount || 0).toFixed(2),
+        exp.notes || '',
+      ]);
+    });
+  }
+
+  const headers = ['Sección', 'Detalle', 'Importe'];
+  const csv = buildCsvContent(headers, rows);
+  const safeTag = String(periodKey || toISODate()).replace(/[^a-zA-Z0-9_-]/g, '');
+  const filename = `BlackHorse_EstadoResultados_${safeTag}.csv`;
+  return triggerBrowserDownload(filename, csv, 'text/csv;charset=utf-8;');
+}
+
 export function buildJsonBackupPayload(gymState) {
   return {
     app: 'BLACK HORSE',
