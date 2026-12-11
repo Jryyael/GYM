@@ -91,7 +91,8 @@ import {
   resolveGymPortalNotices,
 } from '../utils/portalCommunity';
 import {
-  computeEligibleRouletteParticipants,
+  computeSeasonTop100Ranking,
+  normalizeChampionSeasons,
   pickActiveNextAndLastRoulettes,
 } from '../utils/streakRoulette';
 import StreakRouletteWidget from './StreakRouletteWidget';
@@ -1782,24 +1783,20 @@ export default function MemberPortalPage({
     [streakRoulettes]
   );
 
-  const rouletteEligibleParticipants = useMemo(() => {
+  const seasonTop100 = useMemo(() => {
     const membersPool =
       member && !effectiveMembersList.some((m) => m.id === member.id)
         ? [member, ...effectiveMembersList]
         : effectiveMembersList;
-    return computeEligibleRouletteParticipants({
+    return computeSeasonTop100Ranking({
       members: membersPool,
       accessLogs: effectiveAccessLogsList,
       diasApertura: effectiveOpeningDays,
-      minStreakDays: rouletteSelection.activeRoulette?.min_streak_days || 3,
+      currentMemberId: member?.id || '',
     });
-  }, [
-    member,
-    effectiveMembersList,
-    effectiveAccessLogsList,
-    effectiveOpeningDays,
-    rouletteSelection.activeRoulette?.min_streak_days,
-  ]);
+  }, [member, effectiveMembersList, effectiveAccessLogsList, effectiveOpeningDays]);
+
+  const rouletteEligibleParticipants = seasonTop100.top100Participants;
 
   const qrMatrix = useMemo(() => {
     if (!member?.id) return [];
@@ -2631,6 +2628,11 @@ export default function MemberPortalPage({
     nextTargetName: '',
   };
 
+  const championSeasons = normalizeChampionSeasons(
+    member?.champion_seasons || member?.championSeasons
+  );
+  const isSeasonChampion = championSeasons.length > 0;
+
   const streakRouletteWidgetProps = {
     activeRoulette: rouletteSelection.activeRoulette,
     nextRoulette: rouletteSelection.nextRoulette,
@@ -2638,11 +2640,14 @@ export default function MemberPortalPage({
     eligibleParticipants: rouletteEligibleParticipants,
     currentMember: member,
     currentMemberStreak: currentStreak,
+    currentMemberRank: seasonTop100.currentMemberRank || myPosition?.rank || 0,
+    currentMemberInTop100: seasonTop100.currentMemberInTop100,
     onAutoTriggerSpin: async (roul, pool) => {
       if (!roul?.id || isOfflineEffective) return;
       const spinRes = await spinStreakRouletteInCloud({
         roulette: roul,
-        eligibleParticipants: pool,
+        eligibleParticipants: (pool || []).slice(0, 100),
+        rank1Winner: seasonTop100.rank1Winner,
         gymId: member?.gym_id || gymId,
       });
       if (spinRes?.ok && spinRes.roulette) {
@@ -2670,28 +2675,66 @@ export default function MemberPortalPage({
       className="min-h-screen bg-[#09090B] text-zinc-100 pb-28 overflow-x-hidden"
     >
       {/* Compact Sticky Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-zinc-800/90 bg-[#09090B]/95 backdrop-blur-md">
+      <header
+        className={`sticky top-0 z-30 border-b backdrop-blur-md ${
+          isSeasonChampion
+            ? 'border-amber-500/45 bg-gradient-to-r from-[#120F07]/95 via-[#09090B]/95 to-[#09090B]/95'
+            : 'border-zinc-800/90 bg-[#09090B]/95'
+        }`}
+      >
         <div className="max-w-3xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            {member?.fotoUrl ? (
-              <SafeImage
-                src={member.fotoUrl}
-                fallbackLabel={member?.nombre}
-                className="h-9 w-9 rounded-full border border-zinc-700 shrink-0"
-              />
-            ) : (
-              <div
-                style={{ borderColor: 'var(--brand-accent, #E10600)' }}
-                className="h-9 w-9 rounded-full bg-zinc-900 border flex items-center justify-center font-black text-xs text-white shrink-0"
-              >
-                {firstName.slice(0, 2).toUpperCase()}
-              </div>
-            )}
+            <div className="relative shrink-0">
+              {member?.fotoUrl ? (
+                <SafeImage
+                  src={member.fotoUrl}
+                  fallbackLabel={member?.nombre}
+                  className={`h-9 w-9 rounded-full shrink-0 ${
+                    isSeasonChampion
+                      ? 'border-2 border-amber-300 ring-2 ring-amber-400/75 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+                      : 'border border-zinc-700'
+                  }`}
+                />
+              ) : (
+                <div
+                  style={
+                    isSeasonChampion
+                      ? undefined
+                      : { borderColor: 'var(--brand-accent, #E10600)' }
+                  }
+                  className={`h-9 w-9 rounded-full flex items-center justify-center font-black text-xs text-white shrink-0 ${
+                    isSeasonChampion
+                      ? 'bg-gradient-to-br from-amber-900/60 to-zinc-900 border-2 border-amber-300 ring-2 ring-amber-400/75 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+                      : 'bg-zinc-900 border'
+                  }`}
+                >
+                  {firstName.slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              {isSeasonChampion && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-1.5 -right-1 rounded-full bg-[#09090B] p-0.5 border border-amber-400/80 shadow"
+                >
+                  <Crown className="h-3 w-3 text-amber-400 fill-amber-400" />
+                </span>
+              )}
+            </div>
             <div className="min-w-0">
-              <div className="text-sm font-black text-white truncate">
+              <div
+                className={`text-sm font-black truncate ${
+                  isSeasonChampion
+                    ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-white'
+                    : 'text-white'
+                }`}
+              >
                 Hola, {firstName}
               </div>
-              <div className="text-[11px] font-mono font-semibold text-zinc-400 truncate">
+              <div
+                className={`text-[11px] font-mono font-semibold truncate ${
+                  isSeasonChampion ? 'text-amber-300/85' : 'text-zinc-400'
+                }`}
+              >
                 {memberCodeLabel} · {activeMemberPlanName}
               </div>
             </div>
@@ -2933,9 +2976,6 @@ export default function MemberPortalPage({
                 </button>
               </section>
             </div>
-
-            {/* Ruleta de Racha en Vivo (Actual + Cuenta Regresiva + Siguiente Premio) */}
-            <StreakRouletteWidget {...streakRouletteWidgetProps} />
 
             {/* Tarjeta de Membresía */}
             <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-4">
@@ -4257,22 +4297,27 @@ export default function MemberPortalPage({
 
         {/* ==================== TAB 4: COMUNIDAD (RANKING DE RACHAS) ==================== */}
         {activeTab === 'comunidad' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h1 className="text-lg font-black text-white flex items-center gap-2">
-                  <Trophy className="h-5 w-5 text-amber-400" /> Salón de la Fama
-                </h1>
-                <p className="text-xs text-zinc-400">
-                  Ranking de rachas de asistencia en {effectiveGymName}
-                </p>
-              </div>
+          <div className="space-y-3.5">
+            {/* Título Centrado Dorado Metálico */}
+            <div className="flex justify-center pt-0.5">
+              <h1 className="text-center text-xl sm:text-2xl font-black tracking-tight flex items-center justify-center gap-2">
+                <Trophy className="h-5 w-5 text-amber-400 shrink-0 drop-shadow-[0_0_8px_rgba(251,191,36,0.45)]" />
+                <span className="bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 bg-clip-text text-transparent">
+                  Salón de la Fama
+                </span>
+              </h1>
+            </div>
 
+            {/* Tarjeta Compacta Pase de Temporada (abre Modal con Ruleta Horizontal Top 100) */}
+            <StreakRouletteWidget {...streakRouletteWidgetProps} />
+
+            {/* Selector Este Mes | Histórico debajo del Pase de Temporada y encima del Podio */}
+            <div className="flex justify-center">
               <div className="inline-flex rounded-xl border border-zinc-800 bg-[#121215] p-1 text-xs font-bold">
                 <button
                   type="button"
                   onClick={() => setCommunityScope('mes')}
-                  className={`rounded-lg px-3 py-1.5 transition cursor-pointer ${
+                  className={`rounded-lg px-4 py-1.5 transition cursor-pointer ${
                     communityScope === 'mes'
                       ? 'bg-white text-zinc-950'
                       : 'text-zinc-400 hover:text-white'
@@ -4283,7 +4328,7 @@ export default function MemberPortalPage({
                 <button
                   type="button"
                   onClick={() => setCommunityScope('historico')}
-                  className={`rounded-lg px-3 py-1.5 transition cursor-pointer ${
+                  className={`rounded-lg px-4 py-1.5 transition cursor-pointer ${
                     communityScope === 'historico'
                       ? 'bg-white text-zinc-950'
                       : 'text-zinc-400 hover:text-white'
@@ -4293,9 +4338,6 @@ export default function MemberPortalPage({
                 </button>
               </div>
             </div>
-
-            {/* Ruleta y Circuito en Vivo de Racha (Solo lectura para Socios) */}
-            <StreakRouletteWidget {...streakRouletteWidgetProps} />
 
             {/* Podio Top 3: #2 Plata | #1 Oro | #3 Bronce */}
             {top3.length > 0 && (
@@ -4455,24 +4497,71 @@ export default function MemberPortalPage({
         {/* ==================== TAB 5: PERFIL ==================== */}
         {activeTab === 'perfil' && (
           <div className="space-y-4">
-            <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-5 space-y-4">
+            <section
+              className={`rounded-3xl border p-5 space-y-4 ${
+                isSeasonChampion
+                  ? 'border-amber-400/60 bg-gradient-to-br from-[#191306] via-[#121215] to-[#121215] shadow-[0_0_25px_rgba(251,191,36,0.14)]'
+                  : 'border-zinc-800 bg-[#121215]'
+              }`}
+            >
               <div className="flex items-center gap-3.5">
-                {member?.fotoUrl ? (
-                  <SafeImage
-                    src={member.fotoUrl}
-                    fallbackLabel={member?.nombre}
-                    className="h-16 w-16 rounded-2xl border border-zinc-700 shrink-0"
-                  />
-                ) : (
-                  <div className="h-16 w-16 rounded-2xl bg-zinc-800 border border-zinc-700 flex items-center justify-center font-black text-xl text-white shrink-0">
-                    {firstName.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
+                <div className="relative shrink-0">
+                  {member?.fotoUrl ? (
+                    <SafeImage
+                      src={member.fotoUrl}
+                      fallbackLabel={member?.nombre}
+                      className={`h-16 w-16 rounded-2xl shrink-0 ${
+                        isSeasonChampion
+                          ? 'border-2 border-amber-300 ring-2 ring-amber-400/75 shadow-[0_0_18px_rgba(251,191,36,0.4)]'
+                          : 'border border-zinc-700'
+                      }`}
+                    />
+                  ) : (
+                    <div
+                      className={`h-16 w-16 rounded-2xl flex items-center justify-center font-black text-xl text-white shrink-0 ${
+                        isSeasonChampion
+                          ? 'bg-gradient-to-br from-amber-900/60 to-zinc-900 border-2 border-amber-300 ring-2 ring-amber-400/75 shadow-[0_0_18px_rgba(251,191,36,0.4)]'
+                          : 'bg-zinc-800 border border-zinc-700'
+                      }`}
+                    >
+                      {firstName.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  {isSeasonChampion && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-2 -right-2 rounded-full bg-[#09090B] p-1 border border-amber-400 shadow"
+                    >
+                      <Crown className="h-3.5 w-3.5 text-amber-400 fill-amber-400" />
+                    </span>
+                  )}
+                </div>
                 <div className="min-w-0">
-                  <h1 className="text-lg font-black text-white truncate">{member?.nombre}</h1>
+                  <h1
+                    className={`text-lg font-black truncate ${
+                      isSeasonChampion
+                        ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-white'
+                        : 'text-white'
+                    }`}
+                  >
+                    {member?.nombre}
+                  </h1>
                   <div className="text-xs font-mono text-zinc-400">{memberCodeLabel} · {member?.id}</div>
-                  <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-zinc-800 px-2.5 py-0.5 text-[10px] font-bold text-emerald-400">
-                    <Award className="h-3 w-3" /> {member?.objetivo || 'Fitness'} · {member?.nivel || 'Intermedio'}
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        isSeasonChampion
+                          ? 'border border-amber-400/60 bg-amber-500/15 text-amber-300'
+                          : 'bg-zinc-800 text-emerald-400'
+                      }`}
+                    >
+                      <Award className="h-3 w-3" /> {member?.objetivo || 'Fitness'} · {member?.nivel || 'Intermedio'}
+                    </span>
+                    {isSeasonChampion && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/60 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-black text-amber-200">
+                        <Crown className="h-3 w-3 text-amber-400 fill-amber-400" /> Campeón {championSeasons.join(' · ')}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

@@ -192,7 +192,28 @@ export function buildMemberCloudRow(
       : Array.isArray(member.weightHistory)
       ? member.weightHistory
       : [],
-    recommendations: member.recommendations ?? member.recomendaciones ?? null,
+    recommendations: (() => {
+      const baseRec = member.recommendations ?? member.recomendaciones ?? null;
+      const seasons = Array.isArray(member.champion_seasons || member.championSeasons)
+        ? (member.champion_seasons || member.championSeasons)
+            .map((s: any) => String(s || '').trim().toUpperCase())
+            .filter(Boolean)
+        : [];
+      if (seasons.length === 0) return baseRec;
+      if (baseRec && typeof baseRec === 'object' && !Array.isArray(baseRec)) {
+        return { ...baseRec, champion_seasons: Array.from(new Set(seasons)) };
+      }
+      return { champion_seasons: Array.from(new Set(seasons)) };
+    })(),
+    champion_seasons: Array.isArray(member.champion_seasons || member.championSeasons)
+      ? Array.from(
+          new Set(
+            (member.champion_seasons || member.championSeasons)
+              .map((s: any) => String(s || '').trim().toUpperCase())
+              .filter(Boolean)
+          )
+        )
+      : [],
     created_at: createdISO,
     updated_at: nowIso,
   };
@@ -281,6 +302,16 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     weightHistory: weightHist,
     recommendations: row.recommendations ?? null,
     recomendaciones: row.recommendations ?? null,
+    champion_seasons: Array.isArray(row.champion_seasons)
+      ? row.champion_seasons
+      : Array.isArray(row.recommendations?.champion_seasons)
+      ? row.recommendations.champion_seasons
+      : [],
+    championSeasons: Array.isArray(row.champion_seasons)
+      ? row.champion_seasons
+      : Array.isArray(row.recommendations?.champion_seasons)
+      ? row.recommendations.champion_seasons
+      : [],
     created_at: row.created_at || '',
     updated_at: row.updated_at || '',
   };
@@ -414,8 +445,16 @@ export async function upsertMemberToCloud(
       .upsert(row, { onConflict: 'id' })
       .select()
       .single();
-    if (error && (error.code === 'PGRST204' || /fingerprint_template_alt|fingerprint_id/i.test(error.message || ''))) {
-      const { fingerprint_template_alt: _omitAlt, ...withoutAlt } = row as any;
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        /fingerprint_template_alt|fingerprint_id|champion_seasons/i.test(error.message || ''))
+    ) {
+      const {
+        fingerprint_template_alt: _omitAlt,
+        champion_seasons: _omitSeasons,
+        ...withoutAlt
+      } = row as any;
       const retry = await client
         .from('members')
         .upsert(withoutAlt, { onConflict: 'id' })
@@ -689,7 +728,12 @@ export async function bulkUpsertMembersToCloud(
     const CHUNK_SIZE = 100;
     for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
       const chunk = rows.slice(i, i + CHUNK_SIZE);
-      const { error } = await client.from('members').upsert(chunk, { onConflict: 'id' });
+      let { error } = await client.from('members').upsert(chunk, { onConflict: 'id' });
+      if (error && (error.code === 'PGRST204' || /champion_seasons/i.test(error.message || ''))) {
+        const cleanChunk = chunk.map(({ champion_seasons: _omitSeasons, ...rest }: any) => rest);
+        const retry = await client.from('members').upsert(cleanChunk, { onConflict: 'id' });
+        error = retry.error;
+      }
       if (error) {
         const code = error.code || 'BULK_UPSERT_ERROR';
         lastCloudSyncError = `[${code}] ${error.message}`;
@@ -2234,18 +2278,21 @@ export async function upsertStreakRouletteInCloud(
   const row = {
     id: String(roulette?.id || `ROUL-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
     gym_id: effectiveGymId,
-    title: String(roulette?.title || 'Ruleta de Racha Black Horse').trim(),
+    title: String(roulette?.title || 'Pase de Temporada Black Horse').trim(),
+    season_label: String(roulette?.season_label || 'T01').trim().toUpperCase(),
     prize_name: String(roulette?.prize_name || 'Premio Black Horse').trim(),
     prize_description: String(roulette?.prize_description || '').trim(),
     prize_image_url: String(roulette?.prize_image_url || '').trim(),
-    schedule_frequency: String(roulette?.schedule_frequency || 'custom').trim(),
-    min_streak_days: Math.max(1, Math.round(Number(roulette?.min_streak_days ?? 3) || 3)),
-    scheduled_at: roulette?.scheduled_at || new Date(Date.now() + 86400000).toISOString(),
+    schedule_frequency: String(roulette?.schedule_frequency || 'quarterly').trim(),
+    min_streak_days: Math.max(1, Math.round(Number(roulette?.min_streak_days ?? 1) || 1)),
+    scheduled_at: roulette?.scheduled_at || new Date(Date.now() + 90 * 86400000).toISOString(),
     status: String(roulette?.status || 'programada'),
     winner_id: String(roulette?.winner_id || ''),
     winner_name: String(roulette?.winner_name || ''),
     winner_folio: String(roulette?.winner_folio || ''),
     winner_index: Number(roulette?.winner_index ?? 0) || 0,
+    rank1_winner_id: String(roulette?.rank1_winner_id || ''),
+    rank1_winner_name: String(roulette?.rank1_winner_name || ''),
     ...(roulette?.spin_started_at ? { spin_started_at: roulette.spin_started_at } : {}),
     participants: Array.isArray(roulette?.participants) ? roulette.participants : [],
     prize_delivered: Boolean(roulette?.prize_delivered),
@@ -2263,9 +2310,18 @@ export async function upsertStreakRouletteInCloud(
     if (
       error &&
       (error.code === 'PGRST204' ||
-        /prize_image_url|schedule_frequency/i.test(error.message || ''))
+        /prize_image_url|schedule_frequency|season_label|rank1_winner_id|rank1_winner_name/i.test(
+          error.message || ''
+        ))
     ) {
-      const { prize_image_url: _omitImg, schedule_frequency: _omitFreq, ...legacyRow } = row as any;
+      const {
+        prize_image_url: _omitImg,
+        schedule_frequency: _omitFreq,
+        season_label: _omitSeason,
+        rank1_winner_id: _omitR1Id,
+        rank1_winner_name: _omitR1Name,
+        ...legacyRow
+      } = row as any;
       const retry = await client
         .from('streak_roulettes')
         .upsert(legacyRow, { onConflict: 'id' })
@@ -2301,10 +2357,12 @@ export async function upsertStreakRouletteInCloud(
 export async function spinStreakRouletteInCloud({
   roulette,
   eligibleParticipants = [],
+  rank1Winner = null,
   gymId = 'default',
 }: {
   roulette: Record<string, any>;
   eligibleParticipants?: Record<string, any>[];
+  rank1Winner?: Record<string, any> | null;
   gymId?: string;
 }): Promise<{
   ok: boolean;
@@ -2312,19 +2370,23 @@ export async function spinStreakRouletteInCloud({
   message: string;
 }> {
   const client = getSupabaseClient();
-  const safePool = Array.isArray(eligibleParticipants) ? eligibleParticipants : [];
+  const safePool = (Array.isArray(eligibleParticipants) ? eligibleParticipants : []).slice(0, 100);
   if (safePool.length === 0) {
-    return { ok: false, message: 'No hay socios elegibles con la racha mínima para girar.' };
+    return { ok: false, message: 'No hay socios en el Top 100 para girar.' };
   }
   const winnerIdx = Math.floor(Math.random() * safePool.length);
   const picked = safePool[winnerIdx];
   const nowIso = new Date().toISOString();
-  const compactParticipants = safePool.map((p) => ({
+  const compactParticipants = safePool.map((p, idx) => ({
     id: String(p.id || ''),
     nombre: String(p.nombre || p.name || 'Socio'),
     folio: String(p.folio || p.huellaId || p.id || ''),
     streak: Number(p.streak || p.rachaActual || 0),
+    rank: Number(p.rank || idx + 1),
   }));
+  const top1Candidate = rank1Winner || compactParticipants[0] || null;
+  const r1Id = String(top1Candidate?.id || '');
+  const r1Name = String(top1Candidate?.nombre || top1Candidate?.name || '');
 
   if (!client || !roulette?.id) {
     return {
@@ -2338,6 +2400,8 @@ export async function spinStreakRouletteInCloud({
         winner_name: String(picked.nombre || picked.name || 'Socio'),
         winner_folio: String(picked.folio || picked.huellaId || picked.id || ''),
         winner_index: winnerIdx,
+        rank1_winner_id: r1Id,
+        rank1_winner_name: r1Name,
         updated_at: nowIso,
       },
       message: 'Giro iniciado localmente.',
@@ -2345,22 +2409,45 @@ export async function spinStreakRouletteInCloud({
   }
 
   try {
-    const { data, error } = await client
+    const updatePayload = {
+      status: 'girando',
+      spin_started_at: nowIso,
+      participants: compactParticipants,
+      winner_id: String(picked.id || ''),
+      winner_name: String(picked.nombre || picked.name || 'Socio'),
+      winner_folio: String(picked.folio || picked.huellaId || picked.id || ''),
+      winner_index: winnerIdx,
+      rank1_winner_id: r1Id,
+      rank1_winner_name: r1Name,
+      updated_at: nowIso,
+    };
+    let { data, error } = await client
       .from('streak_roulettes')
-      .update({
-        status: 'girando',
-        spin_started_at: nowIso,
-        participants: compactParticipants,
-        winner_id: String(picked.id || ''),
-        winner_name: String(picked.nombre || picked.name || 'Socio'),
-        winner_folio: String(picked.folio || picked.huellaId || picked.id || ''),
-        winner_index: winnerIdx,
-        updated_at: nowIso,
-      })
+      .update(updatePayload)
       .eq('id', roulette.id)
       .in('status', ['activa', 'programada'])
       .select()
       .maybeSingle();
+
+    if (
+      error &&
+      (error.code === 'PGRST204' || /rank1_winner_id|rank1_winner_name/i.test(error.message || ''))
+    ) {
+      const {
+        rank1_winner_id: _omitR1Id,
+        rank1_winner_name: _omitR1Name,
+        ...legacyPayload
+      } = updatePayload;
+      const retry = await client
+        .from('streak_roulettes')
+        .update(legacyPayload)
+        .eq('id', roulette.id)
+        .in('status', ['activa', 'programada'])
+        .select()
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       return { ok: false, message: error.message };
@@ -2374,13 +2461,118 @@ export async function spinStreakRouletteInCloud({
         message: 'La ruleta ya inició giro en otro dispositivo.',
       };
     }
-    return { ok: true, roulette: data, message: 'Giro en vivo iniciado.' };
+    return {
+      ok: true,
+      roulette: {
+        ...data,
+        rank1_winner_id: data.rank1_winner_id || r1Id,
+        rank1_winner_name: data.rank1_winner_name || r1Name,
+      },
+      message: 'Giro en vivo iniciado.',
+    };
   } catch (err: any) {
     return {
       ok: false,
       message: err instanceof Error ? err.message : 'Error iniciando giro.',
     };
   }
+}
+
+export async function closeSeasonAndCrownChampionInCloud({
+  roulette,
+  top100Participants = [],
+  rank1Member = null,
+  gymId = 'default',
+  gymConfig = {},
+}: {
+  roulette: Record<string, any>;
+  top100Participants?: Record<string, any>[];
+  rank1Member?: Record<string, any> | null;
+  gymId?: string;
+  gymConfig?: Record<string, any>;
+}): Promise<{
+  ok: boolean;
+  roulette?: Record<string, any> | null;
+  updatedRank1Member?: Record<string, any> | null;
+  message: string;
+}> {
+  const safeTop100 = (Array.isArray(top100Participants) ? top100Participants : []).slice(0, 100);
+  if (safeTop100.length === 0) {
+    return { ok: false, message: 'No hay socios clasificados en el Top 100 para cerrar temporada.' };
+  }
+
+  const seasonCode = String(roulette?.season_label || 'T01').trim().toUpperCase() || 'T01';
+  let updatedRank1Member: Record<string, any> | null = null;
+
+  if (rank1Member?.id) {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const curExpiryRaw = String(rank1Member.fechaVencimiento || rank1Member.expiry_date || '').slice(0, 10);
+    const curExpiryMs = curExpiryRaw ? Date.parse(`${curExpiryRaw}T00:00:00`) : NaN;
+    const baseMs = Number.isFinite(curExpiryMs) && curExpiryMs > today.getTime() ? curExpiryMs : today.getTime();
+    const nextExpiry = new Date(baseMs + 30 * 86400000);
+    const nextExpiryIso = `${nextExpiry.getFullYear()}-${String(nextExpiry.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(nextExpiry.getDate()).padStart(2, '0')}`;
+
+    const prevSeasons = Array.isArray(rank1Member.champion_seasons || rank1Member.championSeasons)
+      ? rank1Member.champion_seasons || rank1Member.championSeasons
+      : [];
+    const mergedSeasons = Array.from(
+      new Set([
+        ...prevSeasons.map((s: any) => String(s || '').trim().toUpperCase()).filter(Boolean),
+        seasonCode,
+      ])
+    );
+
+    const prevRec =
+      rank1Member.recommendations && typeof rank1Member.recommendations === 'object'
+        ? rank1Member.recommendations
+        : {};
+
+    updatedRank1Member = {
+      ...rank1Member,
+      expiry_date: nextExpiryIso,
+      fechaVencimiento: nextExpiryIso,
+      status: 'active',
+      estado: 'Activo',
+      champion_seasons: mergedSeasons,
+      championSeasons: mergedSeasons,
+      recommendations: {
+        ...prevRec,
+        champion_seasons: mergedSeasons,
+      },
+    };
+
+    if (getSupabaseClient()) {
+      await upsertMemberToCloud(updatedRank1Member, gymConfig).catch(() => null);
+    }
+  }
+
+  const spinRes = await spinStreakRouletteInCloud({
+    roulette,
+    eligibleParticipants: safeTop100,
+    rank1Winner: updatedRank1Member || safeTop100[0],
+    gymId,
+  });
+
+  if (!spinRes.ok) {
+    return {
+      ok: false,
+      updatedRank1Member,
+      message: spinRes.message || 'No se pudo ejecutar el sorteo del Top 100.',
+    };
+  }
+
+  return {
+    ok: true,
+    roulette: spinRes.roulette,
+    updatedRank1Member,
+    message: updatedRank1Member
+      ? `Temporada ${seasonCode} cerrada: #1 ${updatedRank1Member.nombre || updatedRank1Member.name} recibió mes gratis + corona dorada y se sorteó el premio en Top 100.`
+      : `Temporada ${seasonCode} cerrada y sorteo ejecutado entre Top 100.`,
+  };
 }
 
 export async function finalizeStreakRouletteSpinInCloud({

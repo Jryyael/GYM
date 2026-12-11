@@ -145,6 +145,7 @@ import {
 import { resolveTenantRoute } from './utils/tenantRouting';
 import {
   bulkUpsertMembersToCloud,
+  closeSeasonAndCrownChampionInCloud,
   closeShiftResetCloudOccupancyAndRoutines,
   createCoachRequestInCloud,
   deleteStreakRouletteInCloud,
@@ -2613,27 +2614,49 @@ export default function App() {
     return { ok: true, roulette: draft };
   };
 
-  const handleSpinStreakRouletteNow = async (roulette, eligibleParticipants) => {
+  const handleSpinStreakRouletteNow = async (
+    roulette,
+    eligibleParticipants = [],
+    explicitRank1Member = null
+  ) => {
     if (!roulette?.id) {
-      return { ok: false, message: 'No hay ruleta activa para girar.' };
+      return { ok: false, message: 'No hay temporada activa para cerrar.' };
     }
-    const res = await spinStreakRouletteInCloud({
+    const top100 = (Array.isArray(eligibleParticipants) ? eligibleParticipants : []).slice(0, 100);
+    const rank1Id = String(explicitRank1Member?.id || top100[0]?.id || '');
+    const rank1FullMember =
+      explicitRank1Member ||
+      (rank1Id ? scopedMembers.find((m) => String(m.id) === rank1Id) : null) ||
+      null;
+
+    const res = await closeSeasonAndCrownChampionInCloud({
       roulette,
-      eligibleParticipants,
+      top100Participants: top100,
+      rank1Member: rank1FullMember,
       gymId: activeGymId,
+      gymConfig: gymState.gymConfig,
     });
     if (res?.ok && res.roulette) {
       commitGymState((prev) => {
         const prevList = Array.isArray(prev.streakRoulettes) ? prev.streakRoulettes : [];
+        const updatedMembers =
+          res.updatedRank1Member?.id && Array.isArray(prev.members)
+            ? prev.members.map((m) =>
+                String(m.id) === String(res.updatedRank1Member.id) ? res.updatedRank1Member : m
+              )
+            : prev.members;
         return {
           ...prev,
+          members: updatedMembers,
           streakRoulettes: [
             ...prevList.filter((r) => r.id !== res.roulette.id),
             res.roulette,
           ],
         };
       });
-      showToast(`🔥 Ruleta girando en vivo · Premio: ${res.roulette.prize_name}`);
+      showToast(
+        res.message || `👑 Temporada cerrada · Premio: ${res.roulette.prize_name}`
+      );
     }
     return res;
   };

@@ -15,9 +15,12 @@ import {
   Users,
 } from 'lucide-react';
 import {
-  computeEligibleRouletteParticipants,
+  computeSeasonTop100Ranking,
   formatRouletteScheduleDate,
+  formatSeasonPassTitle,
+  normalizeSeasonLabel,
   pickActiveNextAndLastRoulettes,
+  resolveSeasonPrizeImage,
 } from '../utils/streakRoulette';
 import ImagePickerField from './ImagePickerField';
 import StreakRouletteWidget from './StreakRouletteWidget';
@@ -25,17 +28,20 @@ import StreakRouletteWidget from './StreakRouletteWidget';
 const PRESET_PRIZES = [
   'Bote de Proteína',
   'Creatina Monohidratada',
-  'Semana Gratis',
   'Pre-Entreno',
   'Playera BLACK HORSE',
   'Shaker + Regalo',
+  'Semana Gratis',
 ];
 
-const FREQUENCY_OPTIONS = [
-  { id: 'monthly_end', label: 'Cada mes (fin de mes)' },
-  { id: 'biweekly', label: 'Cada 15 días' },
-  { id: 'custom', label: 'Personalizado' },
+const SEASON_DURATION_OPTIONS = [
+  { id: 'quarterly', label: '3 Meses (90 días)' },
+  { id: 'monthly', label: '1 Mes' },
+  { id: 'biweekly', label: '15 Días' },
+  { id: 'custom', label: 'Fecha exacta' },
 ];
+
+const SEASON_PRESETS = ['T01', 'T02', 'T03', 'T04'];
 
 function formatDateLocalInput(d) {
   const pad = (v) => String(v).padStart(2, '0');
@@ -44,37 +50,39 @@ function formatDateLocalInput(d) {
   )}`;
 }
 
-function toDatetimeLocalValue(iso, defaultOffsetHours = 24) {
-  const ms = Date.parse(iso || '') || Date.now() + defaultOffsetHours * 3600 * 1000;
+function toDatetimeLocalValue(iso, defaultOffsetDays = 90) {
+  const ms = Date.parse(iso || '') || Date.now() + defaultOffsetDays * 24 * 3600 * 1000;
   return formatDateLocalInput(new Date(ms));
 }
 
-function computeScheduleDateForFrequency(freq, isNext = false, anchorDateTime = '') {
+function computeScheduleDateForDuration(freq, isNext = false, anchorDateTime = '') {
   const now = new Date();
-  if (freq === 'monthly_end') {
-    let target = new Date(now.getFullYear(), now.getMonth() + 1, 0, 20, 0, 0, 0);
-    if (isNext) {
-      const anchorMs = Date.parse(anchorDateTime || '');
-      const base = Number.isFinite(anchorMs) ? new Date(anchorMs) : target;
-      target = new Date(base.getFullYear(), base.getMonth() + 2, 0, 20, 0, 0, 0);
-    } else if (target.getTime() <= now.getTime()) {
-      target = new Date(now.getFullYear(), now.getMonth() + 2, 0, 20, 0, 0, 0);
-    }
-    return formatDateLocalInput(target);
+  const anchorMs = isNext ? Date.parse(anchorDateTime || '') : NaN;
+  const baseMs = Number.isFinite(anchorMs) ? anchorMs : now.getTime();
+  let daysToAdd = 90;
+  if (freq === 'quarterly') daysToAdd = 90;
+  else if (freq === 'monthly') daysToAdd = 30;
+  else if (freq === 'biweekly') daysToAdd = 15;
+  else {
+    return anchorDateTime || formatDateLocalInput(new Date(now.getTime() + 90 * 24 * 3600 * 1000));
   }
-  if (freq === 'biweekly') {
-    const anchorMs = isNext ? Date.parse(anchorDateTime || '') : NaN;
-    const baseMs = Number.isFinite(anchorMs) ? anchorMs : now.getTime();
-    const target = new Date(baseMs + 15 * 24 * 3600 * 1000);
-    target.setHours(20, 0, 0, 0);
-    return formatDateLocalInput(target);
-  }
-  return anchorDateTime || formatDateLocalInput(new Date(now.getTime() + 24 * 3600 * 1000));
+  const target = new Date(baseMs + daysToAdd * 24 * 3600 * 1000);
+  target.setHours(20, 0, 0, 0);
+  return formatDateLocalInput(target);
+}
+
+function nextSeasonCodeFrom(currentLabel = 'T01') {
+  const norm = normalizeSeasonLabel(currentLabel, 1);
+  const match = norm.match(/(\d+)/);
+  const num = match ? Number(match[1]) + 1 : 2;
+  return `T${String(num).padStart(2, '0')}`;
 }
 
 function PrizePhotoField({ label, value, onChange, prizeName }) {
   const safeVal = String(value || '').trim();
   const isHttpUrl = /^https?:\/\//i.test(safeVal);
+  const effectivePreview = resolveSeasonPrizeImage(safeVal);
+
   return (
     <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
       <div className="flex items-center justify-between gap-2">
@@ -88,18 +96,27 @@ function PrizePhotoField({ label, value, onChange, prizeName }) {
             onClick={() => onChange('')}
             className="text-[11px] font-bold text-red-600 hover:text-red-700 cursor-pointer"
           >
-            Quitar foto
+            Usar proteína por defecto
           </button>
         )}
       </div>
 
-      <ImagePickerField
-        label="Subir foto desde PC"
-        value={safeVal}
-        onChange={(url) => onChange(url)}
-        fallbackLabel={prizeName || 'Premio'}
-        maxSize={480}
-      />
+      <div className="flex items-center gap-3">
+        <img
+          src={effectivePreview}
+          alt={prizeName || 'Premio'}
+          className="h-14 w-14 rounded-xl border border-amber-400/60 bg-black object-cover shrink-0"
+        />
+        <div className="flex-1 min-w-0">
+          <ImagePickerField
+            label="Subir foto desde PC"
+            value={safeVal}
+            onChange={(url) => onChange(url)}
+            fallbackLabel={prizeName || 'Premio'}
+            maxSize={480}
+          />
+        </div>
+      </div>
 
       <input
         type="url"
@@ -112,12 +129,12 @@ function PrizePhotoField({ label, value, onChange, prizeName }) {
   );
 }
 
-function ScheduleFrequencyPicker({ value, onSelect }) {
+function SeasonDurationPicker({ value, onSelect }) {
   return (
     <div className="space-y-1.5">
-      <label className="text-xs font-bold text-slate-700">Frecuencia del sorteo</label>
+      <label className="text-xs font-bold text-slate-700">Duración de la temporada</label>
       <div className="flex flex-wrap gap-1.5">
-        {FREQUENCY_OPTIONS.map((opt) => {
+        {SEASON_DURATION_OPTIONS.map((opt) => {
           const active = value === opt.id;
           return (
             <button
@@ -158,22 +175,22 @@ export default function StreakRouletteAdminPage({
   );
   const { activeRoulette, nextRoulette, lastFinishedRoulette, finishedHistory } = selection;
 
-  // Formulario Ruleta Actual ('activa')
+  // Temporada Actual ('activa')
+  const [curSeasonLabel, setCurSeasonLabel] = useState('T01');
   const [curPrize, setCurPrize] = useState('Bote de Proteína');
-  const [curDesc, setCurDesc] = useState('');
+  const [curDesc, setCurDesc] = useState('Sorteo Top 100 · #1 del ranking gana Mes Gratis');
   const [curPrizeImage, setCurPrizeImage] = useState('');
-  const [curFrequency, setCurFrequency] = useState('custom');
-  const [curMinDays, setCurMinDays] = useState(3);
-  const [curDateTime, setCurDateTime] = useState(() => toDatetimeLocalValue('', 24));
+  const [curDuration, setCurDuration] = useState('quarterly');
+  const [curDateTime, setCurDateTime] = useState(() => toDatetimeLocalValue('', 90));
   const [isSavingCurrent, setIsSavingCurrent] = useState(false);
 
-  // Formulario Siguiente Ruleta en Cola ('programada')
+  // Siguiente Temporada en Cola ('programada')
+  const [nextSeasonLabel, setNextSeasonLabel] = useState('T02');
   const [nextPrize, setNextPrize] = useState('Creatina Monohidratada');
   const [nextDesc, setNextDesc] = useState('');
   const [nextPrizeImage, setNextPrizeImage] = useState('');
-  const [nextFrequency, setNextFrequency] = useState('custom');
-  const [nextMinDays, setNextMinDays] = useState(5);
-  const [nextDateTime, setNextDateTime] = useState(() => toDatetimeLocalValue('', 168));
+  const [nextDuration, setNextDuration] = useState('quarterly');
+  const [nextDateTime, setNextDateTime] = useState(() => toDatetimeLocalValue('', 180));
   const [isSavingNext, setIsSavingNext] = useState(false);
 
   const [isSpinningRequest, setIsSpinningRequest] = useState(false);
@@ -182,62 +199,63 @@ export default function StreakRouletteAdminPage({
 
   useEffect(() => {
     if (activeRoulette) {
+      setCurSeasonLabel(normalizeSeasonLabel(activeRoulette.season_label, 1));
       setCurPrize(activeRoulette.prize_name || 'Bote de Proteína');
       setCurDesc(activeRoulette.prize_description || '');
       setCurPrizeImage(activeRoulette.prize_image_url || '');
-      setCurFrequency(activeRoulette.schedule_frequency || 'custom');
-      setCurMinDays(Math.max(1, Number(activeRoulette.min_streak_days) || 3));
-      setCurDateTime(toDatetimeLocalValue(activeRoulette.scheduled_at, 24));
+      setCurDuration(activeRoulette.schedule_frequency || 'quarterly');
+      setCurDateTime(toDatetimeLocalValue(activeRoulette.scheduled_at, 90));
     }
   }, [
     activeRoulette?.id,
+    activeRoulette?.season_label,
     activeRoulette?.prize_name,
     activeRoulette?.prize_description,
     activeRoulette?.prize_image_url,
     activeRoulette?.schedule_frequency,
-    activeRoulette?.min_streak_days,
     activeRoulette?.scheduled_at,
   ]);
 
   useEffect(() => {
     if (nextRoulette) {
+      setNextSeasonLabel(normalizeSeasonLabel(nextRoulette.season_label, 2));
       setNextPrize(nextRoulette.prize_name || 'Creatina Monohidratada');
       setNextDesc(nextRoulette.prize_description || '');
       setNextPrizeImage(nextRoulette.prize_image_url || '');
-      setNextFrequency(nextRoulette.schedule_frequency || 'custom');
-      setNextMinDays(Math.max(1, Number(nextRoulette.min_streak_days) || 5));
-      setNextDateTime(toDatetimeLocalValue(nextRoulette.scheduled_at, 168));
+      setNextDuration(nextRoulette.schedule_frequency || 'quarterly');
+      setNextDateTime(toDatetimeLocalValue(nextRoulette.scheduled_at, 180));
+    } else if (activeRoulette?.season_label) {
+      setNextSeasonLabel(nextSeasonCodeFrom(activeRoulette.season_label));
     }
   }, [
     nextRoulette?.id,
+    nextRoulette?.season_label,
     nextRoulette?.prize_name,
     nextRoulette?.prize_description,
     nextRoulette?.prize_image_url,
     nextRoulette?.schedule_frequency,
-    nextRoulette?.min_streak_days,
     nextRoulette?.scheduled_at,
+    activeRoulette?.season_label,
   ]);
 
-  const activeThreshold = activeRoulette
-    ? Math.max(1, Number(activeRoulette.min_streak_days) || 3)
-    : Math.max(1, Number(curMinDays) || 3);
-
-  const eligibleParticipants = useMemo(
+  const seasonRanking = useMemo(
     () =>
-      computeEligibleRouletteParticipants({
+      computeSeasonTop100Ranking({
         members,
         accessLogs,
         diasApertura,
-        minStreakDays: activeThreshold,
       }),
-    [members, accessLogs, diasApertura, activeThreshold]
+    [members, accessLogs, diasApertura]
   );
+
+  const top100Participants = seasonRanking.top100Participants;
+  const rank1Leader = seasonRanking.rank1Winner;
 
   const showStatus = (ok, text) => {
     setFeedback({ ok, text });
     setTimeout(() => {
       setFeedback((prev) => (prev?.text === text ? null : prev));
-    }, 4500);
+    }, 5500);
   };
 
   const handleSaveCurrent = async (e) => {
@@ -247,25 +265,27 @@ export default function StreakRouletteAdminPage({
       showStatus(false, 'Escribe el nombre del premio actual.');
       return;
     }
+    const cleanSeason = normalizeSeasonLabel(curSeasonLabel, 1);
     setIsSavingCurrent(true);
     try {
       const scheduledIso = new Date(curDateTime).toISOString();
       const res = await onSaveRoulette?.({
         id: activeRoulette?.status === 'girando' ? undefined : activeRoulette?.id,
         gym_id: gymId,
-        title: 'Ruleta de Racha Black Horse',
+        title: formatSeasonPassTitle(cleanSeason),
+        season_label: cleanSeason,
         prize_name: curPrize.trim(),
         prize_description: curDesc.trim(),
         prize_image_url: curPrizeImage.trim(),
-        schedule_frequency: curFrequency,
-        min_streak_days: Math.max(1, Math.round(Number(curMinDays) || 3)),
+        schedule_frequency: curDuration,
+        min_streak_days: 1,
         scheduled_at: scheduledIso,
         status: 'activa',
       });
       if (res?.ok === false) {
-        showStatus(false, res.message || 'No se pudo guardar la ruleta actual.');
+        showStatus(false, res.message || 'No se pudo guardar la temporada actual.');
       } else {
-        showStatus(true, '✅ Ruleta actual programada y publicada en vivo en /mi-gym.');
+        showStatus(true, `✅ ${formatSeasonPassTitle(cleanSeason)} publicado en vivo en /mi-gym.`);
       }
     } finally {
       setIsSavingCurrent(false);
@@ -279,56 +299,63 @@ export default function StreakRouletteAdminPage({
       showStatus(false, 'Escribe el nombre del próximo premio.');
       return;
     }
+    const cleanSeason = normalizeSeasonLabel(nextSeasonLabel, 2);
     setIsSavingNext(true);
     try {
       const scheduledIso = new Date(nextDateTime).toISOString();
       const res = await onSaveRoulette?.({
         id: nextRoulette?.id,
         gym_id: gymId,
-        title: 'Siguiente Ruleta de Racha Black Horse',
+        title: formatSeasonPassTitle(cleanSeason),
+        season_label: cleanSeason,
         prize_name: nextPrize.trim(),
         prize_description: nextDesc.trim(),
         prize_image_url: nextPrizeImage.trim(),
-        schedule_frequency: nextFrequency,
-        min_streak_days: Math.max(1, Math.round(Number(nextMinDays) || 5)),
+        schedule_frequency: nextDuration,
+        min_streak_days: 1,
         scheduled_at: scheduledIso,
         status: 'programada',
       });
       if (res?.ok === false) {
-        showStatus(false, res.message || 'No se pudo guardar la siguiente ruleta.');
+        showStatus(false, res.message || 'No se pudo guardar la siguiente temporada.');
       } else {
-        showStatus(true, '✅ Siguiente premio guardado en cola (visible en vista previa de /mi-gym).');
+        showStatus(true, `✅ Siguiente temporada (${cleanSeason}) guardada en cola.`);
       }
     } finally {
       setIsSavingNext(false);
     }
   };
 
-  const handleSpinNow = async () => {
+  const handleCloseSeasonAndPickWinners = async () => {
     if (isSpinningRequest) return;
     const targetRoul = activeRoulette;
     if (!targetRoul?.id) {
-      showStatus(false, 'Primero guarda y programa la ruleta actual antes de girar.');
+      showStatus(false, 'Primero guarda y publica la temporada actual antes de cerrarla.');
       return;
     }
     if (targetRoul.status === 'girando') {
-      showStatus(false, 'Esta ruleta ya está girando en vivo.');
+      showStatus(false, 'El sorteo de esta temporada ya está corriendo en vivo.');
       return;
     }
-    if (eligibleParticipants.length === 0) {
-      showStatus(
-        false,
-        `Ningún socio cumple con ${activeThreshold}+ días de racha activa todavía.`
-      );
+    if (top100Participants.length === 0) {
+      showStatus(false, 'No hay socios en el ranking Top 100 todavía.');
       return;
     }
+    const rank1Full = rank1Leader
+      ? members.find((m) => String(m.id) === String(rank1Leader.id)) || null
+      : null;
+
     setIsSpinningRequest(true);
     try {
-      const res = await onSpinNow?.(targetRoul, eligibleParticipants);
+      const res = await onSpinNow?.(targetRoul, top100Participants, rank1Full);
       if (res?.ok) {
-        showStatus(true, '🔥 ¡Ruleta girando en vivo en todos los celulares conectados!');
+        showStatus(
+          true,
+          res.message ||
+            '👑 Temporada cerrada: #1 recibió Mes Gratis + Corona Dorada y se inició la ruleta Top 100.'
+        );
       } else {
-        showStatus(false, res?.message || 'No se pudo iniciar el giro en vivo.');
+        showStatus(false, res?.message || 'No se pudo cerrar la temporada.');
       }
     } finally {
       setIsSpinningRequest(false);
@@ -337,18 +364,18 @@ export default function StreakRouletteAdminPage({
 
   return (
     <div className="space-y-6">
-      {/* Header Oscuro BLACK HORSE + Botón Girar en Vivo Ahora */}
-      <div className="rounded-2xl border border-zinc-800 bg-[#09090B] p-5 text-white shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* Header Exclusivo Admin PC: Pase de Temporada */}
+      <div className="rounded-2xl border border-amber-500/35 bg-[#09090B] p-5 text-white shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-amber-400">
             <Crown className="h-4 w-4" />
-            GAMIFICACIÓN BLACK HORSE · SUPABASE REALTIME
+            SALÓN DE LA FAMA · CONTROL EXCLUSIVO ADMIN PC
           </div>
           <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-            Ruleta de Racha en Vivo
+            Pase de Temporada y Regla Top 100
           </h2>
           <p className="text-xs text-zinc-400">
-            Premia la constancia de tus socios con huella. Programa el sorteo actual y deja listo el siguiente premio en cola.
+            El puesto <strong className="text-amber-300">#1</strong> gana <strong className="text-white">Mes Gratis + Corona Dorada permanente</strong>, y los puestos <strong className="text-emerald-300">#1 al #100</strong> participan en el sorteo del premio.
           </p>
         </div>
 
@@ -376,17 +403,17 @@ export default function StreakRouletteAdminPage({
               isSpinningRequest ||
               !activeRoulette ||
               activeRoulette.status === 'girando' ||
-              eligibleParticipants.length === 0
+              top100Participants.length === 0
             }
-            onClick={handleSpinNow}
+            onClick={handleCloseSeasonAndPickWinners}
             className="inline-flex items-center gap-2 rounded-xl bg-[#E10600] px-5 py-2.5 text-xs sm:text-sm font-black text-white shadow-lg hover:bg-red-700 disabled:opacity-50 transition cursor-pointer"
           >
             <Play className="h-4 w-4 fill-current" />
             {activeRoulette?.status === 'girando'
-              ? 'Girando en Vivo...'
+              ? 'Cerrando Temporada en Vivo...'
               : isSpinningRequest
-              ? 'Lanzando giro...'
-              : 'Girar / Elegir ganador ahora'}
+              ? 'Cerrando Temporada...'
+              : 'Cerrar Temporada y Elegir Ganadores'}
           </button>
         </div>
       </div>
@@ -404,52 +431,98 @@ export default function StreakRouletteAdminPage({
         </div>
       )}
 
-      {/* Vista Previa Exacta de lo que ven los Socios + Lista de Elegibles */}
+      {/* Vista Previa de la Tarjeta Móvil (/mi-gym) + Ranking Top 100 Elegible */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        <div className="xl:col-span-7">
-          <StreakRouletteWidget
-            activeRoulette={activeRoulette}
-            nextRoulette={nextRoulette}
-            lastFinishedRoulette={lastFinishedRoulette}
-            eligibleParticipants={eligibleParticipants}
-            onAutoTriggerSpin={onSpinNow}
-            onSpinAnimationComplete={onFinalizeSpin}
-          />
+        <div className="xl:col-span-6 space-y-3">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-black uppercase tracking-wider text-slate-700">
+                Vista previa en celular (/mi-gym · Solo lectura)
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Toca la tarjeta para probar el modal
+              </span>
+            </div>
+            <StreakRouletteWidget
+              activeRoulette={activeRoulette}
+              nextRoulette={nextRoulette}
+              lastFinishedRoulette={lastFinishedRoulette}
+              eligibleParticipants={top100Participants}
+              onAutoTriggerSpin={onSpinNow}
+              onSpinAnimationComplete={onFinalizeSpin}
+            />
+          </div>
+
+          {rank1Leader && (
+            <div className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 to-white p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="h-10 w-10 rounded-xl bg-amber-400 text-zinc-950 flex items-center justify-center shrink-0 shadow">
+                  <Crown className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-800">
+                    Líder actual #1 · Ganador de Mes Gratis + Corona
+                  </div>
+                  <div className="text-sm font-black text-slate-900 truncate">
+                    {rank1Leader.nombre}
+                  </div>
+                </div>
+              </div>
+              <span className="rounded-full bg-zinc-950 px-3 py-1 font-mono text-xs font-black text-amber-400 shrink-0">
+                🔥 {rank1Leader.streak}d
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* Lista en vivo de Socios Elegibles */}
-        <div className="xl:col-span-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
+        {/* Lista en vivo Top 100 */}
+        <div className="xl:col-span-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2">
               <Users className="h-4 w-4 text-[#E10600]" />
               <div>
                 <h3 className="text-sm font-black text-slate-900">
-                  Socios elegibles ({eligibleParticipants.length})
+                  Ranking Top 100 elegible ({top100Participants.length} / 100)
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Racha activa con huella ≥ {activeThreshold} días
+                  Puestos #1 al #100 participan en el sorteo del producto
                 </p>
               </div>
             </div>
             <span className="rounded-full bg-amber-100 text-amber-900 px-2.5 py-0.5 text-[11px] font-black">
-              En vivo
+              Top 100 en vivo
             </span>
           </div>
 
-          {eligibleParticipants.length === 0 ? (
+          {top100Participants.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
-              Ningún socio alcanza todavía {activeThreshold} días de racha activa. Puedes bajar los días mínimos para incluir más participantes.
+              Aún no hay socios en el ranking.
             </div>
           ) : (
-            <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-              {eligibleParticipants.map((p, idx) => (
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+              {top100Participants.map((p, idx) => (
                 <div key={p.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="h-6 w-6 rounded-lg bg-zinc-950 text-white font-mono text-[10px] font-black flex items-center justify-center shrink-0">
-                      {idx + 1}
+                    <span
+                      className={`h-6 w-7 rounded-lg font-mono text-[10px] font-black flex items-center justify-center shrink-0 ${
+                        idx === 0
+                          ? 'bg-amber-400 text-zinc-950'
+                          : idx < 3
+                          ? 'bg-zinc-800 text-amber-300'
+                          : 'bg-zinc-950 text-white'
+                      }`}
+                    >
+                      #{p.rank || idx + 1}
                     </span>
                     <div className="min-w-0">
-                      <div className="font-bold text-slate-900 truncate">{p.nombre}</div>
+                      <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                        <span>{p.nombre}</span>
+                        {idx === 0 && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 border border-amber-300 px-1.5 py-0.2 text-[9px] font-black text-amber-900">
+                            <Crown className="h-2.5 w-2.5 text-amber-600" /> MES GRATIS
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] font-mono text-slate-500">
                         {p.folio || p.id} · {p.plan}
                       </div>
@@ -466,9 +539,9 @@ export default function StreakRouletteAdminPage({
         </div>
       </div>
 
-      {/* Formularios: Ruleta Actual y Siguiente Ruleta en Cola */}
+      {/* Formularios: Temporada Actual y Siguiente Temporada en Cola */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Form 1: Ruleta Actual */}
+        {/* Form 1: Temporada Actual */}
         <form
           onSubmit={handleSaveCurrent}
           className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
@@ -479,40 +552,67 @@ export default function StreakRouletteAdminPage({
                 <Gift className="h-4 w-4 text-[#E10600]" />
               </span>
               <div>
-                <h3 className="text-sm font-black text-slate-900">Ruleta Actual en Juego</h3>
+                <h3 className="text-sm font-black text-slate-900">Temporada Actual en Juego</h3>
                 <p className="text-[11px] text-slate-500">
-                  Aparece con cuenta regresiva activa en /mi-gym
+                  Configura etiqueta, premio, foto y duración visible en /mi-gym
                 </p>
               </div>
             </div>
             {activeRoulette?.id && (
               <span className="rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 text-[10px] font-black uppercase">
-                Activa
+                {normalizeSeasonLabel(activeRoulette.season_label, 1)} Activa
               </span>
             )}
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700">Premio actual</label>
-            <input
-              type="text"
-              required
-              value={curPrize}
-              onChange={(e) => setCurPrize(e.target.value)}
-              placeholder="Ej. Bote de Proteína"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-[#E10600] focus:outline-none"
-            />
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {PRESET_PRIZES.map((preset) => (
-                <button
-                  key={`cur-${preset}`}
-                  type="button"
-                  onClick={() => setCurPrize(preset)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:border-[#E10600] hover:text-[#E10600] cursor-pointer"
-                >
-                  {preset}
-                </button>
-              ))}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700">Etiqueta temporada</label>
+              <input
+                type="text"
+                required
+                maxLength={8}
+                value={curSeasonLabel}
+                onChange={(e) => setCurSeasonLabel(e.target.value.toUpperCase())}
+                placeholder="T01"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono font-black text-slate-900 uppercase focus:border-[#E10600] focus:outline-none"
+              />
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {SEASON_PRESETS.map((tag) => (
+                  <button
+                    key={`cur-tag-${tag}`}
+                    type="button"
+                    onClick={() => setCurSeasonLabel(tag)}
+                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-mono font-bold text-slate-700 hover:border-[#E10600] cursor-pointer"
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="sm:col-span-2 space-y-1.5">
+              <label className="text-xs font-bold text-slate-700">Premio de temporada (Top 100)</label>
+              <input
+                type="text"
+                required
+                value={curPrize}
+                onChange={(e) => setCurPrize(e.target.value)}
+                placeholder="Ej. Bote de Proteína"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-[#E10600] focus:outline-none"
+              />
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {PRESET_PRIZES.map((preset) => (
+                  <button
+                    key={`cur-${preset}`}
+                    type="button"
+                    onClick={() => setCurPrize(preset)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:border-[#E10600] hover:text-[#E10600] cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -524,55 +624,40 @@ export default function StreakRouletteAdminPage({
               type="text"
               value={curDesc}
               onChange={(e) => setCurDesc(e.target.value)}
-              placeholder="Ej. Sabor chocolate 2 lb · Recoge en recepción"
+              placeholder="Ej. Bote de Proteína 5 lb · #1 Mes Gratis + Sorteo Top 100"
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#E10600] focus:outline-none"
             />
           </div>
 
           <PrizePhotoField
-            label="Foto real del premio actual (opcional)"
+            label="Foto del premio actual (`prize_image_url`)"
             value={curPrizeImage}
             onChange={setCurPrizeImage}
             prizeName={curPrize}
           />
 
-          <ScheduleFrequencyPicker
-            value={curFrequency}
+          <SeasonDurationPicker
+            value={curDuration}
             onSelect={(freq) => {
-              setCurFrequency(freq);
+              setCurDuration(freq);
               if (freq !== 'custom') {
-                setCurDateTime(computeScheduleDateForFrequency(freq, false, curDateTime));
+                setCurDateTime(computeScheduleDateForDuration(freq, false, curDateTime));
               }
             }}
           />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Días mínimos de racha</label>
-              <input
-                type="number"
-                min={1}
-                max={365}
-                required
-                value={curMinDays}
-                onChange={(e) => setCurMinDays(Number(e.target.value) || 1)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono font-bold text-slate-900 focus:border-[#E10600] focus:outline-none"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Fecha y hora exacta del giro</label>
-              <input
-                type="datetime-local"
-                required
-                value={curDateTime}
-                onChange={(e) => {
-                  setCurFrequency('custom');
-                  setCurDateTime(e.target.value);
-                }}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-[#E10600] focus:outline-none"
-              />
-            </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700">Fecha y hora exacta de cierre</label>
+            <input
+              type="datetime-local"
+              required
+              value={curDateTime}
+              onChange={(e) => {
+                setCurDuration('custom');
+                setCurDateTime(e.target.value);
+              }}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-[#E10600] focus:outline-none"
+            />
           </div>
 
           <button
@@ -581,11 +666,11 @@ export default function StreakRouletteAdminPage({
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#09090B] px-4 py-2.5 text-xs font-black text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
           >
             <Save className="h-4 w-4 text-[#E10600]" />
-            {isSavingCurrent ? 'Guardando...' : 'Guardar Ruleta Actual'}
+            {isSavingCurrent ? 'Guardando...' : 'Guardar Pase de Temporada Actual'}
           </button>
         </form>
 
-        {/* Form 2: Siguiente Ruleta en Cola */}
+        {/* Form 2: Siguiente Temporada en Cola */}
         <form
           onSubmit={handleSaveNext}
           className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
@@ -596,9 +681,9 @@ export default function StreakRouletteAdminPage({
                 <Sparkles className="h-4 w-4 text-amber-700" />
               </span>
               <div>
-                <h3 className="text-sm font-black text-slate-900">Siguiente Ruleta en Cola</h3>
+                <h3 className="text-sm font-black text-slate-900">Siguiente Temporada en Cola</h3>
                 <p className="text-[11px] text-slate-500">
-                  Se muestra bloqueada en /mi-gym y se activa al terminar la actual
+                  Se activa automáticamente al cerrar la temporada actual
                 </p>
               </div>
             </div>
@@ -606,7 +691,7 @@ export default function StreakRouletteAdminPage({
               <button
                 type="button"
                 onClick={() => onDeleteRoulette?.(nextRoulette.id)}
-                title="Quitar siguiente ruleta"
+                title="Quitar siguiente temporada"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
               >
                 <Trash2 className="h-4 w-4" />
@@ -614,27 +699,42 @@ export default function StreakRouletteAdminPage({
             )}
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700">Próximo premio en camino</label>
-            <input
-              type="text"
-              required
-              value={nextPrize}
-              onChange={(e) => setNextPrize(e.target.value)}
-              placeholder="Ej. Creatina Monohidratada"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-amber-500 focus:outline-none"
-            />
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {PRESET_PRIZES.map((preset) => (
-                <button
-                  key={`nxt-${preset}`}
-                  type="button"
-                  onClick={() => setNextPrize(preset)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:border-amber-500 hover:text-amber-700 cursor-pointer"
-                >
-                  {preset}
-                </button>
-              ))}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700">Etiqueta</label>
+              <input
+                type="text"
+                required
+                maxLength={8}
+                value={nextSeasonLabel}
+                onChange={(e) => setNextSeasonLabel(e.target.value.toUpperCase())}
+                placeholder="T02"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono font-black text-slate-900 uppercase focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="sm:col-span-2 space-y-1.5">
+              <label className="text-xs font-bold text-slate-700">Próximo premio en camino</label>
+              <input
+                type="text"
+                required
+                value={nextPrize}
+                onChange={(e) => setNextPrize(e.target.value)}
+                placeholder="Ej. Creatina Monohidratada"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-amber-500 focus:outline-none"
+              />
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {PRESET_PRIZES.map((preset) => (
+                  <button
+                    key={`nxt-${preset}`}
+                    type="button"
+                    onClick={() => setNextPrize(preset)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:border-amber-500 hover:text-amber-700 cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -646,55 +746,40 @@ export default function StreakRouletteAdminPage({
               type="text"
               value={nextDesc}
               onChange={(e) => setNextDesc(e.target.value)}
-              placeholder="Ej. Mantén tu racha para desbloquearla"
+              placeholder="Ej. Mantente en el Top 100 para entrar al sorteo"
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
             />
           </div>
 
           <PrizePhotoField
-            label="Foto del siguiente premio en cola (opcional)"
+            label="Foto del siguiente premio (opcional)"
             value={nextPrizeImage}
             onChange={setNextPrizeImage}
             prizeName={nextPrize}
           />
 
-          <ScheduleFrequencyPicker
-            value={nextFrequency}
+          <SeasonDurationPicker
+            value={nextDuration}
             onSelect={(freq) => {
-              setNextFrequency(freq);
+              setNextDuration(freq);
               if (freq !== 'custom') {
-                setNextDateTime(computeScheduleDateForFrequency(freq, true, curDateTime));
+                setNextDateTime(computeScheduleDateForDuration(freq, true, curDateTime));
               }
             }}
           />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Días mínimos de racha</label>
-              <input
-                type="number"
-                min={1}
-                max={365}
-                required
-                value={nextMinDays}
-                onChange={(e) => setNextMinDays(Number(e.target.value) || 1)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono font-bold text-slate-900 focus:border-amber-500 focus:outline-none"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Fecha y hora del siguiente giro</label>
-              <input
-                type="datetime-local"
-                required
-                value={nextDateTime}
-                onChange={(e) => {
-                  setNextFrequency('custom');
-                  setNextDateTime(e.target.value);
-                }}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-amber-500 focus:outline-none"
-              />
-            </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700">Fecha y hora del siguiente cierre</label>
+            <input
+              type="datetime-local"
+              required
+              value={nextDateTime}
+              onChange={(e) => {
+                setNextDuration('custom');
+                setNextDateTime(e.target.value);
+              }}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-amber-500 focus:outline-none"
+            />
           </div>
 
           <button
@@ -703,28 +788,28 @@ export default function StreakRouletteAdminPage({
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-900 bg-white px-4 py-2.5 text-xs font-black text-slate-900 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
           >
             <Calendar className="h-4 w-4 text-amber-600" />
-            {isSavingNext ? 'Guardando...' : 'Guardar Siguiente Ruleta en Cola'}
+            {isSavingNext ? 'Guardando...' : 'Guardar Siguiente Temporada en Cola'}
           </button>
         </form>
       </div>
 
-      {/* Historial de Ganadores y Control de Entrega de Premios */}
+      {/* Historial de Campeones y Entrega de Premios */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
         <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
             <Trophy className="h-4 w-4 text-amber-600" />
             <h3 className="text-sm font-black text-slate-900">
-              Historial de Ganadores y Entrega de Premios
+              Historial de Temporadas Cerradas y Entrega de Premios
             </h3>
           </div>
           <span className="text-xs font-mono font-bold text-slate-500">
-            {finishedHistory.length} sorteo(s)
+            {finishedHistory.length} temporada(s)
           </span>
         </div>
 
         {finishedHistory.length === 0 ? (
           <p className="text-xs text-slate-500 py-2">
-            Todavía no hay sorteos finalizados. Cuando gires la ruleta aparecerá aquí el ganador para controlar la entrega en recepción.
+            Todavía no hay temporadas cerradas. Al cerrar una temporada aparecerá aquí el campeón #1 y el ganador del sorteo Top 100.
           </p>
         ) : (
           <div className="divide-y divide-slate-100">
@@ -734,15 +819,16 @@ export default function StreakRouletteAdminPage({
                 className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  {item.prize_image_url && (
-                    <img
-                      src={item.prize_image_url}
-                      alt={item.prize_name || 'Premio'}
-                      className="h-11 w-11 rounded-xl border border-slate-200 object-cover shrink-0"
-                    />
-                  )}
+                  <img
+                    src={resolveSeasonPrizeImage(item.prize_image_url)}
+                    alt={item.prize_name || 'Premio'}
+                    className="h-11 w-11 rounded-xl border border-slate-200 bg-black object-cover shrink-0"
+                  />
                   <div className="space-y-0.5 min-w-0">
                     <div className="font-black text-sm text-slate-900 flex items-center gap-2 flex-wrap">
+                      <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
+                        {normalizeSeasonLabel(item.season_label, 1)}
+                      </span>
                       <span>{item.winner_name}</span>
                       {item.winner_folio && (
                         <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600">
@@ -751,8 +837,14 @@ export default function StreakRouletteAdminPage({
                       )}
                     </div>
                     <div className="text-slate-600">
-                      Premio: <strong className="text-[#E10600]">{item.prize_name}</strong> ·{' '}
-                      {formatRouletteScheduleDate(item.spin_started_at || item.scheduled_at)}
+                      Premio Top 100: <strong className="text-[#E10600]">{item.prize_name}</strong>
+                      {item.rank1_winner_name ? (
+                        <>
+                          {' '}
+                          · <span className="text-amber-800 font-bold">👑 #1 Mes Gratis: {item.rank1_winner_name}</span>
+                        </>
+                      ) : null}{' '}
+                      · {formatRouletteScheduleDate(item.spin_started_at || item.scheduled_at)}
                     </div>
                   </div>
                 </div>

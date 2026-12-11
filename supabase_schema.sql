@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS public.members (
   fingerprint_template_alt TEXT DEFAULT '',
   phone TEXT DEFAULT '',
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  champion_seasons JSONB NOT NULL DEFAULT '[]'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (gym_id, id)
 );
@@ -109,6 +110,7 @@ ALTER TABLE public.members ADD COLUMN IF NOT EXISTS fingerprint_template_alt TEX
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS phone TEXT DEFAULT '';
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS name TEXT DEFAULT '';
 ALTER TABLE public.members ADD COLUMN IF NOT EXISTS last_workout_completed_at TIMESTAMPTZ;
+ALTER TABLE public.members ADD COLUMN IF NOT EXISTS champion_seasons JSONB NOT NULL DEFAULT '[]'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_members_gym_id ON public.members(gym_id);
 CREATE INDEX IF NOT EXISTS idx_members_gym_vencimiento ON public.members(gym_id, fecha_vencimiento);
 
@@ -129,18 +131,21 @@ CREATE INDEX IF NOT EXISTS idx_member_fingerprints_gym_member ON public.member_f
 CREATE TABLE IF NOT EXISTS public.streak_roulettes (
   id TEXT PRIMARY KEY,
   gym_id TEXT NOT NULL DEFAULT 'default',
-  title TEXT NOT NULL DEFAULT 'Ruleta de Racha Black Horse',
+  title TEXT NOT NULL DEFAULT 'Pase de Temporada Black Horse',
+  season_label TEXT DEFAULT 'T01',
   prize_name TEXT NOT NULL,
   prize_description TEXT DEFAULT '',
   prize_image_url TEXT DEFAULT '',
-  schedule_frequency TEXT DEFAULT 'custom',
-  min_streak_days INTEGER NOT NULL DEFAULT 3,
+  schedule_frequency TEXT DEFAULT 'quarterly',
+  min_streak_days INTEGER NOT NULL DEFAULT 1,
   scheduled_at TIMESTAMPTZ NOT NULL,
   status TEXT NOT NULL DEFAULT 'programada', -- activa | programada | girando | finalizada
   winner_id TEXT DEFAULT '',
   winner_name TEXT DEFAULT '',
   winner_folio TEXT DEFAULT '',
   winner_index INTEGER DEFAULT 0,
+  rank1_winner_id TEXT DEFAULT '',
+  rank1_winner_name TEXT DEFAULT '',
   spin_started_at TIMESTAMPTZ,
   participants JSONB NOT NULL DEFAULT '[]'::jsonb,
   prize_delivered BOOLEAN NOT NULL DEFAULT FALSE,
@@ -149,7 +154,10 @@ CREATE TABLE IF NOT EXISTS public.streak_roulettes (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE public.streak_roulettes ADD COLUMN IF NOT EXISTS prize_image_url TEXT DEFAULT '';
-ALTER TABLE public.streak_roulettes ADD COLUMN IF NOT EXISTS schedule_frequency TEXT DEFAULT 'custom';
+ALTER TABLE public.streak_roulettes ADD COLUMN IF NOT EXISTS schedule_frequency TEXT DEFAULT 'quarterly';
+ALTER TABLE public.streak_roulettes ADD COLUMN IF NOT EXISTS season_label TEXT DEFAULT 'T01';
+ALTER TABLE public.streak_roulettes ADD COLUMN IF NOT EXISTS rank1_winner_id TEXT DEFAULT '';
+ALTER TABLE public.streak_roulettes ADD COLUMN IF NOT EXISTS rank1_winner_name TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_streak_roulettes_gym_status ON public.streak_roulettes(gym_id, status, scheduled_at);
 
 -- 5. Personal / Operadores por Gimnasio

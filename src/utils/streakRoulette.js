@@ -3,6 +3,110 @@ import {
   computeMemberAttendanceStats,
   normalizeOpeningDays,
 } from './attendanceUtils';
+import { buildCommunityStreakRanking } from './portalCommunity';
+
+const PROTEIN_TUB_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#141418"/><stop offset="100%" stop-color="#050507"/></linearGradient><linearGradient id="tub" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#09090B"/><stop offset="45%" stop-color="#27272A"/><stop offset="100%" stop-color="#09090B"/></linearGradient><linearGradient id="red" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#EF4444"/><stop offset="100%" stop-color="#991B1B"/></linearGradient></defs><rect width="180" height="180" rx="22" fill="url(#bg)"/><ellipse cx="90" cy="152" rx="46" ry="9" fill="#000" opacity="0.65"/><rect x="44" y="42" width="92" height="106" rx="14" fill="url(#tub)" stroke="#3F3F46" stroke-width="2"/><rect x="48" y="25" width="84" height="20" rx="6" fill="#E10600" stroke="#FCA5A5" stroke-width="1.2"/><rect x="52" y="29" width="76" height="5" rx="2" fill="#FFFFFF" opacity="0.22"/><rect x="44" y="66" width="92" height="52" fill="url(#red)"/><rect x="44" y="66" width="92" height="4" fill="#FBBF24"/><rect x="44" y="114" width="92" height="4" fill="#FBBF24"/><text x="90" y="88" text-anchor="middle" fill="#FFFFFF" font-family="Arial,sans-serif" font-weight="900" font-size="14" letter-spacing="1.5">WHEY PRO</text><text x="90" y="104" text-anchor="middle" fill="#FDE68A" font-family="Arial,sans-serif" font-weight="800" font-size="9" letter-spacing="2">BLACK HORSE</text><text x="90" y="135" text-anchor="middle" fill="#D4D4D8" font-family="Arial,sans-serif" font-weight="700" font-size="8" letter-spacing="1">100% ISOLATE · 5 LB</text></svg>`;
+
+export const DEFAULT_PROTEIN_TUB_IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent(PROTEIN_TUB_SVG)}`;
+
+export function normalizeSeasonLabel(rawLabel, fallbackNumber = 1) {
+  const clean = String(rawLabel || '').trim().toUpperCase();
+  if (!clean) return `T${String(Math.max(1, Number(fallbackNumber) || 1)).padStart(2, '0')}`;
+  const digits = clean.match(/^T?(\d{1,3})$/i);
+  if (digits) {
+    return `T${String(Math.max(1, Number(digits[1]) || 1)).padStart(2, '0')}`;
+  }
+  return clean.slice(0, 8);
+}
+
+export function formatSeasonPassTitle(seasonLabel) {
+  const normalized = normalizeSeasonLabel(seasonLabel);
+  const digits = normalized.match(/(\d+)/);
+  if (digits) {
+    return `PASE DE TEMPORADA ${String(digits[1]).padStart(2, '0')}`;
+  }
+  return `PASE DE TEMPORADA ${normalized}`;
+}
+
+export function normalizeChampionSeasons(raw) {
+  let arr = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      arr = Array.isArray(parsed) ? parsed : raw.split(',');
+    } catch {
+      arr = raw.split(',');
+    }
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of arr) {
+    const clean = String(item || '').trim().toUpperCase();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function resolveSeasonPrizeImage(url) {
+  const clean = String(url || '').trim();
+  return clean || DEFAULT_PROTEIN_TUB_IMAGE;
+}
+
+/**
+ * Calcula el ranking oficial de temporada y separa el Top 100 elegible (#1 al #100).
+ */
+export function computeSeasonTop100Ranking({
+  members = [],
+  accessLogs = [],
+  diasApertura = DEFAULT_OPENING_DAYS,
+  currentMemberId = '',
+} = {}) {
+  const safeMembers = Array.isArray(members)
+    ? members.filter((m) => m && m.id && m.eliminado !== true)
+    : [];
+  const memberById = new Map(safeMembers.map((m) => [String(m.id), m]));
+  const result = buildCommunityStreakRanking({
+    members: safeMembers,
+    accessLogs,
+    diasApertura,
+    currentMemberId,
+    scope: 'mes',
+  });
+
+  const ranking = (result?.ranking || []).map((entry) => {
+    const rawMember = memberById.get(String(entry.memberId));
+    return {
+      id: String(entry.memberId),
+      nombre: String(entry.nombre || rawMember?.nombre || 'Socio').trim(),
+      folio: String(rawMember?.huellaId || rawMember?.fingerprint_id || entry.memberId || '').trim(),
+      streak: Number(entry.streakDays) || 0,
+      rank: Number(entry.rank) || 0,
+      diasMes: Number(entry.diasMes) || 0,
+      fotoUrl: entry.fotoUrl || rawMember?.fotoUrl || '',
+      plan: rawMember?.tarifaHabitual || rawMember?.plan || 'Mensualidad',
+      inTop100: Number(entry.rank) >= 1 && Number(entry.rank) <= 100,
+    };
+  });
+
+  const top100Participants = ranking.slice(0, 100);
+  const currentEntry = currentMemberId
+    ? ranking.find((r) => r.id === String(currentMemberId)) || null
+    : null;
+
+  return {
+    fullRanking: ranking,
+    top100Participants,
+    rank1Winner: ranking[0] || null,
+    currentMemberRank: currentEntry?.rank || 0,
+    currentMemberInTop100: Boolean(currentEntry && currentEntry.rank >= 1 && currentEntry.rank <= 100),
+    currentMemberStreakDays: currentEntry?.streak ?? 0,
+  };
+}
 
 /**
  * Calcula los socios elegibles para la ruleta según su racha activa con huella/asistencia.
