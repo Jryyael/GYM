@@ -154,6 +154,14 @@ export function sanitizeMemberForClientPortal(member = {}) {
     lastWorkoutCompletedAt:
       member.last_workout_completed_at || member.lastWorkoutCompletedAt || '',
     exerciseLogs: Array.isArray(member.exerciseLogs) ? member.exerciseLogs : [],
+    birth_date: member.birth_date || null,
+    experience_level: member.experience_level || null,
+    discipline: member.discipline || null,
+    sub_goal: member.sub_goal || null,
+    injury_zone: member.injury_zone || null,
+    injury_severity: member.injury_severity || null,
+    coach_id: member.coach_id || null,
+    member_role: member.member_role || 'member',
     updated_at: member.updated_at || '',
   };
 }

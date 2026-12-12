@@ -220,6 +220,14 @@ export function buildMemberCloudRow(
       : [],
     created_at: createdISO,
     updated_at: nowIso,
+    ...(member.birth_date !== undefined ? { birth_date: member.birth_date || null } : {}),
+    ...(member.experience_level !== undefined ? { experience_level: member.experience_level || null } : {}),
+    ...(member.discipline !== undefined ? { discipline: member.discipline || null } : {}),
+    ...(member.sub_goal !== undefined ? { sub_goal: member.sub_goal || null } : {}),
+    ...(member.injury_zone !== undefined ? { injury_zone: member.injury_zone || null } : {}),
+    ...(member.injury_severity !== undefined ? { injury_severity: member.injury_severity || null } : {}),
+    ...(member.coach_id !== undefined ? { coach_id: member.coach_id || null } : {}),
+    ...(member.member_role !== undefined ? { member_role: member.member_role || 'member' } : {}),
   };
 }
 
@@ -316,6 +324,14 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
       : Array.isArray(row.recommendations?.champion_seasons)
       ? row.recommendations.champion_seasons
       : [],
+    birth_date: row.birth_date ? String(row.birth_date).slice(0, 10) : null,
+    experience_level: row.experience_level || null,
+    discipline: row.discipline || null,
+    sub_goal: row.sub_goal || null,
+    injury_zone: row.injury_zone || null,
+    injury_severity: row.injury_severity || null,
+    coach_id: row.coach_id || null,
+    member_role: row.member_role || 'member',
     created_at: row.created_at || '',
     updated_at: row.updated_at || '',
   };
@@ -7098,5 +7114,148 @@ export async function saveMemberMeasurementInCloud({
       ok: false,
       message: err instanceof Error ? err.message : 'Error guardando en member_measurements.',
     };
+  }
+}
+
+export async function saveMemberAthleticProfileToCloud({
+  memberId,
+  gymId = 'default',
+  birth_date,
+  experience_level,
+  discipline,
+  sub_goal,
+  injury_zone,
+  injury_severity,
+  coach_id,
+}: {
+  memberId: string;
+  gymId?: string;
+  birth_date?: string | null;
+  experience_level?: string | null;
+  discipline?: string | null;
+  sub_goal?: string | null;
+  injury_zone?: string | null;
+  injury_severity?: string | null;
+  coach_id?: string | null;
+}): Promise<{ ok: boolean; updatedMember?: Record<string, any> | null; message?: string }> {
+  const client = getSupabaseClient();
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  if (!client || !memberId) {
+    return { ok: false, message: 'Supabase no configurado.' };
+  }
+  const nowIso = new Date().toISOString();
+  const patchPayload: Record<string, any> = {
+    updated_at: nowIso,
+    ...(birth_date !== undefined ? { birth_date: birth_date ? String(birth_date).slice(0, 10) : null } : {}),
+    ...(experience_level !== undefined ? { experience_level: experience_level || null } : {}),
+    ...(discipline !== undefined ? { discipline: discipline || null } : {}),
+    ...(sub_goal !== undefined ? { sub_goal: sub_goal || null } : {}),
+    ...(injury_zone !== undefined ? { injury_zone: injury_zone || 'none' } : {}),
+    ...(injury_severity !== undefined ? { injury_severity: injury_severity || 'none' } : {}),
+    ...(coach_id !== undefined ? { coach_id: coach_id || null } : {}),
+  };
+
+  try {
+    const { data, error } = await client
+      .from('members')
+      .update(patchPayload)
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId)
+      .select('*')
+      .maybeSingle();
+
+    if (error) {
+      return { ok: false, message: error.message };
+    }
+    return {
+      ok: true,
+      updatedMember: data ? hydrateMemberFromSupabaseRow(data) : null,
+      message: 'Perfil atlético guardado en la nube.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error guardando perfil atlético.',
+    };
+  }
+}
+
+export async function saveCoachAssignedRoutineToCloud({
+  memberId,
+  gymId = 'default',
+  routine,
+  coachId,
+}: {
+  memberId: string;
+  gymId?: string;
+  routine: Record<string, any> | null;
+  coachId?: string | null;
+}): Promise<{ ok: boolean; updatedMember?: Record<string, any> | null; message?: string }> {
+  const client = getSupabaseClient();
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  if (!client || !memberId) {
+    return { ok: false, message: 'Supabase no configurado.' };
+  }
+  const nowIso = new Date().toISOString();
+  const payload: Record<string, any> = {
+    routine,
+    updated_at: nowIso,
+    ...(coachId !== undefined ? { coach_id: coachId || null } : {}),
+  };
+
+  try {
+    const { data, error } = await client
+      .from('members')
+      .update(payload)
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId)
+      .select('*')
+      .maybeSingle();
+
+    if (error) {
+      return { ok: false, message: error.message };
+    }
+    return {
+      ok: true,
+      updatedMember: data ? hydrateMemberFromSupabaseRow(data) : null,
+      message: routine ? 'Rutina personalizada asignada al alumno.' : 'Rutina automática reactivada.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error asignando rutina.',
+    };
+  }
+}
+
+export async function fetchLatestMeasurementsForMembers(
+  memberIds: string[] = []
+): Promise<{ ok: boolean; byMemberId: Record<string, Record<string, any>> }> {
+  const client = getSupabaseClient();
+  const cleanIds = Array.from(new Set(memberIds.filter(Boolean)));
+  if (!client || cleanIds.length === 0) {
+    return { ok: false, byMemberId: {} };
+  }
+  try {
+    const { data, error } = await client
+      .from('member_measurements')
+      .select('id, member_id, weight_kg, height_cm, biceps_cm, chest_cm, waist_cm, thigh_cm, created_at')
+      .in('member_id', cleanIds)
+      .order('created_at', { ascending: false })
+      .limit(400);
+
+    if (error || !Array.isArray(data)) {
+      return { ok: false, byMemberId: {} };
+    }
+    const byMemberId: Record<string, Record<string, any>> = {};
+    for (const row of data) {
+      const mId = String(row?.member_id || '');
+      if (mId && !byMemberId[mId]) {
+        byMemberId[mId] = row;
+      }
+    }
+    return { ok: true, byMemberId };
+  } catch {
+    return { ok: false, byMemberId: {} };
   }
 }

@@ -22,6 +22,7 @@ import {
   Dumbbell,
   ExternalLink,
   Flame,
+  HeartPulse,
   Home,
   Info,
   Lock,
@@ -29,6 +30,7 @@ import {
   MessageSquare,
   Phone,
   Play,
+  Plus,
   QrCode,
   RefreshCw,
   RotateCw,
@@ -37,10 +39,12 @@ import {
   Share,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Target,
   Timer,
+  Trash2,
   Trophy,
   User,
   UserCheck,
@@ -65,6 +69,7 @@ import {
   fetchGymBrandingFromCloud,
   fetchGymMachinesFromCloud,
   fetchGymSchedulesFromCloud,
+  fetchLatestMeasurementsForMembers,
   fetchLatestMemberCoachRequestFromCloud,
   fetchLiveMemberPortalSnapshot,
   fetchMemberEffectiveRoutineFromCloud,
@@ -75,7 +80,9 @@ import {
   loadCachedGymBranding,
   registerMemberQrCheckinInCloud,
   resolveBrandingGymId,
+  saveCoachAssignedRoutineToCloud,
   saveExternalHomeWorkoutInCloud,
+  saveMemberAthleticProfileToCloud,
   saveMemberBiometricsToCloud,
   saveMemberExerciseProgressInCloud,
   saveMemberMeasurementInCloud,
@@ -133,6 +140,19 @@ import {
   getWeekdayKey,
   normalizeExerciseEquipmentLabel,
 } from '../utils/routineEngine';
+import {
+  DISCIPLINE_OPTIONS,
+  EXPERIENCE_LEVEL_OPTIONS,
+  INJURY_SEVERITIES,
+  INJURY_ZONES,
+  annotateManualRoutineWithInjuryWarning,
+  computeAgeFromBirthDate,
+  findEquivalentExerciseInEngine,
+  generateExpertWorkoutDay,
+  getDisciplineLabel,
+  getInjuryZoneLabel,
+  resolveSafeAthleticProfile,
+} from '../utils/workoutEngine';
 import {
   DEFAULT_GYM_ID,
   checkPortalLoginLockout,
@@ -677,6 +697,29 @@ export default function MemberPortalPage({
     return () => clearTimeout(t);
   }, [techniquePrepCountdown]);
 
+  const [athleticWizardOpen, setAthleticWizardOpen] = useState(false);
+  const [athleticStep, setAthleticStep] = useState(1);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [formDiscipline, setFormDiscipline] = useState('bodybuilding');
+  const [formSubGoal, setFormSubGoal] = useState('hypertrophy');
+  const [formBirthDate, setFormBirthDate] = useState('');
+  const [formExpLevel, setFormExpLevel] = useState('intermediate');
+  const [formInjuryZone, setFormInjuryZone] = useState('none');
+  const [formInjurySeverity, setFormInjurySeverity] = useState('none');
+  const [isSavingAthleticProfile, setIsSavingAthleticProfile] = useState(false);
+  const [athleticSaveFeedback, setAthleticSaveFeedback] = useState('');
+
+  const [studentMeasurementsMap, setStudentMeasurementsMap] = useState({});
+  const [coachSelectedStudentId, setCoachSelectedStudentId] = useState('');
+  const [coachStudentSearch, setCoachStudentSearch] = useState('');
+  const [coachEditTab, setCoachEditTab] = useState('perfil'); // 'perfil' | 'rutina'
+  const [coachStudentForm, setCoachStudentForm] = useState(null);
+  const [coachStudentRoutineDraft, setCoachStudentRoutineDraft] = useState(null);
+  const [coachRoutineDayIdx, setCoachRoutineDayIdx] = useState(0);
+  const [coachExerciseQuery, setCoachExerciseQuery] = useState('');
+  const [coachStudentSaveMsg, setCoachStudentSaveMsg] = useState('');
+  const [isSavingCoachStudent, setIsSavingCoachStudent] = useState(false);
+
   const [whatsappInput, setWhatsappInput] = useState('');
   const [pinInput, setPinInput] = useState('');
   const [authError, setAuthError] = useState('');
@@ -1024,6 +1067,28 @@ export default function MemberPortalPage({
     remoteMembersPool,
   ]);
   const member = useMemo(() => (rawMember ? enrichMember(rawMember) : null), [rawMember]);
+  const athleticProfile = useMemo(
+    () => resolveSafeAthleticProfile(rawMember || member || {}),
+    [rawMember, member]
+  );
+
+  useEffect(() => {
+    if (!member?.id) return;
+    setFormDiscipline(athleticProfile.discipline);
+    setFormSubGoal(athleticProfile.subGoal);
+    setFormBirthDate(athleticProfile.birthDate || '');
+    setFormExpLevel(athleticProfile.experienceLevel);
+    setFormInjuryZone(athleticProfile.injuryZone);
+    setFormInjurySeverity(athleticProfile.injurySeverity);
+  }, [
+    member?.id,
+    athleticProfile.discipline,
+    athleticProfile.subGoal,
+    athleticProfile.birthDate,
+    athleticProfile.experienceLevel,
+    athleticProfile.injuryZone,
+    athleticProfile.injurySeverity,
+  ]);
 
   const todayISO = getMexicoDateString();
   useEffect(() => {
@@ -1895,6 +1960,234 @@ export default function MemberPortalPage({
     return count;
   }, [matchedCoachProfile, remoteFrequencyRequests, gymState?.frequencyRequests, gymId]);
 
+  const coachStudentsList = useMemo(() => {
+    if (!member?.id) return [];
+    const meId = String(member.id);
+    const matchedCoachId = String(matchedCoachProfile?.id || '');
+    const matchedCoachNameLow = normalizeText(matchedCoachProfile?.name || member.nombre || '');
+    const requestingIds = new Set();
+    (remoteFrequencyRequests || []).forEach((r) => {
+      if (!r) return;
+      const targetCId = String(r.coach_id || r.coachId || '').trim();
+      const targetCName = normalizeText(r.coach_name || r.coachName || r.coachAsignado || '');
+      const mId = String(r.member_id || r.memberId || '').trim();
+      if (!mId) return;
+      if (
+        (matchedCoachId && targetCId === matchedCoachId) ||
+        targetCId === meId ||
+        (matchedCoachNameLow && targetCName === matchedCoachNameLow)
+      ) {
+        requestingIds.add(mId);
+      }
+    });
+    return effectiveMembersList.filter((m) => {
+      if (!m?.id || String(m.id) === meId) return false;
+      const assignedCoachId = String(m.coach_id || '').trim();
+      const assignedCoachName = normalizeText(m.coachAsignado || '');
+      return (
+        assignedCoachId === meId ||
+        (matchedCoachId && assignedCoachId === matchedCoachId) ||
+        requestingIds.has(String(m.id)) ||
+        (matchedCoachNameLow && assignedCoachName === matchedCoachNameLow)
+      );
+    });
+  }, [member?.id, member?.nombre, matchedCoachProfile, effectiveMembersList, remoteFrequencyRequests]);
+
+  const isCoachMember = useMemo(() => {
+    if (!member?.id) return false;
+    if (String(rawMember?.member_role || member?.member_role || '').toLowerCase() === 'coach') {
+      return true;
+    }
+    if (matchedCoachProfile) return true;
+    return coachStudentsList.length > 0;
+  }, [member?.id, rawMember?.member_role, member?.member_role, matchedCoachProfile, coachStudentsList.length]);
+
+  useEffect(() => {
+    if (!isCoachMember || activeTab !== 'alumnos' || coachStudentsList.length === 0) return;
+    let active = true;
+    fetchLatestMeasurementsForMembers(coachStudentsList.map((s) => s.id)).then((res) => {
+      if (!active || !res?.ok) return;
+      setStudentMeasurementsMap(res.byMemberId || {});
+    });
+    return () => {
+      active = false;
+    };
+  }, [isCoachMember, activeTab, coachStudentsList]);
+
+  const handleSaveAthleticProfile = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    if (!member?.id || isSavingAthleticProfile) return;
+    setIsSavingAthleticProfile(true);
+    setAthleticSaveFeedback('');
+    const effectiveSeverity = formInjuryZone === 'none' ? 'none' : formInjurySeverity === 'none' ? 'mild' : formInjurySeverity;
+    try {
+      const res = isSupabaseConfigured()
+        ? await saveMemberAthleticProfileToCloud({
+            memberId: member.id,
+            gymId: member.gym_id || gymId,
+            birth_date: formBirthDate || null,
+            experience_level: formExpLevel,
+            discipline: formDiscipline,
+            sub_goal: formSubGoal,
+            injury_zone: formInjuryZone,
+            injury_severity: effectiveSeverity,
+          })
+        : { ok: true };
+
+      if (res?.ok === false) {
+        setAthleticSaveFeedback(res.message || 'No se pudo actualizar tu perfil atlético.');
+        return;
+      }
+
+      const nextMember = sanitizeMemberForClientPortal({
+        ...(res?.updatedMember || rawMember),
+        birth_date: formBirthDate || null,
+        experience_level: formExpLevel,
+        discipline: formDiscipline,
+        sub_goal: formSubGoal,
+        injury_zone: formInjuryZone,
+        injury_severity: effectiveSeverity,
+        objetivo: getDisciplineLabel(formDiscipline, formSubGoal),
+        nivel:
+          formExpLevel === 'beginner'
+            ? 'Principiante'
+            : formExpLevel === 'advanced'
+            ? 'Avanzado'
+            : 'Intermedio',
+      });
+      setRemoteMember(nextMember);
+      if (portalSession && nextMember) {
+        savePortalSession({ ...portalSession, memberSnapshot: nextMember });
+      }
+      setSwappedDayExercises({});
+      setAthleticSaveFeedback('✓ Perfil atlético guardado. Tu rutina se actualizó.');
+      setTimeout(() => {
+        setAthleticWizardOpen(false);
+        setAthleticStep(1);
+      }, 650);
+    } finally {
+      setIsSavingAthleticProfile(false);
+    }
+  };
+
+  const openCoachStudentDetail = (student) => {
+    if (!student?.id) return;
+    const prof = resolveSafeAthleticProfile(student);
+    setCoachSelectedStudentId(student.id);
+    setCoachEditTab('perfil');
+    setCoachStudentSaveMsg('');
+    setCoachStudentForm({
+      birth_date: prof.birthDate || '',
+      experience_level: prof.experienceLevel,
+      discipline: prof.discipline,
+      sub_goal: prof.subGoal,
+      injury_zone: prof.injuryZone,
+      injury_severity: prof.injurySeverity,
+    });
+    const existingDays =
+      student?.routine && Array.isArray(student.routine.days) && student.routine.days.length > 0
+        ? student.routine.days
+        : [
+            { label: 'Día 1', focus: 'Torso / Empuje', exercises: [] },
+            { label: 'Día 2', focus: 'Pierna Completa', exercises: [] },
+            { label: 'Día 3', focus: 'Espalda y Brazos', exercises: [] },
+          ];
+    setCoachStudentRoutineDraft({
+      title: student?.routine?.title || `Rutina Coach ${member?.nombre || ''}`,
+      days: existingDays.map((d) => ({
+        ...d,
+        exercises: Array.isArray(d.exercises) ? [...d.exercises] : [],
+      })),
+    });
+    setCoachRoutineDayIdx(0);
+    setCoachExerciseQuery('');
+  };
+
+  const handleSaveCoachStudentProfile = async () => {
+    if (!coachSelectedStudentId || !coachStudentForm || isSavingCoachStudent) return;
+    setIsSavingCoachStudent(true);
+    setCoachStudentSaveMsg('');
+    const sev =
+      coachStudentForm.injury_zone === 'none'
+        ? 'none'
+        : coachStudentForm.injury_severity === 'none'
+        ? 'mild'
+        : coachStudentForm.injury_severity;
+    try {
+      const res = await saveMemberAthleticProfileToCloud({
+        memberId: coachSelectedStudentId,
+        gymId,
+        birth_date: coachStudentForm.birth_date || null,
+        experience_level: coachStudentForm.experience_level,
+        discipline: coachStudentForm.discipline,
+        sub_goal: coachStudentForm.sub_goal,
+        injury_zone: coachStudentForm.injury_zone,
+        injury_severity: sev,
+        coach_id: member?.id || undefined,
+      });
+      if (!res?.ok) {
+        setCoachStudentSaveMsg(res?.message || 'Error al guardar ficha del alumno.');
+        return;
+      }
+      if (res.updatedMember) {
+        setRemoteMembersPool((prev) =>
+          (prev || []).map((item) => (item.id === coachSelectedStudentId ? res.updatedMember : item))
+        );
+      }
+      setCoachStudentSaveMsg('✓ Parámetros atléticos y lesiones del alumno actualizados.');
+    } finally {
+      setIsSavingCoachStudent(false);
+    }
+  };
+
+  const handleSaveCoachStudentRoutine = async (resetToAuto = false) => {
+    if (!coachSelectedStudentId || isSavingCoachStudent) return;
+    setIsSavingCoachStudent(true);
+    setCoachStudentSaveMsg('');
+    const targetStudent = coachStudentsList.find((s) => s.id === coachSelectedStudentId);
+    const prevRoutine =
+      targetStudent?.routine && typeof targetStudent.routine === 'object' ? targetStudent.routine : {};
+    const nextRoutinePayload = resetToAuto
+      ? {
+          ...prevRoutine,
+          manualCoachRoutine: false,
+          days: [],
+        }
+      : {
+          ...prevRoutine,
+          manualCoachRoutine: true,
+          assignedByCoachId: member?.id || '',
+          assignedByCoachName: member?.nombre || 'Coach',
+          updatedAt: new Date().toISOString(),
+          title: coachStudentRoutineDraft?.title || `Rutina Coach ${member?.nombre || ''}`,
+          days: coachStudentRoutineDraft?.days || [],
+        };
+    try {
+      const res = await saveCoachAssignedRoutineToCloud({
+        memberId: coachSelectedStudentId,
+        gymId,
+        routine: nextRoutinePayload,
+        coachId: member?.id || undefined,
+      });
+      if (!res?.ok) {
+        setCoachStudentSaveMsg(res?.message || 'No se pudo guardar la rutina del alumno.');
+        return;
+      }
+      if (res.updatedMember) {
+        setRemoteMembersPool((prev) =>
+          (prev || []).map((item) => (item.id === coachSelectedStudentId ? res.updatedMember : item))
+        );
+      }
+      setCoachStudentSaveMsg(
+        resetToAuto
+          ? '✓ Rutina automática Black Horse reactivada para este alumno.'
+          : '✓ Rutina personalizada guardada y activada en el celular del alumno.'
+      );
+    } finally {
+      setIsSavingCoachStudent(false);
+    }
+  };
+
   const selectedCoachObj = useMemo(() => {
     if (activeCoachesList.length === 0) return null;
     return (
@@ -1977,6 +2270,21 @@ export default function MemberPortalPage({
   }, [latestCloudCoachReq, lastSubmittedCoachReq, memberFrequencyRequests, member?.id, member?.nombre, member?.name]);
 
   const effectiveMemberRoutine = useMemo(() => {
+    const memberDirectRoutine =
+      rawMember?.routine &&
+      typeof rawMember.routine === 'object' &&
+      rawMember.routine.manualCoachRoutine === true &&
+      Array.isArray(rawMember.routine.days) &&
+      rawMember.routine.days.length > 0
+        ? {
+            ...rawMember.routine,
+            is_general: false,
+            assigned_by_name:
+              rawMember.routine.assignedByCoachName || rawMember.coachAsignado || 'Coach',
+          }
+        : null;
+    if (memberDirectRoutine) return memberDirectRoutine;
+
     const localList = filterCollectionByGymId(gymState?.memberRoutines || [], gymId);
     const localPersonal = member?.id
       ? localList.find((r) => !r?.is_general && String(r?.member_id || '') === String(member.id)) || null
@@ -1986,7 +2294,7 @@ export default function MemberPortalPage({
     if (localPersonal) return localPersonal;
     if (remoteMemberRoutine) return remoteMemberRoutine;
     return localGeneral;
-  }, [remoteMemberRoutine, gymState?.memberRoutines, gymId, member?.id]);
+  }, [rawMember?.routine, rawMember?.coachAsignado, remoteMemberRoutine, gymState?.memberRoutines, gymId, member?.id]);
 
   const routineOriginBadge = useMemo(() => {
     if (effectiveMemberRoutine && Array.isArray(effectiveMemberRoutine.days) && effectiveMemberRoutine.days.length > 0) {
@@ -2006,7 +2314,10 @@ export default function MemberPortalPage({
       }
       return {
         isPersonalized: false,
-        label: 'Rutina General del Gimnasio · Puedes pedir tu rutina personalizada al Coach',
+        label: `Rutina Experta · ${getDisciplineLabel(
+          athleticProfile.discipline,
+          athleticProfile.subGoal
+        )}`,
       };
     }
     if (rawMember?.rutinaManual && Array.isArray(rawMember.rutinaManual.bloques) && rawMember.rutinaManual.bloques.length > 0) {
@@ -2020,95 +2331,133 @@ export default function MemberPortalPage({
     }
     return {
       isPersonalized: false,
-      label: 'Rutina General del Gimnasio · Puedes pedir tu rutina personalizada al Coach',
+      label: `Rutina Inteligente · ${getDisciplineLabel(
+        athleticProfile.discipline,
+        athleticProfile.subGoal
+      )}`,
     };
-  }, [effectiveMemberRoutine, rawMember?.rutinaManual, rawMember?.coachAsignado, coachNombre]);
+  }, [
+    effectiveMemberRoutine,
+    rawMember?.rutinaManual,
+    rawMember?.coachAsignado,
+    coachNombre,
+    athleticProfile.discipline,
+    athleticProfile.subGoal,
+  ]);
 
   const baseMonthlyDays = useMemo(() => {
     if (!rawMember) return [];
-    if (
+    const hasPersonalCoachRoutine =
       effectiveMemberRoutine &&
+      !effectiveMemberRoutine.is_general &&
       Array.isArray(effectiveMemberRoutine.days) &&
-      effectiveMemberRoutine.days.length > 0
-    ) {
+      effectiveMemberRoutine.days.length > 0;
+
+    if (hasPersonalCoachRoutine) {
       return effectiveMemberRoutine.days.map((day, dIdx) => {
         const dayKey = `dia-${dIdx + 1}`;
         const dayLabel = day?.label || `Día ${dIdx + 1}`;
+        const rawExercises = (Array.isArray(day?.exercises) ? day.exercises : []).map((ex, idx) => {
+          const matchedMachine = ex?.machineId
+            ? machinesList.find((mc) => mc.id === ex.machineId)
+            : null;
+          const enMantenimiento = Boolean(
+            matchedMachine
+              ? matchedMachine.is_active === false ||
+                  (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
+                  Number(matchedMachine.unidadesDisponibles) === 0
+              : ex?.enMantenimiento || ex?.machine?.is_active === false
+          );
+          return {
+            uid: ex?.uid || `MR-${dayKey}-${idx + 1}`,
+            ejercicio: ex?.name || ex?.nombre || `Ejercicio ${idx + 1}`,
+            muscle_group: ex?.muscle_group || ex?.category || 'Entrenamiento',
+            equipment_type: ex?.equipment_type || matchedMachine?.zona || 'Máquina',
+            machine_name: ex?.machine_name || '',
+            series: ex?.series ?? '4',
+            reps: ex?.reps || '12',
+            descansoSeg: 75,
+            notas: ex?.notes || ex?.notas || '',
+            enMantenimiento,
+            machine: {
+              id: ex?.machineId || `CAL-${dayKey}-${idx + 1}`,
+              nombre: ex?.name || ex?.nombre || `Ejercicio ${idx + 1}`,
+              zonaMuscular: ex?.muscle_group || ex?.category || 'Entrenamiento',
+              ...(matchedMachine || {}),
+            },
+          };
+        });
+        const annotated = annotateManualRoutineWithInjuryWarning(rawExercises, athleticProfile);
         return {
           dayKey,
           dayLabel,
           focusLabel: day?.focus || effectiveMemberRoutine.title || 'Entrenamiento',
           fromMemberRoutines: true,
-          exercises: (Array.isArray(day?.exercises) ? day.exercises : []).map((ex, idx) => {
-            const matchedMachine = ex?.machineId
-              ? machinesList.find((mc) => mc.id === ex.machineId)
-              : null;
-            const enMantenimiento = Boolean(
-              matchedMachine
-                ? matchedMachine.is_active === false ||
-                    (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
-                    Number(matchedMachine.unidadesDisponibles) === 0
-                : ex?.enMantenimiento || ex?.machine?.is_active === false
-            );
-            return {
-              uid: ex?.uid || `MR-${dayKey}-${idx + 1}`,
-              ejercicio: ex?.name || ex?.nombre || `Ejercicio ${idx + 1}`,
-              series: ex?.series ?? '4',
-              reps: ex?.reps || '12',
-              descansoSeg: 0,
-              notas: ex?.notes || ex?.notas || '',
-              enMantenimiento,
-              machine: {
-                id: ex?.machineId || `CAL-${dayKey}-${idx + 1}`,
-                nombre: ex?.name || ex?.nombre || `Ejercicio ${idx + 1}`,
-                zonaMuscular: ex?.category || 'Entrenamiento',
-                ...(matchedMachine || {}),
-              },
-            };
-          }),
+          profileSummary: `Asignada por Coach · ${getDisciplineLabel(
+            athleticProfile.discipline,
+            athleticProfile.subGoal
+          )}`,
+          medicalAlert:
+            athleticProfile.injuryZone !== 'none' && annotated.some((e) => e.injuryWarning)
+              ? `⚠ Precaución activa por lesión en ${getInjuryZoneLabel(
+                  athleticProfile.injuryZone
+                )} en algunos ejercicios de esta rutina.`
+              : '',
+          exercises: annotated,
         };
       });
     }
-    if (machinesList.length === 0 && Array.isArray(remotePlan?.days) && remotePlan.days.length > 0) {
-      return remotePlan.days;
-    }
+
     const daysCount = Math.min(7, Math.max(1, Number(rawMember.diasPorSemana) || 5));
-    const resolvedCoach =
-      rawMember.coachAsignado || gymConfig?.coachPrincipal || 'Osvaldo Sánchez';
+    const expertPool =
+      remoteExercises.length > 0
+        ? remoteExercises
+        : machinesList.map((mc, idx) => ({
+            id: mc.id || `MC-${idx + 1}`,
+            name: mc.name || mc.nombre || 'Ejercicio',
+            muscle_group: mc.zonaMuscular || mc.grupoMuscular || 'General',
+            equipment_type: mc.zona || 'Máquina',
+            machine_name: mc.name || mc.nombre || '',
+            is_active: mc.is_active !== false && mc.estado !== 'mantenimiento',
+          }));
+
     return WEEKDAY_ORDER.map((dayKey, dayIdx) => {
       const customDay = rawMember?.rutinaSemanal?.[dayKey];
       if (customDay && Array.isArray(customDay.ejercicios) && customDay.ejercicios.length > 0) {
+        const mappedCustom = customDay.ejercicios.map((ex, idx) => {
+          const matchedMachine = machinesList.find(
+            (mc) => mc.id === (ex.machineId || ex.machine?.id)
+          );
+          const enMantenimiento = Boolean(
+            matchedMachine
+              ? matchedMachine.is_active === false ||
+                  (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
+                  Number(matchedMachine.unidadesDisponibles) === 0
+              : ex?.enMantenimiento || ex?.machine?.is_active === false
+          );
+          return {
+            uid: ex.uid || `SEED-${dayKey}-${idx + 1}`,
+            ejercicio: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
+            muscle_group: ex.grupoMuscular || customDay.grupos?.[0] || 'Fuerza',
+            equipment_type: matchedMachine?.zona || 'Máquina',
+            series: Number(ex.series) || 3,
+            reps: ex.reps || '10–12 reps',
+            descansoSeg: Number(ex.descansoSeg) || 75,
+            notas: ex.notas || '',
+            enMantenimiento,
+            machine: {
+              id: ex.machineId || `SEED-${dayKey}-${idx + 1}`,
+              nombre: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
+              zonaMuscular: ex.grupoMuscular || customDay.grupos?.[0] || 'Fuerza',
+              ...(matchedMachine || {}),
+            },
+          };
+        });
         return {
           dayKey,
           dayLabel: WEEKDAY_LABELS[dayKey],
           focusLabel: customDay.label || 'Rutina personalizada',
-          exercises: customDay.ejercicios.map((ex, idx) => {
-            const matchedMachine = machinesList.find(
-              (mc) => mc.id === (ex.machineId || ex.machine?.id)
-            );
-            const enMantenimiento = Boolean(
-              matchedMachine
-                ? matchedMachine.is_active === false ||
-                    (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
-                    Number(matchedMachine.unidadesDisponibles) === 0
-                : ex?.enMantenimiento || ex?.machine?.is_active === false
-            );
-            return {
-              uid: ex.uid || `SEED-${dayKey}-${idx + 1}`,
-              ejercicio: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
-              series: Number(ex.series) || 3,
-              reps: ex.reps || '10–12 reps',
-              descansoSeg: Number(ex.descansoSeg) || 60,
-              notas: ex.notas || '',
-              enMantenimiento,
-              machine: {
-                id: ex.machineId || `SEED-${dayKey}-${idx + 1}`,
-                nombre: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
-                zonaMuscular: ex.grupoMuscular || customDay.grupos?.[0] || 'Fuerza',
-                ...(matchedMachine || {}),
-              },
-            };
-          }),
+          exercises: annotateManualRoutineWithInjuryWarning(mappedCustom, athleticProfile),
         };
       }
       if (dayIdx >= daysCount) {
@@ -2119,28 +2468,40 @@ export default function MemberPortalPage({
           exercises: [],
         };
       }
-      const r = generateSmartRoutine({
-        machines: machinesList,
-        gymExercises: remoteExercises,
-        timeSlot: gymState?.timeSlot || 'pico',
-        goal: rawMember.objetivo || 'Hipertrofia',
-        level: rawMember.nivel || 'Intermedio',
-        daysPerWeek: daysCount,
-        memberName: rawMember.nombre,
+      const expertDay = generateExpertWorkoutDay({
+        dayKey,
         sexo: rawMember.sexo === 'mujer' ? 'mujer' : 'hombre',
-        dayKey,
-        plantillasRutina: gymConfig?.plantillasRutina,
-        memberSchedule: rawMember.rutinaSemanal,
-        coachNombre: resolvedCoach,
+        gymExercises: expertPool,
+        athleticProfile,
       });
-      return {
-        dayKey,
-        dayLabel: WEEKDAY_LABELS[dayKey],
-        focusLabel: r.dayContext?.focusLabel || 'Entrenamiento',
-        exercises: r.exercises || [],
-      };
+      if (expertDay.exercises.length === 0) {
+        const legacyFallback = generateSmartRoutine({
+          machines: machinesList,
+          gymExercises: remoteExercises,
+          timeSlot: gymState?.timeSlot || 'pico',
+          goal: rawMember.objetivo || 'Hipertrofia',
+          level: rawMember.nivel || 'Intermedio',
+          daysPerWeek: daysCount,
+          memberName: rawMember.nombre,
+          sexo: rawMember.sexo === 'mujer' ? 'mujer' : 'hombre',
+          dayKey,
+          plantillasRutina: gymConfig?.plantillasRutina,
+          memberSchedule: rawMember.rutinaSemanal,
+          coachNombre: rawMember.coachAsignado || gymConfig?.coachPrincipal || 'Osvaldo Sánchez',
+        });
+        return {
+          dayKey,
+          dayLabel: WEEKDAY_LABELS[dayKey],
+          focusLabel: legacyFallback.dayContext?.focusLabel || expertDay.focusLabel,
+          grupos: legacyFallback.dayContext?.grupos || expertDay.grupos,
+          exercises: legacyFallback.exercises || [],
+          medicalAlert: expertDay.medicalAlert,
+          profileSummary: expertDay.profileSummary,
+        };
+      }
+      return expertDay;
     });
-  }, [rawMember, machinesList, remoteExercises, remotePlan, gymState?.timeSlot, gymConfig, effectiveMemberRoutine]);
+  }, [rawMember, machinesList, remoteExercises, gymState?.timeSlot, gymConfig, effectiveMemberRoutine, athleticProfile]);
 
   const todayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
   const monthlyDays = useMemo(
@@ -3347,13 +3708,21 @@ export default function MemberPortalPage({
           .map((s) => s.trim())
           .filter(Boolean)
       : [];
-    const replacement = findEquivalentSwapExercise({
-      currentExercise: ex,
-      currentSessionExercises: currentList,
-      allowedGroups,
-      gymExercises: remoteExercises,
-      machines: machinesList,
-    });
+    const replacement =
+      findEquivalentExerciseInEngine({
+        currentExercise: ex,
+        currentSessionExercises: currentList,
+        allowedGroups: activeDayPlan.grupos?.length ? activeDayPlan.grupos : allowedGroups,
+        gymExercises: remoteExercises,
+        athleticProfile,
+      }) ||
+      findEquivalentSwapExercise({
+        currentExercise: ex,
+        currentSessionExercises: currentList,
+        allowedGroups,
+        gymExercises: remoteExercises,
+        machines: machinesList,
+      });
     if (!replacement) return;
     setSwappedDayExercises((prev) => {
       const prevList = Array.isArray(prev[dayKey]) ? prev[dayKey] : baseActiveExercises;
@@ -3697,6 +4066,38 @@ export default function MemberPortalPage({
       </header>
 
       <main className="max-w-3xl mx-auto px-4 pt-4 space-y-4">
+        {/* Selector rápido de Coach dentro de /mi-gym: Vista Socio vs Mis Alumnos */}
+        {isCoachMember && (
+          <div className="rounded-2xl border border-[#DC2626]/50 bg-[#141417] p-2 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab((prev) => (prev === 'alumnos' ? 'inicio' : prev))}
+              className={`flex-1 rounded-xl py-2 px-3 text-xs font-black transition cursor-pointer ${
+                activeTab !== 'alumnos'
+                  ? 'bg-[#DC2626] text-white'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              Mi Entreno
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('alumnos');
+                setCoachSelectedStudentId('');
+              }}
+              className={`flex-1 rounded-xl py-2 px-3 text-xs font-black transition inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                activeTab === 'alumnos'
+                  ? 'bg-[#DC2626] text-white'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>Mis Alumnos ({coachStudentsList.length})</span>
+            </button>
+          </div>
+        )}
+
         {/* Acceso directo a Vista Móvil de Coach si el perfil coincide con un Coach activo */}
         {matchedCoachProfile && (
           <div className="rounded-2xl border border-[#E10600]/60 bg-gradient-to-r from-[#231012] via-[#171216] to-[#121215] p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -4349,19 +4750,81 @@ export default function MemberPortalPage({
                   dark
                   focusLabel={activeDayPlan?.focusLabel}
                   grupos={activeDayPlan?.grupos}
+                  age={athleticProfile.age}
+                  injuryZone={athleticProfile.injuryZone}
+                  injurySeverity={athleticProfile.injurySeverity}
                 />
+
+                {athleticProfile.needsOnboarding && !onboardingDismissed && (
+                  <div className="rounded-2xl border border-[#DC2626]/50 bg-[#141417] px-3.5 py-3 flex items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <div className="text-xs font-black text-white">
+                        Personaliza tu rutina en 15 segundos
+                      </div>
+                      <p className="text-[11px] text-zinc-400">
+                        Ajusta tu disciplina, nivel, edad y si tienes alguna molestia o lesión.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAthleticStep(1);
+                          setAthleticWizardOpen(true);
+                        }}
+                        className="rounded-xl bg-[#DC2626] px-3 py-1.5 text-[11px] font-black text-white hover:bg-red-700 cursor-pointer"
+                      >
+                        Configurar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOnboardingDismissed(true)}
+                        className="h-7 w-7 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                        aria-label="Ocultar aviso"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div
                   role="status"
-                  className={`rounded-2xl border px-3.5 py-2.5 text-xs font-extrabold flex items-center gap-2 ${
+                  className={`rounded-2xl border px-3.5 py-2.5 text-xs font-extrabold flex items-center justify-between gap-2 ${
                     routineOriginBadge.isPersonalized
                       ? 'border-[#DC2626]/50 bg-[#DC2626]/15 text-red-100'
                       : 'border-zinc-700 bg-zinc-900/90 text-zinc-200'
                   }`}
                 >
-                  <Sparkles className="h-4 w-4 shrink-0 text-[#DC2626]" />
-                  <span>{routineOriginBadge.label}</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="h-4 w-4 shrink-0 text-[#DC2626]" />
+                    <span className="truncate">{routineOriginBadge.label}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAthleticStep(1);
+                      setAthleticWizardOpen(true);
+                    }}
+                    className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[10px] font-black text-zinc-200 hover:border-[#DC2626] cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <SlidersHorizontal className="h-3 w-3 text-[#DC2626]" /> Perfil
+                  </button>
                 </div>
+
+                {activeDayPlan?.medicalAlert && (
+                  <div
+                    role="alert"
+                    className={`rounded-2xl border px-3.5 py-2.5 text-xs font-bold flex items-start gap-2 ${
+                      athleticProfile.injurySeverity === 'acute'
+                        ? 'border-[#DC2626] bg-[#DC2626]/20 text-red-100'
+                        : 'border-amber-500/60 bg-amber-950/45 text-amber-100'
+                    }`}
+                  >
+                    <HeartPulse className="h-4 w-4 shrink-0 mt-0.5 text-[#DC2626]" />
+                    <span>{activeDayPlan.medicalAlert}</span>
+                  </div>
+                )}
 
                 {workoutProgressStatus?.daysWithoutProgress >= 1 && (
                   <div
@@ -4839,6 +5302,8 @@ export default function MemberPortalPage({
                             <div
                               key={key}
                               className={`w-full rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition ${
+                                ex?.supersetGroup ? 'border-l-4 border-l-[#DC2626]' : ''
+                              } ${
                                 isDone
                                   ? 'border-[#DC2626]/70 bg-[#DC2626]/15 text-white'
                                   : isSkipped
@@ -4848,6 +5313,11 @@ export default function MemberPortalPage({
                             >
                               <div className="min-w-0 space-y-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
+                                  {ex?.supersetLabel && (
+                                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#DC2626] text-white">
+                                      {ex.supersetLabel}
+                                    </span>
+                                  )}
                                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-950 text-zinc-300">
                                     {canonicalMuscle}
                                   </span>
@@ -4865,8 +5335,19 @@ export default function MemberPortalPage({
                                 </div>
                                 <div className="text-xs text-zinc-400">
                                   {ex?.series ?? 4} series × {ex?.reps || '8–12 reps'}
+                                  {ex?.rir ? ` · ${ex.rir}` : ''}
                                   {displayRest > 0 ? ` · ${displayRest}s desc.` : ''}
                                 </div>
+                                {ex?.injuryBadge && (
+                                  <div className="text-[11px] font-semibold text-amber-300">
+                                    {ex.injuryBadge}
+                                  </div>
+                                )}
+                                {ex?.injuryWarning && (
+                                  <div className="text-[11px] font-bold text-red-300">
+                                    {ex.injuryWarning}
+                                  </div>
+                                )}
                                 {showCoachNote && (
                                   <div className="text-[11px] text-zinc-400">{rawNote}</div>
                                 )}
@@ -5806,6 +6287,66 @@ export default function MemberPortalPage({
               </div>
             </section>
 
+            {/* Perfil Atlético y Semáforo de Lesiones */}
+            <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                  <HeartPulse className="h-4 w-4 text-[#DC2626]" /> Perfil Atlético y Lesiones
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAthleticStep(1);
+                    setAthleticWizardOpen(true);
+                  }}
+                  className="rounded-xl bg-[#DC2626] px-3 py-1.5 text-[11px] font-black text-white hover:bg-red-700 cursor-pointer"
+                >
+                  Configurar en 2 pasos
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3">
+                  <div className="text-[10px] uppercase text-zinc-400">Disciplina</div>
+                  <div className="font-bold text-white mt-0.5">
+                    {getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal)}
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3">
+                  <div className="text-[10px] uppercase text-zinc-400">Edad y Nivel</div>
+                  <div className="font-bold text-white mt-0.5">
+                    {athleticProfile.age} años ·{' '}
+                    {athleticProfile.experienceLevel === 'beginner'
+                      ? 'Principiante'
+                      : athleticProfile.experienceLevel === 'advanced'
+                      ? 'Avanzado'
+                      : 'Intermedio'}
+                  </div>
+                </div>
+              </div>
+              <div
+                className={`rounded-2xl border px-3.5 py-2.5 text-xs font-bold flex items-center justify-between gap-2 ${
+                  athleticProfile.injuryZone === 'none'
+                    ? 'border-zinc-800 bg-zinc-900/70 text-zinc-300'
+                    : athleticProfile.injurySeverity === 'acute'
+                    ? 'border-[#DC2626] bg-[#DC2626]/20 text-red-100'
+                    : 'border-amber-500/50 bg-amber-950/35 text-amber-100'
+                }`}
+              >
+                <span>
+                  Semáforo de Lesiones:{' '}
+                  {athleticProfile.injuryZone === 'none'
+                    ? 'Sin lesiones reportadas'
+                    : `${
+                        athleticProfile.injurySeverity === 'acute'
+                          ? '🔴 Aguda'
+                          : athleticProfile.injurySeverity === 'recovery'
+                          ? '🟠 En recuperación'
+                          : '🟡 Molestia leve'
+                      } · ${getInjuryZoneLabel(athleticProfile.injuryZone)}`}
+                </span>
+              </div>
+            </section>
+
             {/* Resumen de Peso y Medidas en Perfil */}
             <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -6003,6 +6544,561 @@ export default function MemberPortalPage({
             >
               <LogOut className="h-4 w-4" /> Cerrar sesión
             </button>
+          </div>
+        )}
+
+        {/* ==================== TAB 6 (SOLO COACH): MIS ALUMNOS EN /mi-gym ==================== */}
+        {activeTab === 'alumnos' && isCoachMember && (
+          <div className="space-y-4">
+            {!coachSelectedStudentId ? (
+              <>
+                <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h1 className="text-lg font-black text-white flex items-center gap-2">
+                        <Users className="h-5 w-5 text-[#DC2626]" /> Mis Alumnos
+                      </h1>
+                      <p className="text-xs text-zinc-400">
+                        Solicitudes de coaching, ficha clínica, lesiones y rutinas personalizadas.
+                      </p>
+                    </div>
+                    <span className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-2.5 py-1 font-mono text-xs font-black text-white">
+                      {coachStudentsList.length}
+                    </span>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={coachStudentSearch}
+                    onChange={(e) => setCoachStudentSearch(e.target.value)}
+                    placeholder="Buscar alumno por nombre o teléfono..."
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#DC2626] focus:outline-none"
+                  />
+                </section>
+
+                {/* Solicitudes abiertas hacia el Coach */}
+                {(remoteFrequencyRequests || []).filter(
+                  (r) => String(r?.status || r?.estado || 'pendiente').toLowerCase() === 'pendiente'
+                ).length > 0 && (
+                  <section className="rounded-3xl border border-[#DC2626]/50 bg-[#141417] p-4 space-y-2.5">
+                    <div className="text-xs font-black uppercase tracking-wider text-red-300 flex items-center gap-1.5">
+                      <BellRing className="h-3.5 w-3.5 text-[#DC2626]" /> Solicitudes pendientes
+                    </div>
+                    {(remoteFrequencyRequests || [])
+                      .filter(
+                        (r) =>
+                          String(r?.status || r?.estado || 'pendiente').toLowerCase() === 'pendiente'
+                      )
+                      .slice(0, 6)
+                      .map((req) => {
+                        const targetStudent =
+                          coachStudentsList.find(
+                            (m) => String(m.id) === String(req.member_id || req.memberId)
+                          ) ||
+                          effectiveMembersList.find(
+                            (m) => String(m.id) === String(req.member_id || req.memberId)
+                          );
+                        return (
+                          <div
+                            key={req.id}
+                            className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-3 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-black text-white truncate">
+                                {req.member_name || targetStudent?.nombre || 'Socio'}
+                              </div>
+                              <div className="text-[11px] text-zinc-400 truncate">
+                                {req.request_type || 'Asesoría'}
+                                {req.notes ? ` · "${req.notes}"` : ''}
+                              </div>
+                            </div>
+                            {targetStudent && (
+                              <button
+                                type="button"
+                                onClick={() => openCoachStudentDetail(targetStudent)}
+                                className="rounded-xl bg-[#DC2626] px-3 py-1.5 text-[11px] font-black text-white hover:bg-red-700 shrink-0 cursor-pointer"
+                              >
+                                Ver Ficha
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </section>
+                )}
+
+                {/* Lista de alumnos */}
+                <section className="space-y-2.5">
+                  {coachStudentsList.length === 0 ? (
+                    <div className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 text-center text-xs text-zinc-400">
+                      Aún no tienes socios asignados con tu `coach_id` ni solicitudes dirigidas a ti.
+                    </div>
+                  ) : (
+                    coachStudentsList
+                      .filter((st) => {
+                        const q = normalizeText(coachStudentSearch);
+                        if (!q) return true;
+                        return (
+                          normalizeText(st.nombre || st.name).includes(q) ||
+                          normalizePhone(st.telefono || st.phone).includes(q)
+                        );
+                      })
+                      .map((st) => {
+                        const prof = resolveSafeAthleticProfile(st);
+                        const lastMeas = studentMeasurementsMap[st.id];
+                        const hasCustom = Boolean(st?.routine?.manualCoachRoutine && st?.routine?.days?.length);
+                        return (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => openCoachStudentDetail(st)}
+                            className="w-full text-left rounded-3xl border border-zinc-800 bg-[#141417] hover:border-[#DC2626]/60 p-4 space-y-2 transition cursor-pointer"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-sm font-black text-white truncate">
+                                  {st.nombre || st.name}
+                                </div>
+                                <div className="text-[11px] text-zinc-400">
+                                  {prof.age} años · {getDisciplineLabel(prof.discipline, prof.subGoal)}
+                                </div>
+                              </div>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase shrink-0 ${
+                                  hasCustom
+                                    ? 'bg-[#DC2626] text-white'
+                                    : 'border border-zinc-700 bg-zinc-900 text-zinc-300'
+                                }`}
+                              >
+                                {hasCustom ? 'Rutina Manual' : 'Motor Experto'}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-white">
+                                🔥 {resolveCanonicalMemberStreak(st, 0)}d
+                              </span>
+                              {lastMeas?.weight_kg && (
+                                <span className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-0.5 font-mono text-zinc-300">
+                                  {lastMeas.weight_kg} kg
+                                </span>
+                              )}
+                              {prof.injuryZone !== 'none' && prof.injurySeverity !== 'none' && (
+                                <span
+                                  className={`rounded-lg border px-2 py-0.5 font-bold ${
+                                    prof.injurySeverity === 'acute'
+                                      ? 'border-[#DC2626]/70 bg-[#DC2626]/20 text-red-200'
+                                      : 'border-amber-500/50 bg-amber-950/50 text-amber-200'
+                                  }`}
+                                >
+                                  {prof.injurySeverity === 'acute'
+                                    ? '🔴'
+                                    : prof.injurySeverity === 'recovery'
+                                    ? '🟠'
+                                    : '🟡'}{' '}
+                                  Lesión: {getInjuryZoneLabel(prof.injuryZone)}
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })
+                  )}
+                </section>
+              </>
+            ) : (
+              (() => {
+                const st = coachStudentsList.find((item) => item.id === coachSelectedStudentId);
+                if (!st) return null;
+                const stMeas = studentMeasurementsMap[st.id];
+                const stAge = coachStudentForm?.birth_date
+                  ? computeAgeFromBirthDate(coachStudentForm.birth_date)
+                  : resolveSafeAthleticProfile(st).age;
+                const activeDisciplineObj =
+                  DISCIPLINE_OPTIONS.find((d) => d.id === coachStudentForm?.discipline) ||
+                  DISCIPLINE_OPTIONS[0];
+                const draftDays = coachStudentRoutineDraft?.days || [];
+                const activeDraftDay = draftDays[coachRoutineDayIdx] || draftDays[0];
+                const exerciseMatches = (remoteExercises || [])
+                  .filter((ex) => ex && ex.is_active !== false)
+                  .filter((ex) => {
+                    const q = normalizeText(coachExerciseQuery);
+                    if (!q) return true;
+                    return (
+                      normalizeText(ex.name).includes(q) ||
+                      normalizeText(ex.muscle_group).includes(q)
+                    );
+                  })
+                  .slice(0, 12);
+
+                return (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCoachSelectedStudentId('')}
+                        className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-white inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" /> Mis Alumnos
+                      </button>
+                      <span className="font-mono text-xs text-zinc-400">
+                        🔥 {resolveCanonicalMemberStreak(st, 0)}d racha
+                      </span>
+                    </div>
+
+                    <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
+                      <div>
+                        <h2 className="text-lg font-black text-white">{st.nombre || st.name}</h2>
+                        <div className="text-xs text-zinc-400">
+                          {st.telefono || 'Sin teléfono'} · {stAge || 25} años
+                        </div>
+                      </div>
+
+                      {/* Últimas medidas del alumno */}
+                      <div className="grid grid-cols-3 gap-2 text-center pt-1">
+                        {[
+                          { k: 'Peso', v: stMeas?.weight_kg ? `${stMeas.weight_kg} kg` : '—' },
+                          { k: 'Estatura', v: stMeas?.height_cm ? `${stMeas.height_cm} cm` : '—' },
+                          { k: 'Bíceps', v: stMeas?.biceps_cm ? `${stMeas.biceps_cm} cm` : '—' },
+                          { k: 'Pecho', v: stMeas?.chest_cm ? `${stMeas.chest_cm} cm` : '—' },
+                          { k: 'Cintura', v: stMeas?.waist_cm ? `${stMeas.waist_cm} cm` : '—' },
+                          { k: 'Muslo', v: stMeas?.thigh_cm ? `${stMeas.thigh_cm} cm` : '—' },
+                        ].map((m) => (
+                          <div
+                            key={m.k}
+                            className="rounded-xl border border-zinc-800 bg-zinc-900/75 p-2"
+                          >
+                            <div className="text-[10px] uppercase text-zinc-400">{m.k}</div>
+                            <div className="font-mono text-xs font-black text-white">{m.v}</div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-950 p-1">
+                        {[
+                          { id: 'perfil', label: 'Ficha y Lesiones' },
+                          { id: 'rutina', label: 'Rutina Manual' },
+                        ].map((sub) => (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => setCoachEditTab(sub.id)}
+                            className={`rounded-xl py-2 text-xs font-black transition cursor-pointer ${
+                              coachEditTab === sub.id
+                                ? 'bg-[#DC2626] text-white'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {sub.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {coachStudentSaveMsg && (
+                        <div className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-3 py-2 text-xs font-bold text-red-100">
+                          {coachStudentSaveMsg}
+                        </div>
+                      )}
+
+                      {coachEditTab === 'perfil' && coachStudentForm && (
+                        <div className="space-y-3 pt-1">
+                          <div>
+                            <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                              Disciplina
+                            </label>
+                            <select
+                              value={coachStudentForm.discipline}
+                              onChange={(e) => {
+                                const nextDisc = e.target.value;
+                                const firstSub =
+                                  DISCIPLINE_OPTIONS.find((d) => d.id === nextDisc)?.subGoals?.[0]
+                                    ?.id || 'hypertrophy';
+                                setCoachStudentForm((p) => ({
+                                  ...p,
+                                  discipline: nextDisc,
+                                  sub_goal: firstSub,
+                                }));
+                              }}
+                              className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                            >
+                              {DISCIPLINE_OPTIONS.map((d) => (
+                                <option key={d.id} value={d.id}>
+                                  {d.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                              Sub-objetivo
+                            </label>
+                            <select
+                              value={coachStudentForm.sub_goal}
+                              onChange={(e) =>
+                                setCoachStudentForm((p) => ({ ...p, sub_goal: e.target.value }))
+                              }
+                              className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                            >
+                              {activeDisciplineObj.subGoals.map((sg) => (
+                                <option key={sg.id} value={sg.id}>
+                                  {sg.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                                F. Nacimiento
+                              </label>
+                              <input
+                                type="date"
+                                value={coachStudentForm.birth_date}
+                                onChange={(e) =>
+                                  setCoachStudentForm((p) => ({ ...p, birth_date: e.target.value }))
+                                }
+                                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                                Nivel
+                              </label>
+                              <select
+                                value={coachStudentForm.experience_level}
+                                onChange={(e) =>
+                                  setCoachStudentForm((p) => ({
+                                    ...p,
+                                    experience_level: e.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                              >
+                                {EXPERIENCE_LEVEL_OPTIONS.map((lv) => (
+                                  <option key={lv.id} value={lv.id}>
+                                    {lv.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                                Zona de Lesión
+                              </label>
+                              <select
+                                value={coachStudentForm.injury_zone}
+                                onChange={(e) =>
+                                  setCoachStudentForm((p) => ({
+                                    ...p,
+                                    injury_zone: e.target.value,
+                                    injury_severity:
+                                      e.target.value === 'none'
+                                        ? 'none'
+                                        : p.injury_severity === 'none'
+                                        ? 'mild'
+                                        : p.injury_severity,
+                                  }))
+                                }
+                                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                              >
+                                {INJURY_ZONES.map((z) => (
+                                  <option key={z.id} value={z.id}>
+                                    {z.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            {coachStudentForm.injury_zone !== 'none' && (
+                              <div>
+                                <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                                  Semáforo
+                                </label>
+                                <select
+                                  value={coachStudentForm.injury_severity}
+                                  onChange={(e) =>
+                                    setCoachStudentForm((p) => ({
+                                      ...p,
+                                      injury_severity: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                                >
+                                  {INJURY_SEVERITIES.map((sv) => (
+                                    <option key={sv.id} value={sv.id}>
+                                      {sv.emoji} {sv.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isSavingCoachStudent}
+                            onClick={handleSaveCoachStudentProfile}
+                            className="w-full rounded-xl bg-[#DC2626] py-3 text-xs font-black text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                          >
+                            {isSavingCoachStudent ? 'Guardando...' : 'Guardar ficha del alumno'}
+                          </button>
+                        </div>
+                      )}
+
+                      {coachEditTab === 'rutina' && coachStudentRoutineDraft && (
+                        <div className="space-y-3 pt-1">
+                          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                            {draftDays.map((d, dIdx) => (
+                              <button
+                                key={`coach-day-${dIdx}`}
+                                type="button"
+                                onClick={() => setCoachRoutineDayIdx(dIdx)}
+                                className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-black border cursor-pointer ${
+                                  coachRoutineDayIdx === dIdx
+                                    ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                                    : 'border-zinc-700 bg-zinc-900 text-zinc-300'
+                                }`}
+                              >
+                                {d.label || `Día ${dIdx + 1}`}
+                              </button>
+                            ))}
+                          </div>
+
+                          {activeDraftDay && (
+                            <div className="space-y-2">
+                              <input
+                                type="text"
+                                value={activeDraftDay.focus || ''}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setCoachStudentRoutineDraft((prev) => ({
+                                    ...prev,
+                                    days: prev.days.map((d, idx) =>
+                                      idx === coachRoutineDayIdx ? { ...d, focus: val } : d
+                                    ),
+                                  }));
+                                }}
+                                placeholder="Enfoque del día (ej. Pecho y Tríceps)"
+                                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                              />
+
+                              <div className="space-y-1.5">
+                                {(activeDraftDay.exercises || []).map((ex, eIdx) => (
+                                  <div
+                                    key={ex.uid || eIdx}
+                                    className="rounded-xl border border-zinc-800 bg-zinc-900/75 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-white truncate">
+                                        {eIdx + 1}. {ex.name || ex.ejercicio}
+                                      </div>
+                                      <div className="text-[11px] text-zinc-400">
+                                        {ex.series || 4} series × {ex.reps || '10–12 reps'}
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCoachStudentRoutineDraft((prev) => ({
+                                          ...prev,
+                                          days: prev.days.map((d, idx) =>
+                                            idx === coachRoutineDayIdx
+                                              ? {
+                                                  ...d,
+                                                  exercises: d.exercises.filter((_, i) => i !== eIdx),
+                                                }
+                                              : d
+                                          ),
+                                        }));
+                                      }}
+                                      className="p-1.5 text-zinc-400 hover:text-red-400 cursor-pointer"
+                                      aria-label="Quitar ejercicio"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+
+                              <input
+                                type="text"
+                                value={coachExerciseQuery}
+                                onChange={(e) => setCoachExerciseQuery(e.target.value)}
+                                placeholder="Buscar ejercicio en gym_exercises para agregar..."
+                                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                              />
+                              <div className="grid grid-cols-1 gap-1.5 max-h-40 overflow-y-auto">
+                                {exerciseMatches.map((exRow) => (
+                                  <button
+                                    key={exRow.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setCoachStudentRoutineDraft((prev) => ({
+                                        ...prev,
+                                        days: prev.days.map((d, idx) =>
+                                          idx === coachRoutineDayIdx
+                                            ? {
+                                                ...d,
+                                                exercises: [
+                                                  ...(d.exercises || []),
+                                                  {
+                                                    uid: `C-EX-${Date.now()}-${exRow.id}`,
+                                                    machineId: exRow.id,
+                                                    name: exRow.name,
+                                                    muscle_group: exRow.muscle_group,
+                                                    equipment_type: exRow.equipment_type || 'Máquina',
+                                                    series: 4,
+                                                    reps: '10–12 reps',
+                                                  },
+                                                ],
+                                              }
+                                            : d
+                                        ),
+                                      }));
+                                    }}
+                                    className="text-left rounded-xl border border-zinc-800 bg-zinc-900 hover:border-[#DC2626] px-3 py-1.5 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                                  >
+                                    <span className="font-bold text-white truncate">
+                                      + {exRow.name}
+                                    </span>
+                                    <span className="text-[10px] text-zinc-400 shrink-0">
+                                      {exRow.muscle_group}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 gap-2 pt-2">
+                            <button
+                              type="button"
+                              disabled={isSavingCoachStudent}
+                              onClick={() => handleSaveCoachStudentRoutine(false)}
+                              className="w-full rounded-xl bg-[#DC2626] py-3 text-xs font-black text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              {isSavingCoachStudent ? 'Guardando...' : 'Guardar Rutina Personalizada'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSavingCoachStudent}
+                              onClick={() => handleSaveCoachStudentRoutine(true)}
+                              className="w-full rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 text-xs font-bold text-zinc-300 hover:border-white cursor-pointer"
+                            >
+                              Reactivar Motor Automático Black Horse
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  </div>
+                );
+              })()
+            )}
           </div>
         )}
       </main>
@@ -6560,6 +7656,241 @@ export default function MemberPortalPage({
           </div>
         </div>
       )}
+
+      {/* Modal Árbol Atlético en 2 Pasos + Semáforo de Lesiones */}
+      {athleticWizardOpen && (() => {
+        const selectedDiscObj =
+          DISCIPLINE_OPTIONS.find((d) => d.id === formDiscipline) || DISCIPLINE_OPTIONS[0];
+        const previewAge = formBirthDate
+          ? computeAgeFromBirthDate(formBirthDate)
+          : athleticProfile.age;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+            onClick={() => setAthleticWizardOpen(false)}
+          >
+            <div
+              className="w-full max-w-lg rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+                <div className="flex items-center gap-2">
+                  <HeartPulse className="h-4 w-4 text-[#DC2626]" />
+                  <span className="text-sm font-black uppercase tracking-wide text-white">
+                    Perfil Atlético · Paso {athleticStep} de 2
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAthleticWizardOpen(false)}
+                  className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                  aria-label="Cerrar configuración atlética"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto p-5 space-y-4">
+                {athleticStep === 1 ? (
+                  <>
+                    <div className="space-y-2">
+                      <div className="text-xs font-black uppercase tracking-wider text-zinc-400">
+                        1. Elige tu Disciplina
+                      </div>
+                      <div className="space-y-2">
+                        {DISCIPLINE_OPTIONS.map((disc) => {
+                          const chosen = formDiscipline === disc.id;
+                          return (
+                            <button
+                              key={disc.id}
+                              type="button"
+                              onClick={() => {
+                                setFormDiscipline(disc.id);
+                                setFormSubGoal(disc.subGoals[0]?.id || 'hypertrophy');
+                              }}
+                              className={`w-full text-left rounded-2xl border p-3.5 transition cursor-pointer ${
+                                chosen
+                                  ? 'border-[#DC2626] bg-[#DC2626]/20 ring-1 ring-[#DC2626]/50'
+                                  : 'border-zinc-800 bg-zinc-900/75 hover:border-zinc-600'
+                              }`}
+                            >
+                              <div className="text-sm font-black text-white">{disc.label}</div>
+                              <div className="text-xs text-zinc-400 mt-0.5">{disc.description}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="text-xs font-black uppercase tracking-wider text-zinc-400">
+                        Sub-objetivo
+                      </div>
+                      <div className="grid grid-cols-1 gap-2">
+                        {selectedDiscObj.subGoals.map((sg) => {
+                          const active = formSubGoal === sg.id;
+                          return (
+                            <button
+                              key={sg.id}
+                              type="button"
+                              onClick={() => setFormSubGoal(sg.id)}
+                              className={`text-left rounded-2xl border px-3.5 py-2.5 transition cursor-pointer ${
+                                active
+                                  ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                                  : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-600'
+                              }`}
+                            >
+                              <div className="text-xs font-black">{sg.label}</div>
+                              <div
+                                className={`text-[11px] ${
+                                  active ? 'text-red-100' : 'text-zinc-400'
+                                }`}
+                              >
+                                {sg.hint}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setAthleticStep(2)}
+                      className="w-full rounded-2xl bg-[#DC2626] py-3.5 text-sm font-black text-white hover:bg-red-700 transition cursor-pointer"
+                    >
+                      Siguiente: Edad, Nivel y Lesiones →
+                    </button>
+                  </>
+                ) : (
+                  <form onSubmit={handleSaveAthleticProfile} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-black uppercase tracking-wider text-zinc-400 mb-1.5">
+                        Fecha de nacimiento {previewAge ? `(${previewAge} años)` : ''}
+                      </label>
+                      <input
+                        type="date"
+                        value={formBirthDate}
+                        onChange={(e) => setFormBirthDate(e.target.value)}
+                        className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-sm text-white"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="text-xs font-black uppercase tracking-wider text-zinc-400">
+                        Nivel de experiencia
+                      </div>
+                      <div className="grid grid-cols-1 gap-2">
+                        {EXPERIENCE_LEVEL_OPTIONS.map((lv) => {
+                          const active = formExpLevel === lv.id;
+                          return (
+                            <button
+                              key={lv.id}
+                              type="button"
+                              onClick={() => setFormExpLevel(lv.id)}
+                              className={`text-left rounded-2xl border px-3.5 py-2.5 transition cursor-pointer ${
+                                active
+                                  ? 'border-[#DC2626] bg-[#DC2626]/20'
+                                  : 'border-zinc-800 bg-zinc-900 hover:border-zinc-600'
+                              }`}
+                            >
+                              <div className="text-xs font-black text-white">{lv.label}</div>
+                              <div className="text-[11px] text-zinc-400">{lv.hint}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="text-xs font-black uppercase tracking-wider text-zinc-400">
+                        Semáforo de Lesiones (Zona)
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {INJURY_ZONES.map((z) => {
+                          const active = formInjuryZone === z.id;
+                          return (
+                            <button
+                              key={z.id}
+                              type="button"
+                              onClick={() => {
+                                setFormInjuryZone(z.id);
+                                if (z.id === 'none') {
+                                  setFormInjurySeverity('none');
+                                } else if (formInjurySeverity === 'none') {
+                                  setFormInjurySeverity('mild');
+                                }
+                              }}
+                              className={`rounded-xl border px-3 py-1.5 text-xs font-black transition cursor-pointer ${
+                                active
+                                  ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                                  : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600'
+                              }`}
+                            >
+                              {z.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {formInjuryZone !== 'none' && (
+                        <div className="grid grid-cols-1 gap-2 pt-2">
+                          {INJURY_SEVERITIES.map((sv) => {
+                            const active = formInjurySeverity === sv.id;
+                            return (
+                              <button
+                                key={sv.id}
+                                type="button"
+                                onClick={() => setFormInjurySeverity(sv.id)}
+                                className={`text-left rounded-2xl border px-3.5 py-2.5 transition cursor-pointer ${
+                                  active
+                                    ? sv.id === 'acute'
+                                      ? 'border-[#DC2626] bg-[#DC2626]/25'
+                                      : 'border-amber-500 bg-amber-950/50'
+                                    : 'border-zinc-800 bg-zinc-900 hover:border-zinc-600'
+                                }`}
+                              >
+                                <div className="text-xs font-black text-white">
+                                  {sv.emoji} {sv.label}
+                                </div>
+                                <div className="text-[11px] text-zinc-400">{sv.hint}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {athleticSaveFeedback && (
+                      <div className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-3 py-2 text-xs font-bold text-red-100">
+                        {athleticSaveFeedback}
+                      </div>
+                    )}
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAthleticStep(1)}
+                        className="rounded-2xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-xs font-bold text-zinc-200 hover:border-white cursor-pointer"
+                      >
+                        ← Atrás
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isSavingAthleticProfile}
+                        className="flex-1 rounded-2xl bg-[#DC2626] py-3 text-xs sm:text-sm font-black text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isSavingAthleticProfile ? 'Guardando...' : 'Guardar y adaptar rutina'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

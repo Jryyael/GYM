@@ -756,7 +756,7 @@ export default function CoachPortalPage({
               <button
                 type="button"
                 onClick={onSwitchToMemberView}
-                className="whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-300 hover:bg-emerald-500/25 transition cursor-pointer"
+                className="whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-[#DC2626]/60 bg-[#DC2626]/15 px-2.5 py-1.5 text-[11px] font-extrabold text-red-200 hover:bg-[#DC2626]/25 transition cursor-pointer"
               >
                 <QrCode className="h-3.5 w-3.5 shrink-0" />
                 <span>Mi Entreno</span>
@@ -823,11 +823,11 @@ export default function CoachPortalPage({
                 Rutinas
               </div>
             </div>
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2 text-center">
-              <div className="font-mono text-lg sm:text-xl font-black text-emerald-700">
+            <div className="rounded-xl border border-zinc-300 bg-zinc-50 p-2 text-center">
+              <div className="font-mono text-lg sm:text-xl font-black text-[#0F172A]">
                 {coachMemberStats ? `${coachMemberStats.rachaActual}d` : `${membersList.length}`}
               </div>
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
                 {coachMemberStats ? 'Racha mes' : 'Alumnos'}
               </div>
             </div>
@@ -835,7 +835,7 @@ export default function CoachPortalPage({
         </section>
 
         {actionFeedback && (
-          <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900">
+          <div className="rounded-xl border border-[#DC2626]/40 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-900">
             {actionFeedback}
           </div>
         )}
@@ -945,7 +945,7 @@ export default function CoachPortalPage({
                               href={waHref}
                               target="_blank"
                               rel="noreferrer"
-                              className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-600 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-100"
+                              className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DC2626] bg-[#DC2626] px-3 py-2 text-xs font-extrabold text-white hover:bg-red-700"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
                               WhatsApp directo a {memberName}
@@ -989,7 +989,7 @@ export default function CoachPortalPage({
                           </div>
                           <div className="text-[11px] text-slate-500 truncate">{reqType}</div>
                         </div>
-                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-emerald-800 shrink-0">
+                        <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-[#E10600] shrink-0">
                           {statusStr}
                         </span>
                       </div>
@@ -1066,7 +1066,7 @@ export default function CoachPortalPage({
                         <span
                           className={`rounded-full px-2 py-0.5 text-[9px] font-black uppercase ${
                             hasCustomRoutine || m.rutinaManual
-                              ? 'bg-emerald-100 text-emerald-800'
+                              ? 'bg-[#DC2626] text-white'
                               : 'bg-slate-100 text-slate-600'
                           }`}
                         >
@@ -1129,7 +1129,7 @@ export default function CoachPortalPage({
                       href={selectedMemberExportBundle.waBundle.waLink}
                       target="_blank"
                       rel="noreferrer"
-                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-100 transition"
+                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-[#DC2626] bg-[#DC2626] px-3 py-2 text-xs font-extrabold text-white hover:bg-red-700 transition"
                     >
                       <ExternalLink className="h-3.5 w-3.5" /> WhatsApp
                     </a>
@@ -1213,8 +1213,8 @@ export default function CoachPortalPage({
               </div>
 
               {faultSuccessMsg && (
-                <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-bold text-emerald-900 flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                <div className="rounded-xl border border-[#DC2626]/40 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-900 flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-[#DC2626] shrink-0" />
                   <span>{faultSuccessMsg}</span>
                 </div>
               )}

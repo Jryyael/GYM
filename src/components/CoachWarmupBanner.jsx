@@ -2,7 +2,11 @@ import React from 'react';
 import { Flame } from 'lucide-react';
 import { COACH_OSVALDO_WARMUP_NOTICE } from '../utils/exerciseCatalog';
 
-function resolveContextualWarmupText(focusLabel = '', grupos = []) {
+function resolveContextualWarmupText(
+  focusLabel = '',
+  grupos = [],
+  { age = null, injuryZone = 'none', injurySeverity = 'none' } = {}
+) {
   const raw = [focusLabel, ...(Array.isArray(grupos) ? grupos : [])]
     .filter(Boolean)
     .join(' ')
@@ -13,17 +17,50 @@ function resolveContextualWarmupText(focusLabel = '', grupos = []) {
   if (!raw.trim()) {
     return COACH_OSVALDO_WARMUP_NOTICE;
   }
+
+  let baseText =
+    '3–5 min de bici o caminata inclinada ligera para elevar pulsaciones. Activa core y movilidad articular controlada antes de iniciar tu primer bloque.';
+
   if (/pierna|cuadricep|femoral|gluteo|pantorrilla|isquio/.test(raw)) {
-    return '5 min en bici estática o elíptica a ritmo moderado para lubricar rodillas y cadera. Haz 2 series de sentadilla sin peso (12–15 reps) y movilidad de tobillo antes de cargar.';
+    baseText =
+      '5 min en bici estática o elíptica a ritmo moderado para lubricar rodillas y cadera. Haz 2 series de sentadilla sin peso (12–15 reps) y movilidad de tobillo antes de cargar.';
+  } else if (/pecho|espalda|hombro|brazo|bicep|tricep|torso|empuje|tiron/.test(raw)) {
+    baseText =
+      '3 min de movilidad articular de hombros y manguito rotador (rotaciones con liga o mancuerna ligera + retracción escapular). Haz 1–2 series de aproximación al 40–50% antes de exigir carga.';
   }
-  if (/pecho|espalda|hombro|brazo|bicep|tricep|torso|empuje|tiron/.test(raw)) {
-    return '3 min de movilidad articular de hombros y manguito rotador (rotaciones con liga o mancuerna ligera + retracción escapular). Haz 1–2 series de aproximación al 40–50% antes de exigir carga.';
+
+  const extra = [];
+  if (Number(age) >= 50) {
+    extra.push('Alargamos lubricación articular (+2 min suaves) cuidando rango cómodo.');
   }
-  return '3–5 min de bici o caminata inclinada ligera para elevar pulsaciones. Activa core y movilidad articular controlada antes de iniciar tu primer bloque.';
+  if (injuryZone && injuryZone !== 'none' && injurySeverity && injurySeverity !== 'none') {
+    const zLabel =
+      injuryZone === 'shoulder'
+        ? 'hombro'
+        : injuryZone === 'knee'
+        ? 'rodilla'
+        : injuryZone === 'lower_back'
+        ? 'espalda baja'
+        : 'muñeca/codo';
+    extra.push(`Protege ${zLabel} con activación lenta sin dolor antes de la primera serie.`);
+  }
+
+  return extra.length > 0 ? `${baseText} ${extra.join(' ')}` : baseText;
 }
 
-export default function CoachWarmupBanner({ dark = false, focusLabel = '', grupos = [] }) {
-  const warmupText = resolveContextualWarmupText(focusLabel, grupos);
+export default function CoachWarmupBanner({
+  dark = false,
+  focusLabel = '',
+  grupos = [],
+  age = null,
+  injuryZone = 'none',
+  injurySeverity = 'none',
+}) {
+  const warmupText = resolveContextualWarmupText(focusLabel, grupos, {
+    age,
+    injuryZone,
+    injurySeverity,
+  });
 
   if (dark) {
     return (
