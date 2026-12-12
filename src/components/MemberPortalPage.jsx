@@ -88,8 +88,11 @@ import {
   saveMemberExerciseProgressInCloud,
   saveMemberMeasurementInCloud,
   savePushSubscriptionInCloud,
+  saveWorkoutSessionWithPhotoToCloud,
   spinStreakRouletteInCloud,
   subscribeRealtimeMemberPortal,
+  uploadMemberAvatarToStorageAndCloud,
+  upsertMemberRoutineInCloud,
 } from '../services/syncEngine';
 import {
   analyzeWorkoutProgressAndStaleSessions,
@@ -151,6 +154,7 @@ import {
   findEquivalentExerciseInEngine,
   generateExpertWorkoutDay,
   getDisciplineLabel,
+  getEquivalentSwapVariantsInEngine,
   getInjuryZoneLabel,
   resolveSafeAthleticProfile,
 } from '../utils/workoutEngine';
@@ -190,12 +194,34 @@ const BH_REST_DURATION_KEY = 'bh_rest_timer_duration_sec';
 const BH_REST_MAX_EXPIRED_MS = 15 * 60 * 1000;
 const BH_WORKOUT_DONE_PREFIX = 'bh_workout_done_';
 
-const REST_TIMER_OPTIONS = [
-  { label: '60s', secs: 60 },
-  { label: '90s', secs: 90 },
-  { label: '2m', secs: 120 },
-  { label: '3m', secs: 180 },
-];
+async function resizeAvatarTo400WebpBlob(file) {
+  const sourceUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+      el.src = sourceUrl;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = 400;
+    canvas.height = 400;
+    const ctx = canvas.getContext('2d');
+    const srcW = img.naturalWidth || img.width || 400;
+    const srcH = img.naturalHeight || img.height || 400;
+    const side = Math.min(srcW, srcH);
+    const sx = (srcW - side) / 2;
+    const sy = (srcH - side) / 2;
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, 400, 400);
+    const blob = await new Promise((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/webp', 0.88)
+    );
+    if (blob) return blob;
+    return await new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.88));
+  } finally {
+    URL.revokeObjectURL(sourceUrl);
+  }
+}
 
 function buildExerciseTechniqueGuide(exName = '', muscle = '', equipment = '') {
   const mNorm = String(muscle || '')
@@ -479,6 +505,16 @@ export default function MemberPortalPage({
   const gymId = gymConfig?.gym_id || DEFAULT_GYM_ID;
   const [remoteMachines, setRemoteMachines] = useState([]);
   const [remoteMemberRoutine, setRemoteMemberRoutine] = useState(null);
+  const [remoteMemberRoutinesList, setRemoteMemberRoutinesList] = useState([]);
+  const [selectedMemberRoutineId, setSelectedMemberRoutineId] = useState('');
+  const [customTimerOpen, setCustomTimerOpen] = useState(false);
+  const [customRestMin, setCustomRestMin] = useState(1);
+  const [customRestSec, setCustomRestSec] = useState(30);
+  const [swapPickerState, setSwapPickerState] = useState(null);
+  const [swapFeedbackMsg, setSwapFeedbackMsg] = useState('');
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [avatarUploadMsg, setAvatarUploadMsg] = useState('');
+  const avatarFileInputRef = useRef(null);
   const membersList = useMemo(
     () => filterCollectionByGymId(gymState?.members || [], gymId),
     [gymState?.members, gymId]
@@ -576,7 +612,7 @@ export default function MemberPortalPage({
         typeof window !== 'undefined' && window.localStorage
           ? Number(window.localStorage.getItem(BH_REST_DURATION_KEY))
           : 90;
-      return [60, 90, 120, 180].includes(saved) ? saved : 90;
+      return Number.isFinite(saved) && saved >= 15 && saved <= 600 ? Math.round(saved) : 90;
     } catch {
       return 90;
     }
@@ -881,6 +917,13 @@ export default function MemberPortalPage({
             setRemoteAnnouncements(snapshot.announcements || []);
             setRemoteMeasurements(snapshot.memberMeasurements || []);
             setRemoteMemberRoutine(snapshot.memberRoutine || null);
+            fetchMemberEffectiveRoutineFromCloud(activeSession.memberId, targetGymId)
+              .then((rRes) => {
+                if (active && rRes?.ok && Array.isArray(rRes.allRoutines)) {
+                  setRemoteMemberRoutinesList(rRes.allRoutines);
+                }
+              })
+              .catch(() => {});
             setLatestCloudCoachReq(snapshot.latestCoachRequest || null);
             if (Array.isArray(snapshot.coachRequests)) {
               setRemoteFrequencyRequests(snapshot.coachRequests);
@@ -975,6 +1018,9 @@ export default function MemberPortalPage({
           fetchMemberEffectiveRoutineFromCloud(activeSession.memberId, targetGymId).then((rRes) => {
             if (active && rRes?.ok) {
               setRemoteMemberRoutine(rRes.routine || null);
+              if (Array.isArray(rRes.allRoutines)) {
+                setRemoteMemberRoutinesList(rRes.allRoutines);
+              }
             }
           });
           return;
@@ -1398,7 +1444,12 @@ export default function MemberPortalPage({
     const currentStatus = getExerciseStatus(ex, dayKey);
     const nextStatus = currentStatus === desiredStatus ? 'pendiente' : desiredStatus;
     if (nextStatus === 'hecho') {
-      startRestTimer(restDurationSecs);
+      const exRecommended = Number(ex?.rest_seconds ?? ex?.descansoSeg);
+      startRestTimer(
+        Number.isFinite(exRecommended) && exRecommended > 0 ? exRecommended : restDurationSecs,
+        'rest',
+        'Descanso'
+      );
     } else if (nextStatus === 'pendiente' && desiredStatus === 'hecho') {
       stopRestTimer();
     }
@@ -2312,7 +2363,30 @@ export default function MemberPortalPage({
     return evaluateCoachRequestCooldown(pool, member?.id || '', member?.nombre || member?.name || '');
   }, [latestCloudCoachReq, lastSubmittedCoachReq, memberFrequencyRequests, member?.id, member?.nombre, member?.name]);
 
+  const personalMemberRoutines = useMemo(() => {
+    const cleanId = String(member?.id || '').trim();
+    if (!cleanId) return [];
+    const maxAllowed = Math.max(1, Math.min(4, Number(member?.max_routines) || 1));
+    const localList = filterCollectionByGymId(gymState?.memberRoutines || [], gymId);
+    const byId = new Map();
+    [...remoteMemberRoutinesList, ...(remoteMemberRoutine ? [remoteMemberRoutine] : []), ...localList].forEach(
+      (r) => {
+        if (!r || r.is_general || String(r.member_id || '').trim() !== cleanId) return;
+        const k = String(r.id || `LOCAL-${byId.size}`);
+        if (!byId.has(k)) byId.set(k, r);
+      }
+    );
+    return Array.from(byId.values()).slice(0, maxAllowed);
+  }, [remoteMemberRoutinesList, remoteMemberRoutine, gymState?.memberRoutines, gymId, member?.id, member?.max_routines]);
+
   const effectiveMemberRoutine = useMemo(() => {
+    if (personalMemberRoutines.length > 0) {
+      const picked = selectedMemberRoutineId
+        ? personalMemberRoutines.find((r) => String(r.id) === String(selectedMemberRoutineId))
+        : null;
+      return picked || personalMemberRoutines[0];
+    }
+
     const memberDirectRoutine =
       rawMember?.routine &&
       typeof rawMember.routine === 'object' &&
@@ -2329,15 +2403,10 @@ export default function MemberPortalPage({
     if (memberDirectRoutine) return memberDirectRoutine;
 
     const localList = filterCollectionByGymId(gymState?.memberRoutines || [], gymId);
-    const localPersonal = member?.id
-      ? localList.find((r) => !r?.is_general && String(r?.member_id || '') === String(member.id)) || null
-      : null;
     const localGeneral = localList.find((r) => Boolean(r?.is_general)) || null;
-    if (remoteMemberRoutine && !remoteMemberRoutine.is_general) return remoteMemberRoutine;
-    if (localPersonal) return localPersonal;
     if (remoteMemberRoutine) return remoteMemberRoutine;
     return localGeneral;
-  }, [rawMember?.routine, rawMember?.coachAsignado, remoteMemberRoutine, gymState?.memberRoutines, gymId, member?.id]);
+  }, [personalMemberRoutines, selectedMemberRoutineId, rawMember?.routine, rawMember?.coachAsignado, remoteMemberRoutine, gymState?.memberRoutines, gymId]);
 
   const routineOriginBadge = useMemo(() => {
     if (effectiveMemberRoutine && Array.isArray(effectiveMemberRoutine.days) && effectiveMemberRoutine.days.length > 0) {
@@ -2419,7 +2488,18 @@ export default function MemberPortalPage({
             machine_name: ex?.machine_name || '',
             series: ex?.series ?? '4',
             reps: ex?.reps || '12',
-            descansoSeg: 75,
+            descansoSeg:
+              Number(
+                ex?.rest_seconds ??
+                  ex?.descansoSeg ??
+                  parseInt(String(ex?.rest || ex?.descanso || '90'), 10)
+              ) || 90,
+            rest_seconds:
+              Number(
+                ex?.rest_seconds ??
+                  ex?.descansoSeg ??
+                  parseInt(String(ex?.rest || ex?.descanso || '90'), 10)
+              ) || 90,
             notas: ex?.notes || ex?.notas || '',
             enMantenimiento,
             machine: {
@@ -3739,41 +3819,151 @@ export default function MemberPortalPage({
     (ex) => getExerciseStatus(ex, activeDayPlan?.dayKey) === 'hecho'
   ).length;
 
+  const persistSwappedExerciseToCloud = async (dayKey, nextDayExercises, swappedEx) => {
+    if (!hasCloudPortal || !member?.id) return;
+    try {
+      if (effectiveMemberRoutine?.id && !effectiveMemberRoutine.is_general) {
+        const nextDaysConfig = (effectiveMemberRoutine.days_config || effectiveMemberRoutine.days || []).map(
+          (d, dIdx) => {
+            const dk = d?.dayKey || `dia-${dIdx + 1}`;
+            if (dk !== dayKey) return d;
+            return {
+              ...d,
+              exercises: nextDayExercises.map((item, eIdx) => {
+                const restSecs =
+                  Number(item?.rest_seconds ?? item?.descansoSeg ?? parseInt(String(item?.rest || '90'), 10)) ||
+                  90;
+                return {
+                  uid: item?.uid || `EX-${dIdx + 1}-${eIdx + 1}`,
+                  sourceType: item?.sourceType || 'machine',
+                  machineId: item?.machine?.id || item?.id || null,
+                  muscle_group: item?.muscle_group || item?.grupoMuscular || '',
+                  equipment_type: item?.equipment_type || '',
+                  machine_name: item?.machine_name || '',
+                  name: item?.ejercicio || item?.name || 'Ejercicio',
+                  series: String(item?.series || '4'),
+                  reps: String(item?.reps || '12'),
+                  rest_seconds: restSecs,
+                  rest: `${restSecs}s`,
+                  notes: item?.notas || item?.notes || '',
+                };
+              }),
+            };
+          }
+        );
+        const flatExercises = nextDaysConfig.flatMap((d, dIdx) =>
+          (d.exercises || []).map((ex) => ({
+            ...ex,
+            dayIndex: d.dayIndex || dIdx + 1,
+            dayLabel: d.label || `Día ${dIdx + 1}`,
+            dayFocus: d.focus || '',
+          }))
+        );
+        const upRes = await upsertMemberRoutineInCloud(
+          {
+            ...effectiveMemberRoutine,
+            member_id: member.id,
+            member_name: member.nombre || member.name || 'Socio',
+            days_per_week: nextDaysConfig.length,
+            days_config: nextDaysConfig,
+            exercises: flatExercises,
+          },
+          gymId
+        );
+        if (upRes?.ok && upRes.routine) {
+          setRemoteMemberRoutine(upRes.routine);
+          setRemoteMemberRoutinesList((prev) =>
+            prev.map((r) => (String(r.id) === String(upRes.routine.id) ? upRes.routine : r))
+          );
+        }
+      } else {
+        const exName = swappedEx?.ejercicio || swappedEx?.name || '';
+        const grupo = swappedEx?.muscle_group || swappedEx?.grupoMuscular || '';
+        await saveMemberExerciseProgressInCloud({
+          memberId: member.id,
+          gymId,
+          routine: rawMember?.routine ?? rawMember?.rutinaSemanal ?? {},
+          logEntry: {
+            uuid: `swap-${Date.now().toString(36)}`,
+            fecha: todayISO,
+            diaKey: dayKey,
+            ejercicio: exName,
+            grupoMuscular: grupo,
+            status: 'pendiente',
+          },
+          markLastWorkoutCompleted: false,
+        });
+      }
+      setSwapFeedbackMsg('✅ Ejercicio actualizado y guardado en Supabase.');
+      setTimeout(() => setSwapFeedbackMsg(''), 3000);
+    } catch {
+      // keep optimistic UI swap
+    }
+  };
+
+  const applySwapCandidate = async (dayKey, exIdx, replacement) => {
+    const prevList = Array.isArray(swappedDayExercises[dayKey])
+      ? swappedDayExercises[dayKey]
+      : baseActiveExercises;
+    const nextList = prevList.map((item, idx) => (idx === exIdx ? replacement : item));
+    setSwappedDayExercises((prev) => ({
+      ...prev,
+      [dayKey]: nextList,
+    }));
+    setSwapPickerState(null);
+    await persistSwappedExerciseToCloud(dayKey, nextList, replacement);
+  };
+
   const handleSwapExercise = (ex, exIdx) => {
     if (!activeDayPlan?.dayKey) return;
     const dayKey = activeDayPlan.dayKey;
     const currentList = Array.isArray(swappedDayExercises[dayKey])
       ? swappedDayExercises[dayKey]
       : baseActiveExercises;
-    const allowedGroups = activeDayPlan.focusLabel
+    const exMuscle = String(
+      ex?.muscle_group || ex?.grupoMuscular || ex?.machine?.zonaMuscular || ''
+    ).trim();
+    const allowedGroups = exMuscle
+      ? [exMuscle]
+      : activeDayPlan.focusLabel
       ? String(activeDayPlan.focusLabel)
           .split(/\s*(?:,|y|\/|-)\s*/i)
           .map((s) => s.trim())
           .filter(Boolean)
       : [];
-    const replacement =
-      findEquivalentExerciseInEngine({
-        currentExercise: ex,
-        currentSessionExercises: currentList,
-        allowedGroups: activeDayPlan.grupos?.length ? activeDayPlan.grupos : allowedGroups,
-        gymExercises: remoteExercises,
-        athleticProfile,
-      }) ||
-      findEquivalentSwapExercise({
-        currentExercise: ex,
-        currentSessionExercises: currentList,
-        allowedGroups,
-        gymExercises: remoteExercises,
-        machines: machinesList,
-      });
-    if (!replacement) return;
-    setSwappedDayExercises((prev) => {
-      const prevList = Array.isArray(prev[dayKey]) ? prev[dayKey] : baseActiveExercises;
-      return {
-        ...prev,
-        [dayKey]: prevList.map((item, idx) => (idx === exIdx ? replacement : item)),
-      };
+
+    const variants = getEquivalentSwapVariantsInEngine({
+      currentExercise: ex,
+      currentSessionExercises: currentList,
+      allowedGroups,
+      gymExercises: remoteExercises,
+      athleticProfile,
     });
+
+    if (variants.length > 0) {
+      setSwapPickerState({
+        dayKey,
+        exIdx,
+        currentName: ex?.machine?.nombre || ex?.ejercicio || ex?.name || 'Ejercicio',
+        muscleLabel: exMuscle || allowedGroups[0] || 'Músculo',
+        variants,
+      });
+      return;
+    }
+
+    const fallbackOne = findEquivalentSwapExercise({
+      currentExercise: ex,
+      currentSessionExercises: currentList,
+      allowedGroups,
+      gymExercises: remoteExercises,
+      machines: machinesList,
+    });
+    if (fallbackOne) {
+      applySwapCandidate(dayKey, exIdx, fallbackOne);
+    } else {
+      setSwapFeedbackMsg('No hay más variantes activas registradas para este músculo.');
+      setTimeout(() => setSwapFeedbackMsg(''), 3000);
+    }
   };
 
   const todayWeightEntry = weightHistory.find((w) => w.fecha === todayISO) || null;
@@ -3843,6 +4033,44 @@ export default function MemberPortalPage({
     }
   };
 
+  const handleSelectAvatarFile = async (file) => {
+    if (!file || !member?.id || isUploadingAvatar) return;
+    setIsUploadingAvatar(true);
+    setAvatarUploadMsg('');
+    try {
+      const webpBlob = await resizeAvatarTo400WebpBlob(file);
+      const res = await uploadMemberAvatarToStorageAndCloud({
+        blobOrFile: webpBlob,
+        memberId: member.id,
+        gymId,
+      });
+      if (!res?.ok || !res.photoUrl) {
+        setAvatarUploadMsg(res?.message || 'No se pudo subir la foto.');
+        return;
+      }
+      const nextMember = sanitizeMemberForClientPortal({
+        ...(rawMember || member),
+        photo_url: res.photoUrl,
+        fotoUrl: res.photoUrl,
+      });
+      setRemoteMember(nextMember);
+      setRemoteMembersPool((prev) =>
+        (prev || []).map((m) =>
+          m.id === member.id ? { ...m, photo_url: res.photoUrl, fotoUrl: res.photoUrl } : m
+        )
+      );
+      if (portalSession) {
+        savePortalSession({ ...portalSession, memberSnapshot: nextMember });
+      }
+      setAvatarUploadMsg('Foto de perfil actualizada ✓');
+      setTimeout(() => setAvatarUploadMsg(''), 3000);
+    } catch (err) {
+      setAvatarUploadMsg(err?.message || 'Error procesando avatar.');
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
   const handleSelectSelfieFile = async (file) => {
     if (!file || !finishCanvasRef.current) return;
     setIsRenderingSelfie(true);
@@ -3887,6 +4115,15 @@ export default function MemberPortalPage({
       const blob = await new Promise((resolve) =>
         finishCanvasRef.current.toBlob((b) => resolve(b), 'image/png')
       );
+      if (blob && hasCloudPortal && member?.id) {
+        saveWorkoutSessionWithPhotoToCloud({
+          blobOrFile: blob,
+          memberId: member.id,
+          memberName: member.nombre || member.name || 'Socio',
+          gymId,
+          exercisesCompleted: doneCount > 0 ? doneCount : activeExercises.length,
+        }).catch(() => {});
+      }
       if (!blob) {
         triggerSelfiePngDownload(finishCanvasRef.current);
         setSelfieShareFeedback('Imagen descargada en PNG para compartir en tu historia.');
@@ -3921,6 +4158,21 @@ export default function MemberPortalPage({
 
   const handleFinalizeWorkoutOnly = async () => {
     await handleFinishDailyRoutine(activeDayPlan);
+    if (hasCloudPortal && member?.id) {
+      let cardBlob = null;
+      if (selfiePreviewDataUrl && finishCanvasRef.current) {
+        cardBlob = await new Promise((resolve) =>
+          finishCanvasRef.current.toBlob((b) => resolve(b), 'image/png')
+        );
+      }
+      saveWorkoutSessionWithPhotoToCloud({
+        blobOrFile: cardBlob,
+        memberId: member.id,
+        memberName: member.nombre || member.name || 'Socio',
+        gymId,
+        exercisesCompleted: doneCount > 0 ? doneCount : activeExercises.length,
+      }).catch(() => {});
+    }
     setWorkoutFinishModalOpen(false);
     setSelfiePreviewDataUrl('');
     setSelfieShareFeedback('');
@@ -4009,15 +4261,33 @@ export default function MemberPortalPage({
       >
         <div className="max-w-3xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="relative shrink-0">
+            <input
+              ref={avatarFileInputRef}
+              type="file"
+              accept="image/*"
+              capture="user"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleSelectAvatarFile(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => avatarFileInputRef.current?.click()}
+              disabled={isUploadingAvatar}
+              title="Cambiar foto de perfil"
+              className="relative shrink-0 group cursor-pointer focus:outline-none"
+            >
               {member?.fotoUrl ? (
                 <SafeImage
                   src={member.fotoUrl}
                   fallbackLabel={member?.nombre}
-                  className={`h-9 w-9 rounded-full shrink-0 ${
+                  className={`h-9 w-9 rounded-full shrink-0 object-cover ${
                     isSeasonChampion
                       ? 'border-2 border-amber-300 ring-2 ring-amber-400/75 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
-                      : 'border border-zinc-700'
+                      : 'border border-zinc-700 group-hover:border-[#DC2626]'
                   }`}
                 />
               ) : (
@@ -4036,16 +4306,26 @@ export default function MemberPortalPage({
                   {firstName.slice(0, 2).toUpperCase()}
                 </div>
               )}
-              {isSeasonChampion && (
+              {isSeasonChampion ? (
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute -top-1.5 -right-1 rounded-full bg-[#09090B] p-0.5 border border-amber-400/80 shadow"
                 >
                   <Crown className="h-3 w-3 text-amber-400 fill-amber-400" />
                 </span>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-1 -right-1 rounded-full bg-[#09090B] p-0.5 border border-zinc-700 text-zinc-200"
+                >
+                  <Camera className={`h-2.5 w-2.5 ${isUploadingAvatar ? 'animate-spin text-[#DC2626]' : ''}`} />
+                </span>
               )}
-            </div>
+            </button>
             <div className="min-w-0">
+              {avatarUploadMsg && (
+                <div className="text-[10px] font-bold text-red-200 truncate">{avatarUploadMsg}</div>
+              )}
               <div
                 className={`text-sm font-black truncate ${
                   isSeasonChampion
@@ -5217,6 +5497,40 @@ export default function MemberPortalPage({
                 )}
 
                 <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-4 sm:p-5 space-y-3.5">
+                  {personalMemberRoutines.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-zinc-800">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-amber-300 mr-1">
+                        Mis Rutinas ({personalMemberRoutines.length}):
+                      </span>
+                      {personalMemberRoutines.map((rt, rIdx) => {
+                        const isSel = String(effectiveMemberRoutine?.id || '') === String(rt.id);
+                        return (
+                          <button
+                            key={rt.id || rIdx}
+                            type="button"
+                            onClick={() => {
+                              setSelectedMemberRoutineId(rt.id);
+                              setSwappedDayExercises({});
+                            }}
+                            className={`rounded-xl border px-2.5 py-1 text-xs font-extrabold transition cursor-pointer ${
+                              isSel
+                                ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                                : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            #{rIdx + 1} · {rt.title || rt.methodology || 'Rutina'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {swapFeedbackMsg && (
+                    <div className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-3 py-2 text-xs font-bold text-red-100">
+                      {swapFeedbackMsg}
+                    </div>
+                  )}
+
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                     {monthlyDays.map((d) => {
                       const active = d.dayKey === activeDayPlan?.dayKey;
@@ -5260,31 +5574,91 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
-                  {/* Selector rápido de descanso + Cronómetro en segundo plano (Date.now) */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <span className="text-[11px] font-bold text-zinc-400">
-                      Descanso entre series:
-                    </span>
-                    <div className="inline-flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-0.5">
-                      {REST_TIMER_OPTIONS.map((opt) => {
-                        const selected = restDurationSecs === opt.secs;
-                        return (
+                  {/* Temporizador de descanso recomendado del coach + Personalizar */}
+                  {(() => {
+                    const nextPendingEx =
+                      activeExercises.find((item) => getExerciseStatus(item, activeDayPlan?.dayKey) !== 'hecho') ||
+                      activeExercises[0] ||
+                      null;
+                    const recRaw = Number(nextPendingEx?.rest_seconds ?? nextPendingEx?.descansoSeg);
+                    const recommendedRestSecs =
+                      Number.isFinite(recRaw) && recRaw > 0 ? recRaw : restDurationSecs || 90;
+                    const recLabel =
+                      recommendedRestSecs >= 60 && recommendedRestSecs % 60 === 0
+                        ? `${recommendedRestSecs / 60} min`
+                        : `${recommendedRestSecs}s`;
+                    return (
+                      <div className="space-y-2 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
-                            key={opt.secs}
                             type="button"
-                            onClick={() => handleSelectRestDuration(opt.secs)}
-                            className={`rounded-lg px-2.5 py-1 text-[11px] font-mono font-black transition cursor-pointer ${
-                              selected
-                                ? 'bg-[#DC2626] text-white'
-                                : 'text-zinc-400 hover:text-white'
-                            }`}
+                            onClick={() => startRestTimer(recommendedRestSecs, 'rest', 'Descanso')}
+                            className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-2xl bg-[#DC2626] px-3.5 py-2.5 text-xs font-black text-white hover:bg-red-700 transition cursor-pointer shadow-sm"
                           >
-                            {opt.label}
+                            <Play className="h-3.5 w-3.5 shrink-0 fill-white" />
+                            <span>Descanso recomendado ({recLabel} del coach)</span>
                           </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomRestMin(Math.floor((restDurationSecs || 90) / 60));
+                              setCustomRestSec((restDurationSecs || 90) % 60);
+                              setCustomTimerOpen((prev) => !prev);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-2xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-xs font-bold text-zinc-200 hover:border-zinc-400 cursor-pointer shrink-0"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            <span>Personalizar ({restDurationSecs}s)</span>
+                          </button>
+                        </div>
+
+                        {customTimerOpen && (
+                          <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-3 flex flex-wrap items-center gap-2 text-xs">
+                            <label className="inline-flex items-center gap-1 text-zinc-300 font-bold">
+                              Min:
+                              <input
+                                type="number"
+                                min={0}
+                                max={10}
+                                value={customRestMin}
+                                onChange={(e) =>
+                                  setCustomRestMin(Math.max(0, Math.min(10, Number(e.target.value) || 0)))
+                                }
+                                className="w-14 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-center font-mono text-white"
+                              />
+                            </label>
+                            <label className="inline-flex items-center gap-1 text-zinc-300 font-bold">
+                              Seg:
+                              <input
+                                type="number"
+                                min={0}
+                                max={59}
+                                step={5}
+                                value={customRestSec}
+                                onChange={(e) =>
+                                  setCustomRestSec(Math.max(0, Math.min(59, Number(e.target.value) || 0)))
+                                }
+                                className="w-14 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-center font-mono text-white"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const total = Math.max(15, Math.min(600, customRestMin * 60 + customRestSec));
+                                handleSelectRestDuration(total);
+                                startRestTimer(total, 'rest', 'Descanso');
+                                setCustomTimerOpen(false);
+                              }}
+                              className="ml-auto rounded-xl bg-[#DC2626] px-3 py-1.5 font-black text-white hover:bg-red-700 cursor-pointer"
+                            >
+                              Guardar e iniciar ({Math.max(15, customRestMin * 60 + customRestSec)}s)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {restTimerEndTs !== null && (() => {
                     const diffMs = restTimerEndTs - restNowTs;
@@ -5520,7 +5894,7 @@ export default function MemberPortalPage({
                               ? 'Guardando progreso...'
                               : isTodayRoutineCompleted
                               ? '✓ Entrenamiento de hoy finalizado'
-                              : 'Rutina de hoy completada'}
+                              : 'Finalizar Entrenamiento y Tomar Foto'}
                           </button>
                           {routineCompleteMessage && !isTodayRoutineCompleted && (
                             <p className="text-center text-xs font-semibold text-red-200">
@@ -7610,7 +7984,65 @@ export default function MemberPortalPage({
         );
       })()}
 
-      {/* Modal Cierre de Rutina con Selfie Estilo Strava (<canvas> local sin subir a nube) */}
+      {/* Modal Selector de Variantes Reales de public.gym_exercises (↻ Cambiar sin mezcla muscular) */}
+      {swapPickerState && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+          onClick={() => setSwapPickerState(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+              <div className="min-w-0">
+                <div className="text-[10px] font-black uppercase tracking-wider text-[#DC2626]">
+                  Cambiar ejercicio · Mismo grupo ({swapPickerState.muscleLabel})
+                </div>
+                <h3 className="text-sm font-black text-white truncate">
+                  Alternativas para {swapPickerState.currentName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSwapPickerState(null)}
+                className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                aria-label="Cerrar variantes"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 space-y-2">
+              {swapPickerState.variants.map((variant, vIdx) => (
+                <button
+                  key={`${variant.id || variant.name}-${vIdx}`}
+                  type="button"
+                  onClick={() =>
+                    applySwapCandidate(swapPickerState.dayKey, swapPickerState.exIdx, variant)
+                  }
+                  className="w-full text-left rounded-2xl border border-zinc-800 bg-[#0A0A0B] p-3.5 hover:border-[#DC2626] transition cursor-pointer space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-extrabold text-white">
+                      {variant.ejercicio || variant.name}
+                    </span>
+                    <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-[10px] font-bold text-amber-300 shrink-0">
+                      {variant.equipment_type || 'Máquina'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    {variant.muscle_group} · {variant.series || 4} series × {variant.reps || '12 reps'}
+                    {variant.machine_name ? ` · ${variant.machine_name}` : ''}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Cierre de Rutina con Selfie Estilo Strava + workout-photos + workout_sessions */}
       {workoutFinishModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm p-4"

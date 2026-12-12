@@ -14,6 +14,7 @@ import ThermalReceiptPrintHost from './components/ThermalReceiptPrint';
 import UnknownFingerprintEnrollModal from './components/UnknownFingerprintEnrollModal';
 import MemberFormModal from './components/MemberFormModal';
 import JriCommandPage from './components/JriCommandPage';
+import SuperAdminPage from './components/SuperAdminPage';
 import StreakRouletteAdminPage from './components/StreakRouletteAdminPage';
 import BlackHorseLogo from './components/BlackHorseLogo';
 import JsoLogo from './components/JsoLogo';
@@ -3590,74 +3591,61 @@ export default function App() {
   };
 
   const handleSaveMemberRoutine = async (payload, options = {}) => {
-    const tempId =
-      payload.id ||
-      (payload.is_general
-        ? `GENERAL-${activeGymId}`
-        : `RTN-${payload.member_id || Date.now().toString(36).toUpperCase()}`);
-    const localRoutine = {
-      ...payload,
-      id: tempId,
-      gym_id: activeGymId,
-      updated_at: new Date().toISOString(),
-    };
+    const resolveIds = Array.isArray(options?.resolveRequestIds)
+      ? options.resolveRequestIds.filter(Boolean)
+      : [];
 
     const mergeRoutineIntoList = (list = [], nextRow) => {
       const filtered = (Array.isArray(list) ? list : []).filter((r) => {
         if (!r) return false;
         if (nextRow.is_general) return !r.is_general;
+        if (nextRow.id && r.id) return String(r.id) !== String(nextRow.id);
         return r.is_general || String(r.member_id || '') !== String(nextRow.member_id || '');
       });
       return [nextRow, ...filtered];
     };
 
-    const resolveIds = Array.isArray(options?.resolveRequestIds)
-      ? options.resolveRequestIds.filter(Boolean)
-      : [];
-
-    commitGymState((prev) => ({
-      ...prev,
-      memberRoutines: mergeRoutineIntoList(prev.memberRoutines || [], localRoutine),
-      ...(resolveIds.length > 0
-        ? {
-            frequencyRequests: (prev.frequencyRequests || []).map((req) =>
-              resolveIds.includes(req.id)
-                ? { ...req, status: 'atendida', estado: 'atendida' }
-                : req
-            ),
-          }
-        : {}),
-    }));
-
-    let cloudMessage = '';
     if (isSupabaseConfigured() && !isOfflineEffective) {
-      const cloudRes = await upsertMemberRoutineInCloud(localRoutine, activeGymId);
-      if (cloudRes?.routine) {
-        commitGymState((prev) => ({
-          ...prev,
-          memberRoutines: mergeRoutineIntoList(prev.memberRoutines || [], cloudRes.routine),
-        }));
-      }
+      const cloudRes = await upsertMemberRoutineInCloud(payload, activeGymId);
       if (!cloudRes?.ok) {
-        showToast(cloudRes?.message || 'Error guardando rutina en Supabase.');
-        return { ok: false, routine: localRoutine, message: cloudRes?.message };
+        const errMsg = cloudRes?.message || 'Error guardando rutina en Supabase.';
+        showToast({ message: errMsg, variant: 'error', durationMs: 4500 });
+        return { ok: false, routine: cloudRes?.routine, message: errMsg };
       }
-      cloudMessage = cloudRes.message || '';
+
+      const savedRoutine = cloudRes.routine;
+      commitGymState((prev) => ({
+        ...prev,
+        memberRoutines: mergeRoutineIntoList(prev.memberRoutines || [], savedRoutine),
+        ...(resolveIds.length > 0
+          ? {
+              frequencyRequests: (prev.frequencyRequests || []).map((req) =>
+                resolveIds.includes(req.id)
+                  ? { ...req, status: 'atendida', estado: 'atendida' }
+                  : req
+              ),
+            }
+          : {}),
+      }));
 
       if (resolveIds.length > 0) {
         await Promise.all(
           resolveIds.map((rid) => resolveCoachRequestInCloud({ id: rid, status: 'atendida' }))
         );
       }
+
+      const okMsg =
+        cloudRes.message ||
+        (payload.is_general
+          ? 'Rutina General guardada en public.member_routines.'
+          : 'Rutina personalizada guardada en public.member_routines.');
+      showToast(okMsg);
+      return { ok: true, routine: savedRoutine, message: okMsg };
     }
 
-    const okMsg =
-      cloudMessage ||
-      (payload.is_general
-        ? 'Rutina General guardada correctamente.'
-        : 'Rutina personalizada guardada correctamente.');
-    showToast(okMsg);
-    return { ok: true, routine: localRoutine, message: okMsg };
+    const failMsg = 'Se requiere conexión a Supabase para guardar rutinas en public.member_routines.';
+    showToast({ message: failMsg, variant: 'error', durationMs: 4000 });
+    return { ok: false, message: failMsg };
   };
 
   const handleOpenSecondMonitor = () => {
@@ -4259,6 +4247,20 @@ export default function App() {
   };
 
   if (jriCommandMode) {
+    const isPrivateSuperAdminPath =
+      typeof window !== 'undefined' && /^\/super-admin(\/.*)?$/i.test(window.location.pathname || '');
+    if (isPrivateSuperAdminPath) {
+      return (
+        <SuperAdminPage
+          onExitToPublicLogin={() => {
+            setJriCommandMode(false);
+            if (typeof window !== 'undefined' && window.history?.pushState) {
+              window.history.pushState({}, '', '/admin');
+            }
+          }}
+        />
+      );
+    }
     return (
       <JriCommandPage
         gymState={gymState}

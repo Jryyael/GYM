@@ -35,6 +35,9 @@ export default function CoachesManagerSection({
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [specialty, setSpecialty] = useState('Hipertrofia, Fuerza y Recomposición');
+  const [roleType, setRoleType] = useState('coach');
+  const [canSellPos, setCanSellPos] = useState(false);
+  const [canManageStock, setCanManageStock] = useState(false);
   const [pin, setPin] = useState(() => generate4DigitPin());
   const [activeField, setActiveField] = useState(true);
   const [formError, setFormError] = useState('');
@@ -65,6 +68,9 @@ export default function CoachesManagerSection({
     setName('');
     setPhone('');
     setSpecialty('Hipertrofia, Fuerza y Recomposición');
+    setRoleType('coach');
+    setCanSellPos(false);
+    setCanManageStock(false);
     setPin(generate4DigitPin());
     setActiveField(true);
     setFormError('');
@@ -84,6 +90,10 @@ export default function CoachesManagerSection({
     setName(coach.name || '');
     setPhone(cleanPhone);
     setSpecialty(coach.specialty || 'Hipertrofia, Fuerza y Recomposición');
+    const rType = String(coach.role_type || 'coach').toLowerCase() === 'receptionist' ? 'receptionist' : 'coach';
+    setRoleType(rType);
+    setCanSellPos(Boolean(coach.can_sell_pos ?? (rType === 'receptionist')));
+    setCanManageStock(Boolean(coach.can_manage_stock ?? false));
     setPin(autoPin || generate4DigitPin());
     setActiveField(isAct);
     setFormError('');
@@ -116,6 +126,9 @@ export default function CoachesManagerSection({
         name: cleanName,
         phone: cleanPhone,
         specialty: String(specialty || 'General').trim(),
+        role_type: roleType,
+        can_sell_pos: canSellPos,
+        can_manage_stock: canManageStock,
         pin: cleanPin,
         active: activeField,
         is_active: activeField,
@@ -327,6 +340,46 @@ export default function CoachesManagerSection({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Rol Staff (role_type)
+              </label>
+              <select
+                value={roleType}
+                onChange={(e) => {
+                  const next = e.target.value === 'receptionist' ? 'receptionist' : 'coach';
+                  setRoleType(next);
+                  if (next === 'receptionist') setCanSellPos(true);
+                }}
+                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+              >
+                <option value="coach">Coach</option>
+                <option value="receptionist">Recepcionista</option>
+              </select>
+            </div>
+
+            <label className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-slate-800 cursor-pointer">
+              <span>Cobrar / Vender POS (can_sell_pos)</span>
+              <input
+                type="checkbox"
+                checked={canSellPos}
+                onChange={(e) => setCanSellPos(e.target.checked)}
+                className="h-4 w-4 accent-[#E10600]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-slate-800 cursor-pointer">
+              <span>Gestionar Stock (can_manage_stock)</span>
+              <input
+                type="checkbox"
+                checked={canManageStock}
+                onChange={(e) => setCanManageStock(e.target.checked)}
+                className="h-4 w-4 accent-[#E10600]"
+              />
+            </label>
+          </div>
+
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
@@ -380,6 +433,23 @@ export default function CoachesManagerSection({
                     <p className="text-xs text-slate-600 mt-0.5 truncate">
                       {c.specialty || 'Entrenador General'}
                     </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-slate-700">
+                        {String(c.role_type || 'coach').toLowerCase() === 'receptionist'
+                          ? 'Recepcionista'
+                          : 'Coach'}
+                      </span>
+                      {Boolean(c.can_sell_pos) && (
+                        <span className="rounded-md bg-red-50 border border-red-200 px-1.5 py-0.5 text-[10px] font-bold text-[#E10600]">
+                          POS
+                        </span>
+                      )}
+                      {Boolean(c.can_manage_stock) && (
+                        <span className="rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                          Stock
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <button

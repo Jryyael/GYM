@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  CreditCard,
   Dumbbell,
   ExternalLink,
   FileDown,
@@ -15,10 +16,12 @@ import {
   HelpCircle,
   KeyRound,
   LogOut,
+  Package,
   Phone,
   QrCode,
   Search,
   ShieldCheck,
+  ShoppingCart,
   UserCheck,
   Users,
   Wrench,
@@ -28,16 +31,22 @@ import { filterCollectionByGymId } from '../services/gymApi';
 import {
   authenticateCoachPortalInSupabase,
   computeCoachTutorialVisibility,
+  decrementGymProductsStockInCloud,
   fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
   fetchGymMachinesFromCloud,
   fetchMemberRoutinesFromCloud,
+  fetchMembershipPlansFromCloud,
+  fetchProductsFromCloud,
   isSupabaseConfigured,
   pullGymDataFromCloud,
   reportMachineFaultInCloud,
   resolveCoachRequestInCloud,
   touchCoachFirstLoginInCloud,
+  upsertGymTransactionToCloud,
   upsertMemberRoutineInCloud,
+  upsertMemberToCloud,
+  upsertProductToCloud,
 } from '../services/syncEngine';
 import {
   analyzeWorkoutProgressAndStaleSessions,
@@ -89,7 +98,16 @@ export default function CoachPortalPage({
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState('requests'); // 'requests' | 'assign' | 'routines' | 'machines'
+  const staffRoleType =
+    String(coachSession?.role_type || 'coach').trim().toLowerCase() === 'receptionist'
+      ? 'receptionist'
+      : 'coach';
+  const isCoachRoleType = staffRoleType === 'coach';
+  const canSellPos = Boolean(coachSession?.can_sell_pos ?? !isCoachRoleType);
+  const canManageStock = Boolean(coachSession?.can_manage_stock ?? false);
+  const hasPosOrStockAccess = canSellPos || canManageStock || !isCoachRoleType;
+
+  const [activeTab, setActiveTab] = useState(() => (isCoachRoleType ? 'requests' : 'pos')); // 'requests' | 'assign' | 'routines' | 'pos' | 'machines'
   const [memberSearch, setMemberSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState('');
   const [assignMemberId, setAssignMemberId] = useState('');
@@ -98,7 +116,18 @@ export default function CoachPortalPage({
   const [remoteLogs, setRemoteLogs] = useState([]);
   const [remoteMachines, setRemoteMachines] = useState([]);
   const [remoteMemberRoutines, setRemoteMemberRoutines] = useState([]);
+  const [remoteProducts, setRemoteProducts] = useState([]);
+  const [remotePlans, setRemotePlans] = useState([]);
   const [actionFeedback, setActionFeedback] = useState('');
+  // Estados para Caja / Stock Staff Móvil
+  const [posMemberSearch, setPosMemberSearch] = useState('');
+  const [posSelectedMemberId, setPosSelectedMemberId] = useState('');
+  const [posSelectedPlanName, setPosSelectedPlanName] = useState('');
+  const [posPaymentMethod, setPosPaymentMethod] = useState('Efectivo');
+  const [posCart, setPosCart] = useState([]);
+  const [posBusy, setPosBusy] = useState(false);
+  const [posNotice, setPosNotice] = useState('');
+  const [stockDrafts, setStockDrafts] = useState({});
   const [showTutorialButton, setShowTutorialButton] = useState(() =>
     computeCoachTutorialVisibility(coachSession?.first_login_at).showTutorialButton
   );
@@ -166,7 +195,7 @@ export default function CoachPortalPage({
     const seen = new Set();
     [...remoteMemberRoutines, ...localList].forEach((r) => {
       if (!r) return;
-      const key = r.is_general ? 'GENERAL' : `MEM:${r.member_id || r.id}`;
+      const key = r.is_general ? 'GENERAL' : String(r.id || `MEM:${r.member_id || ''}`);
       if (!seen.has(key)) {
         seen.add(key);
         merged.push(r);
@@ -183,7 +212,9 @@ export default function CoachPortalPage({
       fetchGymMachinesFromCloud(gymId),
       fetchMemberRoutinesFromCloud(gymId),
       pullGymDataFromCloud(gymId, { slug: tenantSlug }),
-    ]).then(([reqRes, machinesRes, routinesRes, pullRes]) => {
+      fetchProductsFromCloud(gymId),
+      fetchMembershipPlansFromCloud(gymId),
+    ]).then(([reqRes, machinesRes, routinesRes, pullRes, prodRes, plansRes]) => {
       if (!active) return;
       if (reqRes?.ok && Array.isArray(reqRes.requests)) {
         setRemoteRequests(reqRes.requests);
@@ -193,6 +224,12 @@ export default function CoachPortalPage({
       }
       if (routinesRes?.ok && Array.isArray(routinesRes.routines)) {
         setRemoteMemberRoutines(routinesRes.routines);
+      }
+      if (prodRes?.ok && Array.isArray(prodRes.products)) {
+        setRemoteProducts(prodRes.products);
+      }
+      if (plansRes?.ok && Array.isArray(plansRes.plans)) {
+        setRemotePlans(plansRes.plans.filter((p) => p.active !== false));
       }
       if (pullRes?.ok) {
         if (Array.isArray(pullRes.members)) setRemoteMembers(pullRes.members);
@@ -544,7 +581,7 @@ export default function CoachPortalPage({
           const filtered = prev.filter((r) =>
             res.routine.is_general
               ? !r.is_general
-              : r.is_general || String(r.member_id || '') !== String(res.routine.member_id || '')
+              : String(r.id || '') !== String(res.routine.id || '')
           );
           return [res.routine, ...filtered];
         });
@@ -557,23 +594,23 @@ export default function CoachPortalPage({
 
     const savedRow = {
       ...payload,
-      id:
-        payload.id ||
-        (payload.is_general ? `GENERAL-${gymId}` : `RTN-${payload.member_id || Date.now()}`),
+      id: payload.id || '',
       gym_id: gymId,
       updated_at: new Date().toISOString(),
     };
-    setRemoteMemberRoutines((prev) => {
-      const filtered = prev.filter((r) =>
-        savedRow.is_general
-          ? !r.is_general
-          : r.is_general || String(r.member_id || '') !== String(savedRow.member_id || '')
-      );
-      return [savedRow, ...filtered];
-    });
     if (isSupabaseConfigured()) {
       const cloudRes = await upsertMemberRoutineInCloud(savedRow, gymId);
-      if (resolveIds.length > 0) {
+      if (cloudRes?.ok && cloudRes.routine) {
+        setRemoteMemberRoutines((prev) => {
+          const filtered = prev.filter((r) =>
+            cloudRes.routine.is_general
+              ? !r.is_general
+              : String(r.id || '') !== String(cloudRes.routine.id || '')
+          );
+          return [cloudRes.routine, ...filtered];
+        });
+      }
+      if (resolveIds.length > 0 && cloudRes.ok) {
         await Promise.all(
           resolveIds.map((rid) => resolveCoachRequestInCloud({ id: rid, status: 'atendida' }))
         );
@@ -584,8 +621,190 @@ export default function CoachPortalPage({
       setActionFeedback(cloudRes.message);
       return cloudRes;
     }
-    setActionFeedback('Rutina guardada.');
-    return { ok: true, routine: savedRow };
+    return { ok: false, message: 'Sin conexión a Supabase para guardar la rutina.' };
+  };
+
+  const findMemberForRequest = (req) => {
+    if (!req) return null;
+    const reqId = String(req.member_id || req.memberId || '').trim().toUpperCase();
+    const reqPhone = normalizarTelefono(req.member_phone || req.memberPhone || '');
+    const reqNameNorm = normalizeText(req.member_name || req.memberNombre || '');
+    return (
+      membersList.find((m) => {
+        if (!m) return false;
+        if (reqId) {
+          const mId = String(m.id || '').trim().toUpperCase();
+          const mCode = String(m.codigo || '').trim().toUpperCase();
+          const mFp = String(m.fingerprint_id || m.huellaId || '').trim().toUpperCase();
+          if (mId === reqId || (mCode && mCode === reqId) || (mFp && mFp !== 'ACTIVA' && mFp === reqId)) {
+            return true;
+          }
+        }
+        if (reqPhone.length === 10 && normalizarTelefono(m.telefono || m.phone || '') === reqPhone) {
+          return true;
+        }
+        if (reqNameNorm && normalizeText(m.nombre || m.name || '') === reqNameNorm) {
+          return true;
+        }
+        return false;
+      }) || null
+    );
+  };
+
+  const effectiveProducts = useMemo(() => {
+    const base = filterCollectionByGymId(gymState?.products || [], gymId);
+    const list = remoteProducts.length > 0 ? remoteProducts : base;
+    return list.filter((p) => p && p.is_active !== false && p.activo !== false);
+  }, [remoteProducts, gymState?.products, gymId]);
+
+  const effectivePlans = useMemo(() => {
+    if (remotePlans.length > 0) return remotePlans;
+    return [
+      { id: 'Mensualidad', name: 'Mensualidad', price: 750, duration_days: 30 },
+      { id: 'Mensualidad Estudiante', name: 'Mensualidad Estudiante', price: 650, duration_days: 30 },
+      { id: 'Quincena', name: 'Quincena', price: 420, duration_days: 15 },
+      { id: 'Semana', name: 'Semana', price: 250, duration_days: 7 },
+      { id: 'Visita / Día', name: 'Visita / Día', price: 90, duration_days: 1 },
+    ];
+  }, [remotePlans]);
+
+  const activePosPlan = useMemo(
+    () => effectivePlans.find((p) => p.name === posSelectedPlanName) || effectivePlans[0],
+    [effectivePlans, posSelectedPlanName]
+  );
+
+  const posFilteredMembers = useMemo(() => {
+    const q = normalizeText(posMemberSearch);
+    if (!q) return membersList.slice(0, 10);
+    return membersList
+      .filter((m) =>
+        normalizeText(`${m.nombre || m.name || ''} ${m.id || ''} ${m.telefono || m.phone || ''}`).includes(q)
+      )
+      .slice(0, 10);
+  }, [membersList, posMemberSearch]);
+
+  const posSelectedMember = useMemo(
+    () => membersList.find((m) => m.id === posSelectedMemberId) || null,
+    [membersList, posSelectedMemberId]
+  );
+
+  const handleStaffChargeMembership = async () => {
+    if (!canSellPos || posBusy || !posSelectedMember || !activePosPlan) return;
+    setPosBusy(true);
+    setPosNotice('');
+    try {
+      const daysToAdd = Math.max(1, Number(activePosPlan.duration_days) || 30);
+      const baseDateStr =
+        posSelectedMember.expiry_date &&
+        /^\d{4}-\d{2}-\d{2}/.test(String(posSelectedMember.expiry_date)) &&
+        String(posSelectedMember.expiry_date).slice(0, 10) > new Date().toISOString().slice(0, 10)
+          ? String(posSelectedMember.expiry_date).slice(0, 10)
+          : new Date().toISOString().slice(0, 10);
+      const baseD = new Date(`${baseDateStr}T12:00:00Z`);
+      baseD.setUTCDate(baseD.getUTCDate() + daysToAdd);
+      const nextExpiry = baseD.toISOString().slice(0, 10);
+
+      const updatedMember = {
+        ...posSelectedMember,
+        plan: activePosPlan.name,
+        tarifaHabitual: activePosPlan.name,
+        expiry_date: nextExpiry,
+        fechaVencimiento: nextExpiry,
+        status: 'active',
+        estado: 'Activo',
+      };
+
+      const mRes = await upsertMemberToCloud(updatedMember, { gymConfig });
+      if (!mRes.ok) {
+        setPosNotice(`Error actualizando membresía: ${mRes.message}`);
+        return;
+      }
+      const txRes = await upsertGymTransactionToCloud({
+        gym_id: gymId,
+        type: 'membership',
+        concept: `Membresía ${activePosPlan.name} (${coachSession?.name || 'Staff'}) - ${posSelectedMember.nombre || posSelectedMember.name}`,
+        amount: Number(activePosPlan.price) || 0,
+        payment_method: posPaymentMethod,
+        member_id: posSelectedMember.id,
+        member_name: posSelectedMember.nombre || posSelectedMember.name || 'Socio',
+      });
+      if (!txRes.ok) {
+        setPosNotice(`Membresía actualizada pero error registrando cobro: ${txRes.message}`);
+        return;
+      }
+      setRemoteMembers((prev) =>
+        prev.map((m) => (m.id === posSelectedMember.id ? { ...m, ...updatedMember } : m))
+      );
+      setPosNotice(
+        `✅ Cobro registrado en gym_transactions: ${posSelectedMember.nombre || posSelectedMember.name} · ${activePosPlan.name} hasta ${nextExpiry}`
+      );
+    } finally {
+      setPosBusy(false);
+    }
+  };
+
+  const handleStaffAddPosCart = (product) => {
+    setPosCart((prev) => {
+      const existing = prev.find((i) => i.id === product.id);
+      if (existing) {
+        const nextQty = Math.min(Number(product.stock) || 1, existing.qty + 1);
+        return prev.map((i) => (i.id === product.id ? { ...i, qty: nextQty } : i));
+      }
+      return [...prev, { ...product, qty: 1 }];
+    });
+  };
+
+  const handleStaffCompletePosSale = async () => {
+    if (!canSellPos || posBusy || posCart.length === 0) return;
+    setPosBusy(true);
+    setPosNotice('');
+    try {
+      const total = posCart.reduce(
+        (acc, it) => acc + (Number(it.precioMXN) || 0) * (Number(it.qty) || 1),
+        0
+      );
+      const concept = posCart.map((it) => `${it.qty}x ${it.nombre}`).join(', ');
+      const txRes = await upsertGymTransactionToCloud({
+        gym_id: gymId,
+        type: 'pos',
+        concept: `POS Móvil (${coachSession?.name || 'Staff'}): ${concept}`,
+        amount: total,
+        payment_method: posPaymentMethod,
+        member_id: posSelectedMember?.id || null,
+        member_name: posSelectedMember?.nombre || posSelectedMember?.name || null,
+      });
+      if (!txRes.ok) {
+        setPosNotice(`Error registrando venta en gym_transactions: ${txRes.message}`);
+        return;
+      }
+      await decrementGymProductsStockInCloud(posCart);
+      const freshProds = await fetchProductsFromCloud(gymId);
+      if (freshProds?.ok) setRemoteProducts(freshProds.products);
+      setPosCart([]);
+      setPosNotice(`✅ Venta registrada ($${total} MXN) y stock actualizado en Supabase.`);
+    } finally {
+      setPosBusy(false);
+    }
+  };
+
+  const handleStaffSaveStock = async (prod) => {
+    if (!canManageStock || posBusy) return;
+    const nextStock = Math.max(0, Math.round(Number(stockDrafts[prod.id] ?? prod.stock ?? 0)));
+    setPosBusy(true);
+    setPosNotice('');
+    try {
+      const res = await upsertProductToCloud({ ...prod, stock: nextStock }, gymId);
+      if (!res.ok) {
+        setPosNotice(`Error actualizando stock: ${res.message}`);
+        return;
+      }
+      setRemoteProducts((prev) =>
+        prev.map((p) => (p.id === prod.id ? { ...p, stock: nextStock } : p))
+      );
+      setPosNotice(`✅ Stock de ${prod.nombre} actualizado a ${nextStock}.`);
+    } finally {
+      setPosBusy(false);
+    }
   };
 
   const navigatePanel = (targetPath) => {
@@ -745,7 +964,7 @@ export default function CoachPortalPage({
                   {coachSession.name}
                 </span>
                 <span className="hidden xs:inline-block rounded-full bg-[#E10600] px-2 py-0.5 text-[9px] font-black uppercase text-white shrink-0">
-                  Coach
+                  {isCoachRoleType ? 'Coach' : 'Recepción'}
                 </span>
               </div>
             </div>
@@ -840,7 +1059,7 @@ export default function CoachPortalPage({
           </div>
         )}
 
-        {activeTab === 'requests' ? (
+        {activeTab === 'requests' && isCoachRoleType ? (
           <div className="space-y-4">
             {/* Bloque Destacado de Notificaciones / Solicitudes Pendientes */}
             <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
@@ -866,9 +1085,7 @@ export default function CoachPortalPage({
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {pendingRequests.map((req) => {
-                    const matchedMember = membersList.find(
-                      (m) => m.id === (req.memberId || req.member_id)
-                    );
+                    const matchedMember = findMemberForRequest(req);
                     const phoneDigits = normalizarTelefono(
                       req.member_phone || req.memberPhone || matchedMember?.telefono || ''
                     );
@@ -921,7 +1138,7 @@ export default function CoachPortalPage({
                           <button
                             type="button"
                             onClick={() => {
-                              setAssignMemberId(req.member_id || req.memberId || matchedMember?.id || '');
+                              setAssignMemberId(matchedMember?.id || req.member_id || req.memberId || '');
                               setActiveTab('assign');
                             }}
                             style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
@@ -967,9 +1184,7 @@ export default function CoachPortalPage({
                 </h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                   {attendedRequests.map((req) => {
-                    const matchedMember = membersList.find(
-                      (m) => m.id === (req.memberId || req.member_id)
-                    );
+                    const matchedMember = findMemberForRequest(req);
                     const memberName =
                       req.member_name || req.memberNombre || matchedMember?.nombre || 'Socio';
                     const reqType =
@@ -999,7 +1214,7 @@ export default function CoachPortalPage({
               </section>
             )}
           </div>
-        ) : activeTab === 'assign' ? (
+        ) : activeTab === 'assign' && isCoachRoleType ? (
           <GuidedRoutineBuilder
             mode="coach"
             members={membersList}
@@ -1016,7 +1231,7 @@ export default function CoachPortalPage({
             theme={theme}
             onSaveMemberRoutine={handleSaveCoachMemberRoutine}
           />
-        ) : activeTab === 'routines' ? (
+        ) : activeTab === 'routines' && isCoachRoleType ? (
           <div className="space-y-4">
             <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1196,13 +1411,224 @@ export default function CoachPortalPage({
               </section>
             )}
           </div>
+        ) : activeTab === 'pos' && hasPosOrStockAccess ? (
+          /* ==================== CAJA / STOCK MÓVIL STAFF (SIN CORTES GLOBALES) ==================== */
+          <div className="space-y-4">
+            {posNotice && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-900">
+                {posNotice}
+              </div>
+            )}
+
+            {canSellPos && (
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-3.5 shadow-2xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-black text-[#0F172A] flex items-center gap-1.5">
+                      <CreditCard className="h-4 w-4 text-[#E10600]" /> Cobrar Membresía / Visita
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      Actualiza vigencia en <span className="font-mono">public.members</span> y registra el ingreso en <span className="font-mono">gym_transactions</span>.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="relative">
+                  <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={posMemberSearch}
+                    onChange={(e) => setPosMemberSearch(e.target.value)}
+                    placeholder="Buscar socio por nombre, clave SOC-XXX o teléfono..."
+                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-9 pr-3 py-2 text-xs text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto">
+                  {posFilteredMembers.map((m) => {
+                    const selected = posSelectedMemberId === m.id;
+                    return (
+                      <button
+                        key={`pos-m-${m.id}`}
+                        type="button"
+                        onClick={() => setPosSelectedMemberId(m.id)}
+                        className={`text-left rounded-xl border px-3 py-2 text-xs transition cursor-pointer ${
+                          selected
+                            ? 'border-[#E10600] bg-red-50/70 font-bold text-[#0F172A]'
+                            : 'border-[#E2E8F0] bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="font-extrabold truncate">{m.nombre || m.name}</div>
+                        <div className="text-[10px] font-mono text-slate-500 truncate">
+                          {m.id} · Vence: {m.expiry_date || m.fechaVencimiento || 'N/D'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Plan / Tarifa
+                    </label>
+                    <select
+                      value={activePosPlan?.name || ''}
+                      onChange={(e) => setPosSelectedPlanName(e.target.value)}
+                      className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#0F172A]"
+                    >
+                      {effectivePlans.map((p) => (
+                        <option key={p.id || p.name} value={p.name}>
+                          {p.name} · ${Number(p.price) || 0} ({p.duration_days || 30}d)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Método de pago
+                    </label>
+                    <select
+                      value={posPaymentMethod}
+                      onChange={(e) => setPosPaymentMethod(e.target.value)}
+                      className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#0F172A]"
+                    >
+                      <option value="Efectivo">Efectivo</option>
+                      <option value="Tarjeta">Tarjeta</option>
+                      <option value="Transferencia">Transferencia</option>
+                    </select>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={posBusy || !posSelectedMember || !activePosPlan}
+                  onClick={handleStaffChargeMembership}
+                  style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
+                  className="w-full sm:w-auto rounded-xl px-4 py-2.5 text-xs font-black hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                >
+                  {posBusy
+                    ? 'Procesando...'
+                    : `Cobrar $${Number(activePosPlan?.price) || 0} MXN y Renovar`}
+                </button>
+              </section>
+            )}
+
+            {canSellPos && (
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-3.5 shadow-2xs">
+                <h2 className="text-base font-black text-[#0F172A] flex items-center gap-1.5">
+                  <ShoppingCart className="h-4 w-4 text-[#E10600]" /> Punto de Venta Rápido (POS)
+                </h2>
+                {effectiveProducts.length === 0 ? (
+                  <p className="text-xs text-slate-500">No hay productos activos en public.gym_products.</p>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {effectiveProducts.map((p) => (
+                      <button
+                        key={`pos-prod-${p.id}`}
+                        type="button"
+                        disabled={Number(p.stock) <= 0}
+                        onClick={() => handleStaffAddPosCart(p)}
+                        className="text-left rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 hover:border-[#E10600] disabled:opacity-45 cursor-pointer"
+                      >
+                        <div className="text-xs font-extrabold text-[#0F172A] truncate">{p.nombre}</div>
+                        <div className="flex items-center justify-between text-[11px] font-mono mt-1">
+                          <span className="font-black text-[#E10600]">${p.precioMXN}</span>
+                          <span className="text-slate-500">Stock: {p.stock}</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {posCart.length > 0 && (
+                  <div className="rounded-xl border border-red-200 bg-red-50/40 p-3 space-y-2">
+                    {posCart.map((it) => (
+                      <div key={it.id} className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-[#0F172A]">
+                          {it.qty}x {it.nombre}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold">${it.qty * it.precioMXN}</span>
+                          <button
+                            type="button"
+                            onClick={() => setPosCart((prev) => prev.filter((x) => x.id !== it.id))}
+                            className="text-slate-500 hover:text-red-700 cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-red-200">
+                      <span className="text-sm font-black text-[#0F172A] font-mono">
+                        Total: $
+                        {posCart.reduce((acc, it) => acc + it.qty * it.precioMXN, 0)} MXN ({posPaymentMethod})
+                      </span>
+                      <button
+                        type="button"
+                        disabled={posBusy}
+                        onClick={handleStaffCompletePosSale}
+                        style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
+                        className="rounded-xl px-4 py-2 text-xs font-black hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                      >
+                        {posBusy ? 'Cobrando...' : 'Confirmar Venta POS'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {canManageStock && (
+              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-3 shadow-2xs">
+                <h2 className="text-base font-black text-[#0F172A] flex items-center gap-1.5">
+                  <Package className="h-4 w-4 text-[#E10600]" /> Gestión de Stock (gym_products)
+                </h2>
+                <div className="space-y-2">
+                  {effectiveProducts.map((p) => (
+                    <div
+                      key={`stk-${p.id}`}
+                      className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-[#0F172A] truncate">{p.nombre}</div>
+                        <div className="text-[10px] font-mono text-slate-500">
+                          {p.categoria} · ${p.precioMXN} MXN
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          value={stockDrafts[p.id] ?? p.stock ?? 0}
+                          onChange={(e) =>
+                            setStockDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
+                          }
+                          className="w-20 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs font-mono font-bold text-center text-[#0F172A]"
+                        />
+                        <button
+                          type="button"
+                          disabled={posBusy}
+                          onClick={() => handleStaffSaveStock(p)}
+                          className="rounded-lg bg-[#0F172A] px-2.5 py-1 text-[11px] font-bold text-white hover:opacity-90 cursor-pointer"
+                        >
+                          Guardar
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
         ) : (
-          /* ==================== TAB 4: REPORTAR MÁQUINA (SOLO COACH) ==================== */
+          /* ==================== TAB 4: REPORTAR MÁQUINA ==================== */
           <div className="space-y-4">
             <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
               <div>
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-900">
-                  <Wrench className="h-3 w-3" /> Exclusivo Coaches
+                  <Wrench className="h-3 w-3" /> {isCoachRoleType ? 'Exclusivo Coaches' : 'Staff Black Horse'}
                 </div>
                 <h1 className="text-lg font-black text-[#0F172A] mt-1">
                   Reportar falla o mantenimiento de máquina
@@ -1441,63 +1867,90 @@ export default function CoachPortalPage({
         </div>
       )}
 
-      {/* Barra de navegación inferior fija estilo app nativa (4 botones con safe-area iPhone) */}
+      {/* Barra de navegación inferior fija estilo app nativa (adaptada a permisos role_type / POS) */}
       <nav
-        aria-label="Navegación Móvil de Coach"
+        aria-label="Navegación Móvil de Staff"
         className="fixed bottom-0 inset-x-0 z-40 border-t border-[#27272A] bg-[#09090B]/95 backdrop-blur-md pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       >
-        <div className="mx-auto max-w-3xl px-2 pt-1.5 grid grid-cols-4 items-end gap-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('requests')}
-            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
-              activeTab === 'requests' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <div className="relative">
-              <BellRing className={`h-5 w-5 ${activeTab === 'requests' ? 'text-[#E10600]' : ''}`} />
-              {pendingCount > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#E10600] px-1 font-mono text-[9px] font-black text-white ring-2 ring-[#09090B]">
-                  {pendingCount}
+        <div
+          className={`mx-auto max-w-3xl px-2 pt-1.5 grid items-end gap-1 ${
+            isCoachRoleType
+              ? hasPosOrStockAccess
+                ? 'grid-cols-5'
+                : 'grid-cols-4'
+              : hasPosOrStockAccess
+              ? 'grid-cols-2'
+              : 'grid-cols-1'
+          }`}
+        >
+          {isCoachRoleType && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('requests')}
+                className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+                  activeTab === 'requests' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <div className="relative">
+                  <BellRing className={`h-5 w-5 ${activeTab === 'requests' ? 'text-[#E10600]' : ''}`} />
+                  {pendingCount > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#E10600] px-1 font-mono text-[9px] font-black text-white ring-2 ring-[#09090B]">
+                      {pendingCount}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] font-extrabold leading-none">Solicitudes</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('assign')}
+                className="flex flex-col items-center justify-center gap-1 -mt-4 cursor-pointer group"
+              >
+                <span
+                  className={`h-12 w-14 rounded-2xl flex items-center justify-center shadow-lg transition ${
+                    activeTab === 'assign'
+                      ? 'bg-[#E10600] text-white ring-2 ring-white scale-105'
+                      : 'bg-[#E10600] text-white/95 hover:brightness-110'
+                  }`}
+                >
+                  <Dumbbell className="h-5 w-5" />
                 </span>
-              )}
-            </div>
-            <span className="text-[10px] font-extrabold leading-none">Solicitudes</span>
-          </button>
+                <span
+                  className={`text-[10px] font-black leading-none ${
+                    activeTab === 'assign' ? 'text-white' : 'text-zinc-300'
+                  }`}
+                >
+                  Crear Rutina
+                </span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('assign')}
-            className="flex flex-col items-center justify-center gap-1 -mt-4 cursor-pointer group"
-          >
-            <span
-              className={`h-12 w-14 rounded-2xl flex items-center justify-center shadow-lg transition ${
-                activeTab === 'assign'
-                  ? 'bg-[#E10600] text-white ring-2 ring-white scale-105'
-                  : 'bg-[#E10600] text-white/95 hover:brightness-110'
+              <button
+                type="button"
+                onClick={() => setActiveTab('routines')}
+                className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+                  activeTab === 'routines' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Users className={`h-5 w-5 ${activeTab === 'routines' ? 'text-[#E10600]' : ''}`} />
+                <span className="text-[10px] font-extrabold leading-none">Alumnos</span>
+              </button>
+            </>
+          )}
+
+          {hasPosOrStockAccess && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('pos')}
+              className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+                activeTab === 'pos' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              <Dumbbell className="h-5 w-5" />
-            </span>
-            <span
-              className={`text-[10px] font-black leading-none ${
-                activeTab === 'assign' ? 'text-white' : 'text-zinc-300'
-              }`}
-            >
-              Crear Rutina
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('routines')}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
-              activeTab === 'routines' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Users className={`h-5 w-5 ${activeTab === 'routines' ? 'text-[#E10600]' : ''}`} />
-            <span className="text-[10px] font-extrabold leading-none">Alumnos</span>
-          </button>
+              <ShoppingCart className={`h-5 w-5 ${activeTab === 'pos' ? 'text-[#E10600]' : ''}`} />
+              <span className="text-[10px] font-extrabold leading-none">Caja / Stock</span>
+            </button>
+          )}
 
           <button
             type="button"

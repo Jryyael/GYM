@@ -626,10 +626,10 @@ export function buildGroupedExerciseCatalog(machines = [], gymExercises = []) {
 export const ROUTINE_METHODOLOGIES = [
   {
     id: 'weider',
-    name: 'Hipertrofia / Weider',
+    name: 'Hipertrofia 5 días',
     goal: 'Hipertrofia',
     daysPerWeek: 5,
-    description: 'Alto volumen por grupo muscular (7-8 ejercicios/día)',
+    description: 'Hipertrofia clásica 5 días · Alto volumen sin encimar aparatos',
     defaultRest: '60-75s',
     blueprint: [
       {
@@ -706,10 +706,10 @@ export const ROUTINE_METHODOLOGIES = [
   },
   {
     id: 'ppl',
-    name: 'Push / Pull / Legs',
+    name: 'Hipertrofia 6 días PPL x2',
     goal: 'Hipertrofia',
     daysPerWeek: 6,
-    description: 'Empuje / Tirón / Pierna (7-8 ejercicios/día)',
+    description: 'Push / Pull / Legs x2 (Lunes a Sábado)',
     defaultRest: '75-90s',
     blueprint: [
       {
@@ -932,10 +932,10 @@ export const ROUTINE_METHODOLOGIES = [
   },
   {
     id: 'acondicionamiento',
-    name: 'Acondicionamiento Deportivo',
+    name: 'Acondicionamiento 4 días',
     goal: 'Acondicionamiento',
     daysPerWeek: 4,
-    description: 'Fuerza explosiva, core y resistencia (7-8 ejercicios/día)',
+    description: '4 días combinando peso libre, calistenia y cardio sin saturar máquinas',
     defaultRest: '60s',
     blueprint: [
       {
@@ -1144,15 +1144,21 @@ export function buildMethodologyRoutineDays({
       const isMetabolic = tpl.id === 'metabolico';
       const defaultSeries = isMetabolic ? '3' : matched?.defaultSeries || '4';
       const defaultReps = isMetabolic && matched?.category === EXERCISE_GROUP_CALISTHENICS ? '15' : matched?.defaultReps || '10-12';
+      const restStr = String(tpl.defaultRest || matched?.defaultRest || '90s');
+      const restNum = parseInt(restStr, 10) || 90;
       return {
         uid: `EX-${tpl.id}-${dIdx + 1}-${eIdx + 1}-${Date.now().toString(36)}`,
         sourceType: matched?.sourceType || 'calistenia',
         machineId: matched?.machineId || null,
         category: matched?.category || EXERCISE_GROUP_CALISTHENICS,
+        muscle_group: matched?.muscle_group || matched?.muscle || bp.focus.split(/\s*(?:y|,|\/)\s*/i)[0] || '',
+        equipment_type: matched?.equipment_type || '',
+        machine_name: matched?.machine_name || '',
         name: matched?.name || pickName,
         series: defaultSeries,
         reps: defaultReps,
-        rest: tpl.defaultRest || matched?.defaultRest || '60s',
+        rest_seconds: restNum,
+        rest: `${restNum}s`,
         notes: matched?.notes || '',
       };
     }),

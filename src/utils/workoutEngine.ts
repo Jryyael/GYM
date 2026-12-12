@@ -947,8 +947,157 @@ export function annotateManualRoutineWithInjuryWarning(
   });
 }
 
+export function normalizeMuscleGroupKey(raw: unknown): string {
+  const n = String(raw ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  if (!n) return '';
+  if (/^bicep/.test(n) || /\bbiceps?\b/.test(n)) return 'biceps';
+  if (/^tricep/.test(n) || /\btriceps?\b/.test(n)) return 'triceps';
+  if (/pecho|pectoral/.test(n)) return 'pecho';
+  if (/espalda|dorsal|trapecio/.test(n)) return 'espalda';
+  if (/hombro|deltoide/.test(n)) return 'hombro';
+  if (/cuadricep/.test(n)) return 'cuadriceps';
+  if (/femoral|isquio/.test(n)) return 'femoral';
+  if (/gluteo/.test(n)) return 'gluteos';
+  if (/pantorrilla|gemelo/.test(n)) return 'pantorrilla';
+  if (/pierna/.test(n)) return 'pierna';
+  if (/core|abdom|abs/.test(n)) return 'core';
+  if (/cardio/.test(n)) return 'cardio';
+  return n;
+}
+
 /**
- * Busca reemplazo equivalente en `public.gym_exercises` respetando el semáforo de lesiones.
+ * Devuelve TODAS las variantes activas de `public.gym_exercises` que coinciden EXACTAMENTE
+ * con el `muscle_group` normalizado del ejercicio actual (sin cruzar Espalda con Bíceps/Tríceps),
+ * priorizando variedad entre Mancuernas, Máquina, Barra, Peso Corporal, Smith y Polea.
+ * En molestia leve (`mild`) mantiene todas las opciones seguras ajustando a `12–15 reps`.
+ */
+export function getEquivalentSwapVariantsInEngine({
+  currentExercise,
+  currentSessionExercises = [],
+  allowedGroups = [],
+  gymExercises = [],
+  athleticProfile,
+}: {
+  currentExercise: any;
+  currentSessionExercises?: any[];
+  allowedGroups?: string[];
+  gymExercises?: GymExerciseRow[];
+  athleticProfile?: ResolvedAthleticProfile;
+}): EngineExerciseItem[] {
+  if (!currentExercise) return [];
+  const currentName = normText(currentExercise?.machine?.nombre || currentExercise?.ejercicio || currentExercise?.name);
+  const rawMuscle = String(
+    currentExercise?.muscle_group ||
+      currentExercise?.grupoMuscular ||
+      currentExercise?.machine?.zonaMuscular ||
+      allowedGroups[0] ||
+      ''
+  ).trim();
+  const targetKey = normalizeMuscleGroupKey(rawMuscle);
+
+  const usedNames = new Set(
+    (Array.isArray(currentSessionExercises) ? currentSessionExercises : [])
+      .map((item) => normText(item?.machine?.nombre || item?.ejercicio || item?.name))
+      .filter(Boolean)
+  );
+  if (currentName) usedNames.add(currentName);
+
+  const activePool = (Array.isArray(gymExercises) ? gymExercises : []).filter(
+    (item) => item && item.is_active !== false && String(item.name || '').trim() !== ''
+  );
+
+  // Coincidencia estricta por muscle_group normalizado (NFD sin acentos, minúsculas)
+  const exactMuscleMatches = activePool.filter((item) => {
+    const itemKey = normalizeMuscleGroupKey(item.muscle_group);
+    if (targetKey && itemKey) {
+      return itemKey === targetKey;
+    }
+    return normText(item.muscle_group) === normText(rawMuscle);
+  });
+
+  const seenCandidateNames = new Set<string>();
+  const safeList: GymExerciseRow[] = [];
+  for (const item of exactMuscleMatches) {
+    const nKey = normText(item.name);
+    if (!nKey || usedNames.has(nKey) || seenCandidateNames.has(nKey)) continue;
+    if (athleticProfile && athleticProfile.injuryZone !== 'none') {
+      const check = evaluateInjuryImpactForExercise(
+        item,
+        athleticProfile.injuryZone,
+        athleticProfile.injurySeverity
+      );
+      if (check.action === 'block') continue;
+    }
+    seenCandidateNames.add(nKey);
+    safeList.push(item);
+  }
+
+  // Diversificar equipos: Mancuernas, Máquina, Barra, Peso Corporal, Smith, Polea
+  const equipOrder = ['mancuernas', 'maquina', 'barra', 'peso corporal', 'smith', 'polea'];
+  const getEquipBucket = (eq: unknown, name: string) => {
+    const t = normText(`${eq || ''} ${name}`);
+    for (let i = 0; i < equipOrder.length; i++) {
+      if (t.includes(equipOrder[i])) return equipOrder[i];
+    }
+    return t || 'otro';
+  };
+
+  const diversified: GymExerciseRow[] = [];
+  const remaining: GymExerciseRow[] = [];
+  const usedBuckets = new Set<string>();
+  for (const cand of safeList) {
+    const b = getEquipBucket(cand.equipment_type, cand.name);
+    if (!usedBuckets.has(b)) {
+      usedBuckets.add(b);
+      diversified.push(cand);
+    } else {
+      remaining.push(cand);
+    }
+  }
+  const ordered = [...diversified, ...remaining];
+  const isMildInjury = Boolean(athleticProfile && athleticProfile.injurySeverity === 'mild');
+
+  return ordered.map((safeCandidate) => {
+    const equipLabel = normalizeEngineEquipmentLabel(safeCandidate.equipment_type, safeCandidate.name);
+    return {
+      ...currentExercise,
+      uid: `SWAP-${Date.now().toString(36)}-${safeCandidate.id}`,
+      id: String(safeCandidate.id),
+      ejercicio: safeCandidate.name,
+      name: safeCandidate.name,
+      muscle_group: safeCandidate.muscle_group || rawMuscle || 'General',
+      grupoMuscular: safeCandidate.muscle_group || rawMuscle || 'General',
+      equipment_type: equipLabel,
+      machine_name: String(safeCandidate.machine_name || ''),
+      patronMovimiento: equipLabel,
+      ...(isMildInjury
+        ? {
+            reps: '12–15 reps',
+            injuryBadge: `🟡 12–15 reps (molestia leve en ${getInjuryZoneLabel(
+              athleticProfile!.injuryZone
+            )})`,
+          }
+        : {}),
+      machine: {
+        ...(currentExercise.machine || {}),
+        id: String(safeCandidate.id),
+        nombre: safeCandidate.name,
+        zonaMuscular: safeCandidate.muscle_group || rawMuscle || 'General',
+        grupoMuscular: safeCandidate.muscle_group || rawMuscle || 'General',
+        zona: equipLabel,
+        estado: 'activa',
+        is_active: true,
+      },
+    };
+  });
+}
+
+/**
+ * Busca un reemplazo equivalente en `public.gym_exercises` respetando el semáforo de lesiones.
  */
 export function findEquivalentExerciseInEngine({
   currentExercise,
@@ -963,65 +1112,12 @@ export function findEquivalentExerciseInEngine({
   gymExercises?: GymExerciseRow[];
   athleticProfile?: ResolvedAthleticProfile;
 }): EngineExerciseItem | null {
-  if (!currentExercise) return null;
-  const currentName = normText(currentExercise?.machine?.nombre || currentExercise?.ejercicio || currentExercise?.name);
-  const targetMuscle = String(
-    currentExercise?.muscle_group ||
-      currentExercise?.grupoMuscular ||
-      currentExercise?.machine?.zonaMuscular ||
-      allowedGroups[0] ||
-      ''
-  ).trim();
-
-  const usedNames = new Set(
-    (Array.isArray(currentSessionExercises) ? currentSessionExercises : [])
-      .map((item) => normText(item?.machine?.nombre || item?.ejercicio || item?.name))
-      .filter(Boolean)
-  );
-  if (currentName) usedNames.add(currentName);
-
-  const activePool = (Array.isArray(gymExercises) ? gymExercises : []).filter(
-    (item) => item && item.is_active !== false && item.name
-  );
-  const groupFiltered = activePool.filter((item) =>
-    exerciseMatchesStrictGroups(item, targetMuscle ? [targetMuscle] : allowedGroups)
-  );
-
-  const safeCandidate = groupFiltered.find((item) => {
-    if (usedNames.has(normText(item.name))) return false;
-    if (athleticProfile && athleticProfile.injuryZone !== 'none') {
-      const check = evaluateInjuryImpactForExercise(
-        item,
-        athleticProfile.injuryZone,
-        athleticProfile.injurySeverity
-      );
-      if (check.action === 'block') return false;
-    }
-    return true;
+  const variants = getEquivalentSwapVariantsInEngine({
+    currentExercise,
+    currentSessionExercises,
+    allowedGroups,
+    gymExercises,
+    athleticProfile,
   });
-
-  if (!safeCandidate) return null;
-  const equipLabel = normalizeEngineEquipmentLabel(safeCandidate.equipment_type, safeCandidate.name);
-  return {
-    ...currentExercise,
-    uid: `SWAP-${Date.now().toString(36)}-${safeCandidate.id}`,
-    id: String(safeCandidate.id),
-    ejercicio: safeCandidate.name,
-    name: safeCandidate.name,
-    muscle_group: safeCandidate.muscle_group || targetMuscle || 'General',
-    grupoMuscular: safeCandidate.muscle_group || targetMuscle || 'General',
-    equipment_type: equipLabel,
-    machine_name: String(safeCandidate.machine_name || ''),
-    patronMovimiento: equipLabel,
-    machine: {
-      ...(currentExercise.machine || {}),
-      id: String(safeCandidate.id),
-      nombre: safeCandidate.name,
-      zonaMuscular: safeCandidate.muscle_group || targetMuscle || 'General',
-      grupoMuscular: safeCandidate.muscle_group || targetMuscle || 'General',
-      zona: equipLabel,
-      estado: 'activa',
-      is_active: true,
-    },
-  };
+  return variants[0] || null;
 }

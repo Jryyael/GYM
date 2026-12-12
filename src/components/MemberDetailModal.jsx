@@ -87,6 +87,7 @@ export default function MemberDetailModal({
   const [showPinValue, setShowPinValue] = useState(false);
   const [pinError, setPinError] = useState('');
   const [pinSavedOk, setPinSavedOk] = useState(false);
+  const [copiedPortalAccess, setCopiedPortalAccess] = useState(false);
 
   useEffect(() => {
     setPinDraft(currentPersistedPin);
@@ -624,6 +625,25 @@ export default function MemberDetailModal({
                 >
                   <ExternalLink className="h-3.5 w-3.5" /> Enviar acceso por WhatsApp
                 </a>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const txt = portalAccessWhatsApp.message || portalAccessWhatsApp.plainText || '';
+                    if (!txt) return;
+                    try {
+                      await navigator.clipboard.writeText(txt);
+                      setCopiedPortalAccess(true);
+                      setTimeout(() => setCopiedPortalAccess(false), 2000);
+                    } catch {
+                      // ignore clipboard restrictions
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-800 hover:border-neutral-950 transition cursor-pointer"
+                >
+                  {copiedPortalAccess ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedPortalAccess ? 'Acceso copiado ✓' : 'Copiar acceso (sin abrir WhatsApp)'}
+                </button>
               </div>
             </div>
           )}

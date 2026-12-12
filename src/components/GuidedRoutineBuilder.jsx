@@ -133,14 +133,29 @@ export default function GuidedRoutineBuilder({
     [members, selectedMemberId]
   );
 
-  const existingMemberRoutine = useMemo(() => {
-    if (!selectedMemberId) return null;
-    return (
-      (memberRoutines || []).find(
-        (r) => !r?.is_general && String(r?.member_id || '') === String(selectedMemberId)
-      ) || null
+  const memberMaxRoutines = Math.max(1, Math.min(4, Number(selectedMember?.max_routines) || 1));
+
+  const existingMemberRoutines = useMemo(() => {
+    if (!selectedMemberId) return [];
+    return (memberRoutines || []).filter(
+      (r) => !r?.is_general && String(r?.member_id || '') === String(selectedMemberId)
     );
   }, [memberRoutines, selectedMemberId]);
+
+  const [selectedRoutineSlotId, setSelectedRoutineSlotId] = useState('');
+
+  useEffect(() => {
+    setSelectedRoutineSlotId(existingMemberRoutines[0]?.id || '');
+  }, [selectedMemberId, existingMemberRoutines.length]);
+
+  const existingMemberRoutine = useMemo(() => {
+    if (selectedRoutineSlotId === '__new__') return null;
+    return (
+      existingMemberRoutines.find((r) => String(r.id) === String(selectedRoutineSlotId)) ||
+      existingMemberRoutines[0] ||
+      null
+    );
+  }, [existingMemberRoutines, selectedRoutineSlotId]);
 
   const currentLoadedRoutine = targetType === 'general' ? existingGeneralRoutine : existingMemberRoutine;
 
@@ -528,25 +543,63 @@ export default function GuidedRoutineBuilder({
 
     setIsSaving(true);
     try {
+      const normalizedDaysConfig = nonEmptyDays.map((d, idx) => ({
+        dayIndex: idx + 1,
+        label: d.label || `Día ${idx + 1}`,
+        focus: d.focus || '',
+        exercises: (d.exercises || []).map((ex, eIdx) => {
+          const restSecs =
+            Number(ex?.rest_seconds ?? parseInt(String(ex?.rest || '90'), 10)) || 90;
+          return {
+            ...ex,
+            uid: ex?.uid || `EX-${idx + 1}-${eIdx + 1}`,
+            rest_seconds: restSecs,
+            rest: `${restSecs}s`,
+          };
+        }),
+      }));
+
+      const flattenedExercises = normalizedDaysConfig.flatMap((d) =>
+        (d.exercises || []).map((ex) => ({
+          ...ex,
+          dayIndex: d.dayIndex,
+          dayLabel: d.label,
+          dayFocus: d.focus,
+        }))
+      );
+
+      const isCreatingSlot =
+        targetType === 'member' &&
+        (selectedRoutineSlotId === '__new__' || existingMemberRoutines.length === 0) &&
+        existingMemberRoutines.length < memberMaxRoutines;
+
       const payload = {
-        id: currentLoadedRoutine?.id || '',
+        id:
+          targetType === 'member' && selectedRoutineSlotId === '__new__'
+            ? ''
+            : currentLoadedRoutine?.id || '',
         gym_id: gymId,
         is_general: targetType === 'general',
         member_id: targetType === 'general' ? null : selectedMemberId,
+        member_name:
+          targetType === 'general'
+            ? 'General'
+            : String(selectedMember?.nombre || selectedMember?.name || 'Socio').trim(),
         assigned_by_name: resolvedAssignee.name,
+        coach_name: resolvedAssignee.name,
         assigned_by_role: resolvedAssignee.role,
         goal,
         methodology: activeMethodology.name,
-        days_per_week: nonEmptyDays.length,
+        days_per_week: normalizedDaysConfig.length,
+        maxRoutines: memberMaxRoutines,
+        createNewSlot: isCreatingSlot,
         title:
           title.trim() ||
-          (targetType === 'general' ? 'Rutina General del Gimnasio' : `${activeMethodology.name} · ${selectedMember?.nombre || 'Socio'}`),
-        days: nonEmptyDays.map((d, idx) => ({
-          dayIndex: idx + 1,
-          label: d.label || `Día ${idx + 1}`,
-          focus: d.focus || '',
-          exercises: d.exercises,
-        })),
+          (targetType === 'general'
+            ? 'Rutina General del Gimnasio'
+            : `${activeMethodology.name} · ${selectedMember?.nombre || 'Socio'}`),
+        days_config: normalizedDaysConfig,
+        exercises: flattenedExercises,
       };
 
       const res = await onSaveMemberRoutine?.(payload, {
@@ -556,19 +609,22 @@ export default function GuidedRoutineBuilder({
             : [],
       });
 
-      if (res === false) {
+      if (res === false || res?.ok === false) {
         setFeedback({
           ok: false,
-          message: 'No se pudo guardar la rutina.',
+          message: res?.message || 'Error guardando la rutina en Supabase.',
         });
       } else {
+        if (res?.routine?.id && targetType === 'member') {
+          setSelectedRoutineSlotId(res.routine.id);
+        }
         setFeedback({
           ok: true,
           message:
             res?.message ||
             (targetType === 'general'
               ? 'Rutina General guardada en public.member_routines.'
-              : `Rutina de ${selectedMember?.nombre || selectedMemberId} guardada correctamente.`),
+              : `Rutina de ${selectedMember?.nombre || selectedMemberId} guardada en public.member_routines.`),
         });
       }
     } catch (err) {
@@ -695,6 +751,41 @@ export default function GuidedRoutineBuilder({
                   })
                 )}
               </div>
+
+              {selectedMember && (memberMaxRoutines > 1 || existingMemberRoutines.length > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[11px] font-bold text-slate-600">
+                    Rutinas ({existingMemberRoutines.length}/{memberMaxRoutines}):
+                  </span>
+                  {existingMemberRoutines.map((r, rIdx) => (
+                    <button
+                      key={r.id || rIdx}
+                      type="button"
+                      onClick={() => setSelectedRoutineSlotId(r.id)}
+                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
+                        selectedRoutineSlotId === r.id
+                          ? 'border-[#E10600] bg-[#E10600] text-white'
+                          : 'border-[#E2E8F0] bg-white text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      #{rIdx + 1}: {r.title || r.methodology || 'Rutina'}
+                    </button>
+                  ))}
+                  {existingMemberRoutines.length < memberMaxRoutines && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRoutineSlotId('__new__')}
+                      className={`rounded-lg border border-dashed px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
+                        selectedRoutineSlotId === '__new__'
+                          ? 'border-[#E10600] bg-red-50 text-[#E10600]'
+                          : 'border-slate-300 bg-white text-slate-700 hover:border-[#E10600]'
+                      }`}
+                    >
+                      + Nueva rutina ({existingMemberRoutines.length + 1}/{memberMaxRoutines})
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

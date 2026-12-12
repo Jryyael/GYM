@@ -100,7 +100,18 @@ export function resolveTenantRoute({
     };
   }
 
-  // 2. Desarrollo local: permite probar Admin Supremo únicamente entrando a /supremo
+  // 2. Ruta privada /super-admin (protegida por correo+contraseña Supabase Auth y members.platform_role = 'super_admin')
+  if (/^\/super-admin(\/.*)?$/i.test(cleanPath)) {
+    return {
+      mode: 'superadmin',
+      gymSlug: null,
+      loginOnly: false,
+      isSuperAdmin: true,
+      redirectTo: null,
+    };
+  }
+
+  // 3. Desarrollo local: permite probar Admin Supremo únicamente entrando a /supremo
   const isLocal = isLocalhostHostname(hostname);
   if (isLocal && /^\/supremo(\/.*)?$/i.test(cleanPath)) {
     return {
@@ -112,8 +123,8 @@ export function resolveTenantRoute({
     };
   }
 
-  // 3. Bloqueo absoluto de rutas de Admin Supremo en dominio público de gimnasios (o rutas no autorizadas)
-  if (/^\/(super-admin|supremo|jri-command|admin-master)(\/.*)?$/i.test(cleanPath)) {
+  // 4. Bloqueo absoluto de rutas heredadas de Admin Supremo en dominio público de gimnasios
+  if (/^\/(supremo|jri-command|admin-master)(\/.*)?$/i.test(cleanPath)) {
     return {
       mode: 'admin',
       gymSlug: 'default',

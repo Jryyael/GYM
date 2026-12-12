@@ -44,7 +44,7 @@ import GuidedRoutineBuilder from '../components/GuidedRoutineBuilder';
 import MachineFormModal from '../components/MachineFormModal';
 
 const GOALS = ['Hipertrofia', 'Pérdida de grasa', 'Fuerza', 'Acondicionamiento'];
-const DAYS_PER_WEEK_OPTIONS = [3, 4, 5, 6];
+const DAYS_PER_WEEK_OPTIONS = [4, 5, 6];
 
 export default function RoutinesPage({
   machines = [],
@@ -282,25 +282,54 @@ export default function RoutinesPage({
     setSaveNotice('');
     try {
       const isGen = !selectedMember;
+      const daysConfig = activeDays.map((d, idx) => ({
+        dayIndex: idx + 1,
+        label: d?.label || `Día ${idx + 1}`,
+        focus: d?.focus || '',
+        exercises: (d?.exercises || []).map((ex, eIdx) => {
+          const restSeconds =
+            Number(ex?.rest_seconds ?? ex?.descansoSeg ?? parseInt(String(ex?.rest || '90'), 10)) || 90;
+          return {
+            ...ex,
+            uid: ex?.uid || `EX-${idx + 1}-${eIdx + 1}`,
+            rest_seconds: restSeconds,
+            rest: `${restSeconds}s`,
+          };
+        }),
+      }));
+      const flatExercises = daysConfig.flatMap((d) =>
+        (d.exercises || []).map((ex) => ({
+          ...ex,
+          dayIndex: d.dayIndex,
+          dayLabel: d.label,
+          dayFocus: d.focus,
+        }))
+      );
+      const assigneeName = activeUser?.nombre || resolvedCoachNombre || 'Admin';
       const res = await onSaveMemberRoutine({
         id: savedCloudRoutineForMember?.id || '',
         gym_id: gymConfig?.gym_id || 'default',
         is_general: isGen,
         member_id: isGen ? null : selectedMember.id,
-        assigned_by_name: activeUser?.nombre || resolvedCoachNombre || 'Admin',
+        member_name: isGen ? 'General' : String(selectedMember.nombre || selectedMember.name || 'Socio'),
+        assigned_by_name: assigneeName,
+        coach_name: assigneeName,
         assigned_by_role: activeUser?.rol === 'Coach' ? 'Coach' : 'Admin',
         goal: goalDraft,
         methodology: activeMethodology.name,
-        days_per_week: activeDays.length,
-        title: `${activeMethodology.name} (${activeDays.length} días)`,
-        days: activeDays,
+        days_per_week: daysConfig.length,
+        title: `${activeMethodology.name} (${daysConfig.length} días)`,
+        days_config: daysConfig,
+        exercises: flatExercises,
       });
       setSaveNotice(
         res?.message ||
-          `Rutina "${activeMethodology.name}" guardada en public.member_routines.`
+          (res?.ok === false
+            ? 'Error guardando rutina en Supabase.'
+            : `Rutina "${activeMethodology.name}" guardada en public.member_routines.`)
       );
     } catch (err) {
-      setSaveNotice(err?.message || 'Guardada localmente con respaldo.');
+      setSaveNotice(err?.message || 'Error guardando rutina en Supabase.');
     } finally {
       setIsSavingRoutine(false);
     }
