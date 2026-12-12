@@ -28,6 +28,7 @@ import {
   Lock,
   LogOut,
   MessageSquare,
+  Pencil,
   Phone,
   Play,
   Plus,
@@ -183,6 +184,7 @@ const ADVISORY_GOALS = [
   'Rendimiento Deportivo',
 ];
 
+const BH_ACTIVE_TIMER_KEY = 'bh_active_timer';
 const BH_REST_TIMER_KEY = 'bh_rest_timer_end';
 const BH_REST_DURATION_KEY = 'bh_rest_timer_duration_sec';
 const BH_REST_MAX_EXPIRED_MS = 15 * 60 * 1000;
@@ -579,25 +581,38 @@ export default function MemberPortalPage({
       return 90;
     }
   });
-  const [restTimerEndTs, setRestTimerEndTs] = useState(() => {
+  const [activeTimerState, setActiveTimerState] = useState(() => {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return null;
-      const raw = window.localStorage.getItem(BH_REST_TIMER_KEY);
-      if (!raw) return null;
-      const parsed = Number(raw);
-      if (!Number.isFinite(parsed) || parsed <= 0) {
-        window.localStorage.removeItem(BH_REST_TIMER_KEY);
-        return null;
+      const rawJson = window.localStorage.getItem(BH_ACTIVE_TIMER_KEY);
+      if (rawJson) {
+        const parsed = JSON.parse(rawJson);
+        const endTs = Number(parsed?.endTs);
+        if (Number.isFinite(endTs) && endTs > 0 && Date.now() - endTs <= BH_REST_MAX_EXPIRED_MS) {
+          return {
+            endTs,
+            mode: parsed?.mode === 'warmup' ? 'warmup' : 'rest',
+            label: String(parsed?.label || (parsed?.mode === 'warmup' ? 'Calentamiento' : 'Descanso')),
+          };
+        }
+        window.localStorage.removeItem(BH_ACTIVE_TIMER_KEY);
       }
-      if (Date.now() - parsed > BH_REST_MAX_EXPIRED_MS) {
+      const legacyRaw = window.localStorage.getItem(BH_REST_TIMER_KEY);
+      if (legacyRaw) {
+        const legacyEnd = Number(legacyRaw);
         window.localStorage.removeItem(BH_REST_TIMER_KEY);
-        return null;
+        if (Number.isFinite(legacyEnd) && legacyEnd > 0 && Date.now() - legacyEnd <= BH_REST_MAX_EXPIRED_MS) {
+          const migrated = { endTs: legacyEnd, mode: 'rest', label: 'Descanso' };
+          window.localStorage.setItem(BH_ACTIVE_TIMER_KEY, JSON.stringify(migrated));
+          return migrated;
+        }
       }
-      return parsed;
+      return null;
     } catch {
       return null;
     }
   });
+  const restTimerEndTs = activeTimerState?.endTs ?? null;
   const [restNowTs, setRestNowTs] = useState(() => Date.now());
   const [swappedDayExercises, setSwappedDayExercises] = useState({});
   const [coachTipsModalOpen, setCoachTipsModalOpen] = useState(false);
@@ -613,14 +628,20 @@ export default function MemberPortalPage({
   const finishCanvasRef = useRef(null);
   const selfieFileInputRef = useRef(null);
 
-  const startRestTimer = useCallback((seconds) => {
+  const startRestTimer = useCallback((seconds, mode = 'rest', label = 'Descanso') => {
     const secs = Math.max(15, Number(seconds) || 90);
     const endTs = Date.now() + secs * 1000;
-    setRestTimerEndTs(endTs);
+    const nextTimer = {
+      endTs,
+      mode: mode === 'warmup' ? 'warmup' : 'rest',
+      label: label || (mode === 'warmup' ? 'Calentamiento' : 'Descanso'),
+    };
+    setActiveTimerState(nextTimer);
     setRestNowTs(Date.now());
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(BH_REST_TIMER_KEY, String(endTs));
+        window.localStorage.setItem(BH_ACTIVE_TIMER_KEY, JSON.stringify(nextTimer));
+        window.localStorage.removeItem(BH_REST_TIMER_KEY);
       }
     } catch {
       // ignore
@@ -628,9 +649,10 @@ export default function MemberPortalPage({
   }, []);
 
   const stopRestTimer = useCallback(() => {
-    setRestTimerEndTs(null);
+    setActiveTimerState(null);
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem(BH_ACTIVE_TIMER_KEY);
         window.localStorage.removeItem(BH_REST_TIMER_KEY);
       }
     } catch {
@@ -648,11 +670,11 @@ export default function MemberPortalPage({
       } catch {
         // ignore
       }
-      if (restTimerEndTs !== null) {
-        startRestTimer(secs);
+      if (activeTimerState && activeTimerState.mode === 'rest') {
+        startRestTimer(secs, 'rest', 'Descanso');
       }
     },
-    [restTimerEndTs, startRestTimer]
+    [activeTimerState, startRestTimer]
   );
 
   useEffect(() => {
@@ -2060,11 +2082,32 @@ export default function MemberPortalPage({
         savePortalSession({ ...portalSession, memberSnapshot: nextMember });
       }
       setSwappedDayExercises({});
-      setAthleticSaveFeedback('✓ Perfil atlético guardado. Tu rutina se actualizó.');
+
+      const hasFixedCoachRoutine = Boolean(
+        (rawMember?.routine?.manualCoachRoutine && rawMember?.routine?.days?.length) ||
+          (remoteMemberRoutine && !remoteMemberRoutine.is_general && remoteMemberRoutine.days?.length)
+      );
+
+      if (hasFixedCoachRoutine) {
+        setAthleticSaveFeedback(
+          '✓ Perfil actualizado. Se conserva tu rutina fija del Coach y se le notificó el ajuste en su bandeja.'
+        );
+      } else {
+        setCompletedExercises({});
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.removeItem(`gymflow_portal_done_${member.id}_${todayISO}`);
+          }
+        } catch {
+          // ignore
+        }
+        setAthleticSaveFeedback('✓ Perfil guardado. Tu rutina y progreso de hoy (0/N) se recalcularon.');
+      }
+
       setTimeout(() => {
         setAthleticWizardOpen(false);
         setAthleticStep(1);
-      }, 650);
+      }, 750);
     } finally {
       setIsSavingAthleticProfile(false);
     }
@@ -4012,12 +4055,8 @@ export default function MemberPortalPage({
               >
                 Hola, {firstName}
               </div>
-              <div
-                className={`text-[11px] font-mono font-semibold truncate ${
-                  isSeasonChampion ? 'text-amber-300/85' : 'text-zinc-400'
-                }`}
-              >
-                {memberCodeLabel} · {activeMemberPlanName}
+              <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-[#DC2626]/55 bg-[#DC2626]/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-red-200">
+                <span>SOCIO ACTIVO · {currentStreak}D RACHA 🔥</span>
               </div>
             </div>
           </div>
@@ -4690,30 +4729,64 @@ export default function MemberPortalPage({
           </div>
         )}
 
-        {/* ==================== TAB 2: RUTINAS (MI ENTRENAMIENTO) ==================== */}
+        {/* ==================== TAB 2: RUTINAS (TU RUTINA DE HOY) ==================== */}
         {activeTab === 'rutinas' && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-lg font-black text-white">Mi Entrenamiento</h1>
-                  <button
-                    type="button"
-                    aria-label="Ver consejos del coach"
-                    title="Consejos del Coach"
-                    onClick={() => setCoachTipsModalOpen(true)}
-                    className="h-7 w-7 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-[#DC2626] hover:text-white inline-flex items-center justify-center cursor-pointer transition shrink-0"
-                  >
-                    <Info className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <p className="text-xs text-zinc-400">
-                  Objetivo: <strong className="text-zinc-200">{member?.objetivo || 'Fitness'}</strong> · Coach {coachNombre}
-                </p>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-lg sm:text-xl font-black text-white tracking-tight">
+                  Tu Rutina de Hoy
+                </h1>
+                <button
+                  type="button"
+                  aria-label="Ver consejos y tips"
+                  onClick={() => setCoachTipsModalOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-extrabold text-zinc-200 hover:border-[#DC2626] hover:text-white cursor-pointer transition shrink-0"
+                >
+                  <Sparkles className="h-3 w-3 text-[#DC2626]" />
+                  <span>Tips</span>
+                </button>
               </div>
-              <span className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-2.5 py-1 font-mono text-xs font-black text-white shrink-0">
-                {doneCount}/{activeExercises.length}
-              </span>
+
+              {/* Anillo circular de progreso */}
+              {(() => {
+                const totalEx = Math.max(0, activeExercises.length);
+                const pct = totalEx > 0 ? Math.min(100, Math.round((doneCount / totalEx) * 100)) : 0;
+                const radius = 16;
+                const circumference = 2 * Math.PI * radius;
+                const dashOffset = circumference - (pct / 100) * circumference;
+                return (
+                  <div
+                    aria-label={`Progreso de rutina: ${doneCount} de ${totalEx}`}
+                    className="relative h-12 w-12 shrink-0 flex items-center justify-center"
+                  >
+                    <svg viewBox="0 0 40 40" className="h-12 w-12 -rotate-90">
+                      <circle
+                        cx="20"
+                        cy="20"
+                        r={radius}
+                        fill="none"
+                        stroke="#27272A"
+                        strokeWidth="3.5"
+                      />
+                      <circle
+                        cx="20"
+                        cy="20"
+                        r={radius}
+                        fill="none"
+                        stroke="#DC2626"
+                        strokeWidth="3.5"
+                        strokeLinecap="round"
+                        strokeDasharray={circumference}
+                        strokeDashoffset={dashOffset}
+                      />
+                    </svg>
+                    <span className="absolute font-mono text-[10px] font-black text-white">
+                      {doneCount}/{totalEx}
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Navegación Segmentada de 2 Pestañas: Hoy | Mi Progreso */}
@@ -4753,6 +4826,8 @@ export default function MemberPortalPage({
                   age={athleticProfile.age}
                   injuryZone={athleticProfile.injuryZone}
                   injurySeverity={athleticProfile.injurySeverity}
+                  onStartWarmupTimer={(secs) => startRestTimer(secs, 'warmup', 'Calentamiento')}
+                  warmupTimerActive={activeTimerState?.mode === 'warmup'}
                 />
 
                 {athleticProfile.needsOnboarding && !onboardingDismissed && (
@@ -4787,30 +4862,6 @@ export default function MemberPortalPage({
                     </div>
                   </div>
                 )}
-
-                <div
-                  role="status"
-                  className={`rounded-2xl border px-3.5 py-2.5 text-xs font-extrabold flex items-center justify-between gap-2 ${
-                    routineOriginBadge.isPersonalized
-                      ? 'border-[#DC2626]/50 bg-[#DC2626]/15 text-red-100'
-                      : 'border-zinc-700 bg-zinc-900/90 text-zinc-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Sparkles className="h-4 w-4 shrink-0 text-[#DC2626]" />
-                    <span className="truncate">{routineOriginBadge.label}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAthleticStep(1);
-                      setAthleticWizardOpen(true);
-                    }}
-                    className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[10px] font-black text-zinc-200 hover:border-[#DC2626] cursor-pointer inline-flex items-center gap-1"
-                  >
-                    <SlidersHorizontal className="h-3 w-3 text-[#DC2626]" /> Perfil
-                  </button>
-                </div>
 
                 {activeDayPlan?.medicalAlert && (
                   <div
@@ -4851,20 +4902,55 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                {/* Tarjeta Compacta Colapsable Arriba: Solicitar / Cambiar Coach + Candado 30 Días */}
-                <section className="rounded-2xl border border-zinc-800 bg-[#121215] p-3.5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                          Coach actual:
-                        </span>
-                        <span className="text-xs sm:text-sm font-black text-white truncate">
-                          {coachNombre}
-                        </span>
+                {/* Tarjeta Unificada de Coach + Pastillas Interactivas de Disciplina y Nivel */}
+                <section className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0 space-y-2">
+                      <div>
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                          {routineOriginBadge.isPersonalized ? 'Coach asignado' : 'Rutina General Black Horse'}
+                        </div>
+                        <div className="text-sm sm:text-base font-black text-white truncate">
+                          {routineOriginBadge.isPersonalized || rawMember?.coachAsignado
+                            ? coachNombre
+                            : 'Rutina General Black Horse'}
+                        </div>
                       </div>
+
+                      {/* Pastillas rojas interactivas (mín. 36px alto) para abrir selector de Disciplina / Nivel */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAthleticStep(1);
+                            setAthleticWizardOpen(true);
+                          }}
+                          className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-[#DC2626]/60 bg-[#DC2626]/15 px-3 py-1.5 text-xs font-extrabold text-red-100 hover:bg-[#DC2626]/25 transition cursor-pointer"
+                        >
+                          <span>{getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal)}</span>
+                          <Pencil className="h-3 w-3 text-[#DC2626] shrink-0" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAthleticStep(2);
+                            setAthleticWizardOpen(true);
+                          }}
+                          className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-[#DC2626]/60 bg-[#DC2626]/15 px-3 py-1.5 text-xs font-extrabold text-red-100 hover:bg-[#DC2626]/25 transition cursor-pointer"
+                        >
+                          <span>
+                            {athleticProfile.experienceLevel === 'beginner'
+                              ? 'Principiante'
+                              : athleticProfile.experienceLevel === 'advanced'
+                              ? 'Avanzado'
+                              : 'Intermedio'}
+                          </span>
+                          <Pencil className="h-3 w-3 text-[#DC2626] shrink-0" />
+                        </button>
+                      </div>
+
                       {coachRequestCooldown.isLocked && (
-                        <div className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/50 px-2.5 py-1 text-[11px] font-extrabold text-amber-200">
+                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/50 px-2.5 py-1 text-[11px] font-extrabold text-amber-200">
                           <Lock className="h-3 w-3 shrink-0 text-amber-400" />
                           <span>
                             Coach solicitado · Podrás pedir un nuevo cambio en{' '}
@@ -4883,15 +4969,13 @@ export default function MemberPortalPage({
                           ? 'border-zinc-600 bg-zinc-800 text-white'
                           : coachRequestCooldown.isLocked
                           ? 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-zinc-500'
-                          : 'border-[#E10600] bg-[#E10600] text-white hover:brightness-110'
+                          : 'border-[#DC2626] bg-[#DC2626] text-white hover:bg-red-700'
                       }`}
                     >
                       {coachRequestCooldown.isLocked ? (
                         <Lock className="h-3.5 w-3.5 shrink-0" />
-                      ) : (
-                        <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                      )}
-                      <span>Solicitar / Cambiar Coach</span>
+                      ) : null}
+                      <span>Cambiar Coach</span>
                       {isCoachRequestExpanded ? (
                         <ChevronUp className="h-3.5 w-3.5 shrink-0" />
                       ) : (
@@ -5210,6 +5294,7 @@ export default function MemberPortalPage({
                       : Math.ceil(diffMs / 1000);
                     const mm = String(Math.floor(absSecs / 60)).padStart(2, '0');
                     const ss = String(absSecs % 60).padStart(2, '0');
+                    const activeLabel = activeTimerState?.label || 'Descanso';
                     return (
                       <div
                         role="status"
@@ -5229,8 +5314,8 @@ export default function MemberPortalPage({
                           />
                           <span className="font-mono">
                             {isOvertime
-                              ? `¡Descanso cumplido! +${mm}:${ss} extra`
-                              : `Descanso: ${mm}:${ss}`}
+                              ? `¡${activeLabel} cumplido! +${mm}:${ss} extra`
+                              : `${activeLabel}: ${mm}:${ss}`}
                           </span>
                         </div>
                         <button
@@ -6287,11 +6372,11 @@ export default function MemberPortalPage({
               </div>
             </section>
 
-            {/* Perfil Atlético y Semáforo de Lesiones */}
+            {/* Mi Perfil Deportivo y Semáforo de Lesiones */}
             <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                  <HeartPulse className="h-4 w-4 text-[#DC2626]" /> Perfil Atlético y Lesiones
+                  <HeartPulse className="h-4 w-4 text-[#DC2626]" /> Mi Perfil Deportivo
                 </h2>
                 <button
                   type="button"
@@ -6301,7 +6386,7 @@ export default function MemberPortalPage({
                   }}
                   className="rounded-xl bg-[#DC2626] px-3 py-1.5 text-[11px] font-black text-white hover:bg-red-700 cursor-pointer"
                 >
-                  Configurar en 2 pasos
+                  Editar objetivo y nivel
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-2.5 text-xs">
@@ -7678,7 +7763,7 @@ export default function MemberPortalPage({
                 <div className="flex items-center gap-2">
                   <HeartPulse className="h-4 w-4 text-[#DC2626]" />
                   <span className="text-sm font-black uppercase tracking-wide text-white">
-                    Perfil Atlético · Paso {athleticStep} de 2
+                    Mi Perfil Deportivo · Paso {athleticStep} de 2
                   </span>
                 </div>
                 <button

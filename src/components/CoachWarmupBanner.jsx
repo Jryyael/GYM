@@ -48,6 +48,26 @@ function resolveContextualWarmupText(
   return extra.length > 0 ? `${baseText} ${extra.join(' ')}` : baseText;
 }
 
+function resolveCompactWarmupMeta(focusLabel = '', grupos = []) {
+  const cleanGrupos = Array.isArray(grupos)
+    ? grupos.map((g) => String(g || '').trim()).filter(Boolean)
+    : [];
+  const hay = [focusLabel, ...cleanGrupos]
+    .filter(Boolean)
+    .join(' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  const isLower = /pierna|cuadricep|femoral|gluteo|pantorrilla|isquio/.test(hay);
+  return {
+    titleSuffix: cleanGrupos.length > 0 ? cleanGrupos.join(' / ') : focusLabel || 'General',
+    subtitle: isLower
+      ? '5 min bici/elíptica + movilidad de cadera'
+      : '3 min movilidad articular + 2 series ligeras',
+  };
+}
+
 export default function CoachWarmupBanner({
   dark = false,
   focusLabel = '',
@@ -55,31 +75,49 @@ export default function CoachWarmupBanner({
   age = null,
   injuryZone = 'none',
   injurySeverity = 'none',
+  onStartWarmupTimer = null,
+  warmupTimerActive = false,
 }) {
+  if (dark) {
+    const { titleSuffix, subtitle } = resolveCompactWarmupMeta(focusLabel, grupos);
+    return (
+      <div
+        role="note"
+        className="rounded-2xl border border-zinc-800 bg-[#141417] px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-sm"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="h-9 w-9 rounded-xl bg-[#DC2626]/15 border border-[#DC2626]/45 flex items-center justify-center shrink-0">
+            <Flame className="h-4 w-4 text-[#DC2626]" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-xs sm:text-sm font-black text-white truncate">
+              Calentamiento · {titleSuffix}
+            </div>
+            <p className="text-[11px] sm:text-xs text-zinc-400 truncate">{subtitle}</p>
+          </div>
+        </div>
+        {typeof onStartWarmupTimer === 'function' && (
+          <button
+            type="button"
+            onClick={() => onStartWarmupTimer(180)}
+            className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-black transition cursor-pointer ${
+              warmupTimerActive
+                ? 'border border-[#DC2626] bg-[#DC2626]/20 text-red-200 hover:bg-[#DC2626] hover:text-white'
+                : 'bg-[#DC2626] text-white hover:bg-red-700 shadow-xs'
+            }`}
+          >
+            {warmupTimerActive ? 'Reiniciar 3:00' : 'Iniciar 3:00'}
+          </button>
+        )}
+      </div>
+    );
+  }
+
   const warmupText = resolveContextualWarmupText(focusLabel, grupos, {
     age,
     injuryZone,
     injurySeverity,
   });
-
-  if (dark) {
-    return (
-      <div
-        role="note"
-        className="rounded-2xl border border-[#DC2626]/45 bg-gradient-to-r from-[#1A0D0E] via-[#141417] to-[#141417] px-4 py-3.5 text-zinc-100 flex items-start gap-3 shadow-sm"
-      >
-        <span className="h-8 w-8 rounded-xl bg-[#DC2626]/20 border border-[#DC2626]/50 flex items-center justify-center shrink-0 mt-0.5">
-          <Flame className="h-4 w-4 text-[#DC2626]" />
-        </span>
-        <div className="min-w-0 leading-relaxed">
-          <div className="text-[11px] font-black uppercase tracking-widest text-red-400 mb-1">
-            Calentamiento Sugerido {focusLabel ? `· ${focusLabel}` : '· Seguridad'}
-          </div>
-          <p className="text-sm font-semibold text-zinc-100 leading-relaxed">{warmupText}</p>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div
