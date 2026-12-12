@@ -151,6 +151,12 @@ export default function MemberFormModal({
       return;
     }
 
+    const cleanHuellaTemplate = String(huellaTemplate || '').trim();
+    if (cleanHuellaTemplate && cleanHuellaTemplate.length <= 20) {
+      setError('La plantilla de huella es inválida o está incompleta. Vuelve a capturarla (3 toques).');
+      return;
+    }
+
     if (submitLockRef.current || isSubmitting) return;
     submitLockRef.current = true;
     setIsSubmitting(true);
@@ -439,7 +445,7 @@ export default function MemberFormModal({
             </div>
           </div>
 
-          {/* Huella Digital (Opcional) con barra de progreso real 0% -> 25% -> 50% -> 75% -> 100% */}
+          {/* Huella Digital (Opcional) con barra de progreso real 0% -> 33% -> 67% -> 100% */}
           <FingerprintCaptureBox
             compact
             memberId={effectiveMemberId}

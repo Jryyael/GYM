@@ -30,6 +30,7 @@ server/native/obj/
 server/.env
 server/.env.local
 server/.env.*.local
+desktop-agent/.env
 
 # Local databases & runtime snapshots
 *.sqlite

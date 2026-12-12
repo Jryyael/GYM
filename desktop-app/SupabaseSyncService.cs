@@ -249,7 +249,7 @@ namespace JsoRecepcion
                             JsonSerializer.Deserialize<List<MemberFingerprintEntry>>(fpBody, jsonOpts) ?? new List<MemberFingerprintEntry>();
                         foreach (MemberFingerprintEntry row in fpRows)
                         {
-                            if (row == null || string.IsNullOrWhiteSpace(row.member_id) || string.IsNullOrWhiteSpace(row.fingerprint_template))
+                            if (row == null || string.IsNullOrWhiteSpace(row.member_id) || string.IsNullOrWhiteSpace(row.fingerprint_template) || row.fingerprint_template.Trim().Length <= 20)
                             {
                                 continue;
                             }
@@ -318,6 +318,10 @@ namespace JsoRecepcion
 
         public async Task<bool> UploadFingerprintTemplateAsync(string memberId, string gymId, string templateBase64)
         {
+            if (string.IsNullOrWhiteSpace(templateBase64) || templateBase64.Trim().Length <= 20)
+            {
+                return false;
+            }
             UpdateLocalFingerprint(memberId, templateBase64, "", "", gymId);
             string scope = string.IsNullOrWhiteSpace(gymId) ? config.gymId : gymId.Trim();
             bool ok = await TryPatchFingerprintAsync(memberId, scope, templateBase64);
@@ -391,7 +395,7 @@ namespace JsoRecepcion
         {
             string restBase = (config.supabaseUrl ?? "").Trim().TrimEnd('/') + "/rest/v1";
             string key = (config.supabaseAnonKey ?? "").Trim();
-            if (string.IsNullOrWhiteSpace(restBase) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(memberId))
+            if (string.IsNullOrWhiteSpace(restBase) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(memberId) || string.IsNullOrWhiteSpace(templateBase64) || templateBase64.Trim().Length <= 20)
             {
                 return false;
             }

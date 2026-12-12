@@ -838,15 +838,15 @@ export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
       { timeoutMs: 45000, kind: 'enrollment', signal }
     );
     const tpl = String(res?.templateBase64 || res?.template || '').trim();
-    if (!res?.ok || !tpl) {
+    if (!res?.ok || tpl.length <= 20) {
       return {
         ok: false,
         aborted: Boolean(res?.aborted),
         unreachable: false,
         templateBase64: '',
         template: '',
-        message: res?.error || res?.message || 'No se capturó la huella.',
-        error: res?.error || 'No se capturó la huella.',
+        message: res?.error || res?.message || 'No se capturó una plantilla biométrica válida.',
+        error: res?.error || 'No se capturó una plantilla biométrica válida.',
       };
     }
     return {
@@ -857,7 +857,7 @@ export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
       huellaId: res.huellaId || `FP-${Date.now().toString().slice(-6)}`,
       fpHash: res.fpHash || '',
       format: 'DPFP_TEMPLATE',
-      message: res.message || 'Huella registrada correctamente (4/4) ✓',
+      message: res.message || 'Huella registrada correctamente (3/3) ✓',
       error: '',
     };
   }
@@ -876,7 +876,7 @@ export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
       }
     );
     const tpl = String(data?.templateBase64 || data?.template || data?.sample || '').trim();
-    if (!data?.ok || !tpl) {
+    if (!data?.ok || tpl.length <= 20) {
       return {
         ok: false,
         aborted: Boolean(data?.aborted),
@@ -884,8 +884,8 @@ export async function captureBridgeFingerprint({ memberId = '', signal } = {}) {
         status: data?.status || 0,
         templateBase64: '',
         template: '',
-        message: data?.error || data?.message || 'No se capturó ninguna huella.',
-        error: data?.error || 'No se capturó ninguna huella.',
+        message: data?.error || data?.message || 'No se capturó ninguna huella válida.',
+        error: data?.error || 'No se capturó ninguna huella válida.',
       };
     }
     return {
@@ -1425,6 +1425,25 @@ export function broadcastJsoCheckinDisplay(
   return payload;
 }
 
+export async function syncBridgeTemplates() {
+  if (isNativeWebView2()) {
+    const res = await postNativeWebViewRequest({ type: 'SYNC_TEMPLATES' }, { timeoutMs: 8000 });
+    return {
+      ok: Boolean(res?.ok),
+      enrolledTemplatesCount: Number(res?.enrolledTemplatesCount) || 0,
+      message: res?.message || 'Plantillas sincronizadas en memoria nativa.',
+    };
+  }
+  return fetchBridgeWithFallbackRoutes(
+    [
+      { method: 'POST', path: '/sync-templates' },
+      { method: 'POST', path: '/api/sync-templates' },
+      { method: 'POST', path: '/reload-templates' },
+    ],
+    { method: 'POST', body: {}, timeoutMs: 8000 }
+  );
+}
+
 const hardwareBridge = {
   HARDWARE_BRIDGE_BASE_URL,
   CHECKIN_BROADCAST_CHANNEL,
@@ -1432,6 +1451,7 @@ const hardwareBridge = {
   isNativeWebView2,
   syncNativeMembersCache,
   syncNativeMemberTemplate,
+  syncBridgeTemplates,
   logNativeCheckinCloud,
   getHardwareBridgeUrl,
   getHardwareBridgeWsUrl,

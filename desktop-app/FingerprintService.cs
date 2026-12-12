@@ -53,6 +53,7 @@ namespace JsoRecepcion
         private readonly object lockObj = new object();
         private Capture capturer;
         private Enrollment enroller;
+        private readonly List<byte[]> validEnrollFeatures = new List<byte[]>(3);
         private bool _isCapturing = false;
         private bool isEnrolling;
         private string enrollingMemberId = "";
@@ -647,6 +648,7 @@ namespace JsoRecepcion
             {
                 enrollingMemberId = memberId ?? "";
                 enroller = new Enrollment();
+                validEnrollFeatures.Clear();
                 isEnrolling = true;
                 needsStart = !_isCapturing || capturer == null;
             }
@@ -657,9 +659,9 @@ namespace JsoRecepcion
             EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
             {
                 Step = 0,
-                FeaturesNeeded = 4,
+                FeaturesNeeded = 3,
                 MemberId = enrollingMemberId,
-                Message = "Coloca el dedo en el lector U.are.U 4500 (1 de 4)..."
+                Message = "Coloca el dedo en el lector U.are.U 4500 (1 de 3)..."
             });
         }
 
@@ -669,6 +671,7 @@ namespace JsoRecepcion
             {
                 isEnrolling = false;
                 enroller = null;
+                validEnrollFeatures.Clear();
                 enrollingMemberId = "";
                 verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(1.5);
             }
@@ -682,14 +685,16 @@ namespace JsoRecepcion
                 bool inCooldown;
                 lock (lockObj)
                 {
-                    enrollNow = isEnrolling && enroller != null;
-                    inCooldown = !enrollNow && DateTime.UtcNow < verificationCooldownUntilUtc;
+                    enrollNow = isEnrolling;
+                    inCooldown = DateTime.UtcNow < verificationCooldownUntilUtc;
                 }
 
                 if (inCooldown)
                 {
                     return;
                 }
+
+                ActivateCooldown(1.5);
 
                 if (enrollNow)
                 {
@@ -713,28 +718,29 @@ namespace JsoRecepcion
                 FeatureSet fs = ExtractFeatureSet(sample, DataPurpose.Enrollment);
                 if (fs == null)
                 {
-                    int rem;
+                    int currentStep;
                     string mid;
                     lock (lockObj)
                     {
-                        rem = enroller != null ? (int)enroller.FeaturesNeeded : 4;
+                        currentStep = validEnrollFeatures.Count;
                         mid = enrollingMemberId;
                     }
                     EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                     {
-                        Step = Math.Max(0, 4 - rem),
-                        FeaturesNeeded = rem,
+                        Step = currentStep,
+                        FeaturesNeeded = Math.Max(0, 3 - currentStep),
+                        Failed = true,
                         MemberId = mid,
-                        Message = "Lectura borrosa. Vuelve a colocar el dedo firme en el sensor."
+                        Message = "Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo"
                     });
                     return;
                 }
 
                 lock (lockObj)
                 {
-                    if (enroller == null) return;
+                    if (!isEnrolling) return;
                     string mid = enrollingMemberId;
-                    if (enroller.FeaturesNeeded == 4 && !string.IsNullOrWhiteSpace(mid))
+                    if (validEnrollFeatures.Count == 0 && !string.IsNullOrWhiteSpace(mid))
                     {
                         FeatureSet dupCheckFs = ExtractFeatureSet(sample, DataPurpose.Verification);
                         if (dupCheckFs != null)
@@ -753,13 +759,14 @@ namespace JsoRecepcion
                                     {
                                         isEnrolling = false;
                                         enroller = null;
+                                        validEnrollFeatures.Clear();
                                         enrollingMemberId = "";
-                                        verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(3.0);
+                                        verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(2.0);
 
                                         EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                                         {
                                             Step = 0,
-                                            FeaturesNeeded = 4,
+                                            FeaturesNeeded = 3,
                                             Failed = true,
                                             MemberId = existingEntry.MemberId,
                                             Message = "Esta huella ya pertenece al socio " + existingEntry.MemberName + " (" + existingEntry.MemberId + ")."
@@ -772,16 +779,57 @@ namespace JsoRecepcion
                         }
                     }
 
-                    enroller.AddFeatures(fs);
-                    int remaining = (int)enroller.FeaturesNeeded;
-                    int step = Math.Min(4, Math.Max(1, 4 - remaining));
+                    validEnrollFeatures.Add(fs.Bytes);
                     string midAfter = enrollingMemberId;
+                    if (validEnrollFeatures.Count < 3)
+                    {
+                        int step = validEnrollFeatures.Count;
+                        int rem = 3 - step;
+                        EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
+                        {
+                            Step = step,
+                            FeaturesNeeded = rem,
+                            MemberId = midAfter,
+                            Message = "Lectura " + step + " de 3 capturada ✓ Coloca el mismo dedo nuevamente..."
+                        });
+                        return;
+                    }
 
-                    if (enroller.TemplateStatus == Enrollment.Status.Ready)
+                    enroller = new Enrollment();
+                    for (int k = 0; k < 3; k++)
+                    {
+                        enroller.AddFeatures(new FeatureSet(new MemoryStream(validEnrollFeatures[k])));
+                    }
+                    if (enroller.FeaturesNeeded > 0 && enroller.TemplateStatus != Enrollment.Status.Ready)
+                    {
+                        enroller.AddFeatures(new FeatureSet(new MemoryStream(validEnrollFeatures[2])));
+                    }
+                    if (enroller.FeaturesNeeded > 0 && enroller.TemplateStatus != Enrollment.Status.Ready)
+                    {
+                        enroller.AddFeatures(new FeatureSet(new MemoryStream(validEnrollFeatures[1])));
+                    }
+
+                    if (enroller.TemplateStatus == Enrollment.Status.Ready && enroller.Template != null)
                     {
                         Template enrolledTemplate = enroller.Template;
                         byte[] bytes = enrolledTemplate.Bytes;
                         string tplB64 = Convert.ToBase64String(bytes);
+                        if (string.IsNullOrWhiteSpace(tplB64) || tplB64.Trim().Length <= 20)
+                        {
+                            validEnrollFeatures.RemoveAt(validEnrollFeatures.Count - 1);
+                            int preserved = validEnrollFeatures.Count;
+                            enroller = new Enrollment();
+                            EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
+                            {
+                                Step = preserved,
+                                FeaturesNeeded = Math.Max(0, 3 - preserved),
+                                Failed = true,
+                                MemberId = midAfter,
+                                Message = "Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo"
+                            });
+                            return;
+                        }
+
                         string fpHash = ComputeSha256(bytes);
                         string huellaId = !string.IsNullOrWhiteSpace(midAfter)
                             ? midAfter
@@ -794,43 +842,37 @@ namespace JsoRecepcion
 
                         isEnrolling = false;
                         enroller = null;
+                        validEnrollFeatures.Clear();
                         enrollingMemberId = "";
-                        verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(3.0);
+                        verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(1.5);
 
                         EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                         {
-                            Step = 4,
+                            Step = 3,
                             FeaturesNeeded = 0,
                             Completed = true,
                             MemberId = midAfter,
                             TemplateBase64 = tplB64,
                             FpHash = fpHash,
                             HuellaId = huellaId,
-                            Message = "Huella guardada en binario local (.fpt) ✓ (4/4 toques)"
+                            Message = "Huella guardada en binario local (.fpt) ✓ (3/3 toques)"
                         });
                         return;
                     }
 
-                    if (enroller.TemplateStatus == Enrollment.Status.Failed)
+                    if (validEnrollFeatures.Count >= 3)
                     {
-                        enroller.Clear();
-                        EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
-                        {
-                            Step = 0,
-                            FeaturesNeeded = 4,
-                            Failed = true,
-                            MemberId = midAfter,
-                            Message = "Muestras inconsistentes. Inicia los 4 toques con el mismo dedo."
-                        });
-                        return;
+                        validEnrollFeatures.RemoveAt(validEnrollFeatures.Count - 1);
                     }
-
+                    int keepStep = validEnrollFeatures.Count;
+                    enroller = new Enrollment();
                     EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                     {
-                        Step = step,
-                        FeaturesNeeded = remaining,
+                        Step = keepStep,
+                        FeaturesNeeded = Math.Max(0, 3 - keepStep),
+                        Failed = true,
                         MemberId = midAfter,
-                        Message = "Lectura " + step + " de 4 capturada ✓ Coloca el dedo nuevamente..."
+                        Message = "Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo"
                     });
                 }
             }
@@ -842,12 +884,14 @@ namespace JsoRecepcion
                     mid = enrollingMemberId;
                     isEnrolling = false;
                     enroller = null;
+                    validEnrollFeatures.Clear();
                     enrollingMemberId = "";
+                    verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(1.5);
                 }
                 EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                 {
                     Step = 0,
-                    FeaturesNeeded = 4,
+                    FeaturesNeeded = 3,
                     Failed = true,
                     MemberId = mid,
                     Message = "Error de enrolamiento: " + ex.Message
@@ -908,7 +952,7 @@ namespace JsoRecepcion
 
             if (!string.IsNullOrWhiteSpace(matchedMemberId))
             {
-                ActivateCooldown(3.0);
+                ActivateCooldown(1.5);
                 FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
                 {
                     Matched = true,
@@ -921,6 +965,7 @@ namespace JsoRecepcion
                 return;
             }
 
+            ActivateCooldown(1.5);
             FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
             {
                 Matched = false,

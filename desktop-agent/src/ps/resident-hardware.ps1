@@ -71,6 +71,9 @@ $dpfpFields = if ($hasDpfp) {
 @"
     private Capture capturer;
     private Enrollment enroller;
+    private readonly List<byte[]> validEnrollFeatures = new List<byte[]>(3);
+    private System.Windows.Forms.Timer readerWatchTimer;
+    private bool watchInitialized = false;
 "@
 } else { "" }
 
@@ -78,12 +81,30 @@ $dpfpInterface = if ($hasDpfp) { ", DPFP.Capture.EventHandler" } else { "" }
 
 $dpfpMethods = if ($hasDpfp) {
 @"
+    private void EnsureReaderWatcher() {
+      if (watchInitialized || stopped) return;
+      watchInitialized = true;
+      readerWatchTimer = new System.Windows.Forms.Timer();
+      readerWatchTimer.Interval = 3000;
+      readerWatchTimer.Tick += (sender, args) => {
+        if (stopped || ReaderConnected) return;
+        try {
+          var rc = new ReadersCollection();
+          if (rc.Count > 0) {
+            StartReader(false);
+          }
+        } catch {}
+      };
+      readerWatchTimer.Start();
+    }
+
     public bool StartReader(bool skipReader) {
       if (skipReader) {
         ReaderConnected = false;
         ReaderLabel = "DigitalPersona U.are.U 4500 (Modo sin lector)";
         return false;
       }
+      EnsureReaderWatcher();
       try {
         var readers = new ReadersCollection();
         if (readers.Count == 0) {
@@ -101,6 +122,7 @@ $dpfpMethods = if ($hasDpfp) {
           });
           return false;
         }
+        StopReaderSafe();
         foreach (ReaderDescription rd in readers.Values) {
           if (!string.IsNullOrEmpty(rd.ProductName)) {
             ReaderLabel = rd.ProductName;
@@ -110,6 +132,7 @@ $dpfpMethods = if ($hasDpfp) {
         capturer = new Capture();
         capturer.EventHandler = this;
         enroller = new Enrollment();
+        validEnrollFeatures.Clear();
         capturer.StartCapture();
         ReaderConnected = true;
         Emit(new {
@@ -159,12 +182,20 @@ $dpfpMethods = if ($hasDpfp) {
     public void OnComplete(object CaptureObj, string ReaderSerialNumber, Sample Sample) {
       try {
         if (stopped) return;
+        string modeSnapshot;
+        int preservedStep = 0;
+        lock (syncRoot) {
+          DateTime now = DateTime.UtcNow;
+          if (now < cooldownUntilUtc) {
+            return;
+          }
+          cooldownUntilUtc = now.AddMilliseconds(1500);
+          modeSnapshot = currentMode;
+          preservedStep = validEnrollFeatures.Count;
+        }
+
         FeatureSet verifyFeatures = ExtractFeatures(Sample, DataPurpose.Verification);
         FeatureSet enrollFeatures = null;
-        string modeSnapshot;
-        lock (syncRoot) {
-          modeSnapshot = currentMode;
-        }
         if (modeSnapshot == "enroll") {
           enrollFeatures = ExtractFeatures(Sample, DataPurpose.Enrollment);
         }
@@ -175,7 +206,10 @@ $dpfpMethods = if ($hasDpfp) {
             ok = false,
             type = "retry",
             mode = modeSnapshot,
-            message = "Muestra de huella borrosa. Coloca el dedo firme en el lector."
+            progress = modeSnapshot == "enroll" ? preservedStep : 0,
+            message = modeSnapshot == "enroll"
+              ? "Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo"
+              : "Muestra de huella borrosa. Apoya el dedo plano y firme de nuevo."
           });
           return;
         }
@@ -190,7 +224,8 @@ $dpfpMethods = if ($hasDpfp) {
               ok = false,
               type = "retry",
               mode = "enroll",
-              message = "Muestra insuficiente para registro. Vuelve a colocar el dedo."
+              progress = preservedStep,
+              message = "Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo"
             });
             return;
           }
@@ -202,22 +237,47 @@ $dpfpMethods = if ($hasDpfp) {
           bool failed = false;
 
           lock (syncRoot) {
-            if (enroller == null) enroller = new Enrollment();
-            enroller.AddFeatures(enrollFeatures);
-            int needed = (int)enroller.FeaturesNeeded;
-            progress = Math.Max(1, Math.Min(4, 4 - needed));
-            if (enroller.TemplateStatus == Enrollment.Status.Ready && enroller.Template != null) {
-              byte[] tplBytes = enroller.Template.Bytes;
-              tplB64 = Convert.ToBase64String(tplBytes);
-              tplHash = Sha256Hex(tplBytes);
-              progress = 4;
-              done = true;
+            byte[] fBytes = enrollFeatures.Bytes;
+            validEnrollFeatures.Add(fBytes);
+            if (validEnrollFeatures.Count < 3) {
+              progress = validEnrollFeatures.Count;
+              done = false;
+            } else {
               enroller = new Enrollment();
-              currentMode = "verify";
-            } else if (enroller.TemplateStatus == Enrollment.Status.Failed) {
-              failed = true;
-              enroller = new Enrollment();
-              progress = 0;
+              for (int k = 0; k < 3; k++) {
+                enroller.AddFeatures(new FeatureSet(new MemoryStream(validEnrollFeatures[k])));
+              }
+              if (enroller.FeaturesNeeded > 0 && enroller.TemplateStatus != Enrollment.Status.Ready) {
+                enroller.AddFeatures(new FeatureSet(new MemoryStream(validEnrollFeatures[2])));
+              }
+              if (enroller.FeaturesNeeded > 0 && enroller.TemplateStatus != Enrollment.Status.Ready) {
+                enroller.AddFeatures(new FeatureSet(new MemoryStream(validEnrollFeatures[1])));
+              }
+              if (enroller.TemplateStatus == Enrollment.Status.Ready && enroller.Template != null && enroller.Template.Bytes != null && enroller.Template.Bytes.Length > 20) {
+                byte[] tplBytes = enroller.Template.Bytes;
+                string candidateB64 = Convert.ToBase64String(tplBytes);
+                if (!string.IsNullOrEmpty(candidateB64) && candidateB64.Trim().Length > 20) {
+                  tplB64 = candidateB64;
+                  tplHash = Sha256Hex(tplBytes);
+                  progress = 3;
+                  done = true;
+                  validEnrollFeatures.Clear();
+                  enroller = new Enrollment();
+                  currentMode = "verify";
+                } else {
+                  failed = true;
+                }
+              } else {
+                failed = true;
+              }
+
+              if (failed) {
+                if (validEnrollFeatures.Count >= 3) {
+                  validEnrollFeatures.RemoveAt(validEnrollFeatures.Count - 1);
+                }
+                progress = validEnrollFeatures.Count;
+                enroller = new Enrollment();
+              }
             }
           }
 
@@ -226,8 +286,8 @@ $dpfpMethods = if ($hasDpfp) {
               ok = true,
               type = "retry",
               mode = "enroll",
-              progress = 0,
-              message = "Las muestras no coincidieron. Intenta 4 toques nuevamente."
+              progress = progress,
+              message = "Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo"
             });
             return;
           }
@@ -450,6 +510,7 @@ $dpfpFields
     private string activeGateCommand = "@";
     private string currentMode = "verify";
     private bool stopped = false;
+    private DateTime cooldownUntilUtc = DateTime.MinValue;
 
     public bool ReaderConnected { get; private set; }
     public string ReaderLabel { get; private set; }
@@ -841,7 +902,7 @@ $dpfpMethods
 }
 "@
 
-$resetBody = if ($hasDpfp) { "      enroller = new Enrollment();" } else { "" }
+$resetBody = if ($hasDpfp) { "      validEnrollFeatures.Clear(); enroller = new Enrollment();" } else { "" }
 $csharpCode = $csharpCode.Replace('$dpfpResetBody', $resetBody)
 
 $refs = New-Object System.Collections.Generic.List[string]

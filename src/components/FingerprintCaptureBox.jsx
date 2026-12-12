@@ -9,7 +9,7 @@ import {
   subscribeBridgeEvents,
 } from '../services/hardwareBridge';
 
-const DEFAULT_MESSAGE = 'Presiona "Capturar huella" para iniciar lectura física en U.are.U 4500 (4 toques).';
+const DEFAULT_MESSAGE = 'Presiona "Capturar huella" para iniciar lectura física en U.are.U 4500 (3 toques).';
 
 function resolveBiometricReaderName(rawPort = '') {
   const clean = String(rawPort || '').trim();
@@ -44,7 +44,7 @@ export default function FingerprintCaptureBox({
   const [bridgeLectorLabel, setBridgeLectorLabel] = useState('DigitalPersona U.are.U 4500');
   const usbConnected = bridgeLectorConnected || isNativeWebView2() || Boolean(usbReader?.conectado);
 
-  const [step, setStep] = useState(value ? 4 : 0);
+  const [step, setStep] = useState(value ? 3 : 0);
   const [isReading, setIsReading] = useState(false);
   const [statusMessage, setStatusMessage] = useState(
     value ? 'Huella registrada correctamente ✓' : DEFAULT_MESSAGE
@@ -75,9 +75,9 @@ export default function FingerprintCaptureBox({
   useEffect(() => {
     if (!isReading) {
       if (value) {
-        setStep(4);
+        setStep(3);
         setStatusMessage('Huella registrada correctamente ✓');
-      } else if (step === 4) {
+      } else if (step >= 3) {
         setStep(0);
         setStatusMessage(DEFAULT_MESSAGE);
       }
@@ -91,7 +91,7 @@ export default function FingerprintCaptureBox({
     }
     if (!silent && mountedRef.current) {
       setIsReading(false);
-      setStep(value ? 4 : 0);
+      setStep(value ? 3 : 0);
       setStatusMessage(value ? 'Huella registrada correctamente ✓' : 'Lectura cancelada.');
     }
   };
@@ -103,7 +103,7 @@ export default function FingerprintCaptureBox({
     setIsReading(false);
     setErrorMsg('');
     setHardwareNote('');
-    setStatusMessage('Huella reiniciada. Presiona "Capturar huella" para leer 4 toques.');
+    setStatusMessage('Huella reiniciada. Presiona "Capturar huella" para leer 3 toques.');
     onChange?.('', activePort, null);
   };
 
@@ -145,31 +145,38 @@ export default function FingerprintCaptureBox({
     setIsReading(true);
     setErrorMsg('');
     setHardwareNote('');
-    setStatusMessage('Coloca el dedo en el lector U.are.U 4500 (toque 1 de 4)...');
+    setStatusMessage('Coloca el dedo en el lector U.are.U 4500 (toque 1 de 3)...');
     notifyEnrollmentActive(true);
 
     const unsubEvents = subscribeBridgeEvents({
       onScan: (evt) => {
         if (!mountedRef.current || controller.signal.aborted || evt?.mode !== 'enroll') return;
         if (evt.type === 'retry') {
-          setStep(0);
-          setStatusMessage(evt.message || 'Muestras distintas. Inicia nuevamente (0/4)...');
+          setStep((prev) => {
+            const rawEvtStep = evt.step ?? evt.progress;
+            return Number.isFinite(Number(rawEvtStep))
+              ? Math.max(0, Math.min(2, Number(rawEvtStep)))
+              : prev;
+          });
+          setStatusMessage(
+            evt.message || 'Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo'
+          );
           return;
         }
-        const prog = Math.min(4, Math.max(0, Number(evt.step ?? evt.progress) || 0));
+        const prog = Math.min(3, Math.max(0, Number(evt.step ?? evt.progress) || 0));
         if (prog > 0) {
           setStep(prog);
           setStatusMessage(
-            prog >= 4
-              ? 'Huella registrada correctamente ✓'
-              : `Lectura ${prog} de 4 capturada ✓ Coloca el dedo nuevamente...`
+            prog >= 3
+              ? 'Huella registrada correctamente ✓ (3/3)'
+              : `Lectura ${prog} de 3 capturada ✓ Coloca el dedo nuevamente...`
           );
-          setHardwareNote(`Enrolamiento biométrico ${prog}/4 (DPFP Template)`);
+          setHardwareNote(`Enrolamiento biométrico ${prog}/3 (DPFP Template)`);
         }
       },
     });
 
-    // 1) Captura nativa 4 toques (DPFP.Template) en J$O Recepción
+    // 1) Captura nativa 3 toques (DPFP.Template) en J$O Recepción
     const bridgeCap = await captureBridgeFingerprint({
       memberId,
       signal: controller.signal,
@@ -182,17 +189,18 @@ export default function FingerprintCaptureBox({
       return;
     }
 
-    if (bridgeCap?.ok && bridgeCap?.template) {
+    const validBridgeTpl = String(bridgeCap?.template || '').trim();
+    if (bridgeCap?.ok && validBridgeTpl.length > 20) {
       abortRef.current = null;
       setIsReading(false);
       setBridgeLectorConnected(true);
       const nextHuellaId =
         memberId || bridgeCap.huellaId || `FP-${Date.now().toString().slice(-6)}`;
-      setStep(4);
-      setStatusMessage('Huella registrada correctamente ✓ (4/4)');
+      setStep(3);
+      setStatusMessage('Huella registrada correctamente ✓ (3/3)');
       setHardwareNote(`Plantilla binaria DPFP (.fpt) vinculada a ${nextHuellaId}.`);
       onChange?.(nextHuellaId, bridgeLectorLabel || activePort, {
-        huellaTemplate: bridgeCap.template,
+        huellaTemplate: validBridgeTpl,
         huellaFpHash: bridgeCap.fpHash || '',
         huellaFormat: bridgeCap.format || 'DPFP_TEMPLATE',
         savedToDb: false,
@@ -241,7 +249,9 @@ export default function FingerprintCaptureBox({
         }
 
         if (evt.type === 'retry') {
-          setStatusMessage(evt.mensaje || 'Muestra borrosa, vuelve a colocar el dedo...');
+          setStatusMessage(
+            evt.message || 'Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo'
+          );
           return;
         }
 
@@ -276,7 +286,8 @@ export default function FingerprintCaptureBox({
     abortRef.current = null;
     setIsReading(false);
 
-    if (!finalRes || finalRes.ok !== true || !finalRes.templateBase64) {
+    const legacyTpl = String(finalRes?.templateBase64 || '').trim();
+    if (!finalRes || finalRes.ok !== true || legacyTpl.length <= 20) {
       const realErr =
         finalRes?.error?.message ||
         (typeof finalRes?.error === 'string' ? finalRes.error : '') ||
@@ -288,17 +299,17 @@ export default function FingerprintCaptureBox({
       return;
     }
 
-    setStep(4);
+    setStep(3);
     onChange?.(memberId || finalRes.huellaId, finalRes.puerto || activePort, {
-      huellaTemplate: finalRes.templateBase64,
+      huellaTemplate: legacyTpl,
       huellaFpHash: finalRes.fpHash || '',
       huellaFormat: finalRes.format || finalRes.sdkKind || 'DPFP_TEMPLATE',
       savedToDb: Boolean(finalRes.savedToDb),
     });
   };
 
-  const progressPercent = step >= 4 ? 100 : step === 3 ? 75 : step === 2 ? 50 : step === 1 ? 25 : 0;
-  const isCompleted = step >= 4 && Boolean(value);
+  const progressPercent = step >= 3 ? 100 : step === 2 ? 67 : step === 1 ? 33 : 0;
+  const isCompleted = step >= 3 && Boolean(value);
 
   return (
     <div
@@ -360,7 +371,7 @@ export default function FingerprintCaptureBox({
           </div>
 
           <div className="flex items-center justify-between text-[11px] text-neutral-600 font-mono">
-            <span>Lectura {step}/4</span>
+            <span>Lectura {step}/3</span>
             <span>{value ? `ID: ${value}` : 'Sin huella'}</span>
           </div>
         </div>

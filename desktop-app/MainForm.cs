@@ -127,8 +127,15 @@ namespace JsoRecepcion
                 await HandleNativeEnrollmentStepAsync(e);
             };
 
+            bool wasReaderConnected = fingerprint.IsReaderConnected;
             fingerprint.ReaderStatusChanged += (_, _) =>
             {
+                bool nowConnected = fingerprint.IsReaderConnected;
+                if (nowConnected && !wasReaderConnected)
+                {
+                    _ = RunBackgroundSyncAsync();
+                }
+                wasReaderConnected = nowConnected;
                 PostHardwareStatus();
             };
 
@@ -282,6 +289,19 @@ namespace JsoRecepcion
 
                     case "CANCEL_ENROLLMENT":
                         fingerprint.CancelEnrollment();
+                        break;
+
+                    case "SYNC_TEMPLATES":
+                    case "RELOAD_TEMPLATES":
+                        _ = Task.Run(async () =>
+                        {
+                            await RunBackgroundSyncAsync();
+                            try
+                            {
+                                BeginInvoke(new Action(() => PostHardwareStatus(reqId)));
+                            }
+                            catch { }
+                        });
                         break;
 
                     case "SYNC_MEMBER_TEMPLATE":
@@ -648,7 +668,8 @@ namespace JsoRecepcion
                     message = e.Message
                 });
             }
-            else if (e.Failed)
+            else if (e.Failed && (string.IsNullOrWhiteSpace(e.Message) ||
+                e.Message.IndexOf("Toma movida", StringComparison.OrdinalIgnoreCase) < 0))
             {
                 PostMessageToWeb(new
                 {

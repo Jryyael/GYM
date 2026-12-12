@@ -7,6 +7,7 @@ import {
   Fingerprint,
   LogOut,
   Printer,
+  RefreshCw,
   Search,
   Settings2,
   Usb,
@@ -77,6 +78,10 @@ export default function TurnstilePage({
   isAdmin = true,
   localBridgeOnline = true,
   bridgeStatus: controlledBridgeStatus,
+  fingerprintState = null,
+  ramTemplatesCount = 0,
+  syncingTemplates = false,
+  onSyncFingerprints,
   autoCheckinEnabled: controlledAutoCheckinEnabled,
   onToggleAutoCheckin,
   autoListeningActive: controlledAutoListeningActive,
@@ -437,19 +442,11 @@ export default function TurnstilePage({
 
         if (res?.ok && res?.verified === false && !res?.matched && !res?.timeout) {
           notifyAccessDeniedTone();
-          const newTpl = res.templateBase64 || res.template || res.sample || '';
+          const retryMsg = 'Huella no reconocida — apoya el dedo plano y firme de nuevo';
           setTurnstileState('Acceso Denegado');
-          setTurnstileMessage('Huella nueva detectada · Selecciona al socio para vincularla.');
-          setAutoUnrecognizedAlert('Huella nueva detectada · Vincula a un socio');
-          if (newTpl && onSimulateUnmatchedFingerprint) {
-            onSimulateUnmatchedFingerprint({
-              templateBase64: newTpl,
-              template: newTpl,
-              sample: newTpl,
-              huellaId: res.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-            });
-          }
-          setTimeout(() => setAutoUnrecognizedAlert(''), 2500);
+          setTurnstileMessage(retryMsg);
+          setAutoUnrecognizedAlert(retryMsg);
+          setTimeout(() => setAutoUnrecognizedAlert(''), 3000);
           await sleepAbortable(1500);
           continue;
         }
@@ -920,12 +917,35 @@ export default function TurnstilePage({
             </span>
           </div>
 
-          <div className="text-[11px] text-neutral-600 truncate">
-            Dispositivo:{' '}
-            <strong className="font-mono text-neutral-950">
-              {rawReaderLabel}
-            </strong>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-600">
+            <span className="truncate">
+              Dispositivo:{' '}
+              <strong className="font-mono text-neutral-950">
+                {rawReaderLabel}
+              </strong>
+            </span>
+            <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-mono font-bold text-emerald-800">
+              {ramTemplatesCount || fingerprintState?.ramTemplatesCount || 0} huellas activas
+            </span>
           </div>
+
+          {onSyncFingerprints && (
+            <button
+              type="button"
+              disabled={Boolean(syncingTemplates || fingerprintState?.syncingTemplates)}
+              onClick={onSyncFingerprints}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-white py-1.5 px-2 text-[11px] font-bold text-neutral-900 hover:border-neutral-950 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3 w-3 shrink-0 ${
+                  syncingTemplates || fingerprintState?.syncingTemplates ? 'animate-spin' : ''
+                }`}
+              />
+              {syncingTemplates || fingerprintState?.syncingTemplates
+                ? 'Sincronizando huellas...'
+                : '↻ Sincronizar huellas'}
+            </button>
+          )}
 
           {debouncedPhysicalScanError && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-800 flex items-start gap-1.5">

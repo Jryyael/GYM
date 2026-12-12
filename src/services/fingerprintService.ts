@@ -5,6 +5,7 @@ import {
   requestNativeReadFingerprint,
   setBridgeListenerMode,
   subscribeBridgeEvents,
+  syncBridgeTemplates,
   syncNativeMembersCache,
   waitForBridgeNextScan,
 } from './hardwareBridge';
@@ -51,6 +52,7 @@ export interface FingerprintReaderState {
   sampleFormat: string;
   targetFalseMatchRate: number;
   ramTemplatesCount: number;
+  syncingTemplates: boolean;
   lastError: string;
   lastStatus: Record<string, any> | null;
   updatedAt: number;
@@ -65,6 +67,7 @@ export interface FingerprintEventHandlers {
 }
 
 const BACKOFF_RECONNECT_MS = 3000;
+const CAPTURE_COOLDOWN_MS = 1500;
 
 export function isHardwareWindowAllowed(): boolean {
   if (typeof window === 'undefined') return false;
@@ -131,6 +134,7 @@ class FingerprintSingletonService {
     sampleFormat: BIOMETRIC_SAMPLE_FORMAT,
     targetFalseMatchRate: TARGET_FALSE_MATCH_RATE,
     ramTemplatesCount: 0,
+    syncingTemplates: false,
     lastError: '',
     lastStatus: null,
     updatedAt: Date.now(),
@@ -147,6 +151,8 @@ class FingerprintSingletonService {
   private sseDeliveredOrConnected = false;
   private startPromise: Promise<FingerprintReaderState> | null = null;
   private autoBootReleaseAttempted = false;
+  private lastVerifyCaptureAt = 0;
+  private onReaderConnectedSyncHandler: (() => Promise<void> | void) | null = null;
 
   getState(): FingerprintReaderState {
     return { ...this.state };
@@ -192,6 +198,19 @@ class FingerprintSingletonService {
         // ignore listener failure
       }
     });
+  }
+
+  setTemplateSyncHandler(handler: (() => Promise<void> | void) | null): void {
+    this.onReaderConnectedSyncHandler = handler;
+  }
+
+  private isInVerifyCooldown(): boolean {
+    const now = Date.now();
+    if (now - this.lastVerifyCaptureAt < CAPTURE_COOLDOWN_MS) {
+      return true;
+    }
+    this.lastVerifyCaptureAt = now;
+    return false;
   }
 
   private clearReconnectTimer() {
@@ -277,10 +296,12 @@ class FingerprintSingletonService {
         (!st?.turnstileConnected && this.isOccupiedHardwareMessage(rawTurnMsg))
     );
 
+    const wasConnected = this.state.connected;
     if (connected) {
       this.clearReconnectTimer();
     }
 
+    const bridgeTplCount = Number(st?.enrolledTemplatesCount) || 0;
     this.emitState({
       connected,
       capturing,
@@ -291,8 +312,16 @@ class FingerprintSingletonService {
       turnstileOccupiedDetail: st?.turnstileConnected ? '' : turnstileBusy ? rawTurnMsg : '',
       readerLabel: label,
       lastStatus: st,
+      ramTemplatesCount: this.ramTemplates.length > 0 ? this.ramTemplates.length : bridgeTplCount,
       ...(connected ? { lastError: '' } : {}),
     });
+
+    if (connected && !wasConnected) {
+      syncBridgeTemplates().catch(() => {});
+      if (typeof this.onReaderConnectedSyncHandler === 'function') {
+        Promise.resolve(this.onReaderConnectedSyncHandler()).catch(() => {});
+      }
+    }
 
     this.eventSubscribers.forEach((sub) => {
       try {
@@ -389,6 +418,9 @@ class FingerprintSingletonService {
             this.applyBridgeStatusSnapshot(nativeSt);
           },
           onFingerprintMatch: (evt) => {
+            if (this.isInVerifyCooldown()) {
+              return;
+            }
             this.sseDeliveredOrConnected = true;
             this.emitState({ connected: true, capturing: true, reconnecting: false, lastError: '' });
             this.eventSubscribers.forEach((sub) => {
@@ -400,6 +432,9 @@ class FingerprintSingletonService {
             });
           },
           onScan: (evt) => {
+            if (evt?.mode !== 'enroll' && this.isInVerifyCooldown()) {
+              return;
+            }
             if (!isAcceptableCaptureQuality(evt)) {
               return;
             }
@@ -689,7 +724,7 @@ class FingerprintSingletonService {
 
       const pushEntry = (tpl: string, fingerLabel: string, customId = '') => {
         const cleanTpl = String(tpl || '').trim();
-        if (!cleanTpl) return;
+        if (!cleanTpl || cleanTpl.length <= 20) return;
         const dedupKey = `${memberId}::${cleanTpl}`;
         if (seenTemplatePerMember.has(dedupKey)) return;
         seenTemplatePerMember.add(dedupKey);
@@ -791,16 +826,25 @@ class FingerprintSingletonService {
     memberFingerprints?: Record<string, any>[];
     graceRuleEnabled?: boolean;
     graceDaysLimit?: number;
-  } = {}): Promise<void> {
-    this.syncRamTemplatesIndex({
-      gymId,
-      members,
-      memberFingerprints,
-      graceRuleEnabled,
-      graceDaysLimit,
-    });
-    if (!isNativeWebView2() && isHardwareWindowAllowed()) {
-      await setBridgeListenerMode('verify').catch(() => {});
+  } = {}): Promise<IndexedRamFingerprint[]> {
+    this.emitState({ syncingTemplates: true });
+    try {
+      const indexed = this.syncRamTemplatesIndex({
+        gymId,
+        members,
+        memberFingerprints,
+        graceRuleEnabled,
+        graceDaysLimit,
+      });
+      if (isHardwareWindowAllowed()) {
+        if (!isNativeWebView2()) {
+          await setBridgeListenerMode('verify').catch(() => {});
+        }
+        await syncBridgeTemplates().catch(() => {});
+      }
+      return indexed;
+    } finally {
+      this.emitState({ syncingTemplates: false });
     }
   }
 }

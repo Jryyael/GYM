@@ -65,6 +65,49 @@ function readJsonBody(req) {
   });
 }
 
+function parseEnvFileSafe(filePath) {
+  const map = {};
+  try {
+    if (!fs.existsSync(filePath)) return map;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      const val = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+      if (key) map[key] = val;
+    }
+  } catch {
+    // ignore env parse error
+  }
+  return map;
+}
+
+function loadSupabaseEnvConfig(appRoot) {
+  const localEnv = parseEnvFileSafe(path.join(appRoot, '.env'));
+  const rootEnv = parseEnvFileSafe(path.resolve(appRoot, '..', '.env'));
+  const url = String(
+    process.env.SUPABASE_URL ||
+      localEnv.SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL ||
+      rootEnv.VITE_SUPABASE_URL ||
+      'https://nfuaycfauiozemhqbnhp.supabase.co'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const anonKey = String(
+    process.env.SUPABASE_ANON_KEY ||
+      localEnv.SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      rootEnv.VITE_SUPABASE_ANON_KEY ||
+      'sb_publishable_Pq2IMmkKtizi2PTqLveGEg_Jp6F9hTF'
+  ).trim();
+  const gymId = String(process.env.GYM_ID || localEnv.GYM_ID || 'default').trim() || 'default';
+  return { url, anonKey, gymId };
+}
+
 class JsoBridgeEngine extends EventEmitter {
   constructor(options = {}) {
     super();
@@ -73,6 +116,8 @@ class JsoBridgeEngine extends EventEmitter {
     this.version = options.version || '1.0.0';
     this.resourcesPath = options.resourcesPath || path.resolve(__dirname, '..');
     this.appRoot = options.appRoot || path.resolve(__dirname, '..');
+    this.supabaseConfig = loadSupabaseEnvConfig(this.appRoot);
+    this.cachedSupabaseTemplates = [];
     this.configDir =
       options.configDir ||
       path.join(process.env.APPDATA || os.tmpdir(), 'jso-hardware-agent');
@@ -110,6 +155,9 @@ class JsoBridgeEngine extends EventEmitter {
       lastVerifyLatencyMs: null,
       lastError: '',
       residentRunning: false,
+      enrolledTemplatesCount: 0,
+      lastTemplateSyncAt: '',
+      lastTemplateSyncError: '',
     };
 
     this.residentProc = null;
@@ -117,6 +165,104 @@ class JsoBridgeEngine extends EventEmitter {
     this.stopping = false;
     this.httpServer = null;
     this.wss = null;
+    this.lastCooldownedScanAt = 0;
+  }
+
+  async loadTemplatesFromSupabase() {
+    const { url, anonKey, gymId } = this.supabaseConfig || {};
+    if (!url || !anonKey) {
+      return { ok: false, count: this.cachedSupabaseTemplates.length, error: 'Supabase no configurado en .env' };
+    }
+    const headers = {
+      apikey: anonKey,
+      Authorization: `Bearer ${anonKey}`,
+      Accept: 'application/json',
+    };
+    try {
+      const cols = 'id,name,phone,gym_id,status,plan,expiry_date,fingerprint_id,fingerprint_template,fingerprint_template_alt';
+      const membersUrl = `${url}/rest/v1/members?select=${cols}&gym_id=eq.${encodeURIComponent(gymId || 'default')}&order=name.asc&limit=5000`;
+      let res = await fetch(membersUrl, { headers });
+      if (!res.ok) {
+        const legacyUrl = `${url}/rest/v1/members?select=id,name,phone,gym_id,status,plan,expiry_date,fingerprint_id,fingerprint_template&order=name.asc&limit=5000`;
+        res = await fetch(legacyUrl, { headers });
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} al descargar huellas de Supabase`);
+      }
+      const rows = await res.json();
+      const extraRows = [];
+      try {
+        const fpUrl = `${url}/rest/v1/member_fingerprints?select=id,member_id,fingerprint_id,fingerprint_template,finger_label&limit=10000`;
+        const fpRes = await fetch(fpUrl, { headers });
+        if (fpRes.ok) {
+          const parsedExtras = await fpRes.json();
+          if (Array.isArray(parsedExtras)) extraRows.push(...parsedExtras);
+        }
+      } catch {
+        // optional table
+      }
+
+      const extraByMember = new Map();
+      for (const fp of extraRows) {
+        if (!fp?.member_id || typeof fp.fingerprint_template !== 'string') continue;
+        const tpl = fp.fingerprint_template.trim();
+        if (tpl.length <= 20) continue;
+        const mid = String(fp.member_id).trim();
+        const list = extraByMember.get(mid) || [];
+        list.push({ ...fp, fingerprint_template: tpl });
+        extraByMember.set(mid, list);
+      }
+
+      const nextTemplates = [];
+      const seenTpl = new Set();
+      const todayIso = new Date().toISOString().slice(0, 10);
+
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row?.id) continue;
+        const memberId = String(row.id).trim();
+        const statusLow = String(row.status || 'active').trim().toLowerCase();
+        const expDate = typeof row.expiry_date === 'string' ? row.expiry_date.slice(0, 10) : '';
+        const allowed = statusLow !== 'inactive' && statusLow !== 'suspended' && (!expDate || expDate >= todayIso);
+        const fpId = String(row.fingerprint_id || memberId).trim();
+
+        const pushTpl = (rawTpl, customFpId = fpId) => {
+          const clean = String(rawTpl || '').trim();
+          if (clean.length <= 20 || clean.startsWith('FP-')) return;
+          const dedup = `${memberId}::${clean}`;
+          if (seenTpl.has(dedup)) return;
+          seenTpl.add(dedup);
+          nextTemplates.push({
+            memberId,
+            id: memberId,
+            memberName: String(row.name || 'Socio').trim(),
+            huellaId: customFpId || memberId,
+            fingerprintId: customFpId || memberId,
+            template: clean,
+            allowed,
+          });
+        };
+
+        pushTpl(row.fingerprint_template, fpId);
+        pushTpl(row.fingerprint_template_alt, fpId);
+        for (const extra of extraByMember.get(memberId) || []) {
+          pushTpl(extra.fingerprint_template, extra.fingerprint_id || fpId);
+        }
+      }
+
+      this.cachedSupabaseTemplates = nextTemplates;
+      this.state.enrolledTemplatesCount = nextTemplates.length;
+      this.state.lastTemplateSyncAt = new Date().toISOString();
+      this.state.lastTemplateSyncError = '';
+      console.log(`[JSO Bridge] Plantillas activas cargadas desde Supabase (${gymId}): ${nextTemplates.length}`);
+      this.broadcastAll('status', this.getStatusPayload());
+      this.emit('state-changed', this.getStatusPayload());
+      return { ok: true, count: nextTemplates.length, templates: nextTemplates };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error sincronizando plantillas desde Supabase';
+      this.state.lastTemplateSyncError = msg;
+      console.warn(`[JSO Bridge] Error sync Supabase: ${msg}`);
+      return { ok: false, count: this.cachedSupabaseTemplates.length, error: msg };
+    }
   }
 
   resolveBundledDpfpDir() {
@@ -388,13 +534,18 @@ class JsoBridgeEngine extends EventEmitter {
     }
 
     if (msg.type === 'ready' || msg.type === 'status') {
-      this.state.readerConnected = Boolean(msg.connected);
+      const wasConnected = this.state.readerConnected;
+      const isNowConnected = Boolean(msg.connected);
+      this.state.readerConnected = isNowConnected;
       if (msg.readerLabel) this.state.readerLabel = msg.readerLabel;
       if (typeof msg.sdkLoaded === 'boolean') this.state.sdkLoaded = msg.sdkLoaded;
       if (msg.sdkDir) this.state.sdkDir = msg.sdkDir;
       if (msg.mode) this.listenerMode = msg.mode;
       if (msg.error) this.state.lastError = msg.error;
       else if (msg.connected) this.state.lastError = '';
+      if (isNowConnected && !wasConnected) {
+        this.loadTemplatesFromSupabase().catch(() => {});
+      }
       this.broadcastAll('status', this.getStatusPayload());
       this.emit('state-changed', this.getStatusPayload());
       return;
@@ -617,6 +768,9 @@ class JsoBridgeEngine extends EventEmitter {
       lastScan: this.state.lastScan,
       lastCheckinDisplay: this.state.lastCheckinDisplay,
       lastError: this.state.lastError,
+      enrolledTemplatesCount: this.state.enrolledTemplatesCount || this.cachedSupabaseTemplates.length,
+      lastTemplateSyncAt: this.state.lastTemplateSyncAt || '',
+      lastTemplateSyncError: this.state.lastTemplateSyncError || '',
       diagnostics: this.getDiagnosticsSummary(),
     };
   }
@@ -637,7 +791,18 @@ class JsoBridgeEngine extends EventEmitter {
   }
 
   async verifySample({ sample = '', templates = [], openGate = false, port = '' } = {}) {
-    const cleanTemplates = Array.isArray(templates) ? templates.filter(Boolean) : [];
+    const incomingTemplates = Array.isArray(templates) ? templates.filter(Boolean) : [];
+    const seenKeys = new Set(
+      incomingTemplates.map((t) => `${t?.memberId || t?.id || ''}::${String(t?.template || '').trim()}`)
+    );
+    const cleanTemplates = [...incomingTemplates];
+    for (const cached of this.cachedSupabaseTemplates) {
+      const k = `${cached.memberId || ''}::${cached.template}`;
+      if (!seenKeys.has(k)) {
+        seenKeys.add(k);
+        cleanTemplates.push(cached);
+      }
+    }
     const tmpFile = path.join(
       os.tmpdir(),
       `jso-verify-${Date.now()}-${Math.random().toString(16).slice(2)}.json`
@@ -1007,6 +1172,18 @@ class JsoBridgeEngine extends EventEmitter {
         return;
       }
 
+      if (req.method === 'POST' && ['/sync-templates', '/api/sync-templates', '/reload-templates'].includes(route)) {
+        const syncRes = await this.loadTemplatesFromSupabase();
+        sendJson(res, syncRes.ok ? 200 : 500, {
+          ok: syncRes.ok,
+          count: syncRes.count,
+          enrolledTemplatesCount: syncRes.count,
+          error: syncRes.error || '',
+          status: this.getStatusPayload(),
+        });
+        return;
+      }
+
       if (req.method === 'POST' && ['/repair', '/release-reader', '/api/release-reader'].includes(route)) {
         const body = await readJsonBody(req);
         const out = await this.repairHardware(body || {});
@@ -1077,6 +1254,7 @@ class JsoBridgeEngine extends EventEmitter {
     });
 
     if (listenOk) {
+      await this.loadTemplatesFromSupabase();
       this.startResidentWorker();
     }
     return this.getStatusPayload();

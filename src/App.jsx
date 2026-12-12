@@ -423,6 +423,8 @@ export default function App() {
   pendingUnknownFingerprintRef.current = pendingUnknownFingerprint;
   const newMemberFingerprintDraftRef = React.useRef(newMemberFingerprintDraft);
   newMemberFingerprintDraftRef.current = newMemberFingerprintDraft;
+  const [isSyncingTemplates, setIsSyncingTemplates] = useState(false);
+  const handleManualSyncFingerprintsRef = React.useRef(null);
   const scopedMachines = useMemo(
     () => filterCollectionByGymId(gymState.machines, activeGymId),
     [gymState.machines, activeGymId]
@@ -1597,28 +1599,26 @@ export default function App() {
     gymState.graceDaysLimit,
   ]);
 
-  // Global event listener so unmatched 1:N fingerprints open "¿A quién quieres asociar esta huella?" above ANY Reception tab
+  // Aviso temporal en check-in cuando llega una lectura no reconocida (nunca abre modal de registro automáticamente)
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const canManageHardware =
       canUseHardwareBridge && !monitorMode && !portalMode && !coachMode && !jriCommandMode;
     if (!canManageHardware) return undefined;
 
-    const handleUnknownFingerprintEvt = (evt) => {
+    let timerId = null;
+    const handleUnknownFingerprintEvt = () => {
       if (enrollmentPausedRef.current || operatorLocked) return;
       if (pendingUnknownFingerprintRef.current || newMemberFingerprintDraftRef.current) return;
-      const d = evt?.detail || {};
-      setAutoUnrecognizedAlert('Huella nueva detectada · Vincular al socio');
-      setPendingUnknownFingerprint({
-        template: d.template || d.sample || '',
-        templateBase64: d.templateBase64 || '',
-        sample: d.sample || d.template || '',
-        huellaId: d.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-      });
+      const msg = 'Huella no reconocida — apoya el dedo plano y firme de nuevo';
+      setAutoUnrecognizedAlert(msg);
+      if (timerId) clearTimeout(timerId);
+      timerId = setTimeout(() => setAutoUnrecognizedAlert(''), 3000);
     };
 
     window.addEventListener('jso:unknown-fingerprint', handleUnknownFingerprintEvt);
     return () => {
+      if (timerId) clearTimeout(timerId);
       window.removeEventListener('jso:unknown-fingerprint', handleUnknownFingerprintEvt);
     };
   }, [canUseHardwareBridge, monitorMode, portalMode, coachMode, jriCommandMode, operatorLocked]);
@@ -1660,10 +1660,7 @@ export default function App() {
 
       const sig = `${scan.id || ''}:${String(scan.sample).slice(0, 32)}`;
       const now = Date.now();
-      if (
-        lastScanSignatureRef.current.sig === sig &&
-        now - lastScanSignatureRef.current.at < 2200
-      ) {
+      if (now - lastScanSignatureRef.current.at < 1500) {
         return;
       }
       if (verifying) return;
@@ -1686,25 +1683,19 @@ export default function App() {
         const directMatch = fingerprintService.findDirectMatchInRam(scan);
 
         if (!directMatch && ramTemplates.length === 0) {
-          const unknownPayload = {
-            template: scan.template || scan.sample || '',
-            templateBase64:
-              scan.templateBase64 ||
-              (String(scan.template || '').length >= 800 ? scan.template : '') ||
-              '',
-            sample: scan.sample || '',
-            huellaId: scan.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-          };
+          const msg = 'Huella no reconocida — apoya el dedo plano y firme de nuevo';
           broadcastJsoCheckinDisplay({
             memberId: '',
-            nombre: 'Huella nueva detectada',
-            motivo: 'Selecciona al socio en recepción para vincular esta huella.',
+            nombre: 'Huella no reconocida',
+            motivo: 'Apoya el dedo plano y firme de nuevo.',
             status: 'unknown',
             timestamp: Date.now(),
           });
-          setAutoUnrecognizedAlert('Huella nueva detectada · Vincular en recepción');
-          setPendingUnknownFingerprint(unknownPayload);
-          fingerprintService.emitUnknownFingerprintGlobal(unknownPayload);
+          setAutoUnrecognizedAlert(msg);
+          showToastRef.current?.(msg);
+          setTimeout(() => {
+            if (!cancelled) setAutoUnrecognizedAlert('');
+          }, 3000);
           return;
         }
 
@@ -1787,27 +1778,16 @@ export default function App() {
           !res?.aborted &&
           !res?.pendingNativeTouch
         ) {
-          const unknownPayload = {
-            template: scan.template || scan.sample || '',
-            templateBase64:
-              scan.templateBase64 ||
-              (String(scan.template || '').length >= 800 ? scan.template : '') ||
-              '',
-            sample: scan.sample || '',
-            huellaId: scan.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-          };
+          const unrecognizedMsg = 'Huella no reconocida — apoya el dedo plano y firme de nuevo';
           broadcastJsoCheckinDisplay({
             memberId: '',
-            nombre: 'Huella nueva detectada',
-            motivo: 'Torniquete cerrado · Selecciona al socio para vincularla.',
+            nombre: 'Huella no reconocida',
+            motivo: 'Torniquete cerrado · Apoya el dedo plano y firme de nuevo.',
             status: 'unknown',
             timestamp: Date.now(),
           });
-          setAutoUnrecognizedAlert('Huella nueva detectada · Vincular al socio');
-          if (!pendingUnknownFingerprintRef.current && !newMemberFingerprintDraftRef.current) {
-            setPendingUnknownFingerprint(unknownPayload);
-            fingerprintService.emitUnknownFingerprintGlobal(unknownPayload);
-          }
+          setAutoUnrecognizedAlert(unrecognizedMsg);
+          showToastRef.current?.(unrecognizedMsg);
           setTimeout(() => {
             if (!cancelled) setAutoUnrecognizedAlert('');
           }, 3000);
@@ -1818,7 +1798,7 @@ export default function App() {
                   ok: true,
                   allowed: false,
                   unrecognized: true,
-                  message: 'Huella nueva detectada · Vincular al socio',
+                  message: unrecognizedMsg,
                 },
               })
             );
@@ -1892,30 +1872,19 @@ export default function App() {
             }) || null;
 
           if (!exactMatchedMember) {
-            const fallbackFpId =
-              cleanId && cleanId !== 'ACTIVA'
-                ? cleanId
-                : evt.huellaId || `FP-${Date.now().toString().slice(-6)}`;
-            const rawTpl = String(evt.templateBase64 || evt.sampleBase64 || '').trim();
-            const unknownPayload = {
-              template: rawTpl,
-              templateBase64: String(evt.templateBase64 || '').trim(),
-              sample: evt.sampleBase64 || rawTpl,
-              huellaId: fallbackFpId,
-            };
+            const unrecognizedMsg = 'Huella no reconocida — apoya el dedo plano y firme de nuevo';
             broadcastJsoCheckinDisplay({
               memberId: '',
-              nombre: 'Huella nueva detectada',
-              motivo: 'Torniquete cerrado · Selecciona al socio para vincularla.',
+              nombre: 'Huella no reconocida',
+              motivo: 'Torniquete cerrado · Apoya el dedo plano y firme de nuevo.',
               status: 'unknown',
               timestamp: Date.now(),
             });
-            setAutoUnrecognizedAlert(`Huella (${fallbackFpId}) sin socio vinculado en este gimnasio`);
-            setPendingUnknownFingerprint(unknownPayload);
-            fingerprintService.emitUnknownFingerprintGlobal(unknownPayload);
+            setAutoUnrecognizedAlert(unrecognizedMsg);
+            showToastRef.current?.(unrecognizedMsg);
             setTimeout(() => {
               if (!cancelled) setAutoUnrecognizedAlert('');
-            }, 3500);
+            }, 3000);
             return;
           }
 
@@ -1988,23 +1957,16 @@ export default function App() {
           return;
         }
 
-        const rawUnmatchedTpl = String(evt.templateBase64 || evt.sampleBase64 || '').trim();
-        const unknownPayload = {
-          template: rawUnmatchedTpl,
-          templateBase64: String(evt.templateBase64 || '').trim(),
-          sample: evt.sampleBase64 || evt.templateBase64 || '',
-          huellaId: evt.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-        };
+        const unrecognizedMsg = 'Huella no reconocida — apoya el dedo plano y firme de nuevo';
         broadcastJsoCheckinDisplay({
           memberId: '',
-          nombre: 'Huella nueva detectada',
-          motivo: 'Torniquete cerrado · Selecciona al socio para vincularla.',
+          nombre: 'Huella no reconocida',
+          motivo: 'Torniquete cerrado · Apoya el dedo plano y firme de nuevo.',
           status: 'unknown',
           timestamp: Date.now(),
         });
-        setAutoUnrecognizedAlert('Huella nueva detectada · Vincular al socio');
-        setPendingUnknownFingerprint(unknownPayload);
-        fingerprintService.emitUnknownFingerprintGlobal(unknownPayload);
+        setAutoUnrecognizedAlert(unrecognizedMsg);
+        showToastRef.current?.(unrecognizedMsg);
         setTimeout(() => {
           if (!cancelled) setAutoUnrecognizedAlert('');
         }, 3000);
@@ -2015,7 +1977,7 @@ export default function App() {
                 ok: true,
                 allowed: false,
                 unrecognized: true,
-                message: 'Huella nueva detectada · Vincular al socio',
+                message: unrecognizedMsg,
               },
             })
           );
@@ -2031,12 +1993,14 @@ export default function App() {
       },
     });
 
+    fingerprintService.setTemplateSyncHandler(() => handleManualSyncFingerprintsRef.current?.());
     fingerprintService.startAcquisition();
 
     return () => {
       cancelled = true;
       pollAbort.abort();
       unsubEvents();
+      fingerprintService.setTemplateSyncHandler(null);
       fingerprintService.stopAcquisition();
       setAutoListeningActive(false);
     };
@@ -2316,6 +2280,47 @@ export default function App() {
       setIsSyncingMembersCloud(false);
     }
   };
+
+  const handleManualSyncFingerprints = async () => {
+    if (isSyncingTemplates) return;
+    setIsSyncingTemplates(true);
+    try {
+      let currentMembers = scopedMembersRef.current || [];
+      let currentExtras = gymStateRef.current?.memberFingerprints || [];
+      if (isSupabaseConfigured()) {
+        const refreshed = await pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug });
+        if (refreshed?.ok) {
+          mergeCloudDataIntoState(refreshed);
+          setCloudReachable(true);
+          if (Array.isArray(refreshed.members)) {
+            currentMembers = filterCollectionByGymId(refreshed.members, activeGymId);
+          }
+          if (Array.isArray(refreshed.memberFingerprints)) {
+            currentExtras = refreshed.memberFingerprints;
+          }
+        }
+      }
+      const indexed = await fingerprintService.reloadTemplates({
+        gymId: activeGymId,
+        members: currentMembers,
+        memberFingerprints: currentExtras,
+        graceRuleEnabled: Boolean(gymStateRef.current?.graceRuleEnabled),
+        graceDaysLimit: Number(gymStateRef.current?.graceDaysLimit) || 1,
+      });
+      await mirrorMembersAndFingerprintsToIndexedDB(activeGymId, currentMembers, currentExtras);
+      const count = Array.isArray(indexed)
+        ? indexed.length
+        : fingerprintService.getState().ramTemplatesCount;
+      showToast(
+        `Huellas sincronizadas: ${count} plantilla${count === 1 ? '' : 's'} activa${count === 1 ? '' : 's'}.`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error sincronizando huellas desde Supabase.');
+    } finally {
+      setIsSyncingTemplates(false);
+    }
+  };
+  handleManualSyncFingerprintsRef.current = handleManualSyncFingerprints;
 
   const handleChangeConnectivityMode = (nextMode) => {
     const clean = saveConnectivityMode(nextMode);
@@ -3348,26 +3353,21 @@ export default function App() {
         }
         return { ok: true, ...result, gateOpened: Boolean(bridgeVer.gateOpened) };
       }
+      const unrecognizedMsg = 'Huella no reconocida — apoya el dedo plano y firme de nuevo';
       broadcastJsoCheckinDisplay({
         memberId: '',
-        nombre: 'Huella nueva detectada',
-        motivo: 'Torniquete cerrado · Selecciona al socio para vincularla.',
+        nombre: 'Huella no reconocida',
+        motivo: 'Torniquete cerrado · Apoya el dedo plano y firme de nuevo.',
         status: 'unknown',
         timestamp: Date.now(),
       });
-      const capturedTpl =
-        bridgeVer?.templateBase64 || bridgeVer?.template || bridgeVer?.sample || preCapturedSample || '';
-      setPendingUnknownFingerprint({
-        templateBase64: capturedTpl,
-        template: capturedTpl,
-        sample: bridgeVer?.sample || capturedTpl,
-        huellaId: bridgeVer?.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-      });
+      setAutoUnrecognizedAlert(unrecognizedMsg);
+      setTimeout(() => setAutoUnrecognizedAlert(''), 3000);
       return {
         ok: false,
         allowed: false,
         unrecognized: true,
-        message: 'Huella nueva detectada · Selecciona al socio para vincularla.',
+        message: unrecognizedMsg,
       };
     }
 
@@ -4553,6 +4553,9 @@ export default function App() {
         isSyncingMembersCloud={isSyncingMembersCloud}
         hardwareStatus={nativeHardwareStatus}
         fingerprintState={fingerprintState}
+        ramTemplatesCount={fingerprintState?.ramTemplatesCount || 0}
+        syncingTemplates={isSyncingTemplates || Boolean(fingerprintState?.syncingTemplates)}
+        onSyncFingerprints={handleManualSyncFingerprints}
         onRestartFingerprintReader={async () => {
           await fingerprintService.restartReader();
         }}
@@ -4757,6 +4760,12 @@ export default function App() {
             }}
             onSaveMember={handleSaveMemberFromReception}
             onRegisterFingerprint={async (payload) => {
+              const tpl = String(payload?.huellaTemplate || '').trim();
+              if (!tpl || tpl.length <= 20) {
+                const invalidMsg = 'Plantilla biométrica inválida o incompleta. Intenta capturar 3 toques nuevamente.';
+                showToast({ message: invalidMsg, variant: 'error', durationMs: 4000 });
+                return { ok: false, message: invalidMsg };
+              }
               const prevMember = (gymStateRef.current?.members || []).find(
                 (m) => m.id === payload?.memberId
               );
@@ -4780,19 +4789,16 @@ export default function App() {
                   graceRuleEnabled: Boolean(ok.graceRuleEnabled),
                   graceDaysLimit: Number(ok.graceDaysLimit) || 1,
                 });
-                const tpl = String(payload.huellaTemplate || '').trim();
                 const fpId = String(payload.huellaId || '').trim();
-                if (tpl) {
-                  syncNativeMemberTemplate({
-                    memberId: payload.memberId,
-                    memberName: updatedMember?.nombre || updatedMember?.name || 'Socio',
-                    status: updatedMember?.status || 'active',
-                    fingerprint_template: tpl,
-                    fingerprintId: fpId,
-                    slot: resolvedSlot,
-                    gymId: updatedMember?.gym_id || activeGymId,
-                  });
-                }
+                syncNativeMemberTemplate({
+                  memberId: payload.memberId,
+                  memberName: updatedMember?.nombre || updatedMember?.name || 'Socio',
+                  status: updatedMember?.status || 'active',
+                  fingerprint_template: tpl,
+                  fingerprintId: fpId,
+                  slot: resolvedSlot,
+                  gymId: updatedMember?.gym_id || activeGymId,
+                });
                 if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
                   const cloudRes = await saveMemberFingerprintToCloud({
                     memberId: payload.memberId,
@@ -4959,6 +4965,10 @@ export default function App() {
             isAdmin={isAdmin}
             localBridgeOnline={localBridgeOnline}
             bridgeStatus={bridgeStatus}
+            fingerprintState={fingerprintState}
+            ramTemplatesCount={fingerprintState?.ramTemplatesCount || 0}
+            syncingTemplates={isSyncingTemplates || Boolean(fingerprintState?.syncingTemplates)}
+            onSyncFingerprints={handleManualSyncFingerprints}
             autoCheckinEnabled={autoCheckinEnabled}
             onToggleAutoCheckin={(nextVal) => {
               userOverrodeAutoRef.current = true;
@@ -4980,14 +4990,11 @@ export default function App() {
             }}
             onSimulateCheckIn={handleSimulateCheckIn}
             onPhysicalFingerprintCheckIn={handlePhysicalFingerprintCheckIn}
-            onSimulateUnmatchedFingerprint={(scan = {}) => {
-              const tpl = scan?.templateBase64 || scan?.template || scan?.sample || '';
-              setPendingUnknownFingerprint({
-                templateBase64: tpl,
-                template: tpl,
-                sample: scan?.sample || tpl,
-                huellaId: scan?.huellaId || `FP-${Date.now().toString().slice(-6)}`,
-              });
+            onSimulateUnmatchedFingerprint={() => {
+              const msg = 'Huella no reconocida — apoya el dedo plano y firme de nuevo';
+              setAutoUnrecognizedAlert(msg);
+              showToast(msg);
+              setTimeout(() => setAutoUnrecognizedAlert(''), 3000);
             }}
             onAutoFingerprintAccess={({ memberId }) =>
               handleSimulateCheckIn({

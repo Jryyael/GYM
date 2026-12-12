@@ -83,6 +83,9 @@ export default function Navbar({
   isSyncingMembersCloud = false,
   hardwareStatus = null,
   fingerprintState = null,
+  ramTemplatesCount = 0,
+  syncingTemplates = false,
+  onSyncFingerprints,
   onRestartFingerprintReader,
   onReleaseAndRestartReader,
   pendingCoachRequestsCount = 0,
@@ -250,13 +253,8 @@ export default function Navbar({
     const timer = setTimeout(() => setDebouncedFpDisconnected(true), 1500);
     return () => clearTimeout(timer);
   }, [canUseHardwareBridge, usbConnected]);
-  const hardwareNotDetected = canUseHardwareBridge && !hasHardwareBridgeActive;
-  const usbLabel = hardwareNotDetected
-    ? 'Hardware local no detectado en este equipo'
-    : usbConnected
-    ? `USB: ${liveNativeHw?.readerLabel || 'DigitalPersona U.are.U 4500'} ✓`
-    : 'USB: Desconectado';
 
+  const [debouncedTurnDisconnected, setDebouncedTurnDisconnected] = useState(false);
   const turnstileUsb = gymConfig?.turnstileUsb || {};
   const { label: rawTurnLabel, connected: rawTurnConnected } = getTurnstileBadgeInfo(turnstileUsb);
   const turnConnected =
@@ -265,6 +263,21 @@ export default function Navbar({
     (liveNativeHw && typeof liveNativeHw.turnstileConnected === 'boolean'
       ? liveNativeHw.turnstileConnected
       : rawTurnConnected);
+  useEffect(() => {
+    if (!canUseHardwareBridge || turnConnected) {
+      setDebouncedTurnDisconnected(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setDebouncedTurnDisconnected(true), 1500);
+    return () => clearTimeout(timer);
+  }, [canUseHardwareBridge, turnConnected]);
+  const hardwareNotDetected = canUseHardwareBridge && !hasHardwareBridgeActive;
+  const usbLabel = hardwareNotDetected
+    ? 'Hardware local no detectado en este equipo'
+    : usbConnected
+    ? `USB: ${liveNativeHw?.readerLabel || 'DigitalPersona U.are.U 4500'} ✓`
+    : 'USB: Desconectado';
+
   const turnLabel = hardwareNotDetected
     ? 'Hardware local no detectado en este equipo'
     : liveNativeHw && typeof liveNativeHw.turnstileConnected === 'boolean'
@@ -497,6 +510,7 @@ export default function Navbar({
                 {peripheralItems.map((hw) => {
                   const HwIcon = hw.icon;
                   const isFingerprint = hw.id === 'fingerprint';
+                  const isTurnstile = hw.id === 'turnstile';
                   const fpReconnecting =
                     isFingerprint &&
                     Boolean(
@@ -504,8 +518,11 @@ export default function Navbar({
                         fingerprintState?.restartPending ||
                         (!hw.connected && !debouncedFpDisconnected)
                     );
+                  const turnReconnecting = isTurnstile && !hw.connected && !debouncedTurnDisconnected;
                   const fpStatusLabel = fpReconnecting
                     ? 'Reconectando lector...'
+                    : turnReconnecting
+                    ? 'Verificando puerto COM...'
                     : hw.connected
                     ? 'Conectado'
                     : hardwareNotDetected
@@ -519,7 +536,7 @@ export default function Navbar({
                       title={`${hw.label}: ${fpStatusLabel}`}
                       aria-label={`${hw.label}: ${fpStatusLabel}`}
                       className={`h-6 w-6 inline-flex items-center justify-center rounded-md border transition cursor-pointer ${
-                        fpReconnecting
+                        fpReconnecting || turnReconnecting
                           ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 animate-pulse'
                           : hw.connected
                           ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 hover:bg-emerald-500/30'
@@ -530,6 +547,30 @@ export default function Navbar({
                     </button>
                   );
                 })}
+                {canUseHardwareBridge && (
+                  <span
+                    title="Plantillas biométricas cargadas en memoria RAM del lector"
+                    className="hidden sm:inline-flex items-center rounded-md border border-zinc-700 bg-zinc-900/90 px-1.5 py-0.5 text-[10px] font-mono font-bold text-emerald-300"
+                  >
+                    {ramTemplatesCount || fingerprintState?.ramTemplatesCount || 0} huellas activas
+                  </span>
+                )}
+                {canUseHardwareBridge && onSyncFingerprints && (
+                  <button
+                    type="button"
+                    disabled={Boolean(syncingTemplates || fingerprintState?.syncingTemplates)}
+                    onClick={onSyncFingerprints}
+                    title="Descargar huellas desde Supabase y recargar el comparador biométrico"
+                    className="whitespace-nowrap inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-bold text-zinc-100 hover:bg-zinc-800 hover:text-white disabled:opacity-50 transition cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`h-2.5 w-2.5 shrink-0 text-emerald-400 ${
+                        syncingTemplates || fingerprintState?.syncingTemplates ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span className="hidden md:inline">Sincronizar huellas</span>
+                  </button>
+                )}
                 {canUseHardwareBridge && (onReleaseAndRestartReader || onRestartFingerprintReader) && (
                   <button
                     type="button"
