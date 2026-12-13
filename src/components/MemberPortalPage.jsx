@@ -76,6 +76,7 @@ import {
   fetchMemberEffectiveRoutineFromCloud,
   fetchMembershipPlansFromCloud,
   fetchStreakRoulettesFromCloud,
+  fetchWorkoutSessionsWallFromCloud,
   finalizeStreakRouletteSpinInCloud,
   isSupabaseConfigured,
   loadCachedGymBranding,
@@ -91,6 +92,7 @@ import {
   saveWorkoutSessionWithPhotoToCloud,
   spinStreakRouletteInCloud,
   subscribeRealtimeMemberPortal,
+  toggleWorkoutSessionFireInCloud,
   uploadMemberAvatarToStorageAndCloud,
   upsertMemberRoutineInCloud,
 } from '../services/syncEngine';
@@ -606,6 +608,58 @@ export default function MemberPortalPage({
     initialRoutineSubTab === 'progreso' || initialRoutineSubTab === 'peso' ? 'progreso' : 'hoy'
   ); // 'hoy' | 'progreso'
   const [communityScope, setCommunityScope] = useState('mes'); // 'mes' | 'historico'
+  const [communityTabMode, setCommunityTabMode] = useState('ranking'); // 'ranking' | 'muro'
+  const [workoutWallSessions, setWorkoutWallSessions] = useState([]);
+  const [isLoadingWorkoutWall, setIsLoadingWorkoutWall] = useState(false);
+
+  const loadWorkoutWall = useCallback(async () => {
+    if (!hasCloudPortal) return;
+    setIsLoadingWorkoutWall(true);
+    try {
+      const res = await fetchWorkoutSessionsWallFromCloud(gymId);
+      if (res?.ok && Array.isArray(res.sessions)) {
+        setWorkoutWallSessions(res.sessions);
+      }
+    } finally {
+      setIsLoadingWorkoutWall(false);
+    }
+  }, [hasCloudPortal, gymId]);
+
+  useEffect(() => {
+    if (!hasCloudPortal || !sessionMemberId) return undefined;
+    loadWorkoutWall();
+    const timer = setInterval(loadWorkoutWall, 45000);
+    return () => clearInterval(timer);
+  }, [hasCloudPortal, sessionMemberId, loadWorkoutWall]);
+
+  const handleToggleWorkoutWallFire = async (sessionItem) => {
+    const sid = String(sessionItem?.id || '');
+    const actorId = String(rawMember?.id || sessionMemberId || '');
+    if (!sid || !actorId) return;
+    const actorsList = Array.isArray(sessionItem?.fireActors) ? sessionItem.fireActors : [];
+    const alreadyReacted = actorsList.includes(actorId);
+    setWorkoutWallSessions((prev) =>
+      prev.map((row) => {
+        if (String(row.id) !== sid) return row;
+        const curr = Array.isArray(row.fireActors) ? row.fireActors : [];
+        const nextActors = alreadyReacted
+          ? curr.filter((x) => x !== actorId)
+          : Array.from(new Set([...curr, actorId]));
+        return {
+          ...row,
+          fireActors: nextActors,
+          fireCount: nextActors.length,
+        };
+      })
+    );
+    await toggleWorkoutSessionFireInCloud({
+      sessionId: sid,
+      gymId,
+      memberId: actorId,
+      memberName: rawMember?.nombre || rawMember?.name || 'Socio',
+      remove: alreadyReacted,
+    });
+  };
   const [restDurationSecs, setRestDurationSecs] = useState(() => {
     try {
       const saved =
@@ -4122,7 +4176,9 @@ export default function MemberPortalPage({
           memberName: member.nombre || member.name || 'Socio',
           gymId,
           exercisesCompleted: doneCount > 0 ? doneCount : activeExercises.length,
-        }).catch(() => {});
+        })
+          .then(() => loadWorkoutWall())
+          .catch(() => {});
       }
       if (!blob) {
         triggerSelfiePngDownload(finishCanvasRef.current);
@@ -4171,7 +4227,9 @@ export default function MemberPortalPage({
         memberName: member.nombre || member.name || 'Socio',
         gymId,
         exercisesCompleted: doneCount > 0 ? doneCount : activeExercises.length,
-      }).catch(() => {});
+      })
+        .then(() => loadWorkoutWall())
+        .catch(() => {});
     }
     setWorkoutFinishModalOpen(false);
     setSelfiePreviewDataUrl('');
@@ -6439,9 +6497,162 @@ export default function MemberPortalPage({
           </div>
         )}
 
-        {/* ==================== TAB 4: COMUNIDAD (RANKING DE RACHAS) ==================== */}
+        {/* ==================== TAB 4: COMUNIDAD (RANKING DE RACHAS + MURO SOCIAL) ==================== */}
         {activeTab === 'comunidad' && (
           <div className="space-y-3.5">
+            {/* Switch Comunidad: Salón de la Fama | Muro de Logros 🔥 */}
+            <div className="flex justify-center">
+              <div className="inline-flex rounded-2xl border border-zinc-800 bg-[#121215] p-1 text-xs font-black">
+                <button
+                  type="button"
+                  onClick={() => setCommunityTabMode('ranking')}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 transition cursor-pointer ${
+                    communityTabMode === 'ranking'
+                      ? 'bg-[#DC2626] text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Trophy className="h-3.5 w-3.5" /> Salón de la Fama
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCommunityTabMode('muro');
+                    loadWorkoutWall();
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 transition cursor-pointer ${
+                    communityTabMode === 'muro'
+                      ? 'bg-[#DC2626] text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Flame className="h-3.5 w-3.5" /> Muro del Día ({workoutWallSessions.filter((s) => getMexicoDateString(s.completed_at) === todayISO).length})
+                </button>
+              </div>
+            </div>
+
+            {communityTabMode === 'muro' ? (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <div>
+                    <h2 className="text-base font-black text-white flex items-center gap-1.5">
+                      <Flame className="h-4 w-4 text-[#DC2626]" /> Muro Social Post-Entreno
+                    </h2>
+                    <p className="text-[11px] text-zinc-400">
+                      Fotos y rutinas completadas en {gym?.nombreGym || 'BLACK HORSE'} ({todayISO}).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={loadWorkoutWall}
+                    disabled={isLoadingWorkoutWall}
+                    className="rounded-xl border border-zinc-800 bg-[#141417] p-2 text-zinc-300 hover:text-white cursor-pointer"
+                    aria-label="Actualizar muro social"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${isLoadingWorkoutWall ? 'animate-spin text-[#DC2626]' : ''}`} />
+                  </button>
+                </div>
+
+                {(() => {
+                  const todayPosts = workoutWallSessions.filter(
+                    (s) => getMexicoDateString(s.completed_at) === todayISO
+                  );
+                  const displayPosts = todayPosts.length > 0 ? todayPosts : workoutWallSessions;
+                  if (displayPosts.length === 0) {
+                    return (
+                      <div className="rounded-3xl border border-zinc-800 bg-[#141417] p-6 text-center space-y-2">
+                        <Camera className="h-8 w-8 text-zinc-600 mx-auto" />
+                        <div className="text-sm font-black text-white">
+                          Aún no hay logros publicados hoy
+                        </div>
+                        <p className="text-xs text-zinc-400">
+                          Al terminar tu rutina toca <strong>Finalizar Entrenamiento y Tomar Foto</strong> para inaugurar el muro de hoy.
+                        </p>
+                      </div>
+                    );
+                  }
+                  const viewerId = String(member?.id || sessionMemberId || '');
+                  return (
+                    <div className="space-y-3">
+                      {displayPosts.map((post) => {
+                        const postDate = getMexicoDateString(post.completed_at);
+                        const isTodayPost = postDate === todayISO;
+                        const postAuthor = effectiveMembersList.find(
+                          (m) => String(m.id) === String(post.member_id)
+                        );
+                        const fireActors = Array.isArray(post.fireActors) ? post.fireActors : [];
+                        const reactedByMe = fireActors.includes(viewerId);
+                        const fireTotal = Number(post.fireCount ?? fireActors.length) || 0;
+                        const timeLabel = post.completed_at
+                          ? new Intl.DateTimeFormat('es-MX', {
+                              timeZone: 'America/Mexico_City',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              hour12: true,
+                            }).format(new Date(post.completed_at))
+                          : '';
+
+                        return (
+                          <article
+                            key={post.id}
+                            className="rounded-3xl border border-zinc-800 bg-[#141417] overflow-hidden shadow-lg"
+                          >
+                            <div className="px-4 py-3 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                {postAuthor?.fotoUrl || postAuthor?.photo_url ? (
+                                  <SafeImage
+                                    src={postAuthor.fotoUrl || postAuthor.photo_url}
+                                    fallbackLabel={post.member_name}
+                                    className="h-9 w-9 rounded-full border border-zinc-700 object-cover shrink-0"
+                                  />
+                                ) : (
+                                  <div className="h-9 w-9 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
+                                    {String(post.member_name || 'AT').slice(0, 2).toUpperCase()}
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="text-xs font-black text-white truncate">
+                                    {post.member_name || 'Atleta Black Horse'}
+                                  </div>
+                                  <div className="text-[11px] text-zinc-400">
+                                    {isTodayPost ? `Hoy · ${timeLabel}` : `${postDate} · ${timeLabel}`} ·{' '}
+                                    {Number(post.exercises_completed) || 0} ejercicios
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleWorkoutWallFire(post)}
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-black transition cursor-pointer ${
+                                  reactedByMe
+                                    ? 'border-[#DC2626] bg-[#DC2626] text-white shadow-sm'
+                                    : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-[#DC2626]'
+                                }`}
+                              >
+                                <Flame className={`h-3.5 w-3.5 ${reactedByMe ? 'text-amber-300' : 'text-orange-400'}`} />
+                                <span className="font-mono">{fireTotal}</span>
+                              </button>
+                            </div>
+
+                            {post.photo_url && (
+                              <div className="bg-black border-t border-zinc-800">
+                                <img
+                                  src={post.photo_url}
+                                  alt={`Entreno de ${post.member_name || 'Atleta'}`}
+                                  loading="lazy"
+                                  className="w-full max-h-96 object-cover"
+                                />
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </section>
+            ) : (
+              <>
             {/* Título Centrado Dorado Metálico */}
             <div className="flex justify-center pt-0.5">
               <h1 className="text-center text-xl sm:text-2xl font-black tracking-tight flex items-center justify-center gap-2">
@@ -6635,6 +6846,8 @@ export default function MemberPortalPage({
                 <div className="text-[10px] text-zinc-400">de {myPosition.totalMembers}</div>
               </div>
             </section>
+              </>
+            )}
           </div>
         )}
 

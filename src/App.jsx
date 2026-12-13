@@ -299,7 +299,32 @@ export default function App() {
   const [loginRouteMode, setLoginRouteMode] = useState(Boolean(initialRoute.loginOnly));
   const [adminMasterRouteMode, setAdminMasterRouteMode] = useState(false);
   const [jriCommandMode, setJriCommandMode] = useState(initialRoute.mode === 'superadmin');
-  const [activeTenantSlug, setActiveTenantSlug] = useState(initialRoute.gymSlug || 'default');
+  const [superAdminImpersonate, setSuperAdminImpersonate] = useState(() => {
+    try {
+      if (typeof window === 'undefined' || !window.sessionStorage) return null;
+      const raw = window.sessionStorage.getItem('bh_superadmin_impersonate');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [activeTenantSlug, setActiveTenantSlug] = useState(() => {
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        initialRoute.mode === 'admin' &&
+        (initialRoute.gymSlug || 'default') === 'default' &&
+        window.sessionStorage
+      ) {
+        const raw = window.sessionStorage.getItem('bh_superadmin_impersonate');
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (parsed?.slug) return parsed.slug;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return initialRoute.gymSlug || 'default';
+  });
   const [tenantLookupDone, setTenantLookupDone] = useState(
     () => (initialRoute.gymSlug || 'default') === 'default'
   );
@@ -584,7 +609,24 @@ export default function App() {
       return undefined;
     }
     const freshSess = loadStaffSession();
-    setStaffSession(freshSess);
+    let impersonatedSess = null;
+    try {
+      const rawImp = window.sessionStorage?.getItem('bh_superadmin_impersonate');
+      const imp = rawImp ? JSON.parse(rawImp) : null;
+      if (imp?.gymId && !freshSess?.userId) {
+        impersonatedSess = saveStaffSession({
+          userId: 'super-admin-impersonate',
+          email: imp.email || 'superadmin@blackhorse.app',
+          nombre: 'Super Admin (Dueño)',
+          rol: 'Admin',
+          gym_id: imp.gymId,
+          nombreGym: imp.gymName || imp.slug || 'BLACK HORSE',
+        });
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setStaffSession(freshSess || impersonatedSess);
     setAuthReady(true);
 
     const handleWindowCloseCleanup = () => {
@@ -2396,20 +2438,26 @@ export default function App() {
   const handleConfirmAllPaymentNotices = () => {
     const pendingSnapshot = scopedPaymentNotices.filter((n) => n.estado === 'pendiente');
     const ok = applyServiceTransition(confirmAllMemberPaymentNotices, {});
-    if (ok && pendingSnapshot.length > 0) {
-      if (!isOfflineEffective && backendOnline) {
-        backendSync.confirmAllPaymentNotices();
-      } else {
-        for (const notice of pendingSnapshot) {
-          syncOrQueueOperation('RENEW_MEMBER', {
-            memberId: notice.memberId,
-            tipo: String(notice.tarifa || 'mensualidad').toLowerCase(),
-            metodo: String(notice.metodoPago || 'efectivo').toLowerCase(),
-            montoMXN: notice.montoMXN,
-          });
+      if (ok && pendingSnapshot.length > 0) {
+        const collectorName = activeUser?.nombre || staffSession?.nombre || 'Admin';
+        const collectorRole = activeUser?.rol || staffSession?.rol || 'Admin';
+        if (!isOfflineEffective && backendOnline) {
+          backendSync.confirmAllPaymentNotices();
+        } else {
+          for (const notice of pendingSnapshot) {
+            syncOrQueueOperation('RENEW_MEMBER', {
+              id: ensureValidUuid(),
+              gym_id: activeGymId,
+              memberId: notice.memberId,
+              tipo: String(notice.tarifa || 'mensualidad').toLowerCase(),
+              metodo: String(notice.metodoPago || 'efectivo').toLowerCase(),
+              montoMXN: notice.montoMXN,
+              collected_by_name: collectorName,
+              collected_by_role: collectorRole,
+            });
+          }
         }
       }
-    }
   };
 
   const handleLogPortalExercise = async (payload, portalToken = '') => {
@@ -3865,16 +3913,21 @@ export default function App() {
       );
       if (catalogItems.length > 0) {
         const nowSaleIso = new Date().toISOString();
+        const collectorName = activeUser?.nombre || staffSession?.nombre || 'Admin';
+        const collectorRole = activeUser?.rol || staffSession?.rol || 'Admin';
         syncOrQueueOperation(
           'POS_SALE',
           {
             id: ensureValidUuid(),
+            gym_id: activeGymId,
             items: catalogItems,
             metodo: payload.method,
             totalMXN: catalogItems.reduce(
               (s, it) => s + Number(it.subtotal || it.price * it.qty || 0),
               0
             ),
+            collected_by_name: collectorName,
+            collected_by_role: collectorRole,
             fecha: nowSaleIso.slice(0, 10),
             hora: nowSaleIso.slice(11, 16),
             updated_at: nowSaleIso,
@@ -3886,12 +3939,17 @@ export default function App() {
         if (!mItem.memberId) return;
         const updatedM = (ok.members || []).find((m) => m.id === mItem.memberId);
         const nowRenewIso = new Date().toISOString();
+        const collectorName = activeUser?.nombre || staffSession?.nombre || 'Admin';
+        const collectorRole = activeUser?.rol || staffSession?.rol || 'Admin';
         const renewPayload = {
           id: ensureValidUuid(),
+          gym_id: activeGymId,
           memberId: mItem.memberId,
           feeType: mItem.planName || mItem.planId || 'Mensualidad',
           amount: Number(mItem.amount ?? mItem.precioMXN) || 0,
           method: payload.method || mItem.paymentMethod || 'Efectivo',
+          collected_by_name: collectorName,
+          collected_by_role: collectorRole,
           memberSnapshot: updatedM || null,
           fecha: nowRenewIso.slice(0, 10),
           hora: nowRenewIso.slice(11, 16),
@@ -4252,6 +4310,63 @@ export default function App() {
     if (isPrivateSuperAdminPath) {
       return (
         <SuperAdminPage
+          onEnterGymAsOwner={(gymObj) => {
+            const targetId = String(gymObj?.id || gymObj?.gym_id || 'default');
+            const targetSlug = String(gymObj?.slug || targetId || 'default').toLowerCase();
+            const targetName = String(gymObj?.name || gymObj?.nombreGym || targetSlug);
+            const impPayload = {
+              gymId: targetId,
+              slug: targetSlug,
+              gymName: targetName,
+              startedAt: Date.now(),
+            };
+            try {
+              window.sessionStorage?.setItem(
+                'bh_superadmin_impersonate',
+                JSON.stringify(impPayload)
+              );
+            } catch {
+              // ignore storage errors
+            }
+            setSuperAdminImpersonate(impPayload);
+            const impSess = saveStaffSession({
+              userId: 'super-admin-impersonate',
+              email: 'superadmin@blackhorse.app',
+              nombre: 'Super Admin (Dueño)',
+              rol: 'Admin',
+              gym_id: targetId,
+              nombreGym: targetName,
+            });
+            setStaffSession(impSess);
+            commitGymState((prev) => {
+              const switched =
+                prev.gymConfig?.gym_id !== targetId
+                  ? switchActiveGymWorkspace(prev, targetId).state
+                  : prev;
+              return {
+                ...switched,
+                gymConfig: {
+                  ...switched.gymConfig,
+                  gym_id: targetId,
+                  slug: targetSlug,
+                  nombreGym: targetName,
+                },
+              };
+            });
+            setActiveTenantSlug(targetSlug === 'default' || targetId === 'default' ? 'default' : targetSlug);
+            setLoginRouteMode(false);
+            setPortalMode(false);
+            setCoachMode(false);
+            setMonitorMode(false);
+            setJriCommandMode(false);
+            if (typeof window !== 'undefined' && window.history?.pushState) {
+              const targetUrl =
+                targetSlug === 'default' || targetId === 'default'
+                  ? '/admin'
+                  : `/gym/${targetSlug}/admin`;
+              window.history.pushState({}, '', targetUrl);
+            }
+          }}
           onExitToPublicLogin={() => {
             setJriCommandMode(false);
             if (typeof window !== 'undefined' && window.history?.pushState) {
@@ -4389,7 +4504,7 @@ export default function App() {
           activeGymRecord.suspended))
   );
 
-  if (isActiveGymSuspended) {
+  if (isActiveGymSuspended && !superAdminImpersonate) {
     return (
       <div className="min-h-screen w-full bg-[#F8F9FA] text-[#0A0A0A] flex items-center justify-center p-6">
         <div className="w-full max-w-md rounded-2xl border border-red-300 bg-white p-6 sm:p-8 text-center space-y-4 shadow-lg">
@@ -4529,6 +4644,38 @@ export default function App() {
       style={theme?.cssVars}
       className="bh-light-shell min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#F8FAFC] text-[#0F172A]"
     >
+      {superAdminImpersonate && (
+        <div className="bg-[#09090B] text-white border-b border-[#DC2626] px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 font-bold">
+            <span className="rounded bg-[#DC2626] px-2 py-0.5 text-[10px] font-black uppercase">
+              MODO SUPER ADMIN
+            </span>
+            <span>
+              Viendo como dueño: <strong>{superAdminImpersonate.gymName}</strong> (
+              <span className="font-mono">{activeGymId}</span>)
+              {isActiveGymSuspended ? ' · ⚠️ SUSPENDIDO' : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                window.sessionStorage?.removeItem('bh_superadmin_impersonate');
+              } catch {
+                // ignore
+              }
+              setSuperAdminImpersonate(null);
+              setJriCommandMode(true);
+              if (typeof window !== 'undefined' && window.history?.pushState) {
+                window.history.pushState({}, '', '/super-admin');
+              }
+            }}
+            className="rounded-lg bg-[#DC2626] px-3 py-1 font-black text-white hover:bg-red-700 cursor-pointer"
+          >
+            ← Volver a /super-admin
+          </button>
+        </div>
+      )}
       <Navbar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
@@ -4739,10 +4886,14 @@ export default function App() {
                 syncOrQueueOperation(
                   'RENEW_MEMBER',
                   {
+                    id: ensureValidUuid(),
+                    gym_id: activeGymId,
                     memberId: notice.memberId,
                     tipo: String(notice.tarifa || 'mensualidad').toLowerCase(),
                     metodo: String(notice.metodoPago || 'efectivo').toLowerCase(),
                     montoMXN: notice.montoMXN,
+                    collected_by_name: activeUser?.nombre || staffSession?.nombre || 'Admin',
+                    collected_by_role: activeUser?.rol || staffSession?.rol || 'Admin',
                   },
                   () =>
                     backendSync.confirmPaymentNotice(notice.id, {

@@ -37,6 +37,7 @@ import { loadHardwareConfig, saveHardwareConfig } from '../services/hardwareConf
 import {
   fetchGymFeedbackFromCloud,
   fetchGymMachinesFromCloud,
+  getSupabaseClient,
   isSupabaseConfigured,
   markMachineRepairedInCloud,
   resolveGymFeedbackInCloud,
@@ -47,13 +48,18 @@ import {
   buildPricesMapFromPlans,
   computeMembershipExpiryISO,
   enrichMember,
+  getMexicoDateString,
   normalizeMembershipPlans,
   normalizeText,
   resolveAdminMemberCardStatus,
   sortMembersByUrgency,
   toISODate,
 } from '../utils/memberEnrich';
-import { analyzeWorkoutProgressAndStaleSessions } from '../utils/attendanceUtils';
+import {
+  analyzeWorkoutProgressAndStaleSessions,
+  buildRetentionFollowupMessage,
+  computeRetentionRadar,
+} from '../utils/attendanceUtils';
 import QRCode from 'qrcode';
 import {
   PUBLIC_MEMBER_PORTAL_URL,
@@ -298,10 +304,55 @@ export default function CashAndMembersPage({
         (f) =>
           String(f.status || 'pendiente').toLowerCase() === 'pendiente' &&
           f.sender_role !== 'coach' &&
-          !/fallo de m[aá]quina/i.test(String(f.category || ''))
+          !/fallo de m[aá]quina/i.test(String(f.category || '')) &&
+          String(f.category || '') !== 'workout_fire'
       ),
     [cloudFeedbackItems]
   );
+
+  // Radar de Retención y Fuga: Socios en Riesgo (7+ días sin check-in) y Por Vencer (<=3 días)
+  const retentionRadar = useMemo(
+    () => computeRetentionRadar(members, getMexicoDateString()),
+    [members]
+  );
+  const [radarCopyFeedback, setRadarCopyFeedback] = useState('');
+  const handleRadarAction = async (targetMember, reason, actionType = 'copy') => {
+    const msg = buildRetentionFollowupMessage(
+      targetMember,
+      reason,
+      gymConfig?.nombreGym || 'BLACK HORSE'
+    );
+    try {
+      await navigator.clipboard?.writeText(msg);
+    } catch {
+      // ignore clipboard errors
+    }
+    if (actionType === 'push') {
+      const client = getSupabaseClient();
+      if (client && isSupabaseConfigured()) {
+        const { data } = await client
+          .from('push_subscriptions')
+          .select('id')
+          .eq('member_id', targetMember.id)
+          .limit(1);
+        if (Array.isArray(data) && data.length > 0) {
+          fetch('/api/send-push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ memberId: targetMember.id, message: msg }),
+          }).catch(() => {});
+          setRadarCopyFeedback(`Push disparado y mensaje copiado para ${targetMember.nombre}`);
+          setTimeout(() => setRadarCopyFeedback(''), 3500);
+          return;
+        }
+      }
+      setRadarCopyFeedback(`Sin Push activo en su celular · Mensaje copiado para ${targetMember.nombre}`);
+      setTimeout(() => setRadarCopyFeedback(''), 3500);
+      return;
+    }
+    setRadarCopyFeedback(`Mensaje de seguimiento copiado para ${targetMember.nombre}`);
+    setTimeout(() => setRadarCopyFeedback(''), 3000);
+  };
 
   const handleMarkMachineRepaired = async (entry) => {
     if (resolvingFeedbackId) return;
@@ -1893,6 +1944,91 @@ export default function CashAndMembersPage({
                       )}
                     </div>
                   ))
+                )}
+              </div>
+
+              {/* Radar de Retención y Fuga (7+ días sin check-in & <=3 días por vencer) */}
+              <div className="space-y-2 pt-2 border-t border-neutral-100">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-700">
+                    Radar de Retención y Fuga
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold">
+                    <span className="rounded bg-rose-100 text-rose-800 px-1.5 py-0.5">
+                      Riesgo 7+d: {retentionRadar.atRisk.length}
+                    </span>
+                    <span className="rounded bg-amber-100 text-amber-800 px-1.5 py-0.5">
+                      Vencen ≤3d: {retentionRadar.expiringSoon.length}
+                    </span>
+                  </div>
+                </div>
+                {radarCopyFeedback && (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900">
+                    {radarCopyFeedback}
+                  </div>
+                )}
+                {retentionRadar.atRisk.slice(0, 5).map((m) => (
+                  <div
+                    key={`risk-${m.id}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/40 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-neutral-950 truncate">{m.nombre}</div>
+                      <div className="text-[11px] text-rose-700 font-semibold">
+                        {m.daysSinceCheckin}d sin check-in · Racha {m.streak || 0}d
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleRadarAction(m, 'at_risk', 'copy')}
+                        className="rounded-lg border border-neutral-300 bg-white px-2 py-1 text-[10px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                      >
+                        Copiar msg
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRadarAction(m, 'at_risk', 'push')}
+                        className="rounded-lg bg-[#E10600] px-2 py-1 text-[10px] font-bold text-white hover:bg-red-700 cursor-pointer"
+                      >
+                        Push
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {retentionRadar.expiringSoon.slice(0, 4).map((m) => (
+                  <div
+                    key={`radar-exp-${m.id}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-neutral-950 truncate">{m.nombre}</div>
+                      <div className="text-[11px] text-amber-800 font-semibold">
+                        Por vencer en {m.daysLeft}d ({m.expiryISO})
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleRadarAction(m, 'expiring_soon', 'copy')}
+                        className="rounded-lg border border-neutral-300 bg-white px-2 py-1 text-[10px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                      >
+                        Copiar msg
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRadarAction(m, 'expiring_soon', 'push')}
+                        className="rounded-lg bg-[#E10600] px-2 py-1 text-[10px] font-bold text-white hover:bg-red-700 cursor-pointer"
+                      >
+                        Push
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {retentionRadar.atRisk.length === 0 && retentionRadar.expiringSoon.length === 0 && (
+                  <p className="text-xs text-neutral-400 py-1">
+                    Sin socios en riesgo ni por vencer en los próximos 3 días.
+                  </p>
                 )}
               </div>
 

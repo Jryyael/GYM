@@ -877,3 +877,77 @@ export function buildAutoClosedIncompleteRoutine(routine, staleDates = [], today
     completedDays: prevCompletedDays,
   };
 }
+
+function diffMexicoCalendarDays(fromISO, toISO) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fromISO || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(toISO || ''))) {
+    return null;
+  }
+  const a = getMexicoNoonFromISO(fromISO);
+  const b = getMexicoNoonFromISO(toISO);
+  return Math.round((b.getTime() - a.getTime()) / 86400000);
+}
+
+/**
+ * Calcula el Radar de Retención y Fuga de socios usando fecha de México (`America/Mexico_City`):
+ * - `atRisk`: socios vigentes (`expiry_date >= todayISO`) con 7+ días sin check-in (`last_checkin`).
+ * - `expiringSoon`: socios con membresía por vencer en los próximos 3 días (`0 <= días <= 3`).
+ */
+export function computeRetentionRadar(members = [], todayISO = toLocalISODate(new Date())) {
+  const atRisk = [];
+  const expiringSoon = [];
+  if (!Array.isArray(members)) return { atRisk, expiringSoon };
+
+  for (const m of members) {
+    if (!m || !m.id) continue;
+    const expiryISO = String(m.expiry_date || m.fechaVencimiento || '').slice(0, 10);
+    const daysLeft = diffMexicoCalendarDays(todayISO, expiryISO);
+    const isActive = daysLeft !== null ? daysLeft >= 0 : String(m.status || '').toLowerCase() === 'active';
+
+    if (daysLeft !== null && daysLeft >= 0 && daysLeft <= 3) {
+      expiringSoon.push({
+        ...m,
+        expiryISO,
+        daysLeft,
+        radarReason: 'expiring_soon',
+      });
+    }
+
+    if (isActive) {
+      const rawLast = String(m.last_checkin || m.ultimoAcceso || '').trim();
+      const lastISO = rawLast
+        ? /^\d{4}-\d{2}-\d{2}$/.test(rawLast.slice(0, 10))
+          ? rawLast.slice(0, 10)
+          : getMexicoDateString(rawLast)
+        : '';
+      const createdISO = m.created_at ? getMexicoDateString(m.created_at) : '';
+      const refISO = lastISO || createdISO;
+      const daysSinceCheckin = refISO ? diffMexicoCalendarDays(refISO, todayISO) : 99;
+      if (daysSinceCheckin !== null && daysSinceCheckin >= 7) {
+        atRisk.push({
+          ...m,
+          expiryISO,
+          lastCheckinISO: lastISO,
+          daysSinceCheckin,
+          radarReason: 'at_risk',
+        });
+      }
+    }
+  }
+
+  atRisk.sort((a, b) => (b.daysSinceCheckin || 0) - (a.daysSinceCheckin || 0));
+  expiringSoon.sort((a, b) => (a.daysLeft ?? 99) - (b.daysLeft ?? 99));
+
+  return { atRisk, expiringSoon };
+}
+
+export function buildRetentionFollowupMessage(member, reason = 'at_risk', gymName = 'BLACK HORSE') {
+  const fullName = String(member?.nombre || member?.name || 'Atleta').trim();
+  const firstName = fullName.split(/\s+/)[0] || 'Atleta';
+  if (reason === 'expiring_soon') {
+    const dl = Number(member?.daysLeft ?? 0);
+    const whenTxt = dl === 0 ? 'hoy' : dl === 1 ? 'mañana' : `en ${dl} días (${member?.expiryISO || ''})`;
+    return `¡Hola ${firstName}! 💪 Te saludamos de ${gymName}. Tu membresía vence ${whenTxt}. Renueva en recepción o desde tu portal /mi-gym para conservar tu racha de 🔥 ${Number(member?.streak) || 0} días y seguir entrenando sin pausas.`;
+  }
+  const absentDays = Number(member?.daysSinceCheckin) || 7;
+  return `¡Qué tal ${firstName}! 🔥 En ${gymName} notamos que llevas ${absentDays} días sin venir a entrenar. ¿Todo bien? Recuerda que tu racha y tu rutina están listas en tu app. ¡Te esperamos hoy en el gym!`;
+}

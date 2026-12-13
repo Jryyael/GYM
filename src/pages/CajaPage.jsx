@@ -24,9 +24,10 @@ import {
 } from 'lucide-react';
 import { PAYMENT_METHODS } from '../data/mockData';
 import { computeCashSummary } from '../services/gymApi';
+import { fetchGymTransactionsFromCloud } from '../services/syncEngine';
 import { printThermalTicket } from '../services/thermalPrinterService';
 import { exportCashRegisterToCSV } from '../utils/exportData';
-import { addDaysISO, toISODate } from '../utils/memberEnrich';
+import { addDaysISO, getMexicoDateString, toISODate } from '../utils/memberEnrich';
 import { PNL_EXPENSE_CATEGORY_ITEMS, PNL_PAYMENT_METHODS } from '../utils/pnlUtils';
 import { formatMXN } from '../utils/storage';
 import ProductCategoryBadge, {
@@ -629,8 +630,177 @@ export default function CajaPage({
     [filteredMembershipEntries]
   );
 
+  // Corte del Día (Efectivo vs. Transferencia) desde public.gym_transactions + caja local (solo Dueño / Admin)
+  const mexicoTodayISO = useMemo(() => getMexicoDateString(), []);
+  const [cloudTodayTransactions, setCloudTodayTransactions] = useState([]);
+
+  useEffect(() => {
+    if (!isOwnerAdmin) return undefined;
+    let active = true;
+    const loadCloudTx = () => {
+      fetchGymTransactionsFromCloud(gymId).then((res) => {
+        if (active && res?.ok && Array.isArray(res.transactions)) {
+          setCloudTodayTransactions(res.transactions);
+        }
+      });
+    };
+    loadCloudTx();
+    const timer = setInterval(loadCloudTx, 25000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [gymId, isOwnerAdmin, transactions]);
+
+  const dailyCutSummary = useMemo(() => {
+    const byId = new Map();
+    const todayRows = [];
+    (cloudTodayTransactions || []).forEach((tx) => {
+      if (!tx?.id) return;
+      const dateStr = tx.created_at ? getMexicoDateString(tx.created_at) : mexicoTodayISO;
+      if (dateStr !== mexicoTodayISO) return;
+      byId.set(String(tx.id), {
+        id: String(tx.id),
+        type: String(tx.type || 'membership'),
+        concept: tx.concept || 'Cobro',
+        amount: Number(tx.amount) || 0,
+        payment_method: tx.payment_method || 'Efectivo',
+        collected_by_name: tx.collected_by_name || '',
+        collected_by_role: tx.collected_by_role || '',
+      });
+    });
+    (visibleTransactions || []).forEach((t) => {
+      if (!t?.id || t.anulada) return;
+      const dateStr = t.fecha || (t.updated_at ? getMexicoDateString(t.updated_at) : mexicoTodayISO);
+      if (dateStr !== mexicoTodayISO) return;
+      const key = String(t.id);
+      if (!byId.has(key)) {
+        byId.set(key, {
+          id: key,
+          type: t.origen === 'Mostrador' ? 'pos' : 'membership',
+          concept: t.concepto || 'Cobro',
+          amount: Number(t.montoMXN) || 0,
+          payment_method: t.metodo || 'Efectivo',
+          collected_by_name: t.trabajadorNombre || activeUser?.nombre || '',
+          collected_by_role: t.trabajadorRol || activeUser?.rol || '',
+        });
+      }
+    });
+    byId.forEach((v) => todayRows.push(v));
+
+    let cashTotal = 0;
+    let transferTotal = 0;
+    let cardTotal = 0;
+    let membershipTotal = 0;
+    let posTotal = 0;
+    todayRows.forEach((r) => {
+      const m = String(r.payment_method || '').toLowerCase();
+      if (m.includes('transfer')) transferTotal += r.amount;
+      else if (m.includes('tarj') || m.includes('card')) cardTotal += r.amount;
+      else cashTotal += r.amount;
+      if (r.type === 'pos') posTotal += r.amount;
+      else membershipTotal += r.amount;
+    });
+
+    const cashExpensesToday = (visibleExpenses || [])
+      .filter((e) => {
+        const d = e.fecha || (e.created_at ? getMexicoDateString(e.created_at) : mexicoTodayISO);
+        return (
+          d === mexicoTodayISO &&
+          (e.payment_method ? e.payment_method === 'efectivo_caja' : (e.metodo || 'Efectivo') === 'Efectivo')
+        );
+      })
+      .reduce((s, e) => s + (Number(e.montoMXN) || 0), 0);
+
+    return {
+      total: cashTotal + transferTotal + cardTotal,
+      cashTotal,
+      cashNetDrawer: Math.max(0, cashTotal - cashExpensesToday),
+      cashExpensesToday,
+      transferTotal,
+      cardTotal,
+      membershipTotal,
+      posTotal,
+      count: todayRows.length,
+      recentCollectors: todayRows.slice(0, 4),
+    };
+  }, [cloudTodayTransactions, visibleTransactions, visibleExpenses, mexicoTodayISO, activeUser?.nombre, activeUser?.rol]);
+
   return (
     <div className="w-full max-w-full overflow-x-hidden space-y-3">
+      {/* 0. Resumen Ejecutivo Corte del Día (Efectivo vs. Transferencia — Solo Dueño/Admin) */}
+      {isOwnerAdmin && (
+        <section className="w-full rounded-2xl border border-neutral-200 bg-white p-3.5 sm:p-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-black uppercase tracking-wider text-[#E10600]">
+                Solo Dueño / Admin · {mexicoTodayISO}
+              </div>
+              <h2 className="text-sm sm:text-base font-black text-neutral-950">
+                Corte del Día · Efectivo vs. Transferencia
+              </h2>
+            </div>
+            <span className="rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 font-mono text-xs font-extrabold text-neutral-800">
+              {dailyCutSummary.count} cobro{dailyCutSummary.count === 1 ? '' : 's'} hoy · Total {formatMXN(dailyCutSummary.total)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+              <div className="text-[10px] font-extrabold uppercase text-emerald-800">Efectivo Hoy</div>
+              <div className="font-mono text-lg sm:text-xl font-black text-emerald-950 mt-0.5">
+                {formatMXN(dailyCutSummary.cashTotal)}
+              </div>
+              <div className="text-[10px] text-emerald-700 font-mono">
+                Neto caja: {formatMXN(dailyCutSummary.cashNetDrawer)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
+              <div className="text-[10px] font-extrabold uppercase text-blue-800">Transferencia Hoy</div>
+              <div className="font-mono text-lg sm:text-xl font-black text-blue-950 mt-0.5">
+                {formatMXN(dailyCutSummary.transferTotal)}
+              </div>
+              <div className="text-[10px] text-blue-700 font-mono">
+                Banco / SPEI directo
+              </div>
+            </div>
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+              <div className="text-[10px] font-extrabold uppercase text-neutral-600">Membresías</div>
+              <div className="font-mono text-lg sm:text-xl font-black text-neutral-950 mt-0.5">
+                {formatMXN(dailyCutSummary.membershipTotal)}
+              </div>
+              <div className="text-[10px] text-neutral-500 font-mono">
+                Tarjeta: {formatMXN(dailyCutSummary.cardTotal)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+              <div className="text-[10px] font-extrabold uppercase text-neutral-600">POS / Tienda</div>
+              <div className="font-mono text-lg sm:text-xl font-black text-neutral-950 mt-0.5">
+                {formatMXN(dailyCutSummary.posTotal)}
+              </div>
+              <div className="text-[10px] text-neutral-500 font-mono">
+                Gastos efec.: -{formatMXN(dailyCutSummary.cashExpensesToday)}
+              </div>
+            </div>
+          </div>
+
+          {dailyCutSummary.recentCollectors.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-600">
+              <span className="font-bold text-neutral-700">Últimos cobros:</span>
+              {dailyCutSummary.recentCollectors.map((r) => (
+                <span
+                  key={`cut-rec-${r.id}`}
+                  className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono"
+                >
+                  {r.concept.slice(0, 26)} ({formatMXN(r.amount)} · {r.payment_method}
+                  {r.collected_by_name ? ` · ${r.collected_by_name}` : ''})
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* 1. Cabecera de Caja con 4 Tarjetas KPI Cuadradas y Proporcionadas (Total, Efectivo, Transferencia, Tarjeta) */}
       <section className="w-full rounded-2xl border border-zinc-800 bg-[#121215] p-3.5 sm:p-4 flex flex-col gap-3 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">

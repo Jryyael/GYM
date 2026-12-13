@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   Check,
+  Copy,
   Crown,
   DollarSign,
   Dumbbell,
+  ExternalLink,
+  LifeBuoy,
   Lock,
   LogOut,
   Plus,
@@ -12,20 +16,30 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Trophy,
   Upload,
+  Wrench,
+  X,
 } from 'lucide-react';
 import {
+  ensureValidUuid,
   fetchSuperAdminDashboardDataFromCloud,
   getSupabaseClient,
+  markMachineRepairedInCloud,
+  provisionNewGymSaasInCloud,
   signInSuperAdminWithSupabase,
   updateGymStatusAndExpiryInCloud,
   updateMemberPrivilegesInCloud,
+  updateSupportTicketReplyInCloud,
   uploadAnnouncementImagesToStorage,
-  upsertGymMasterToCloud,
+  upsertGymExerciseInCloud,
+  upsertMemberRoutineInCloud,
   upsertSeasonRouletteSuperAdminInCloud,
   verifySuperAdminByEmailInCloud,
 } from '../services/syncEngine';
+import { buildRetentionFollowupMessage, computeRetentionRadar } from '../utils/attendanceUtils';
+import { getMexicoDateString } from '../utils/memberEnrich';
 import { formatMXN } from '../utils/storage';
 import { slugifyGymName } from '../utils/tenantRouting';
 import BlackHorseLogo from './BlackHorseLogo';
@@ -37,7 +51,7 @@ const AVAILABLE_SKINS = [
   { id: 'black_horse_pro', label: 'Black Horse Pro Edition', badge: '⚡ PRO' },
 ];
 
-export default function SuperAdminPage({ onExitToPublicLogin }) {
+export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin }) {
   const [authChecking, setAuthChecking] = useState(true);
   const [authorizedEmail, setAuthorizedEmail] = useState('');
   const [authorizedMember, setAuthorizedMember] = useState(null);
@@ -46,7 +60,7 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'revenue' | 'routines' | 'seasons' | 'vip'
+  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'revenue' | 'routines' | 'support' | 'seasons' | 'vip'
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -56,6 +70,33 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
   const [routines, setRoutines] = useState([]);
   const [roulettes, setRoulettes] = useState([]);
   const [members, setMembers] = useState([]);
+  const [checkinsToday, setCheckinsToday] = useState([]);
+  const [machines, setMachines] = useState([]);
+  const [tickets, setTickets] = useState([]);
+  const [exercises, setExercises] = useState([]);
+
+  // Radar de retención
+  const [radarGymFilter, setRadarGymFilter] = useState('all');
+
+  // Inspección / Edición / Clonación de rutina seleccionada
+  const [selectedRoutine, setSelectedRoutine] = useState(null);
+  const [routineDraft, setRoutineDraft] = useState(null);
+  const [routineActiveDayIdx, setRoutineActiveDayIdx] = useState(0);
+  const [routineCloneMemberQuery, setRoutineCloneMemberQuery] = useState('');
+  const [routineCloneTargetId, setRoutineCloneTargetId] = useState('');
+  const [routineExerciseSearch, setRoutineExerciseSearch] = useState('');
+  const [isSavingRoutineModal, setIsSavingRoutineModal] = useState(false);
+
+  // Soporte & Catálogo gym_exercises
+  const [ticketStatusFilter, setTicketStatusFilter] = useState('Todos');
+  const [ticketStatusDrafts, setTicketStatusDrafts] = useState({});
+  const [ticketReplyDrafts, setTicketReplyDrafts] = useState({});
+  const [newExName, setNewExName] = useState('');
+  const [newExMuscle, setNewExMuscle] = useState('Pecho');
+  const [newExEquip, setNewExEquip] = useState('Máquina');
+  const [newExMachine, setNewExMachine] = useState('');
+  const [exerciseSearchCatalog, setExerciseSearchCatalog] = useState('');
+  const [isSavingEx, setIsSavingEx] = useState(false);
 
   // Alta/edición de sucursal
   const [showGymForm, setShowGymForm] = useState(false);
@@ -115,6 +156,10 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
       setRoutines(res.routines || []);
       setRoulettes(res.roulettes || []);
       setMembers(res.members || []);
+      setCheckinsToday(res.checkinsToday || []);
+      setMachines(res.machines || []);
+      setTickets(res.tickets || []);
+      setExercises(res.exercises || []);
     } finally {
       setIsLoadingData(false);
     }
@@ -199,31 +244,196 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
 
   const revenueStats = useMemo(() => {
     let totalGlobal = 0;
+    let totalCash = 0;
+    let totalTransfer = 0;
     const byGym = new Map();
     for (const tx of transactions) {
       const amt = Number(tx?.amount) || 0;
       const gid = String(tx?.gym_id || 'default');
-      const tipo = String(tx?.type || 'income').toLowerCase();
+      const tipo = String(tx?.type || 'membership').toLowerCase();
+      const method = String(tx?.payment_method || '').toLowerCase();
       totalGlobal += amt;
+      if (method.includes('transfer')) totalTransfer += amt;
+      else if (!method.includes('tarj')) totalCash += amt;
       const entry = byGym.get(gid) || {
         gymId: gid,
         gymName: gymNameById.get(gid) || gid,
         total: 0,
         membershipTotal: 0,
         posTotal: 0,
+        cashTotal: 0,
+        transferTotal: 0,
         count: 0,
       };
       entry.total += amt;
       entry.count += 1;
       if (tipo === 'pos') entry.posTotal += amt;
       else entry.membershipTotal += amt;
+      if (method.includes('transfer')) entry.transferTotal += amt;
+      else if (!method.includes('tarj')) entry.cashTotal += amt;
       byGym.set(gid, entry);
     }
     return {
       totalGlobal,
+      totalCash,
+      totalTransfer,
       branches: Array.from(byGym.values()).sort((a, b) => b.total - a.total),
     };
   }, [transactions, gymNameById]);
+
+  const checkinsCountByGym = useMemo(() => {
+    const map = new Map();
+    for (const c of checkinsToday) {
+      const gid = String(c?.gym_id || 'default');
+      map.set(gid, (map.get(gid) || 0) + 1);
+    }
+    return map;
+  }, [checkinsToday]);
+
+  const membersCountByGym = useMemo(() => {
+    const map = new Map();
+    for (const m of members) {
+      const gid = String(m?.gym_id || 'default');
+      map.set(gid, (map.get(gid) || 0) + 1);
+    }
+    return map;
+  }, [members]);
+
+  const damagedMachines = useMemo(
+    () =>
+      machines.filter(
+        (m) =>
+          m.is_active === false ||
+          /mantenimiento|fuera de servicio/i.test(String(m.status || '')) ||
+          Boolean(String(m.issue_note || '').trim())
+      ),
+    [machines]
+  );
+
+  const damagedCountByGym = useMemo(() => {
+    const map = new Map();
+    for (const m of damagedMachines) {
+      const gid = String(m?.gym_id || 'default');
+      map.set(gid, (map.get(gid) || 0) + 1);
+    }
+    return map;
+  }, [damagedMachines]);
+
+  const openTicketsCount = useMemo(
+    () => tickets.filter((t) => String(t?.status || 'Abierto') !== 'Resuelto').length,
+    [tickets]
+  );
+
+  const retentionRadar = useMemo(() => {
+    const pool =
+      radarGymFilter === 'all'
+        ? members
+        : members.filter((m) => String(m?.gym_id || 'default') === radarGymFilter);
+    return computeRetentionRadar(pool, getMexicoDateString());
+  }, [members, radarGymFilter]);
+
+  const cloneMemberCandidates = useMemo(() => {
+    const q = String(routineCloneMemberQuery || '').trim().toLowerCase();
+    if (!q) return members.slice(0, 15);
+    return members
+      .filter((m) =>
+        `${m.id || ''} ${m.nombre || m.name || ''} ${m.telefono || m.phone || ''}`
+          .toLowerCase()
+          .includes(q)
+      )
+      .slice(0, 15);
+  }, [members, routineCloneMemberQuery]);
+
+  const soc584Member = useMemo(
+    () =>
+      members.find((m) => String(m.id || '').toUpperCase() === 'SOC-584') ||
+      members.find((m) => Number(m.max_routines) >= 4) ||
+      null,
+    [members]
+  );
+
+  const soc584ExistingRoutines = useMemo(
+    () =>
+      soc584Member
+        ? routines.filter((r) => String(r.member_id || '') === String(soc584Member.id))
+        : [],
+    [routines, soc584Member]
+  );
+
+  const openRoutineInspector = (r) => {
+    const cloned = {
+      ...r,
+      days: Array.isArray(r.days)
+        ? r.days.map((d) => ({
+            ...d,
+            exercises: Array.isArray(d.exercises) ? d.exercises.map((ex) => ({ ...ex })) : [],
+          }))
+        : [],
+    };
+    setSelectedRoutine(r);
+    setRoutineDraft(cloned);
+    setRoutineActiveDayIdx(0);
+    setRoutineCloneTargetId('');
+    setRoutineCloneMemberQuery('');
+    setRoutineExerciseSearch('');
+  };
+
+  const handleSaveEditedRoutineModal = async () => {
+    if (!routineDraft || isSavingRoutineModal) return;
+    setIsSavingRoutineModal(true);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      const res = await upsertMemberRoutineInCloud(routineDraft, routineDraft.gym_id || 'default');
+      if (!res.ok) {
+        setErrorMsg(res.message || 'No se pudo actualizar la rutina.');
+        return;
+      }
+      setFeedback(res.message || 'Rutina actualizada en public.member_routines ✓');
+      setSelectedRoutine(null);
+      setRoutineDraft(null);
+      await loadDashboard();
+    } finally {
+      setIsSavingRoutineModal(false);
+    }
+  };
+
+  const handleCloneRoutineToMember = async (targetMemberId, targetSlotRoutineId = null) => {
+    if (!routineDraft || !targetMemberId || isSavingRoutineModal) return;
+    const targetMember = members.find((m) => String(m.id) === String(targetMemberId));
+    if (!targetMember) {
+      setErrorMsg('Selecciona un socio válido para clonar la rutina.');
+      return;
+    }
+    setIsSavingRoutineModal(true);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      const payload = {
+        ...routineDraft,
+        id: targetSlotRoutineId || ensureValidUuid(),
+        gym_id: targetMember.gym_id || routineDraft.gym_id || 'default',
+        member_id: targetMember.id,
+        member_name: targetMember.nombre || targetMember.name || targetMember.id,
+        is_general: false,
+        title: `${routineDraft.title || 'Rutina Black Horse'}${targetSlotRoutineId ? '' : ' (Clonada)'}`,
+        assigned_by_role: 'admin',
+        assigned_by_name: authorizedMember?.nombre || 'Super Admin',
+        updated_at: new Date().toISOString(),
+      };
+      const res = await upsertMemberRoutineInCloud(payload, payload.gym_id);
+      if (!res.ok) {
+        setErrorMsg(res.message || 'Error clonando rutina.');
+        return;
+      }
+      setFeedback(`✅ Rutina asignada a ${payload.member_name} (${payload.member_id}).`);
+      setSelectedRoutine(null);
+      setRoutineDraft(null);
+      await loadDashboard();
+    } finally {
+      setIsSavingRoutineModal(false);
+    }
+  };
 
   const filteredRoutines = useMemo(() => {
     const q = String(routineSearch || '').trim().toLowerCase();
@@ -268,7 +478,7 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
     setErrorMsg('');
     const slug = (gymSlugDraft || slugifyGymName(gymNameDraft)).toLowerCase().trim();
     const id = gymIdDraft.trim() || slug;
-    const res = await upsertGymMasterToCloud({
+    const res = await provisionNewGymSaasInCloud({
       id,
       gym_id: id,
       slug,
@@ -282,12 +492,39 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
       expires_at: gymExpiryDraft || null,
     });
     if (!res.ok) {
-      setErrorMsg(res.message || 'No se pudo guardar la sucursal.');
+      setErrorMsg(res.message || 'No se pudo dar de alta la sucursal.');
       return;
     }
     setFeedback(res.message);
     setShowGymForm(false);
     await loadDashboard();
+  };
+
+  const handleSaveNewExercise = async (e) => {
+    e.preventDefault();
+    if (isSavingEx) return;
+    setIsSavingEx(true);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      const res = await upsertGymExerciseInCloud({
+        name: newExName,
+        muscle_group: newExMuscle,
+        equipment_type: newExEquip,
+        machine_name: newExMachine,
+        is_active: true,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.message || 'Error guardando ejercicio.');
+        return;
+      }
+      setFeedback(res.message);
+      setNewExName('');
+      setNewExMachine('');
+      await loadDashboard();
+    } finally {
+      setIsSavingEx(false);
+    }
   };
 
   const handleSaveSeason = async (e) => {
@@ -473,10 +710,10 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
           </div>
         </div>
 
-        {/* TAB 1: GIMNASIOS */}
+        {/* TAB 1: GIMNASIOS (PROVISIONING + CONTROL SAAS + RADAR RETENCIÓN) */}
         {activeTab === 'gyms' && (
-          <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-black uppercase tracking-wider text-white">
                 Gimnasios y Sucursales (public.gyms)
               </h2>
@@ -492,7 +729,7 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
                 }}
                 className="inline-flex items-center gap-1 rounded-xl bg-[#DC2626] px-3 py-2 text-xs font-black text-white hover:bg-red-700 cursor-pointer"
               >
-                <Plus className="h-3.5 w-3.5" /> Nueva Sucursal
+                <Plus className="h-3.5 w-3.5" /> Dar de alta nuevo gimnasio
               </button>
             </div>
 
@@ -501,6 +738,11 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
                 onSubmit={handleSaveGymForm}
                 className="rounded-2xl border border-[#DC2626]/50 bg-[#141417] p-4 space-y-3"
               >
+                <div className="text-xs font-extrabold text-zinc-300">
+                  En 1 clic crea sucursal en <span className="font-mono">gyms</span>, branding en{' '}
+                  <span className="font-mono">gym_branding</span> y registra al dueño en{' '}
+                  <span className="font-mono">gym_coaches</span>.
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <input
                     type="text"
@@ -545,7 +787,7 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
                     type="tel"
                     value={gymPhoneDraft}
                     onChange={(e) => setGymPhoneDraft(e.target.value)}
-                    placeholder="Teléfono WhatsApp"
+                    placeholder="Teléfono WhatsApp dueño"
                     className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
                   />
                   <select
@@ -576,81 +818,245 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
                     type="submit"
                     className="rounded-xl bg-[#DC2626] px-4 py-2 text-xs font-black text-white cursor-pointer"
                   >
-                    Guardar en public.gyms
+                    Provisionar Gimnasio SaaS
                   </button>
                 </div>
               </form>
             )}
 
             <div className="space-y-2.5">
-              {gyms.map((g) => (
-                <div
-                  key={g.id}
-                  className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="text-sm font-black text-white">{g.name || g.nombreGym}</div>
-                      <div className="text-[11px] font-mono text-zinc-400">
-                        slug: {g.slug} · {g.city || g.ciudad || 'MX'} · Vence:{' '}
-                        {g.expires_at || g.vigenciaISO || 'Sin fecha'}
+              {gyms.map((g) => {
+                const gid = String(g.id || g.gym_id);
+                const todayMx = getMexicoDateString();
+                const expISO = String(g.expires_at || g.vigenciaISO || '').slice(0, 10);
+                const daysUntilExp = expISO
+                  ? Math.round(
+                      (Date.parse(`${expISO}T12:00:00Z`) - Date.parse(`${todayMx}T12:00:00Z`)) /
+                        86400000
+                    )
+                  : null;
+                const isSusp = g.status === 'suspended';
+                const lightClass = isSusp || (daysUntilExp !== null && daysUntilExp < 0)
+                  ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.75)]'
+                  : daysUntilExp !== null && daysUntilExp <= 7
+                  ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]'
+                  : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]';
+                const lightLabel = isSusp
+                  ? 'SUSPENDIDO'
+                  : daysUntilExp === null
+                  ? 'Sin vencimiento'
+                  : daysUntilExp < 0
+                  ? `Vencido hace ${Math.abs(daysUntilExp)}d`
+                  : daysUntilExp === 0
+                  ? 'Vence HOY'
+                  : `Vigente · ${daysUntilExp}d`;
+                const gymCheckins = checkinsCountByGym.get(gid) || 0;
+                const gymDamaged = damagedCountByGym.get(gid) || 0;
+                const gymMembersCount = membersCountByGym.get(gid) || 0;
+
+                return (
+                  <div
+                    key={g.id}
+                    className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${lightClass}`} />
+                          <span className="text-sm font-black text-white truncate">
+                            {g.name || g.nombreGym}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono text-zinc-400 mt-0.5">
+                          slug: {g.slug} · {g.city || g.ciudad || 'MX'} · Vence:{' '}
+                          {expISO || 'Sin fecha'} ({lightLabel})
+                        </div>
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase ${
+                          isSusp
+                            ? 'bg-red-950 text-red-300 border border-red-500/40'
+                            : g.status === 'trial'
+                            ? 'bg-amber-950 text-amber-300 border border-amber-500/40'
+                            : 'bg-zinc-900 text-white border border-zinc-700'
+                        }`}
+                      >
+                        {g.status} · {g.plan}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+                      <div className="rounded-xl border border-zinc-800 bg-zinc-950 py-1.5 px-2">
+                        <div className="text-[10px] text-zinc-400">Socios</div>
+                        <div className="font-mono font-black text-white">{gymMembersCount}</div>
+                      </div>
+                      <div className="rounded-xl border border-zinc-800 bg-zinc-950 py-1.5 px-2">
+                        <div className="text-[10px] text-zinc-400">Accesos Hoy</div>
+                        <div className="font-mono font-black text-emerald-400">{gymCheckins}</div>
+                      </div>
+                      <div className="rounded-xl border border-zinc-800 bg-zinc-950 py-1.5 px-2">
+                        <div className="text-[10px] text-zinc-400">Máquinas Fallo</div>
+                        <div
+                          className={`font-mono font-black ${
+                            gymDamaged > 0 ? 'text-amber-400' : 'text-zinc-300'
+                          }`}
+                        >
+                          {gymDamaged}
+                        </div>
                       </div>
                     </div>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase ${
-                        g.status === 'suspended'
-                          ? 'bg-red-950 text-red-300 border border-red-500/40'
-                          : g.status === 'trial'
-                          ? 'bg-amber-950 text-amber-300 border border-amber-500/40'
-                          : 'bg-zinc-900 text-white border border-zinc-700'
-                      }`}
-                    >
-                      {g.status} · {g.plan}
-                    </span>
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {['active', 'trial', 'suspended'].map((st) => (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
-                        key={st}
                         type="button"
                         onClick={async () => {
+                          const baseMs =
+                            expISO && expISO >= todayMx
+                              ? Date.parse(`${expISO}T12:00:00Z`)
+                              : Date.now();
+                          const nextISO = new Date(baseMs + 30 * 86400000).toISOString().slice(0, 10);
                           const r = await updateGymStatusAndExpiryInCloud({
                             gymId: g.id,
-                            status: st,
+                            vigenciaISO: nextISO,
+                            status: 'active',
                           });
                           setFeedback(r.message);
                           if (r.ok) await loadDashboard();
                         }}
-                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
-                          g.status === st
-                            ? 'border-[#DC2626] bg-[#DC2626] text-white'
-                            : 'border-zinc-700 bg-zinc-950 text-zinc-300'
+                        className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-bold text-zinc-100 hover:border-[#DC2626] cursor-pointer"
+                      >
+                        Renovar +30 días
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const nextStatus = isSusp ? 'active' : 'suspended';
+                          const r = await updateGymStatusAndExpiryInCloud({
+                            gymId: g.id,
+                            status: nextStatus,
+                          });
+                          setFeedback(r.message);
+                          if (r.ok) await loadDashboard();
+                        }}
+                        className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                          isSusp
+                            ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/60'
+                            : 'border-rose-500/50 bg-rose-950/40 text-rose-200 hover:bg-rose-900/50'
                         }`}
                       >
-                        {st === 'active' ? 'Activo' : st === 'trial' ? 'Trial' : 'Suspender'}
+                        {isSusp ? 'Activar' : 'Suspender'}
                       </button>
-                    ))}
+
+                      {onEnterGymAsOwner && (
+                        <button
+                          type="button"
+                          onClick={() => onEnterGymAsOwner(g)}
+                          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-[#DC2626] px-3 py-1.5 text-[11px] font-black text-white hover:bg-red-700 cursor-pointer"
+                        >
+                          <ExternalLink className="h-3 w-3" /> Entrar como Dueño
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Radar Global de Retención y Fuga */}
+            <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                    Radar de Retención y Fuga
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    En riesgo (7+ días sin check-in): {retentionRadar.atRisk.length} · Por vencer
+                    (≤3d): {retentionRadar.expiringSoon.length}
+                  </p>
+                </div>
+                <select
+                  value={radarGymFilter}
+                  onChange={(e) => setRadarGymFilter(e.target.value)}
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
+                >
+                  <option value="all">Todas las sucursales</option>
+                  {gyms.map((g) => (
+                    <option key={`radar-opt-${g.id}`} value={g.id}>
+                      {g.name || g.nombreGym}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {retentionRadar.atRisk.slice(0, 8).map((m) => (
+                  <div
+                    key={`sa-risk-${m.id}`}
+                    className="rounded-xl border border-rose-500/30 bg-zinc-950 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">
+                        {m.nombre || m.name}{' '}
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          ({gymNameById.get(m.gym_id) || m.gym_id})
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-rose-300">
+                        {m.daysSinceCheckin}d sin check-in · Racha {m.streak || 0}d
+                      </div>
+                    </div>
                     <button
                       type="button"
                       onClick={async () => {
-                        const base = new Date();
-                        base.setDate(base.getDate() + 30);
-                        const r = await updateGymStatusAndExpiryInCloud({
-                          gymId: g.id,
-                          vigenciaISO: base.toISOString().slice(0, 10),
-                          status: 'active',
-                        });
-                        setFeedback(r.message);
-                        if (r.ok) await loadDashboard();
+                        const msg = buildRetentionFollowupMessage(
+                          m,
+                          'at_risk',
+                          gymNameById.get(m.gym_id) || 'BLACK HORSE'
+                        );
+                        await navigator.clipboard?.writeText(msg).catch(() => {});
+                        setFeedback(`Mensaje de seguimiento copiado para ${m.nombre || m.name}`);
                       }}
-                      className="ml-auto rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-[#DC2626] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-white hover:border-[#DC2626] shrink-0 cursor-pointer"
                     >
-                      +30 días vigencia
+                      <Copy className="h-3 w-3" /> Copiar
                     </button>
                   </div>
-                </div>
-              ))}
+                ))}
+                {retentionRadar.expiringSoon.slice(0, 6).map((m) => (
+                  <div
+                    key={`sa-exp-${m.id}`}
+                    className="rounded-xl border border-amber-500/30 bg-zinc-950 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">
+                        {m.nombre || m.name}{' '}
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          ({gymNameById.get(m.gym_id) || m.gym_id})
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-amber-300">
+                        Por vencer en {m.daysLeft}d ({m.expiryISO})
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const msg = buildRetentionFollowupMessage(
+                          m,
+                          'expiring_soon',
+                          gymNameById.get(m.gym_id) || 'BLACK HORSE'
+                        );
+                        await navigator.clipboard?.writeText(msg).catch(() => {});
+                        setFeedback(`Mensaje de renovación copiado para ${m.nombre || m.name}`);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-white hover:border-[#DC2626] shrink-0 cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" /> Copiar
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           </section>
         )}
@@ -659,8 +1065,25 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
         {activeTab === 'revenue' && (
           <section className="space-y-3">
             <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Ingresos Globales por Sucursal (public.gym_transactions)
+              Ingresos Globales en Tiempo Real (public.gym_transactions)
             </h2>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-2xl border border-emerald-500/30 bg-[#141417] p-3.5">
+                <div className="text-[10px] font-bold uppercase text-emerald-300">Total Efectivo</div>
+                <div className="font-mono text-lg font-black text-white mt-0.5">
+                  {formatMXN(revenueStats.totalCash)}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-blue-500/30 bg-[#141417] p-3.5">
+                <div className="text-[10px] font-bold uppercase text-blue-300">
+                  Total Transferencia
+                </div>
+                <div className="font-mono text-lg font-black text-white mt-0.5">
+                  {formatMXN(revenueStats.totalTransfer)}
+                </div>
+              </div>
+            </div>
+
             {revenueStats.branches.length === 0 ? (
               <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-6 text-center text-xs text-zinc-400">
                 Aún no hay transacciones en <span className="font-mono">public.gym_transactions</span>.
@@ -681,7 +1104,8 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
                     <div className="text-xs text-zinc-400 flex flex-wrap gap-3 font-mono">
                       <span>Membresías: {formatMXN(b.membershipTotal)}</span>
                       <span>POS: {formatMXN(b.posTotal)}</span>
-                      <span>({b.count} movs)</span>
+                      <span>Efec: {formatMXN(b.cashTotal)}</span>
+                      <span>Transf: {formatMXN(b.transferTotal)}</span>
                     </div>
                   </div>
                 ))}
@@ -694,7 +1118,8 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
                   <div className="min-w-0">
                     <div className="font-bold text-white truncate">{tx.concept}</div>
                     <div className="text-[11px] font-mono text-zinc-400">
-                      {gymNameById.get(tx.gym_id) || tx.gym_id} · {tx.payment_method} ·{' '}
+                      {gymNameById.get(tx.gym_id) || tx.gym_id} · {tx.payment_method}
+                      {tx.collected_by_name ? ` · Cobró: ${tx.collected_by_name}` : ''} ·{' '}
                       {String(tx.created_at || '').slice(0, 16).replace('T', ' ')}
                     </div>
                   </div>
@@ -707,11 +1132,11 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
           </section>
         )}
 
-        {/* TAB 3: INSPECCIÓN DE RUTINAS */}
+        {/* TAB 3: INSPECCIÓN, EDICIÓN Y CLONACIÓN DE RUTINAS */}
         {activeTab === 'routines' && (
           <section className="space-y-3">
             <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Inspeccionar Rutinas de Cualquier Gimnasio
+              Inspeccionar, Editar y Clonar Rutinas (toca cualquier tarjeta)
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <select
@@ -740,7 +1165,12 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
 
             <div className="space-y-2.5">
               {filteredRoutines.map((r) => (
-                <div key={r.id} className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-2">
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => openRoutineInspector(r)}
+                  className="w-full text-left rounded-2xl border border-zinc-800 bg-[#141417] hover:border-[#DC2626] p-4 space-y-2 transition cursor-pointer"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-sm font-black text-white">{r.title}</div>
@@ -765,8 +1195,247 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
                       ))}
                     </div>
                   )}
-                </div>
+                </button>
               ))}
+            </div>
+          </section>
+        )}
+
+        {/* TAB 4: SOPORTE, MÁQUINAS DAÑADAS Y CATÁLOGO gym_exercises */}
+        {activeTab === 'support' && (
+          <section className="space-y-4">
+            <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-1.5">
+                  <LifeBuoy className="h-4 w-4 text-[#DC2626]" /> Tickets de Soporte (public.support_tickets)
+                </h2>
+                <div className="flex flex-wrap gap-1">
+                  {['Todos', 'Abierto', 'En proceso', 'Resuelto'].map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setTicketStatusFilter(st)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                        ticketStatusFilter === st
+                          ? 'bg-[#DC2626] text-white'
+                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {tickets
+                  .filter((t) => ticketStatusFilter === 'Todos' || t.status === ticketStatusFilter)
+                  .map((t) => {
+                    const stVal = ticketStatusDrafts[t.id] || t.status || 'Abierto';
+                    const replyVal = ticketReplyDrafts[t.id] ?? t.admin_reply ?? '';
+                    return (
+                      <div
+                        key={t.id}
+                        className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs font-black text-white">{t.title}</div>
+                          <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-mono text-zinc-300">
+                            {t.gym_name} · {t.status}
+                          </span>
+                        </div>
+                        {t.description && (
+                          <p className="text-xs text-zinc-300">{t.description}</p>
+                        )}
+                        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                          <select
+                            value={stVal}
+                            onChange={(e) =>
+                              setTicketStatusDrafts((p) => ({ ...p, [t.id]: e.target.value }))
+                            }
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="Abierto">Abierto</option>
+                            <option value="En proceso">En proceso</option>
+                            <option value="Resuelto">Resuelto</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={replyVal}
+                            onChange={(e) =>
+                              setTicketReplyDrafts((p) => ({ ...p, [t.id]: e.target.value }))
+                            }
+                            placeholder="Respuesta del Super Admin..."
+                            className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const r = await updateSupportTicketReplyInCloud({
+                                ticketId: t.id,
+                                status: stVal,
+                                adminReply: replyVal,
+                              });
+                              setFeedback(r.message);
+                              if (r.ok) await loadDashboard();
+                            }}
+                            className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-black text-white cursor-pointer"
+                          >
+                            Guardar
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                {tickets.length === 0 && (
+                  <p className="text-xs text-zinc-500 py-3 text-center">
+                    Sin tickets en public.support_tickets.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Alertas de Máquinas Reportadas / Dañadas */}
+            <div className="rounded-2xl border border-amber-500/40 bg-[#141417] p-4 space-y-2.5">
+              <h3 className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                <Wrench className="h-4 w-4" /> Máquinas Dañadas / Mantenimiento ({damagedMachines.length})
+              </h3>
+              {damagedMachines.length === 0 ? (
+                <p className="text-xs text-zinc-400">Todas las máquinas operan al 100%.</p>
+              ) : (
+                damagedMachines.map((mac) => (
+                  <div
+                    key={mac.id}
+                    className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">
+                        {mac.name || mac.nombre} ·{' '}
+                        <span className="text-zinc-400 font-mono">
+                          {gymNameById.get(mac.gym_id) || mac.gym_id}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-amber-300">
+                        {mac.status || 'Mantenimiento'}
+                        {mac.reported_by ? ` · Reportó ${mac.reported_by}` : ''}
+                        {mac.issue_note ? ` — "${mac.issue_note}"` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await markMachineRepairedInCloud({ machine: mac, gymId: mac.gym_id });
+                        setFeedback(`✅ ${mac.name || mac.nombre} marcada como operativa.`);
+                        await loadDashboard();
+                      }}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white shrink-0 cursor-pointer"
+                    >
+                      Reparada
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Editor Global de public.gym_exercises */}
+            <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
+              <h3 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
+                <Dumbbell className="h-4 w-4 text-[#DC2626]" /> Catálogo Global de Ejercicios (
+                {exercises.length} en public.gym_exercises)
+              </h3>
+              <form onSubmit={handleSaveNewExercise} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={newExName}
+                  onChange={(e) => setNewExName(e.target.value)}
+                  placeholder="Nombre del ejercicio"
+                  className="sm:col-span-2 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                />
+                <select
+                  value={newExMuscle}
+                  onChange={(e) => setNewExMuscle(e.target.value)}
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                >
+                  {['Pecho', 'Espalda', 'Hombro', 'Bíceps', 'Tríceps', 'Cuádriceps', 'Femoral', 'Glúteo', 'Pantorrilla', 'Abdomen', 'Cardio'].map((mg) => (
+                    <option key={mg} value={mg}>
+                      {mg}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={newExEquip}
+                  onChange={(e) => setNewExEquip(e.target.value)}
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                >
+                  {['Máquina', 'Barra', 'Mancuernas', 'Polea', 'Smith', 'Peso Corporal'].map((eq) => (
+                    <option key={eq} value={eq}>
+                      {eq}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={newExMachine}
+                  onChange={(e) => setNewExMachine(e.target.value)}
+                  placeholder="Máquina física opcional"
+                  className="sm:col-span-3 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={isSavingEx}
+                  className="rounded-xl bg-[#DC2626] px-3 py-2 text-xs font-black text-white cursor-pointer"
+                >
+                  {isSavingEx ? 'Guardando...' : '+ Agregar'}
+                </button>
+              </form>
+
+              <input
+                type="text"
+                value={exerciseSearchCatalog}
+                onChange={(e) => setExerciseSearchCatalog(e.target.value)}
+                placeholder="Filtrar ejercicios activos en gym_exercises..."
+                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+              />
+
+              <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                {exercises
+                  .filter((ex) => {
+                    const q = exerciseSearchCatalog.trim().toLowerCase();
+                    if (!q) return true;
+                    return `${ex.name || ''} ${ex.muscle_group || ''} ${ex.equipment_type || ''}`
+                      .toLowerCase()
+                      .includes(q);
+                  })
+                  .slice(0, 40)
+                  .map((ex) => (
+                    <div
+                      key={ex.id}
+                      className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-white truncate">{ex.name}</div>
+                        <div className="text-[10px] text-zinc-400">
+                          {ex.muscle_group} · {ex.equipment_type}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await upsertGymExerciseInCloud({ ...ex, is_active: ex.is_active === false });
+                          await loadDashboard();
+                        }}
+                        className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                          ex.is_active === false
+                            ? 'bg-zinc-800 text-zinc-400'
+                            : 'bg-emerald-950 text-emerald-300 border border-emerald-500/40'
+                        }`}
+                      >
+                        {ex.is_active === false ? 'Inactivo' : 'Activo'}
+                      </button>
+                    </div>
+                  ))}
+              </div>
             </div>
           </section>
         )}
@@ -1045,16 +1714,339 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
         )}
       </main>
 
-      {/* Navegación inferior Mobile-First */}
+      {/* Modal Inspector / Editor / Clonador de Rutina */}
+      {selectedRoutine && routineDraft && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+          onClick={() => {
+            setSelectedRoutine(null);
+            setRoutineDraft(null);
+          }}
+        >
+          <div
+            className="w-full max-w-2xl rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+              <div className="min-w-0">
+                <div className="text-[10px] font-black uppercase tracking-wider text-[#DC2626]">
+                  Inspección y Clonación · {gymNameById.get(routineDraft.gym_id) || routineDraft.gym_id}
+                </div>
+                <h3 className="text-sm font-black text-white truncate">{routineDraft.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedRoutine(null);
+                  setRoutineDraft(null);
+                }}
+                className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 cursor-pointer"
+                aria-label="Cerrar inspector de rutina"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  value={routineDraft.title || ''}
+                  onChange={(e) => setRoutineDraft((p) => ({ ...p, title: e.target.value }))}
+                  placeholder="Título de rutina"
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  value={routineDraft.coach_name || ''}
+                  onChange={(e) => setRoutineDraft((p) => ({ ...p, coach_name: e.target.value }))}
+                  placeholder="Coach"
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              {/* Días de la rutina */}
+              {Array.isArray(routineDraft.days) && routineDraft.days.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {routineDraft.days.map((d, dIdx) => (
+                      <button
+                        key={dIdx}
+                        type="button"
+                        onClick={() => setRoutineActiveDayIdx(dIdx)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                          routineActiveDayIdx === dIdx
+                            ? 'bg-[#DC2626] text-white'
+                            : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
+                        }`}
+                      >
+                        {d.label} ({d.exercises?.length || 0})
+                      </button>
+                    ))}
+                  </div>
+
+                  {(() => {
+                    const activeDay = routineDraft.days[routineActiveDayIdx];
+                    if (!activeDay) return null;
+                    return (
+                      <div className="space-y-2">
+                        {(activeDay.exercises || []).map((ex, eIdx) => (
+                          <div
+                            key={`${ex.uid || ex.name}-${eIdx}`}
+                            className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 space-y-2 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-white truncate">
+                                {eIdx + 1}. {ex.name} ({ex.muscle_group || 'General'})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRoutineDraft((prev) => ({
+                                    ...prev,
+                                    days: prev.days.map((d, idx) =>
+                                      idx === routineActiveDayIdx
+                                        ? { ...d, exercises: d.exercises.filter((_, i) => i !== eIdx) }
+                                        : d
+                                    ),
+                                  }))
+                                }
+                                className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-3 gap-2">
+                              <input
+                                type="number"
+                                min={1}
+                                max={10}
+                                value={ex.series || 4}
+                                onChange={(e) =>
+                                  setRoutineDraft((prev) => ({
+                                    ...prev,
+                                    days: prev.days.map((d, idx) =>
+                                      idx === routineActiveDayIdx
+                                        ? {
+                                            ...d,
+                                            exercises: d.exercises.map((it, i) =>
+                                              i === eIdx ? { ...it, series: Number(e.target.value) || 4 } : it
+                                            ),
+                                          }
+                                        : d
+                                    ),
+                                  }))
+                                }
+                                className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-mono text-white"
+                                placeholder="Series"
+                              />
+                              <input
+                                type="text"
+                                value={ex.reps || '10–12 reps'}
+                                onChange={(e) =>
+                                  setRoutineDraft((prev) => ({
+                                    ...prev,
+                                    days: prev.days.map((d, idx) =>
+                                      idx === routineActiveDayIdx
+                                        ? {
+                                            ...d,
+                                            exercises: d.exercises.map((it, i) =>
+                                              i === eIdx ? { ...it, reps: e.target.value } : it
+                                            ),
+                                          }
+                                        : d
+                                    ),
+                                  }))
+                                }
+                                className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-white"
+                                placeholder="Reps"
+                              />
+                              <input
+                                type="number"
+                                min={15}
+                                max={300}
+                                value={ex.rest_seconds || 90}
+                                onChange={(e) =>
+                                  setRoutineDraft((prev) => ({
+                                    ...prev,
+                                    days: prev.days.map((d, idx) =>
+                                      idx === routineActiveDayIdx
+                                        ? {
+                                            ...d,
+                                            exercises: d.exercises.map((it, i) =>
+                                              i === eIdx
+                                                ? { ...it, rest_seconds: Number(e.target.value) || 90 }
+                                                : it
+                                            ),
+                                          }
+                                        : d
+                                    ),
+                                  }))
+                                }
+                                className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs font-mono text-white"
+                                placeholder="Descanso (s)"
+                              />
+                            </div>
+                          </div>
+                        ))}
+
+                        {/* Agregar ejercicio desde gym_exercises */}
+                        <div className="space-y-1.5 pt-1">
+                          <input
+                            type="text"
+                            value={routineExerciseSearch}
+                            onChange={(e) => setRoutineExerciseSearch(e.target.value)}
+                            placeholder="Agregar ejercicio de gym_exercises al día actual..."
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white"
+                          />
+                          {routineExerciseSearch.trim() && (
+                            <div className="max-h-32 overflow-y-auto space-y-1">
+                              {exercises
+                                .filter(
+                                  (ex) =>
+                                    ex.is_active !== false &&
+                                    `${ex.name || ''} ${ex.muscle_group || ''}`
+                                      .toLowerCase()
+                                      .includes(routineExerciseSearch.trim().toLowerCase())
+                                )
+                                .slice(0, 10)
+                                .map((ex) => (
+                                  <button
+                                    key={`add-ex-${ex.id}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setRoutineDraft((prev) => ({
+                                        ...prev,
+                                        days: prev.days.map((d, idx) =>
+                                          idx === routineActiveDayIdx
+                                            ? {
+                                                ...d,
+                                                exercises: [
+                                                  ...(d.exercises || []),
+                                                  {
+                                                    uid: `SA-EX-${Date.now()}-${ex.id}`,
+                                                    name: ex.name,
+                                                    muscle_group: ex.muscle_group,
+                                                    equipment_type: ex.equipment_type || 'Máquina',
+                                                    series: 4,
+                                                    reps: '10–12 reps',
+                                                    rest_seconds: 90,
+                                                  },
+                                                ],
+                                              }
+                                            : d
+                                        ),
+                                      }));
+                                      setRoutineExerciseSearch('');
+                                    }}
+                                    className="w-full text-left rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-white hover:border-[#DC2626] flex justify-between cursor-pointer"
+                                  >
+                                    <span>+ {ex.name}</span>
+                                    <span className="text-zinc-400">{ex.muscle_group}</span>
+                                  </button>
+                                ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={isSavingRoutineModal}
+                onClick={handleSaveEditedRoutineModal}
+                className="w-full rounded-xl bg-[#DC2626] py-2.5 text-xs font-black text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingRoutineModal ? 'Guardando...' : 'Guardar Cambios en Rutina'}
+              </button>
+
+              {/* Clonar a otro socio / Slots VIP SOC-584 */}
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 space-y-2.5">
+                <div className="text-xs font-black uppercase tracking-wider text-zinc-300">
+                  Duplicar / Clonar Rutina a Otro Socio
+                </div>
+                <input
+                  type="text"
+                  value={routineCloneMemberQuery}
+                  onChange={(e) => setRoutineCloneMemberQuery(e.target.value)}
+                  placeholder="Buscar socio destino (ej. SOC-584, nombre)..."
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-white"
+                />
+                <div className="max-h-28 overflow-y-auto space-y-1">
+                  {cloneMemberCandidates.map((m) => (
+                    <button
+                      key={`clone-cand-${m.id}`}
+                      type="button"
+                      onClick={() => setRoutineCloneTargetId(m.id)}
+                      className={`w-full text-left rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer ${
+                        routineCloneTargetId === m.id
+                          ? 'border-[#DC2626] bg-[#DC2626]/20 text-white'
+                          : 'border-zinc-800 bg-zinc-900 text-zinc-300'
+                      }`}
+                    >
+                      {m.nombre || m.name} ({m.id}) · {gymNameById.get(m.gym_id) || m.gym_id}
+                    </button>
+                  ))}
+                </div>
+                {routineCloneTargetId && (
+                  <button
+                    type="button"
+                    disabled={isSavingRoutineModal}
+                    onClick={() => handleCloneRoutineToMember(routineCloneTargetId)}
+                    className="w-full rounded-xl border border-[#DC2626] bg-[#DC2626]/15 py-2 text-xs font-black text-red-100 hover:bg-[#DC2626] hover:text-white cursor-pointer"
+                  >
+                    Clonar rutina al socio seleccionado
+                  </button>
+                )}
+
+                {soc584Member && (
+                  <div className="pt-2 border-t border-zinc-800 space-y-2">
+                    <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
+                      <Crown className="h-3.5 w-3.5" /> Asignación directa Slots VIP ({soc584Member.id})
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {[0, 1, 2, 3].map((slotIdx) => {
+                        const existingSlot = soc584ExistingRoutines[slotIdx] || null;
+                        return (
+                          <button
+                            key={`vip-slot-${slotIdx}`}
+                            type="button"
+                            disabled={isSavingRoutineModal}
+                            onClick={() =>
+                              handleCloneRoutineToMember(
+                                soc584Member.id,
+                                existingSlot?.id || null
+                              )
+                            }
+                            className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-900/50 truncate cursor-pointer"
+                          >
+                            Slot {slotIdx + 1}: {existingSlot ? existingSlot.title : 'Vacío (Asignar)'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Navegación inferior Mobile-First (6 pestañas SaaS) */}
       <nav
         aria-label="Navegación Super Admin"
         className="fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800 bg-[#0A0A0B]/95 backdrop-blur-md pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       >
-        <div className="max-w-5xl mx-auto px-2 py-1.5 grid grid-cols-5 gap-1">
+        <div className="max-w-5xl mx-auto px-1.5 py-1.5 grid grid-cols-6 gap-1">
           {[
             { id: 'gyms', label: 'Gyms', icon: Building2 },
             { id: 'revenue', label: 'Ingresos', icon: DollarSign },
             { id: 'routines', label: 'Rutinas', icon: Dumbbell },
+            { id: 'support', label: 'Soporte', icon: LifeBuoy, badge: openTicketsCount + damagedMachines.length },
             { id: 'seasons', label: 'Premios', icon: Trophy },
             { id: 'vip', label: 'VIP', icon: Sparkles },
           ].map((tab) => {
@@ -1065,12 +2057,17 @@ export default function SuperAdminPage({ onExitToPublicLogin }) {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-extrabold cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-extrabold cursor-pointer ${
                   active ? 'text-[#DC2626]' : 'text-zinc-400 hover:text-white'
                 }`}
               >
                 <Icon className="h-4 w-4" />
                 <span>{tab.label}</span>
+                {tab.badge > 0 && (
+                  <span className="absolute top-0.5 right-2 rounded-full bg-[#DC2626] px-1 text-[9px] font-black text-white">
+                    {tab.badge}
+                  </span>
+                )}
               </button>
             );
           })}

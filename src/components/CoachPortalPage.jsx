@@ -727,6 +727,8 @@ export default function CoachPortalPage({
         payment_method: posPaymentMethod,
         member_id: posSelectedMember.id,
         member_name: posSelectedMember.nombre || posSelectedMember.name || 'Socio',
+        collected_by_name: coachSession?.name || coachSession?.nombre || 'Staff',
+        collected_by_role: roleType === 'receptionist' ? 'receptionist' : 'coach',
       });
       if (!txRes.ok) {
         setPosNotice(`Membresía actualizada pero error registrando cobro: ${txRes.message}`);
@@ -772,6 +774,8 @@ export default function CoachPortalPage({
         payment_method: posPaymentMethod,
         member_id: posSelectedMember?.id || null,
         member_name: posSelectedMember?.nombre || posSelectedMember?.name || null,
+        collected_by_name: coachSession?.name || coachSession?.nombre || 'Staff',
+        collected_by_role: roleType === 'receptionist' ? 'receptionist' : 'coach',
       });
       if (!txRes.ok) {
         setPosNotice(`Error registrando venta en gym_transactions: ${txRes.message}`);
