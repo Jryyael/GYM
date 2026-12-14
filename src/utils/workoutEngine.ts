@@ -956,24 +956,394 @@ export function normalizeMuscleGroupKey(raw: unknown): string {
   if (!n) return '';
   if (/^bicep/.test(n) || /\bbiceps?\b/.test(n)) return 'biceps';
   if (/^tricep/.test(n) || /\btriceps?\b/.test(n)) return 'triceps';
+  if (/brazo/.test(n)) return 'brazo';
   if (/pecho|pectoral/.test(n)) return 'pecho';
   if (/espalda|dorsal|trapecio/.test(n)) return 'espalda';
   if (/hombro|deltoide/.test(n)) return 'hombro';
   if (/cuadricep/.test(n)) return 'cuadriceps';
   if (/femoral|isquio/.test(n)) return 'femoral';
   if (/gluteo/.test(n)) return 'gluteos';
-  if (/pantorrilla|gemelo/.test(n)) return 'pantorrilla';
   if (/pierna/.test(n)) return 'pierna';
   if (/core|abdom|abs/.test(n)) return 'core';
   if (/cardio/.test(n)) return 'cardio';
   return n;
 }
 
+const MOVEMENT_PATTERN_RULES: Array<{ pattern: string; rx: RegExp }> = [
+  { pattern: 'desplante_bulgaro', rx: /\b(desplante|desplantes|bulgaro|bulgaros|zancada|zancadas|lunge)\b/ },
+  { pattern: 'sentadilla', rx: /\b(sentadilla|sentadillas|hack|sissy|squat)\b/ },
+  { pattern: 'prensa', rx: /\b(prensa|leg\s*press)\b/ },
+  { pattern: 'extension', rx: /\bextension(?:es)?\s*(?:de\s*)?(?:cuadricep|pierna)/ },
+  { pattern: 'femoral', rx: /\b(femoral|isquio|leg\s*curl)\b/ },
+  { pattern: 'peso_muerto_pelvis', rx: /\b(peso\s*muerto|pelvis|hip\s*thrust|puente)\b/ },
+  { pattern: 'press_inclinado', rx: /\bpress\s*(?:banco\s*)?inclinado\b/ },
+  { pattern: 'press_horizontal', rx: /\bpress\s*(?:banco\s*)?(?:horizontal|plano|declinado|hammer|empuje|pecho)\b/ },
+  { pattern: 'jalon', rx: /\b(jalon|jalones|dominada|dominadas|pulldown)\b/ },
+  { pattern: 'remo', rx: /\bremo\b(?!\s*al\s*menton)/ },
+  { pattern: 'curl', rx: /\b(curl|predicador|martillo|martillos)\b/ },
+  { pattern: 'triceps', rx: /\b(tricep|triceps|copa|frances|extension\s*(?:de\s*)?(?:cuerda|polea|tricep)|patada\s*tricep|fondos)\b/ },
+];
+
+export function getMovementPatternKey(name: unknown): string {
+  const n = normText(name);
+  if (!n) return '';
+  for (const rule of MOVEMENT_PATTERN_RULES) {
+    if (rule.rx.test(n)) return rule.pattern;
+  }
+  return '';
+}
+
+export function splitExerciseSupersetParts(rawName: unknown, rawReps?: unknown): Array<{
+  name: string;
+  reps: string;
+}> {
+  const cleanName = String(rawName || '').trim();
+  const cleanReps = String(rawReps || '').trim();
+  const cleanBody = cleanName.replace(/^(?:triserie|biserie)\s*:\s*/i, '').trim();
+  const nameParts = cleanBody
+    .split(/\s+VS\s+/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const repParts = cleanReps
+    ? cleanReps.split(/\s+VS\s+/i).map((s) => s.trim())
+    : [];
+  if (nameParts.length === 0) return [{ name: cleanName, reps: cleanReps }];
+  return nameParts.map((part, idx) => ({
+    name: part,
+    reps: repParts[idx] || repParts[0] || cleanReps || '12',
+  }));
+}
+
+export function extractDayWeekdayKeys(dayText: unknown, fallbackIdx = 0): string[] {
+  const n = normText(dayText);
+  const keys: string[] = [];
+  const weekdayMap: Array<[RegExp, string]> = [
+    [/\blunes\b/, 'lunes'],
+    [/\bmartes\b/, 'martes'],
+    [/\bmiercoles\b/, 'miercoles'],
+    [/\bjueves\b/, 'jueves'],
+    [/\bviernes\b/, 'viernes'],
+    [/\bsabado\b/, 'sabado'],
+    [/\bdomingo\b/, 'domingo'],
+  ];
+  for (const [rx, key] of weekdayMap) {
+    if (rx.test(n) && !keys.includes(key)) keys.push(key);
+  }
+  const diaMatches = Array.from(n.matchAll(/\bdia\s*([1-7])\b/g));
+  const indexToDay = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
+  for (const m of diaMatches) {
+    const dk = indexToDay[Number(m[1]) - 1];
+    if (dk && !keys.includes(dk)) keys.push(dk);
+  }
+  if (keys.length === 0) {
+    keys.push(indexToDay[fallbackIdx % 6] || 'lunes');
+  }
+  return keys;
+}
+
+export function selectOsvaldoMasterTemplate({
+  routines = [],
+  gender = 'hombre',
+  experienceLevel = 'intermediate',
+  subGoal = 'hypertrophy',
+  daysPerWeek,
+}: {
+  routines?: Record<string, any>[];
+  gender?: string;
+  experienceLevel?: ExperienceLevel;
+  subGoal?: SubGoalType;
+  daysPerWeek?: number;
+}): Record<string, any> | null {
+  const generals = (Array.isArray(routines) ? routines : []).filter(
+    (r) => r && Boolean(r.is_general) && Array.isArray(r.days_config || r.days) && (r.days_config || r.days).length > 0
+  );
+  if (generals.length === 0) return null;
+
+  const isMujer = /mujer|fem|^\s*f\s*$/i.test(String(gender || ''));
+  const wantRecomp = subGoal === 'recomposition' || subGoal === 'fat_loss';
+
+  const scored = generals.map((rt, idx) => {
+    const meta = normText(`${rt.title || ''} ${rt.methodology || ''} ${rt.goal || ''}`);
+    const isOsvaldo = /osvaldo/i.test(String(rt.assigned_by_name || rt.coach_name || ''));
+    const isBlackHorse = String(rt.gym_id || '').toLowerCase() === 'black-horse';
+    const dpw = Number(rt.days_per_week || (rt.days_config || rt.days || []).length || 4);
+
+    const hasMujer = /\bmujer\b/.test(meta);
+    const hasHombre = /\bhombre\b/.test(meta);
+    const isUnisex = /\bgeneral\b/.test(meta) || (hasMujer && hasHombre) || (!hasMujer && !hasHombre);
+
+    let score = 0;
+    if (isOsvaldo) score += 200;
+    if (isBlackHorse) score += 120;
+    if (!isOsvaldo && !isBlackHorse) score -= 250;
+
+    // Género estricto
+    if (isMujer) {
+      if (hasMujer && !hasHombre) score += 90;
+      else if (isUnisex) score += 45;
+      else if (hasHombre) score -= 180;
+    } else {
+      if (hasHombre && !hasMujer) score += 90;
+      else if (isUnisex) score += 45;
+      else if (hasMujer) score -= 180;
+    }
+
+    // Nivel metodológico
+    const isAdvTpl = /\bavanzado\b|\bcompetidor\b/.test(meta);
+    const isIntTpl = /\bintermedio\b/.test(meta);
+    if (experienceLevel === 'beginner') {
+      // Principiante: priorizar plantillas base de 3 o 4 días, nunca splits de 6 días competidor
+      if (dpw === 3 || dpw === 4) score += 95;
+      else if (dpw >= 6) score -= 140;
+      if (/\bplan 3 dias\b/.test(meta) && (!isMujer || !wantRecomp)) score += 40;
+      if (/\bcompetidor\b|\bavanzado\b/.test(meta) && dpw >= 6) score -= 120;
+      if (isMujer && wantRecomp && /\btempo controlado\b/.test(meta)) score += 35;
+    } else if (experienceLevel === 'advanced') {
+      if (isAdvTpl) score += 100;
+      else if (isIntTpl) score += 20;
+      if (/\bcompetidor\b/.test(meta) && !isMujer) score += 30;
+    } else {
+      // Intermedio
+      if (isIntTpl && !isAdvTpl) score += 85;
+      else if (isIntTpl) score += 55;
+      if (/\bcompetidor\b/.test(meta)) score -= 50;
+      if (/\bsplit 6 dias\b/.test(meta) && !isMujer && dpw >= 5) score += 25;
+      if (isMujer && /\b5 dias\b/.test(meta) && (!daysPerWeek || daysPerWeek >= 5)) score += 35;
+    }
+
+    // Objetivo Recomposición vs Hipertrofia
+    if (wantRecomp && /\brecomposicion\b|\btonificacion\b|\btempo\b/.test(meta)) {
+      score += 45;
+    } else if (!wantRecomp && /\bhipertrofia\b/.test(meta)) {
+      score += 20;
+    }
+
+    // Días por semana preferidos
+    if (daysPerWeek && Number.isFinite(daysPerWeek)) {
+      score -= Math.abs(dpw - daysPerWeek) * 14;
+    }
+
+    // Desempate determinista por orden original
+    return { rt, score, idx };
+  });
+
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+  return scored[0]?.rt || null;
+}
+
+export function adaptTemplateDaysForLevel({
+  template,
+  athleticProfile,
+  machines = [],
+  referenceDate = new Date(),
+}: {
+  template: Record<string, any>;
+  athleticProfile: ResolvedAthleticProfile;
+  machines?: any[];
+  referenceDate?: Date;
+}) {
+  const rawDays = Array.isArray(template?.days_config)
+    ? template.days_config
+    : Array.isArray(template?.days)
+    ? template.days
+    : [];
+  const level = athleticProfile?.experienceLevel || 'intermediate';
+  const tplNotes = String(template?.notes || '').trim();
+  const hasWeeklyRotation = /semana\s*1/i.test(tplNotes) && /semana\s*2/i.test(tplNotes);
+  const weekIdx =
+    Math.floor((referenceDate.getTime() - Date.UTC(2025, 0, 6)) / (7 * 86400000));
+  const rotationWeek = Math.abs(weekIdx) % 2 === 0 ? 1 : 2;
+
+  let workingDays = rawDays.map((d: any, dIdx: number) => ({ ...d, _origIdx: dIdx }));
+
+  if (level === 'beginner' && workingDays.length > 4) {
+    workingDays = workingDays.slice(0, 4);
+  }
+
+  // Rotación Semana 1 / Semana 2 (ej. Mujer Avanzado: repetir Cuádriceps en Sem 1 vs Glúteo en Sem 2)
+  if (hasWeeklyRotation && level !== 'beginner' && workingDays.length >= 3) {
+    const quadDay = workingDays.find((d: any) => /cuadricep/i.test(String(d.day || d.label || '')));
+    const gluteDay = workingDays.find((d: any) => /gluteo|femoral/i.test(String(d.day || d.label || '')));
+    if (rotationWeek === 1 && quadDay) {
+      workingDays = [
+        ...workingDays,
+        {
+          ...quadDay,
+          day: `Viernes (Sem. 1) · Repetir Cuádriceps`,
+          label: `Viernes (Sem. 1) · Repetir Cuádriceps`,
+          _forcedWeekdays: ['viernes'],
+        },
+      ];
+    } else if (rotationWeek === 2 && gluteDay) {
+      workingDays = [
+        ...workingDays,
+        {
+          ...gluteDay,
+          day: `Viernes (Sem. 2) · Repetir Glúteo y Femoral`,
+          label: `Viernes (Sem. 2) · Repetir Glúteo y Femoral`,
+          _forcedWeekdays: ['viernes'],
+        },
+      ];
+    }
+  }
+
+  const normalizedMachines = Array.isArray(machines) ? machines : [];
+
+  return workingDays.map((day: any, dIdx: number) => {
+    const rawDayLabel = String(day?.label || day?.day || `Día ${dIdx + 1}`).trim();
+    const matchedWeekdays: string[] = Array.isArray(day._forcedWeekdays)
+      ? day._forcedWeekdays
+      : extractDayWeekdayKeys(rawDayLabel, dIdx);
+    const dayKey = `dia-${dIdx + 1}`;
+    const focusAfterDot = rawDayLabel.includes('·')
+      ? rawDayLabel.split('·').slice(1).join('·').trim()
+      : day?.focus || template?.title || 'Entrenamiento';
+
+    const adaptedList: any[] = [];
+    const sourceExercises = Array.isArray(day?.exercises) ? day.exercises : [];
+
+    sourceExercises.forEach((ex: any, exIdx: number) => {
+      const rawName = String(ex?.name || ex?.nombre || ex?.ejercicio || `Ejercicio ${exIdx + 1}`).trim();
+      const rawMuscle = String(ex?.muscle_group || ex?.category || ex?.grupoMuscular || focusAfterDot || 'Entrenamiento').trim();
+      const rawReps = String(ex?.reps || '12').trim();
+      const rawSets = String(ex?.sets ?? ex?.series ?? '4').trim();
+      const rawNote = String(ex?.notes || ex?.notas || '').trim();
+
+      const matchedMachine =
+        normalizedMachines.find((mc) => mc.id && mc.id === (ex?.machineId || ex?.machine_id)) ||
+        normalizedMachines.find(
+          (mc) => mc.nombre && normText(mc.nombre) === normText(rawName)
+        ) ||
+        null;
+      const enMantenimiento = Boolean(
+        matchedMachine
+          ? matchedMachine.is_active === false ||
+              (matchedMachine.estado && matchedMachine.estado !== 'activa') ||
+              Number(matchedMachine.unidadesDisponibles) === 0
+          : ex?.enMantenimiento || ex?.machine?.is_active === false
+      );
+
+      if (level === 'beginner') {
+        // Principiante: desagrupar VS en ejercicios individuales, sin dropsets al fallo, 3x12-15 · 90s
+        const parts = splitExerciseSupersetParts(rawName, rawReps);
+        parts.forEach((part, pIdx) => {
+          const cleanPartName = part.name
+            .replace(/\(\s*(?:dropset|drop set|al fallo).*?\)/gi, '')
+            .replace(/\+\s*(?:dropset|drop set)\b.*/gi, '')
+            .trim();
+          if (!cleanPartName) return;
+          const isWarmupEx = /calentamiento|aproximaci/i.test(cleanPartName) || /calentamiento/i.test(rawNote);
+          const cleanNote = rawNote
+            .replace(/\b(?:dropset|drop set|al fallo|rir\s*0[-–]1)\b/gi, 'control técnico')
+            .trim();
+          adaptedList.push({
+            uid: `${ex?.uid || `OSV-${dayKey}-${exIdx + 1}`}-p${pIdx + 1}`,
+            ejercicio: cleanPartName,
+            name: cleanPartName,
+            muscle_group: rawMuscle,
+            category: rawMuscle,
+            equipment_type: normalizeEngineEquipmentLabel(ex?.equipment_type || matchedMachine?.zona, cleanPartName),
+            machine_name: ex?.machine_name || '',
+            series: isWarmupEx ? '2' : '3',
+            sets: isWarmupEx ? '2' : '3',
+            reps: isWarmupEx ? '15' : '12-15',
+            descansoSeg: 90,
+            rest_seconds: 90,
+            notas: cleanNote || 'Enfoque en técnica controlada (1 ejercicio a la vez).',
+            methodBadge: isWarmupEx ? 'ACTIVACIÓN' : 'TÉCNICA BASE',
+            enMantenimiento,
+            machine: {
+              id: ex?.machineId || ex?.machine_id || `CAL-${dayKey}-${exIdx + 1}-${pIdx + 1}`,
+              nombre: cleanPartName,
+              zonaMuscular: rawMuscle,
+              ...(matchedMachine || {}),
+            },
+          });
+        });
+        return;
+      }
+
+      // Intermedio y Avanzado: conservar exactamente sets, reps y notes originales de Osvaldo
+      const vsCount = splitExerciseSupersetParts(rawName, rawReps).length;
+      const isTriserie = /^triserie\s*:/i.test(rawName) || vsCount >= 3;
+      const isBiserie = !isTriserie && (vsCount === 2 || /\s+VS\s+/i.test(rawName));
+      const isHeavyBase = /base\s*pesad[oa]|m[aá]ximo\s*peso/i.test(`${rawName} ${rawNote}`);
+      const isWarmupEx = /calentamiento|aproximaci/i.test(`${rawName} ${rawNote}`);
+
+      let methodBadge = '';
+      if (isWarmupEx) methodBadge = 'ACTIVACIÓN';
+      else if (isTriserie) methodBadge = 'TRISERIE VS';
+      else if (isBiserie) methodBadge = 'BISERIE VS';
+      else if (isHeavyBase) methodBadge = 'BASE PESADO';
+      else if (level === 'advanced' && /dropset|drop set/i.test(`${rawName} ${rawNote}`)) {
+        methodBadge = 'DROPSET';
+      }
+
+      const noteRestMatch = rawNote.match(/descanso\s*(\d+)/i);
+      const restSecs =
+        Number(ex?.rest_seconds ?? ex?.descansoSeg ?? (noteRestMatch ? Number(noteRestMatch[1]) : 0)) ||
+        (isHeavyBase ? 120 : 90);
+
+      adaptedList.push({
+        uid: ex?.uid || `OSV-${dayKey}-${exIdx + 1}`,
+        ejercicio: rawName,
+        name: rawName,
+        muscle_group: rawMuscle,
+        category: rawMuscle,
+        equipment_type: normalizeEngineEquipmentLabel(ex?.equipment_type || matchedMachine?.zona, rawName),
+        machine_name: ex?.machine_name || '',
+        series: rawSets,
+        sets: rawSets,
+        reps: rawReps,
+        descansoSeg: restSecs,
+        rest_seconds: restSecs,
+        notas: rawNote,
+        methodBadge,
+        supersetGroup: isTriserie ? 'TRISERIE' : isBiserie ? 'BISERIE' : null,
+        enMantenimiento,
+        machine: {
+          id: ex?.machineId || ex?.machine_id || `OSV-${dayKey}-${exIdx + 1}`,
+          nombre: rawName,
+          zonaMuscular: rawMuscle,
+          ...(matchedMachine || {}),
+        },
+      });
+    });
+
+    const annotated = annotateManualRoutineWithInjuryWarning(adaptedList, athleticProfile);
+    const cardioNote =
+      level === 'advanced' && /cardio\s*:/i.test(tplNotes)
+        ? tplNotes.match(/cardio[^.]*\./i)?.[0] || ''
+        : '';
+
+    return {
+      dayKey,
+      matchedWeekdays,
+      dayLabel: rawDayLabel,
+      focusLabel: focusAfterDot,
+      grupos: [focusAfterDot],
+      fromMemberRoutines: true,
+      rotationLabel: hasWeeklyRotation && level !== 'beginner' ? `Semana ${rotationWeek}` : '',
+      cardioPostNote: cardioNote,
+      templateNotes: tplNotes,
+      profileSummary: `${template?.title || 'Plantilla Osvaldo'} · ${
+        level === 'beginner' ? 'Principiante' : level === 'advanced' ? 'Avanzado' : 'Intermedio'
+      }`,
+      medicalAlert:
+        athleticProfile.injuryZone !== 'none' && annotated.some((e: any) => e.injuryWarning)
+          ? `⚠ Precaución activa por lesión en ${getInjuryZoneLabel(
+              athleticProfile.injuryZone
+            )} en algunos ejercicios.`
+          : '',
+      exercises: annotated,
+    };
+  });
+}
+
 /**
- * Devuelve TODAS las variantes activas de `public.gym_exercises` que coinciden EXACTAMENTE
- * con el `muscle_group` normalizado del ejercicio actual (sin cruzar Espalda con Bíceps/Tríceps),
- * priorizando variedad entre Mancuernas, Máquina, Barra, Peso Corporal, Smith y Polea.
- * En molestia leve (`mild`) mantiene todas las opciones seguras ajustando a `12–15 reps`.
+ * Devuelve variantes activas de `public.gym_exercises` filtrando por grupo muscular y rol similar,
+ * prohibiendo repetir cualquier patrón de movimiento ya presente en todo ese día (ambos lados de cada ' VS '),
+ * y limitando a máximo 4 opciones reales compatibles con el equipo del gym.
  */
 export function getEquivalentSwapVariantsInEngine({
   currentExercise,
@@ -981,17 +1351,23 @@ export function getEquivalentSwapVariantsInEngine({
   allowedGroups = [],
   gymExercises = [],
   athleticProfile,
+  machines = [],
 }: {
   currentExercise: any;
   currentSessionExercises?: any[];
   allowedGroups?: string[];
   gymExercises?: GymExerciseRow[];
   athleticProfile?: ResolvedAthleticProfile;
+  machines?: any[];
 }): EngineExerciseItem[] {
   if (!currentExercise) return [];
-  const currentName = normText(currentExercise?.machine?.nombre || currentExercise?.ejercicio || currentExercise?.name);
+  const currentRawName = String(
+    currentExercise?.machine?.nombre || currentExercise?.ejercicio || currentExercise?.name || ''
+  ).trim();
+  const currentParts = splitExerciseSupersetParts(currentRawName).map((p) => p.name);
   const rawMuscle = String(
     currentExercise?.muscle_group ||
+      currentExercise?.category ||
       currentExercise?.grupoMuscular ||
       currentExercise?.machine?.zonaMuscular ||
       allowedGroups[0] ||
@@ -999,31 +1375,73 @@ export function getEquivalentSwapVariantsInEngine({
   ).trim();
   const targetKey = normalizeMuscleGroupKey(rawMuscle);
 
-  const usedNames = new Set(
-    (Array.isArray(currentSessionExercises) ? currentSessionExercises : [])
-      .map((item) => normText(item?.machine?.nombre || item?.ejercicio || item?.name))
-      .filter(Boolean)
-  );
-  if (currentName) usedNames.add(currentName);
+  // Recolectar TODOS los nombres y patrones de movimiento presentes en TODO ese día (incluyendo ambos lados de cada ' VS ')
+  const usedNames = new Set<string>();
+  const usedPatterns = new Set<string>();
+  for (const item of Array.isArray(currentSessionExercises) ? currentSessionExercises : []) {
+    const itemName = String(item?.machine?.nombre || item?.ejercicio || item?.name || '').trim();
+    if (!itemName) continue;
+    usedNames.add(normText(itemName));
+    for (const part of splitExerciseSupersetParts(itemName)) {
+      const pn = normText(part.name);
+      if (pn) usedNames.add(pn);
+      const pat = getMovementPatternKey(part.name);
+      if (pat) usedPatterns.add(pat);
+    }
+  }
+  for (const pName of currentParts) {
+    const pn = normText(pName);
+    if (pn) usedNames.add(pn);
+    const pat = getMovementPatternKey(pName);
+    if (pat) usedPatterns.add(pat);
+  }
 
   const activePool = (Array.isArray(gymExercises) ? gymExercises : []).filter(
     (item) => item && item.is_active !== false && String(item.name || '').trim() !== ''
   );
 
-  // Coincidencia estricta por muscle_group normalizado (NFD sin acentos, minúsculas)
-  const exactMuscleMatches = activePool.filter((item) => {
+  // Filtrar compatibilidad con máquinas del gym (si existe máquina por nombre y está inactiva, excluir)
+  const maintenanceMachineNames = new Set(
+    (Array.isArray(machines) ? machines : [])
+      .filter((mc) => mc && (mc.is_active === false || (mc.estado && mc.estado !== 'activa') || Number(mc.unidadesDisponibles) === 0))
+      .map((mc) => normText(mc.nombre || mc.name))
+      .filter(Boolean)
+  );
+
+  const inferGroupForCandidate = (item: GymExerciseRow) => {
     const itemKey = normalizeMuscleGroupKey(item.muscle_group);
+    if (targetKey === 'brazo') {
+      return itemKey === 'biceps' || itemKey === 'triceps' || itemKey === 'brazo';
+    }
+    if (targetKey === 'pierna') {
+      return (
+        itemKey === 'pierna' ||
+        itemKey === 'cuadriceps' ||
+        itemKey === 'femoral' ||
+        itemKey === 'gluteos' ||
+        itemKey === 'pantorrilla'
+      );
+    }
     if (targetKey && itemKey) {
       return itemKey === targetKey;
     }
     return normText(item.muscle_group) === normText(rawMuscle);
-  });
+  };
+
+  const exactMuscleMatches = activePool.filter(inferGroupForCandidate);
 
   const seenCandidateNames = new Set<string>();
   const safeList: GymExerciseRow[] = [];
   for (const item of exactMuscleMatches) {
     const nKey = normText(item.name);
     if (!nKey || usedNames.has(nKey) || seenCandidateNames.has(nKey)) continue;
+    if (maintenanceMachineNames.has(nKey) || maintenanceMachineNames.has(normText(item.machine_name))) {
+      continue;
+    }
+    // Regla anti-repetición estricta por patrón de movimiento en todo ese día
+    const itemPattern = getMovementPatternKey(item.name);
+    if (itemPattern && usedPatterns.has(itemPattern)) continue;
+
     if (athleticProfile && athleticProfile.injuryZone !== 'none') {
       const check = evaluateInjuryImpactForExercise(
         item,
@@ -1036,7 +1454,29 @@ export function getEquivalentSwapVariantsInEngine({
     safeList.push(item);
   }
 
-  // Diversificar equipos: Mancuernas, Máquina, Barra, Peso Corporal, Smith, Polea
+  // Priorizar rol similar / diversidad de equipo del gym, límite máximo 4 opciones reales
+  const currentPattern = getMovementPatternKey(currentParts[0] || currentRawName);
+  const currentIsCompound = Boolean(
+    /press|sentadilla|prensa|peso muerto|pelvis|remo|jalon|dominada|fondo|desplante/.test(
+      normText(currentRawName)
+    )
+  );
+
+  safeList.sort((a, b) => {
+    const aCompound = /press|sentadilla|prensa|peso muerto|pelvis|remo|jalon|dominada|fondo|desplante/.test(
+      normText(a.name)
+    );
+    const bCompound = /press|sentadilla|prensa|peso muerto|pelvis|remo|jalon|dominada|fondo|desplante/.test(
+      normText(b.name)
+    );
+    const aRoleScore = aCompound === currentIsCompound ? 1 : 0;
+    const bRoleScore = bCompound === currentIsCompound ? 1 : 0;
+    if (bRoleScore !== aRoleScore) return bRoleScore - aRoleScore;
+    const aSamePat = currentPattern && getMovementPatternKey(a.name) === currentPattern ? 1 : 0;
+    const bSamePat = currentPattern && getMovementPatternKey(b.name) === currentPattern ? 1 : 0;
+    return bSamePat - aSamePat;
+  });
+
   const equipOrder = ['mancuernas', 'maquina', 'barra', 'peso corporal', 'smith', 'polea'];
   const getEquipBucket = (eq: unknown, name: string) => {
     const t = normText(`${eq || ''} ${name}`);
@@ -1058,7 +1498,7 @@ export function getEquivalentSwapVariantsInEngine({
       remaining.push(cand);
     }
   }
-  const ordered = [...diversified, ...remaining];
+  const ordered = [...diversified, ...remaining].slice(0, 4);
   const isMildInjury = Boolean(athleticProfile && athleticProfile.injurySeverity === 'mild');
 
   return ordered.map((safeCandidate) => {
@@ -1073,7 +1513,10 @@ export function getEquivalentSwapVariantsInEngine({
       grupoMuscular: safeCandidate.muscle_group || rawMuscle || 'General',
       equipment_type: equipLabel,
       machine_name: String(safeCandidate.machine_name || ''),
-      patronMovimiento: equipLabel,
+      patronMovimiento: getMovementPatternKey(safeCandidate.name) || equipLabel,
+      methodBadge: currentExercise.methodBadge === 'BISERIE VS' || currentExercise.methodBadge === 'TRISERIE VS'
+        ? 'SUSTITUCIÓN'
+        : currentExercise.methodBadge,
       ...(isMildInjury
         ? {
             reps: '12–15 reps',

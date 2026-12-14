@@ -153,6 +153,7 @@ import {
   EXPERIENCE_LEVEL_OPTIONS,
   INJURY_SEVERITIES,
   INJURY_ZONES,
+  adaptTemplateDaysForLevel,
   annotateManualRoutineWithInjuryWarning,
   computeAgeFromBirthDate,
   findEquivalentExerciseInEngine,
@@ -161,6 +162,8 @@ import {
   getEquivalentSwapVariantsInEngine,
   getInjuryZoneLabel,
   resolveSafeAthleticProfile,
+  selectOsvaldoMasterTemplate,
+  splitExerciseSupersetParts,
 } from '../utils/workoutEngine';
 import {
   DEFAULT_GYM_ID,
@@ -969,6 +972,7 @@ export default function MemberPortalPage({
   const [formDiscipline, setFormDiscipline] = useState('bodybuilding');
   const [formSubGoal, setFormSubGoal] = useState('hypertrophy');
   const [formBirthDate, setFormBirthDate] = useState('');
+  const [formGender, setFormGender] = useState('hombre');
   const [formExpLevel, setFormExpLevel] = useState('intermediate');
   const [formInjuryZone, setFormInjuryZone] = useState('none');
   const [formInjurySeverity, setFormInjurySeverity] = useState('none');
@@ -1353,11 +1357,18 @@ export default function MemberPortalPage({
     setFormDiscipline(athleticProfile.discipline);
     setFormSubGoal(athleticProfile.subGoal);
     setFormBirthDate(athleticProfile.birthDate || '');
+    setFormGender(
+      /mujer|fem|^\s*f\s*$/i.test(String(rawMember?.gender || member?.sexo || ''))
+        ? 'mujer'
+        : 'hombre'
+    );
     setFormExpLevel(athleticProfile.experienceLevel);
     setFormInjuryZone(athleticProfile.injuryZone);
     setFormInjurySeverity(athleticProfile.injurySeverity);
   }, [
     member?.id,
+    rawMember?.gender,
+    member?.sexo,
     athleticProfile.discipline,
     athleticProfile.subGoal,
     athleticProfile.birthDate,
@@ -2334,18 +2345,53 @@ export default function MemberPortalPage({
     };
   }, [isCoachMember, activeTab, coachStudentsList]);
 
+  const handleToggleEnfoqueGender = async () => {
+    if (!member?.id || isSavingAthleticProfile) return;
+    const currentIsMujer = /mujer|fem|^\s*f\s*$/i.test(
+      String(rawMember?.gender || member?.sexo || formGender || '')
+    );
+    const nextGender = currentIsMujer ? 'hombre' : 'mujer';
+    setFormGender(nextGender);
+    setIsSavingAthleticProfile(true);
+    try {
+      const res = isSupabaseConfigured()
+        ? await saveMemberAthleticProfileToCloud({
+            memberId: member.id,
+            gymId: member.gym_id || gymId,
+            gender: nextGender,
+          })
+        : { ok: true };
+      const nextMember = sanitizeMemberForClientPortal({
+        ...(res?.updatedMember || rawMember || member),
+        gender: nextGender,
+        sexo: nextGender,
+      });
+      setRemoteMember(nextMember);
+      if (portalSession && nextMember) {
+        savePortalSession({ ...portalSession, memberSnapshot: nextMember });
+      }
+      setSwappedDayExercises({});
+    } finally {
+      setIsSavingAthleticProfile(false);
+    }
+  };
+
   const handleSaveAthleticProfile = async (e) => {
     if (e?.preventDefault) e.preventDefault();
     if (!member?.id || isSavingAthleticProfile) return;
     setIsSavingAthleticProfile(true);
     setAthleticSaveFeedback('');
     const effectiveSeverity = formInjuryZone === 'none' ? 'none' : formInjurySeverity === 'none' ? 'mild' : formInjurySeverity;
+    const normalizedGender = /mujer|fem|^\s*f\s*$/i.test(String(formGender || rawMember?.gender || member?.sexo || ''))
+      ? 'mujer'
+      : 'hombre';
     try {
       const res = isSupabaseConfigured()
         ? await saveMemberAthleticProfileToCloud({
             memberId: member.id,
             gymId: member.gym_id || gymId,
             birth_date: formBirthDate || null,
+            gender: normalizedGender,
             experience_level: formExpLevel,
             discipline: formDiscipline,
             sub_goal: formSubGoal,
@@ -2362,6 +2408,8 @@ export default function MemberPortalPage({
       const nextMember = sanitizeMemberForClientPortal({
         ...(res?.updatedMember || rawMember),
         birth_date: formBirthDate || null,
+        gender: normalizedGender,
+        sexo: normalizedGender,
         experience_level: formExpLevel,
         discipline: formDiscipline,
         sub_goal: formSubGoal,
@@ -2659,10 +2707,47 @@ export default function MemberPortalPage({
     if (memberDirectRoutine) return memberDirectRoutine;
 
     const localList = filterCollectionByGymId(gymState?.memberRoutines || [], gymId);
+    const generalById = new Map();
+    [
+      ...(Array.isArray(remoteMemberRoutinesList) ? remoteMemberRoutinesList : []),
+      ...(remoteMemberRoutine ? [remoteMemberRoutine] : []),
+      ...localList,
+    ].forEach((r) => {
+      if (r && r.is_general && r.id) generalById.set(String(r.id), r);
+    });
+    const resolvedGender = /mujer|fem|^\s*f\s*$/i.test(
+      String(rawMember?.gender || member?.sexo || formGender || '')
+    )
+      ? 'mujer'
+      : 'hombre';
+    const matchedMaster = selectOsvaldoMasterTemplate({
+      routines: Array.from(generalById.values()),
+      gender: resolvedGender,
+      experienceLevel: athleticProfile.experienceLevel,
+      subGoal: athleticProfile.subGoal,
+      daysPerWeek: Number(rawMember?.diasPorSemana) || undefined,
+    });
+    if (matchedMaster) return matchedMaster;
+
     const localGeneral = localList.find((r) => Boolean(r?.is_general)) || null;
     if (remoteMemberRoutine) return remoteMemberRoutine;
     return localGeneral;
-  }, [personalMemberRoutines, selectedMemberRoutineId, rawMember?.routine, rawMember?.coachAsignado, remoteMemberRoutine, gymState?.memberRoutines, gymId]);
+  }, [
+    personalMemberRoutines,
+    selectedMemberRoutineId,
+    rawMember?.routine,
+    rawMember?.coachAsignado,
+    rawMember?.gender,
+    rawMember?.diasPorSemana,
+    member?.sexo,
+    formGender,
+    athleticProfile.experienceLevel,
+    athleticProfile.subGoal,
+    remoteMemberRoutinesList,
+    remoteMemberRoutine,
+    gymState?.memberRoutines,
+    gymId,
+  ]);
 
   const routineOriginBadge = useMemo(() => {
     if (effectiveMemberRoutine && Array.isArray(effectiveMemberRoutine.days) && effectiveMemberRoutine.days.length > 0) {
@@ -2715,19 +2800,29 @@ export default function MemberPortalPage({
 
   const baseMonthlyDays = useMemo(() => {
     if (!rawMember) return [];
-    const hasPersonalCoachRoutine =
+    const hasCloudOrMasterRoutine =
       effectiveMemberRoutine &&
-      !effectiveMemberRoutine.is_general &&
       Array.isArray(effectiveMemberRoutine.days) &&
       effectiveMemberRoutine.days.length > 0;
+
+    if (hasCloudOrMasterRoutine && effectiveMemberRoutine.is_general) {
+      return adaptTemplateDaysForLevel({
+        template: effectiveMemberRoutine,
+        athleticProfile,
+        machines: machinesList,
+      });
+    }
+
+    const hasPersonalCoachRoutine = Boolean(hasCloudOrMasterRoutine && !effectiveMemberRoutine.is_general);
 
     if (hasPersonalCoachRoutine) {
       return effectiveMemberRoutine.days.map((day, dIdx) => {
         const dayKey = `dia-${dIdx + 1}`;
-        const dayLabel = day?.label || `Día ${dIdx + 1}`;
+        const dayLabel = day?.label || day?.day || `Día ${dIdx + 1}`;
         const rawExercises = (Array.isArray(day?.exercises) ? day.exercises : []).map((ex, idx) => {
-          const matchedMachine = ex?.machineId
-            ? machinesList.find((mc) => mc.id === ex.machineId)
+          const rawName = ex?.name || ex?.nombre || `Ejercicio ${idx + 1}`;
+          const matchedMachine = (ex?.machineId || ex?.machine_id)
+            ? machinesList.find((mc) => mc.id === (ex.machineId || ex.machine_id))
             : null;
           const enMantenimiento = Boolean(
             matchedMachine
@@ -2736,14 +2831,21 @@ export default function MemberPortalPage({
                   Number(matchedMachine.unidadesDisponibles) === 0
               : ex?.enMantenimiento || ex?.machine?.is_active === false
           );
+          const vsPartsCount = splitExerciseSupersetParts(rawName, ex?.reps).length;
+          const isTri = /^triserie\s*:/i.test(rawName) || vsPartsCount >= 3;
+          const isBi = !isTri && (vsPartsCount === 2 || /\s+VS\s+/i.test(rawName));
           return {
             uid: ex?.uid || `MR-${dayKey}-${idx + 1}`,
-            ejercicio: ex?.name || ex?.nombre || `Ejercicio ${idx + 1}`,
+            ejercicio: rawName,
+            name: rawName,
             muscle_group: ex?.muscle_group || ex?.category || 'Entrenamiento',
+            category: ex?.category || ex?.muscle_group || 'Entrenamiento',
             equipment_type: ex?.equipment_type || matchedMachine?.zona || 'Máquina',
             machine_name: ex?.machine_name || '',
-            series: ex?.series ?? '4',
+            series: ex?.series ?? ex?.sets ?? '4',
             reps: ex?.reps || '12',
+            methodBadge: isTri ? 'TRISERIE VS' : isBi ? 'BISERIE VS' : '',
+            supersetGroup: isTri ? 'TRISERIE' : isBi ? 'BISERIE' : null,
             descansoSeg:
               Number(
                 ex?.rest_seconds ??
@@ -2759,8 +2861,8 @@ export default function MemberPortalPage({
             notas: ex?.notes || ex?.notas || '',
             enMantenimiento,
             machine: {
-              id: ex?.machineId || `CAL-${dayKey}-${idx + 1}`,
-              nombre: ex?.name || ex?.nombre || `Ejercicio ${idx + 1}`,
+              id: ex?.machineId || ex?.machine_id || `CAL-${dayKey}-${idx + 1}`,
+              nombre: rawName,
               zonaMuscular: ex?.muscle_group || ex?.category || 'Entrenamiento',
               ...(matchedMachine || {}),
             },
@@ -4074,8 +4176,14 @@ export default function MemberPortalPage({
 
   const realTodayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
   const activeDayPlan =
-    monthlyDays.find((d) => d.dayKey === selectedDayKey) || monthlyDays[0] || null;
-  const isViewingToday = Boolean(activeDayPlan?.fromMemberRoutines) || activeDayPlan?.dayKey === realTodayKey;
+    monthlyDays.find((d) => d.dayKey === selectedDayKey) ||
+    monthlyDays.find((d) => Array.isArray(d.matchedWeekdays) && d.matchedWeekdays.includes(realTodayKey)) ||
+    monthlyDays[0] ||
+    null;
+  const isViewingToday =
+    Boolean(activeDayPlan?.fromMemberRoutines) ||
+    activeDayPlan?.dayKey === realTodayKey ||
+    (Array.isArray(activeDayPlan?.matchedWeekdays) && activeDayPlan.matchedWeekdays.includes(realTodayKey));
   const isTodayRoutineCompleted =
     localRoutineCompletedToday ||
     member?.routine?.completedDays?.[todayISO]?.status === 'completed';
@@ -4091,6 +4199,29 @@ export default function MemberPortalPage({
   const persistSwappedExerciseToCloud = async (dayKey, nextDayExercises, swappedEx) => {
     if (!hasCloudPortal || !member?.id) return;
     try {
+      const serializeDayExercises = (list, dIdx) =>
+        (Array.isArray(list) ? list : []).map((item, eIdx) => {
+          const restSecs =
+            Number(item?.rest_seconds ?? item?.descansoSeg ?? parseInt(String(item?.rest || '90'), 10)) ||
+            90;
+          return {
+            uid: item?.uid || `EX-${dIdx + 1}-${eIdx + 1}`,
+            sourceType: item?.sourceType || 'machine',
+            machineId: item?.machine?.id || item?.id || null,
+            muscle_group: item?.muscle_group || item?.category || item?.grupoMuscular || '',
+            category: item?.category || item?.muscle_group || item?.grupoMuscular || '',
+            equipment_type: item?.equipment_type || '',
+            machine_name: item?.machine_name || '',
+            name: item?.ejercicio || item?.name || 'Ejercicio',
+            series: String(item?.series ?? item?.sets ?? '4'),
+            sets: String(item?.sets ?? item?.series ?? '4'),
+            reps: String(item?.reps || '12'),
+            rest_seconds: restSecs,
+            rest: `${restSecs}s`,
+            notes: item?.notas || item?.notes || '',
+          };
+        });
+
       if (effectiveMemberRoutine?.id && !effectiveMemberRoutine.is_general) {
         const nextDaysConfig = (effectiveMemberRoutine.days_config || effectiveMemberRoutine.days || []).map(
           (d, dIdx) => {
@@ -4098,25 +4229,7 @@ export default function MemberPortalPage({
             if (dk !== dayKey) return d;
             return {
               ...d,
-              exercises: nextDayExercises.map((item, eIdx) => {
-                const restSecs =
-                  Number(item?.rest_seconds ?? item?.descansoSeg ?? parseInt(String(item?.rest || '90'), 10)) ||
-                  90;
-                return {
-                  uid: item?.uid || `EX-${dIdx + 1}-${eIdx + 1}`,
-                  sourceType: item?.sourceType || 'machine',
-                  machineId: item?.machine?.id || item?.id || null,
-                  muscle_group: item?.muscle_group || item?.grupoMuscular || '',
-                  equipment_type: item?.equipment_type || '',
-                  machine_name: item?.machine_name || '',
-                  name: item?.ejercicio || item?.name || 'Ejercicio',
-                  series: String(item?.series || '4'),
-                  reps: String(item?.reps || '12'),
-                  rest_seconds: restSecs,
-                  rest: `${restSecs}s`,
-                  notes: item?.notas || item?.notes || '',
-                };
-              }),
+              exercises: serializeDayExercises(nextDayExercises, dIdx),
             };
           }
         );
@@ -4124,7 +4237,7 @@ export default function MemberPortalPage({
           (d.exercises || []).map((ex) => ({
             ...ex,
             dayIndex: d.dayIndex || dIdx + 1,
-            dayLabel: d.label || `Día ${dIdx + 1}`,
+            dayLabel: d.label || d.day || `Día ${dIdx + 1}`,
             dayFocus: d.focus || '',
           }))
         );
@@ -4145,6 +4258,55 @@ export default function MemberPortalPage({
             prev.map((r) => (String(r.id) === String(upRes.routine.id) ? upRes.routine : r))
           );
         }
+      } else if (monthlyDays.length > 0) {
+        // Si es plantilla general (is_general = true), clonar primero como rutina propia (is_general = false)
+        const nextDaysConfig = monthlyDays.map((d, dIdx) => {
+          const dk = d?.dayKey || `dia-${dIdx + 1}`;
+          const dayList = dk === dayKey ? nextDayExercises : d?.exercises || [];
+          return {
+            dayIndex: dIdx + 1,
+            dayKey: dk,
+            day: d?.dayLabel || `Día ${dIdx + 1}`,
+            label: d?.dayLabel || `Día ${dIdx + 1}`,
+            focus: d?.focusLabel || '',
+            exercises: serializeDayExercises(dayList, dIdx),
+          };
+        });
+        const flatExercises = nextDaysConfig.flatMap((d, dIdx) =>
+          (d.exercises || []).map((ex) => ({
+            ...ex,
+            dayIndex: d.dayIndex || dIdx + 1,
+            dayLabel: d.label || `Día ${dIdx + 1}`,
+            dayFocus: d.focus || '',
+          }))
+        );
+        const clonedRes = await upsertMemberRoutineInCloud(
+          {
+            gym_id: member?.gym_id || gymId || 'black-horse',
+            member_id: member.id,
+            member_name: member.nombre || member.name || 'Socio',
+            is_general: false,
+            assigned_by_name: effectiveMemberRoutine?.assigned_by_name || coachNombre || 'Osvaldo Sánchez',
+            assigned_by_role: 'Coach',
+            coach_name: effectiveMemberRoutine?.coach_name || coachNombre || 'Osvaldo Sánchez',
+            goal: effectiveMemberRoutine?.goal || getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal),
+            methodology: effectiveMemberRoutine?.methodology || 'Adaptada por socio',
+            title: `${effectiveMemberRoutine?.title || 'Rutina Black Horse'} (Personalizada)`,
+            days_per_week: nextDaysConfig.length,
+            days_config: nextDaysConfig,
+            exercises: flatExercises,
+            notes: effectiveMemberRoutine?.notes || '',
+          },
+          gymId
+        );
+        if (clonedRes?.ok && clonedRes.routine) {
+          setRemoteMemberRoutine(clonedRes.routine);
+          setSelectedMemberRoutineId(String(clonedRes.routine.id));
+          setRemoteMemberRoutinesList((prev) => [
+            clonedRes.routine,
+            ...(Array.isArray(prev) ? prev : []),
+          ]);
+        }
       } else {
         const exName = swappedEx?.ejercicio || swappedEx?.name || '';
         const grupo = swappedEx?.muscle_group || swappedEx?.grupoMuscular || '';
@@ -4163,7 +4325,7 @@ export default function MemberPortalPage({
           markLastWorkoutCompleted: false,
         });
       }
-      setSwapFeedbackMsg('✅ Ejercicio actualizado y guardado en Supabase.');
+      setSwapFeedbackMsg('✅ Rutina personalizada y ejercicio guardado en Supabase.');
       setTimeout(() => setSwapFeedbackMsg(''), 3000);
     } catch {
       // keep optimistic UI swap
@@ -4190,7 +4352,7 @@ export default function MemberPortalPage({
       ? swappedDayExercises[dayKey]
       : baseActiveExercises;
     const exMuscle = String(
-      ex?.muscle_group || ex?.grupoMuscular || ex?.machine?.zonaMuscular || ''
+      ex?.muscle_group || ex?.category || ex?.grupoMuscular || ex?.machine?.zonaMuscular || ''
     ).trim();
     const allowedGroups = exMuscle
       ? [exMuscle]
@@ -4207,6 +4369,7 @@ export default function MemberPortalPage({
       allowedGroups,
       gymExercises: remoteExercises,
       athleticProfile,
+      machines: machinesList,
     });
 
     if (variants.length > 0) {
@@ -4216,22 +4379,23 @@ export default function MemberPortalPage({
         exIdx,
         currentName: ex?.machine?.nombre || ex?.ejercicio || ex?.name || 'Ejercicio',
         muscleLabel: exMuscle || allowedGroups[0] || 'Músculo',
-        variants,
+        variants: variants.slice(0, 4),
       });
       return;
     }
 
-    const fallbackOne = findEquivalentSwapExercise({
+    const fallbackOne = findEquivalentExerciseInEngine({
       currentExercise: ex,
       currentSessionExercises: currentList,
       allowedGroups,
       gymExercises: remoteExercises,
+      athleticProfile,
       machines: machinesList,
     });
     if (fallbackOne) {
       applySwapCandidate(dayKey, exIdx, fallbackOne);
     } else {
-      setSwapFeedbackMsg('No hay más variantes activas registradas para este músculo.');
+      setSwapFeedbackMsg('No hay más variantes sin repetir patrón de movimiento para este día.');
       setTimeout(() => setSwapFeedbackMsg(''), 3000);
     }
   };
@@ -5721,7 +5885,7 @@ export default function MemberPortalPage({
                       </div>
                     </div>
 
-                    {/* En medio: 2 chips editables (Objetivo y Nivel) compactos lado a lado */}
+                    {/* En medio: 3 chips editables (Objetivo, Nivel y Enfoque Hombre/Mujer) */}
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -5752,6 +5916,20 @@ export default function MemberPortalPage({
                             : 'Intermedio'}
                         </span>
                         <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSavingAthleticProfile}
+                        onClick={handleToggleEnfoqueGender}
+                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-zinc-200 hover:border-[#DC2626] transition cursor-pointer disabled:opacity-50"
+                      >
+                        <span className="text-zinc-400 font-bold">Enfoque:</span>
+                        <span>
+                          {/mujer|fem|^\s*f\s*$/i.test(String(rawMember?.gender || member?.sexo || formGender || ''))
+                            ? 'Mujer'
+                            : 'Hombre'}
+                        </span>
+                        <RefreshCw className="h-3 w-3 text-[#DC2626] shrink-0" />
                       </button>
                     </div>
 
@@ -6126,25 +6304,32 @@ export default function MemberPortalPage({
                     className="grid gap-1.5"
                     style={{
                       gridTemplateColumns: `repeat(${Math.min(
-                        7,
+                        6,
                         Math.max(1, monthlyDays.length || 1)
                       )}, minmax(0, 1fr))`,
                     }}
                   >
                     {monthlyDays.map((d) => {
                       const active = d.dayKey === activeDayPlan?.dayKey;
+                      const shortDayPill = d.fromMemberRoutines
+                        ? String(d.dayLabel || '')
+                            .split('·')[0]
+                            .replace(/^\d+\s+/, '')
+                            .replace(/D[ií]a\s+\d+\s*\(([^)]+)\)/i, '$1')
+                            .trim()
+                        : d.dayLabel.slice(0, 3);
                       return (
                         <button
                           key={d.dayKey}
                           type="button"
                           onClick={() => setSelectedDayKey(d.dayKey)}
-                          className={`w-full rounded-xl px-1 py-1.5 text-center text-[11px] font-bold border transition cursor-pointer truncate ${
+                          className={`w-full rounded-xl px-1.5 py-1.5 text-center text-[11px] font-bold border transition cursor-pointer whitespace-normal leading-tight ${
                             active
                               ? 'border-[#DC2626] bg-[#DC2626] text-white'
                               : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600'
                           }`}
                         >
-                          {d.fromMemberRoutines ? d.dayLabel : d.dayLabel.slice(0, 3)}
+                          {shortDayPill}
                         </button>
                       );
                     })}
@@ -6304,10 +6489,22 @@ export default function MemberPortalPage({
 
                   {activeDayPlan ? (
                     <div className="space-y-2.5">
-                      <div className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                        {activeDayPlan.dayLabel} — {activeDayPlan.focusLabel}
-                        {activeDayPlan.adjustedFrom ? ` (Recuperado: ${activeDayPlan.adjustedFrom})` : ''}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-bold uppercase tracking-wider text-zinc-400 whitespace-normal break-words">
+                          {activeDayPlan.dayLabel} — {activeDayPlan.focusLabel}
+                          {activeDayPlan.adjustedFrom ? ` (Recuperado: ${activeDayPlan.adjustedFrom})` : ''}
+                        </div>
+                        {activeDayPlan.rotationLabel && (
+                          <span className="rounded-full border border-amber-500/40 bg-amber-950/40 px-2.5 py-0.5 text-[10px] font-black uppercase text-amber-200">
+                            {activeDayPlan.rotationLabel}
+                          </span>
+                        )}
                       </div>
+                      {activeDayPlan.cardioPostNote && (
+                        <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-[11px] font-semibold text-zinc-300 whitespace-normal">
+                          🔥 <strong className="text-white">Post-entreno:</strong> {activeDayPlan.cardioPostNote}
+                        </div>
+                      )}
 
                       {!isViewingToday && (
                         <div
@@ -6371,6 +6568,21 @@ export default function MemberPortalPage({
                             ? 0
                             : 75;
                           const exerciseButtonsDisabled = !isViewingToday || isTodayRoutineCompleted;
+                          const renderWithVsBadge = (rawStr) => {
+                            const txt = String(rawStr || '');
+                            const parts = txt.split(/\s+VS\s+/i);
+                            if (parts.length <= 1) return txt;
+                            return parts.map((p, pIdx) => (
+                              <React.Fragment key={pIdx}>
+                                {pIdx > 0 && (
+                                  <span className="mx-1.5 inline-flex items-center rounded bg-[#DC2626] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white align-middle">
+                                    VS
+                                  </span>
+                                )}
+                                <span>{p}</span>
+                              </React.Fragment>
+                            ));
+                          };
                           return (
                             <div
                               key={key}
@@ -6384,11 +6596,19 @@ export default function MemberPortalPage({
                                   : 'border-zinc-800 bg-zinc-900/75 text-zinc-100'
                               }`}
                             >
-                              <div className="min-w-0 space-y-1">
+                              <div className="min-w-0 flex-1 space-y-1.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  {ex?.supersetLabel && (
-                                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#DC2626] text-white">
-                                      {ex.supersetLabel}
+                                  {(ex?.methodBadge || ex?.supersetLabel) && (
+                                    <span
+                                      className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                                        /base/i.test(String(ex?.methodBadge || ''))
+                                          ? 'bg-amber-500 text-zinc-950'
+                                          : /activaci/i.test(String(ex?.methodBadge || ''))
+                                          ? 'bg-zinc-700 text-zinc-100'
+                                          : 'bg-[#DC2626] text-white'
+                                      }`}
+                                    >
+                                      {ex.methodBadge || ex.supersetLabel}
                                     </span>
                                   )}
                                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-950 text-zinc-300">
@@ -6403,26 +6623,30 @@ export default function MemberPortalPage({
                                     </span>
                                   )}
                                 </div>
-                                <div className={`text-sm font-bold ${isDone ? 'line-through text-zinc-300' : 'text-white'}`}>
-                                  {idx + 1}. {exName}
+                                <div className={`text-sm font-bold whitespace-normal break-words leading-snug ${isDone ? 'line-through text-zinc-300' : 'text-white'}`}>
+                                  {idx + 1}. {renderWithVsBadge(exName)}
                                 </div>
-                                <div className="text-xs text-zinc-400">
-                                  {ex?.series ?? 4} series × {ex?.reps || '8–12 reps'}
+                                <div className="text-xs text-zinc-300 whitespace-normal break-words leading-relaxed">
+                                  <span className="font-mono font-bold text-white">{ex?.series ?? ex?.sets ?? 4} series</span>
+                                  {' × '}
+                                  <span>{renderWithVsBadge(ex?.reps || '8–12 reps')}</span>
                                   {ex?.rir ? ` · ${ex.rir}` : ''}
                                   {displayRest > 0 ? ` · ${displayRest}s desc.` : ''}
                                 </div>
                                 {ex?.injuryBadge && (
-                                  <div className="text-[11px] font-semibold text-amber-300">
+                                  <div className="text-[11px] font-semibold text-amber-300 whitespace-normal">
                                     {ex.injuryBadge}
                                   </div>
                                 )}
                                 {ex?.injuryWarning && (
-                                  <div className="text-[11px] font-bold text-red-300">
+                                  <div className="text-[11px] font-bold text-red-300 whitespace-normal">
                                     {ex.injuryWarning}
                                   </div>
                                 )}
                                 {showCoachNote && (
-                                  <div className="text-[11px] text-zinc-400">{rawNote}</div>
+                                  <div className="text-[11px] text-zinc-400 whitespace-normal break-words leading-relaxed">
+                                    {rawNote}
+                                  </div>
                                 )}
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -8800,13 +9024,21 @@ export default function MemberPortalPage({
         </div>
       )}
 
-      {/* Modal Técnica por Ejercicio con Cuenta Regresiva 3-2-1 */}
+      {/* Modal Técnica por Ejercicio (separa ' VS ' para mostrar técnica de cada ejercicio componente) */}
       {selectedTechniqueExercise && (() => {
-        const guide = buildExerciseTechniqueGuide(
+        const componentParts = splitExerciseSupersetParts(
           selectedTechniqueExercise.name,
-          selectedTechniqueExercise.muscle,
-          selectedTechniqueExercise.equipment
+          selectedTechniqueExercise.reps
         );
+        const componentGuides = componentParts.map((part) => ({
+          partName: part.name,
+          partReps: part.reps,
+          guide: buildExerciseTechniqueGuide(
+            part.name,
+            selectedTechniqueExercise.muscle,
+            selectedTechniqueExercise.equipment
+          ),
+        }));
         return (
           <div
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 pb-8"
@@ -8839,7 +9071,7 @@ export default function MemberPortalPage({
                 </button>
               </div>
 
-              <div className="overflow-y-auto p-4 space-y-3">
+              <div className="overflow-y-auto p-4 space-y-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5 mb-1">
                     <span className="rounded-full border border-[#DC2626]/50 bg-[#DC2626]/15 px-2.5 py-0.5 text-[10px] font-black uppercase text-red-200">
@@ -8848,8 +9080,13 @@ export default function MemberPortalPage({
                     <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-[10px] font-bold text-zinc-300">
                       {selectedTechniqueExercise.equipment}
                     </span>
+                    {componentGuides.length > 1 && (
+                      <span className="rounded-full bg-[#DC2626] px-2 py-0.5 text-[10px] font-black uppercase text-white">
+                        {componentGuides.length === 2 ? 'BISERIE VS' : 'TRISERIE VS'}
+                      </span>
+                    )}
                   </div>
-                  <h3 className="text-base font-black text-white leading-snug">
+                  <h3 className="text-base font-black text-white leading-snug whitespace-normal">
                     {selectedTechniqueExercise.name}
                   </h3>
                   <p className="text-[11px] text-zinc-400 mt-0.5 font-mono">
@@ -8860,34 +9097,52 @@ export default function MemberPortalPage({
                   </p>
                 </div>
 
-                <div className="space-y-1.5">
-                  {guide.cues.map((cue, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-xl border border-zinc-800 bg-zinc-900/75 px-3 py-2 flex items-start gap-2"
-                    >
-                      <span className="h-5 w-5 rounded-full bg-[#DC2626] text-white font-mono text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
-                        {idx + 1}
-                      </span>
-                      <p className="text-xs text-zinc-200 leading-snug">{cue}</p>
-                    </div>
-                  ))}
-                </div>
+                {componentGuides.map((comp, cIdx) => (
+                  <div
+                    key={`${comp.partName}-${cIdx}`}
+                    className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-3 space-y-2.5"
+                  >
+                    {componentGuides.length > 1 && (
+                      <div className="flex items-center justify-between gap-2 border-b border-zinc-800 pb-2">
+                        <span className="text-xs font-black text-white whitespace-normal">
+                          Ejercicio {cIdx + 1}: {comp.partName}
+                        </span>
+                        <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 font-mono text-[10px] font-bold text-zinc-200">
+                          {comp.partReps}
+                        </span>
+                      </div>
+                    )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5">
-                    <div className="text-[10px] font-black uppercase tracking-wider text-zinc-400">
-                      Respiración
+                    <div className="space-y-1.5">
+                      {comp.guide.cues.map((cue, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-xl border border-zinc-800 bg-zinc-900/75 px-3 py-2 flex items-start gap-2"
+                        >
+                          <span className="h-5 w-5 rounded-full bg-[#DC2626] text-white font-mono text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                            {idx + 1}
+                          </span>
+                          <p className="text-xs text-zinc-200 leading-snug">{cue}</p>
+                        </div>
+                      ))}
                     </div>
-                    <p className="mt-0.5 text-zinc-200 leading-snug">{guide.breath}</p>
-                  </div>
-                  <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-2.5">
-                    <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">
-                      Evita
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-2.5">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                          Respiración
+                        </div>
+                        <p className="mt-0.5 text-zinc-200 leading-snug">{comp.guide.breath}</p>
+                      </div>
+                      <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-2.5">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                          Evita
+                        </div>
+                        <p className="mt-0.5 text-amber-100 leading-snug">{comp.guide.avoid}</p>
+                      </div>
                     </div>
-                    <p className="mt-0.5 text-amber-100 leading-snug">{guide.avoid}</p>
                   </div>
-                </div>
+                ))}
 
                 {selectedTechniqueExercise.note && (
                   <div className="rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-2 text-xs text-zinc-300">
@@ -9316,6 +9571,34 @@ export default function MemberPortalPage({
               <div className="overflow-y-auto p-5 space-y-4">
                 {athleticStep === 1 ? (
                   <>
+                    <div className="space-y-2">
+                      <div className="text-xs font-black uppercase tracking-wider text-zinc-400">
+                        Enfoque de Rutina
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          { id: 'hombre', label: 'Hombre' },
+                          { id: 'mujer', label: 'Mujer' },
+                        ].map((g) => {
+                          const active = formGender === g.id;
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              onClick={() => setFormGender(g.id)}
+                              className={`rounded-2xl border py-2.5 px-3 text-xs font-black transition cursor-pointer ${
+                                active
+                                  ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                                  : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600'
+                              }`}
+                            >
+                              {g.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="space-y-2">
                       <div className="text-xs font-black uppercase tracking-wider text-zinc-400">
                         1. Elige tu Disciplina

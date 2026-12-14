@@ -8,9 +8,12 @@ import {
   DollarSign,
   Dumbbell,
   ExternalLink,
+  KeyRound,
   LifeBuoy,
   Lock,
   LogOut,
+  Pencil,
+  Phone,
   Plus,
   RefreshCw,
   Search,
@@ -19,6 +22,7 @@ import {
   Trash2,
   Trophy,
   Upload,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -32,6 +36,7 @@ import {
   updateGymStatusAndExpiryInCloud,
   updateMemberPrivilegesInCloud,
   updateSupportTicketReplyInCloud,
+  updateUserPhoneAndPinInCloud,
   uploadAnnouncementImagesToStorage,
   upsertGymExerciseInCloud,
   upsertMemberRoutineInCloud,
@@ -60,7 +65,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'revenue' | 'routines' | 'support' | 'seasons' | 'vip'
+  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'users' | 'revenue' | 'routines' | 'support' | 'seasons' | 'vip'
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -70,10 +75,28 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [routines, setRoutines] = useState([]);
   const [roulettes, setRoulettes] = useState([]);
   const [members, setMembers] = useState([]);
+  const [coaches, setCoaches] = useState([]);
   const [checkinsToday, setCheckinsToday] = useState([]);
   const [machines, setMachines] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [exercises, setExercises] = useState([]);
+
+  // Editor de suscripción / dueño por gimnasio
+  const [editingGym, setEditingGym] = useState(null);
+  const [gymEditExpiry, setGymEditExpiry] = useState('');
+  const [gymEditPlan, setGymEditPlan] = useState('Pro Mensual');
+  const [gymEditOwnerName, setGymEditOwnerName] = useState('');
+  const [gymEditOwnerPhone, setGymEditOwnerPhone] = useState('');
+  const [isSavingGymEdit, setIsSavingGymEdit] = useState(false);
+
+  // Pestaña Usuarios y NIPs
+  const [usersGymFilter, setUsersGymFilter] = useState('all');
+  const [usersRoleFilter, setUsersRoleFilter] = useState('all'); // 'all' | 'members' | 'coaches'
+  const [usersSearch, setUsersSearch] = useState('');
+  const [editingUserEntry, setEditingUserEntry] = useState(null);
+  const [userEditPhone, setUserEditPhone] = useState('');
+  const [userEditPin, setUserEditPin] = useState('');
+  const [isSavingUserEdit, setIsSavingUserEdit] = useState(false);
 
   // Radar de retención
   const [radarGymFilter, setRadarGymFilter] = useState('all');
@@ -156,6 +179,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
       setRoutines(res.routines || []);
       setRoulettes(res.roulettes || []);
       setMembers(res.members || []);
+      setCoaches(res.coaches || []);
       setCheckinsToday(res.checkinsToday || []);
       setMachines(res.machines || []);
       setTickets(res.tickets || []);
@@ -827,14 +851,23 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
             <div className="space-y-2.5">
               {gyms.map((g) => {
                 const gid = String(g.id || g.gym_id);
-                const todayMx = getMexicoDateString();
                 const expISO = String(g.expires_at || g.vigenciaISO || '').slice(0, 10);
-                const daysUntilExp = expISO
-                  ? Math.round(
-                      (Date.parse(`${expISO}T12:00:00Z`) - Date.parse(`${todayMx}T12:00:00Z`)) /
-                        86400000
-                    )
-                  : null;
+                const nowLocal = new Date();
+                const localTodayMidnight = new Date(
+                  nowLocal.getFullYear(),
+                  nowLocal.getMonth(),
+                  nowLocal.getDate()
+                ).getTime();
+                const daysUntilExp = (() => {
+                  const m = expISO.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                  if (!m) return null;
+                  const expLocalMidnight = new Date(
+                    Number(m[1]),
+                    Number(m[2]) - 1,
+                    Number(m[3])
+                  ).getTime();
+                  return Math.round((expLocalMidnight - localTodayMidnight) / 86400000);
+                })();
                 const isSusp = g.status === 'suspended';
                 const lightClass = isSusp || (daysUntilExp !== null && daysUntilExp < 0)
                   ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.75)]'
@@ -846,10 +879,10 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                   : daysUntilExp === null
                   ? 'Sin vencimiento'
                   : daysUntilExp < 0
-                  ? `Vencido hace ${Math.abs(daysUntilExp)}d`
+                  ? `Vencido hace ${Math.abs(daysUntilExp)} ${Math.abs(daysUntilExp) === 1 ? 'día' : 'días'}`
                   : daysUntilExp === 0
                   ? 'Vence HOY'
-                  : `Vigente · ${daysUntilExp}d`;
+                  : `Quedan ${daysUntilExp} ${daysUntilExp === 1 ? 'día' : 'días'}`;
                 const gymCheckins = checkinsCountByGym.get(gid) || 0;
                 const gymDamaged = damagedCountByGym.get(gid) || 0;
                 const gymMembersCount = membersCountByGym.get(gid) || 0;
@@ -869,8 +902,14 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                         </div>
                         <div className="text-[11px] font-mono text-zinc-400 mt-0.5">
                           slug: {g.slug} · {g.city || g.ciudad || 'MX'} · Vence:{' '}
-                          {expISO || 'Sin fecha'} ({lightLabel})
+                          {expISO || 'Sin fecha'} · <span className={daysUntilExp !== null && daysUntilExp < 0 ? 'text-rose-400 font-bold' : 'text-zinc-200 font-bold'}>{lightLabel}</span>
                         </div>
+                        {(g.owner_name || g.owner_phone) && (
+                          <div className="text-[11px] text-zinc-400 mt-0.5">
+                            Dueño: <span className="text-zinc-200 font-semibold">{g.owner_name || 'Sin nombre'}</span>
+                            {g.owner_phone ? ` · ${g.owner_phone}` : ''}
+                          </div>
+                        )}
                       </div>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase ${
@@ -910,34 +949,52 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                       <button
                         type="button"
                         onClick={async () => {
-                          const baseMs =
-                            expISO && expISO >= todayMx
-                              ? Date.parse(`${expISO}T12:00:00Z`)
-                              : Date.now();
-                          const nextISO = new Date(baseMs + 30 * 86400000).toISOString().slice(0, 10);
+                          setErrorMsg('');
+                          setFeedback('');
+                          const m = expISO.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                          const expMs = m
+                            ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime()
+                            : NaN;
+                          const base =
+                            Number.isFinite(expMs) && expMs >= localTodayMidnight
+                              ? new Date(expMs)
+                              : new Date(localTodayMidnight);
+                          base.setDate(base.getDate() + 30);
+                          const pad = (v) => String(v).padStart(2, '0');
+                          const nextISO = `${base.getFullYear()}-${pad(base.getMonth() + 1)}-${pad(base.getDate())}`;
                           const r = await updateGymStatusAndExpiryInCloud({
                             gymId: g.id,
                             vigenciaISO: nextISO,
                             status: 'active',
                           });
+                          if (!r.ok) {
+                            setErrorMsg(r.message);
+                            return;
+                          }
                           setFeedback(r.message);
-                          if (r.ok) await loadDashboard();
+                          await loadDashboard();
                         }}
                         className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-bold text-zinc-100 hover:border-[#DC2626] cursor-pointer"
                       >
-                        Renovar +30 días
+                        +30 días (Renovar Mes)
                       </button>
 
                       <button
                         type="button"
                         onClick={async () => {
+                          setErrorMsg('');
+                          setFeedback('');
                           const nextStatus = isSusp ? 'active' : 'suspended';
                           const r = await updateGymStatusAndExpiryInCloud({
                             gymId: g.id,
                             status: nextStatus,
                           });
+                          if (!r.ok) {
+                            setErrorMsg(r.message);
+                            return;
+                          }
                           setFeedback(r.message);
-                          if (r.ok) await loadDashboard();
+                          await loadDashboard();
                         }}
                         className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
                           isSusp
@@ -946,6 +1003,20 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                         }`}
                       >
                         {isSusp ? 'Activar' : 'Suspender'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingGym(g);
+                          setGymEditExpiry(expISO);
+                          setGymEditPlan(g.plan || 'Pro Mensual');
+                          setGymEditOwnerName(g.owner_name || '');
+                          setGymEditOwnerPhone(g.owner_phone || '');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-bold text-zinc-200 hover:border-white cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3" /> Editar
                       </button>
 
                       {onEnterGymAsOwner && (
@@ -1060,6 +1131,177 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
             </div>
           </section>
         )}
+
+        {/* TAB: USUARIOS Y NIPS (public.members y public.gym_coaches) */}
+        {activeTab === 'users' && (() => {
+          const combinedUsers = [
+            ...(coaches || []).map((c) => {
+              const digits = String(c.phone || '').replace(/\D/g, '');
+              const pinStr = String(c.pin || '').trim();
+              return {
+                targetType: 'gym_coach',
+                roleBadge: c.role_type === 'receptionist' ? 'Recepción' : 'Coach',
+                id: String(c.id),
+                gym_id: String(c.gym_id || 'default'),
+                name: String(c.name || 'Coach').trim(),
+                phone: digits.length >= 10 ? digits.slice(-10) : digits,
+                pin: /^\d{4}$/.test(pinStr) ? pinStr : '',
+                missingPhone: digits.length < 10,
+                missingPin: !/^\d{4}$/.test(pinStr),
+              };
+            }),
+            ...(members || []).map((m) => {
+              const rawDigits = String(m.raw_phone ?? m.phone ?? m.telefono ?? '').replace(/\D/g, '');
+              const rawPinVal = String(m.raw_pin !== undefined ? m.raw_pin : m.pin || '').trim();
+              return {
+                targetType: 'member',
+                roleBadge: 'Socio',
+                id: String(m.id),
+                gym_id: String(m.gym_id || 'default'),
+                name: String(m.name || m.nombre || 'Socio').trim(),
+                phone: rawDigits.length >= 10 ? rawDigits.slice(-10) : rawDigits,
+                pin: /^\d{4}$/.test(rawPinVal) ? rawPinVal : '',
+                missingPhone: rawDigits.length < 10,
+                missingPin: !/^\d{4}$/.test(rawPinVal),
+              };
+            }),
+          ].filter((u) => {
+            if (usersGymFilter !== 'all') {
+              const gMatch =
+                u.gym_id === usersGymFilter ||
+                (usersGymFilter === 'default' && u.gym_id === 'black-horse');
+              if (!gMatch) return false;
+            }
+            if (usersRoleFilter === 'members' && u.targetType !== 'member') return false;
+            if (usersRoleFilter === 'coaches' && u.targetType !== 'gym_coach') return false;
+            const q = String(usersSearch || '').trim().toLowerCase();
+            if (q) {
+              const hay = `${u.id} ${u.name} ${u.phone} ${u.pin}`.toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            return true;
+          });
+
+          const missingCount = combinedUsers.filter((u) => u.missingPhone || u.missingPin).length;
+
+          return (
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-black uppercase tracking-wider text-white">
+                    Usuarios y NIPs (public.members & public.gym_coaches)
+                  </h2>
+                  <p className="text-[11px] text-zinc-400">
+                    Mostrando {combinedUsers.length} registro(s) ·{' '}
+                    <span className={missingCount > 0 ? 'text-amber-300 font-bold' : 'text-emerald-300'}>
+                      {missingCount} con alerta de teléfono o NIP faltante
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={usersGymFilter}
+                  onChange={(e) => setUsersGymFilter(e.target.value)}
+                  className="rounded-xl border border-zinc-700 bg-[#141417] px-3 py-2 text-xs text-white"
+                >
+                  <option value="all">Todos los gimnasios</option>
+                  {gyms.map((g) => (
+                    <option key={`usr-gym-${g.id}`} value={g.id}>
+                      {g.name || g.nombreGym} ({g.id})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={usersRoleFilter}
+                  onChange={(e) => setUsersRoleFilter(e.target.value)}
+                  className="rounded-xl border border-zinc-700 bg-[#141417] px-3 py-2 text-xs text-white"
+                >
+                  <option value="all">Socios y Coaches</option>
+                  <option value="members">Solo Socios</option>
+                  <option value="coaches">Solo Coaches / Staff</option>
+                </select>
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={usersSearch}
+                    onChange={(e) => setUsersSearch(e.target.value)}
+                    placeholder="Buscar nombre, ID, teléfono o NIP..."
+                    className="w-full rounded-xl border border-zinc-700 bg-[#141417] pl-8 pr-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2 max-h-[65vh] overflow-y-auto pr-0.5">
+                {combinedUsers.slice(0, 120).map((u) => (
+                  <div
+                    key={`${u.targetType}-${u.id}`}
+                    className={`rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2 ${
+                      u.missingPhone || u.missingPin
+                        ? 'border-amber-500/45 bg-[#141417]'
+                        : 'border-zinc-800 bg-[#141417]'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-black uppercase ${
+                            u.targetType === 'gym_coach'
+                              ? 'bg-[#DC2626] text-white'
+                              : 'bg-zinc-800 text-zinc-200'
+                          }`}
+                        >
+                          {u.roleBadge}
+                        </span>
+                        <span className="text-xs sm:text-sm font-black text-white truncate">
+                          {u.name}
+                        </span>
+                        <span className="font-mono text-[10px] text-zinc-500">{u.id}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
+                          <Phone className="h-3 w-3 text-zinc-500" />
+                          {u.phone || '—'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
+                          <KeyRound className="h-3 w-3 text-zinc-500" />
+                          NIP: {u.pin || '—'}
+                        </span>
+                        {u.missingPhone && (
+                          <span className="rounded bg-amber-950/70 border border-amber-500/50 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                            ⚠️ Sin teléfono
+                          </span>
+                        )}
+                        {u.missingPin && (
+                          <span className="rounded bg-rose-950/70 border border-rose-500/50 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
+                            ⚠️ Sin NIP
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMsg('');
+                        setFeedback('');
+                        setEditingUserEntry(u);
+                        setUserEditPhone(u.phone || '');
+                        setUserEditPin(u.pin || '');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:border-[#DC2626] cursor-pointer shrink-0"
+                    >
+                      <Pencil className="h-3 w-3 text-[#DC2626]" />
+                      Editar Tel / NIP
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          );
+        })()}
 
         {/* TAB 2: INGRESOS GLOBALES (gym_transactions) */}
         {activeTab === 'revenue' && (
@@ -2036,14 +2278,258 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         </div>
       )}
 
-      {/* Navegación inferior Mobile-First (6 pestañas SaaS) */}
+      {/* Modal Edición de Suscripción y Dueño (public.gyms) */}
+      {editingGym && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+          onClick={() => {
+            if (!isSavingGymEdit) setEditingGym(null);
+          }}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (isSavingGymEdit) return;
+              setIsSavingGymEdit(true);
+              setErrorMsg('');
+              setFeedback('');
+              try {
+                const res = await updateGymStatusAndExpiryInCloud({
+                  gymId: editingGym.id,
+                  vigenciaISO: gymEditExpiry || undefined,
+                  plan: gymEditPlan,
+                  ownerName: gymEditOwnerName,
+                  ownerPhone: gymEditOwnerPhone,
+                });
+                if (!res.ok) {
+                  setErrorMsg(res.message);
+                  return;
+                }
+                setFeedback(res.message);
+                setEditingGym(null);
+                await loadDashboard();
+              } finally {
+                setIsSavingGymEdit(false);
+              }
+            }}
+            className="w-full max-w-md rounded-3xl border border-zinc-800 bg-[#141417] p-5 text-white shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-white">
+                  Editar Suscripción · {editingGym.name || editingGym.nombreGym}
+                </h3>
+                <p className="text-[11px] font-mono text-zinc-400">ID: {editingGym.id}</p>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingGymEdit}
+                onClick={() => setEditingGym(null)}
+                className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <label className="block font-bold text-zinc-300 mb-1">Fecha de vencimiento (expires_at)</label>
+                <input
+                  type="date"
+                  value={gymEditExpiry}
+                  onChange={(e) => setGymEditExpiry(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-white"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-zinc-300 mb-1">Plan SaaS</label>
+                <select
+                  value={gymEditPlan}
+                  onChange={(e) => setGymEditPlan(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-white"
+                >
+                  <option value="Pro Mensual">Pro Mensual</option>
+                  <option value="Multi-Sucursal">Multi-Sucursal</option>
+                  <option value="Trial 14 días">Trial 14 días</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-zinc-300 mb-1">Nombre del Dueño</label>
+                <input
+                  type="text"
+                  value={gymEditOwnerName}
+                  onChange={(e) => setGymEditOwnerName(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-white"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-zinc-300 mb-1">Teléfono del Dueño</label>
+                <input
+                  type="tel"
+                  value={gymEditOwnerPhone}
+                  onChange={(e) => setGymEditOwnerPhone(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isSavingGymEdit}
+                onClick={() => setEditingGym(null)}
+                className="rounded-xl border border-zinc-700 px-4 py-2 text-xs font-bold text-zinc-300 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingGymEdit}
+                className="rounded-xl bg-[#DC2626] px-4 py-2 text-xs font-black text-white hover:bg-red-700 cursor-pointer disabled:opacity-50"
+              >
+                {isSavingGymEdit ? 'Guardando...' : 'Guardar cambios'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Editor Directo de Teléfono (10 dígitos) y NIP (4 dígitos) */}
+      {editingUserEntry && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+          onClick={() => {
+            if (!isSavingUserEdit) setEditingUserEntry(null);
+          }}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (isSavingUserEdit) return;
+              const cleanPhone = String(userEditPhone || '').replace(/\D/g, '');
+              const cleanPin = String(userEditPin || '').replace(/\D/g, '');
+              if (cleanPhone && cleanPhone.length !== 10) {
+                setErrorMsg('El teléfono debe tener exactamente 10 dígitos.');
+                return;
+              }
+              if (cleanPin && cleanPin.length !== 4) {
+                setErrorMsg('El NIP debe tener exactamente 4 dígitos.');
+                return;
+              }
+              if (!cleanPhone && !cleanPin) {
+                setErrorMsg('Ingresa un teléfono (10 dígitos) o NIP (4 dígitos).');
+                return;
+              }
+              setIsSavingUserEdit(true);
+              setErrorMsg('');
+              setFeedback('');
+              try {
+                const res = await updateUserPhoneAndPinInCloud({
+                  targetType: editingUserEntry.targetType,
+                  id: editingUserEntry.id,
+                  phone: cleanPhone || undefined,
+                  pin: cleanPin || undefined,
+                });
+                if (!res.ok) {
+                  setErrorMsg(res.message);
+                  return;
+                }
+                setFeedback(res.message);
+                if (editingUserEntry.targetType === 'gym_coach' && res.record) {
+                  setCoaches((prev) =>
+                    prev.map((c) => (String(c.id) === String(editingUserEntry.id) ? res.record : c))
+                  );
+                } else if (editingUserEntry.targetType === 'member' && res.record) {
+                  setMembers((prev) =>
+                    prev.map((m) => (String(m.id) === String(editingUserEntry.id) ? res.record : m))
+                  );
+                }
+                setEditingUserEntry(null);
+              } finally {
+                setIsSavingUserEdit(false);
+              }
+            }}
+            className="w-full max-w-sm rounded-3xl border border-zinc-800 bg-[#141417] p-5 text-white shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-white">{editingUserEntry.name}</h3>
+                <p className="text-[11px] font-mono text-zinc-400">
+                  {editingUserEntry.roleBadge} · {editingUserEntry.id}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingUserEdit}
+                onClick={() => setEditingUserEntry(null)}
+                className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-zinc-300 mb-1">
+                  Teléfono (10 dígitos)
+                </label>
+                <input
+                  type="tel"
+                  maxLength={10}
+                  value={userEditPhone}
+                  onChange={(e) => setUserEditPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  placeholder={editingUserEntry.phone || 'Ej. 9711160394'}
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-zinc-300 mb-1">
+                  NIP de acceso (4 dígitos)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={userEditPin}
+                  onChange={(e) => setUserEditPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder={editingUserEntry.pin || 'Ej. 1234'}
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-sm text-white tracking-widest"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isSavingUserEdit}
+                onClick={() => setEditingUserEntry(null)}
+                className="rounded-xl border border-zinc-700 px-4 py-2 text-xs font-bold text-zinc-300 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingUserEdit}
+                className="rounded-xl bg-[#DC2626] px-4 py-2 text-xs font-black text-white hover:bg-red-700 cursor-pointer disabled:opacity-50"
+              >
+                {isSavingUserEdit ? 'Guardando...' : 'Guardar en Supabase'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Navegación inferior Mobile-First (7 pestañas SaaS) */}
       <nav
         aria-label="Navegación Super Admin"
         className="fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800 bg-[#0A0A0B]/95 backdrop-blur-md pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       >
-        <div className="max-w-5xl mx-auto px-1.5 py-1.5 grid grid-cols-6 gap-1">
+        <div className="max-w-5xl mx-auto px-1 py-1.5 grid grid-cols-7 gap-0.5">
           {[
             { id: 'gyms', label: 'Gyms', icon: Building2 },
+            { id: 'users', label: 'Usuarios', icon: Users },
             { id: 'revenue', label: 'Ingresos', icon: DollarSign },
             { id: 'routines', label: 'Rutinas', icon: Dumbbell },
             { id: 'support', label: 'Soporte', icon: LifeBuoy, badge: openTicketsCount + damagedMachines.length },
