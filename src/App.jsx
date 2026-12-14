@@ -4717,9 +4717,10 @@ export default function App() {
           });
         }}
         pendingCoachRequestsCount={
-          (scopedFrequencyRequests || []).filter(
-            (r) => String(r?.status || r?.estado || 'pendiente').toLowerCase() === 'pendiente'
-          ).length
+          (scopedFrequencyRequests || []).filter((r) => {
+            const st = String(r?.status || r?.estado || 'pendiente').toLowerCase();
+            return st === 'pendiente' || st === 'pending';
+          }).length
         }
         activeUser={activeUser}
         users={scopedUsers}

@@ -288,17 +288,19 @@ export default function CoachPortalPage({
 
   const pendingRequests = useMemo(
     () =>
-      myRequests.filter(
-        (r) => String(r.status || r.estado || 'pendiente').toLowerCase() === 'pendiente'
-      ),
+      myRequests.filter((r) => {
+        const st = String(r.status || r.estado || 'pendiente').toLowerCase();
+        return st === 'pendiente' || st === 'pending';
+      }),
     [myRequests]
   );
 
   const attendedRequests = useMemo(
     () =>
-      myRequests.filter(
-        (r) => String(r.status || r.estado || 'pendiente').toLowerCase() !== 'pendiente'
-      ),
+      myRequests.filter((r) => {
+        const st = String(r.status || r.estado || 'pendiente').toLowerCase();
+        return st !== 'pendiente' && st !== 'pending';
+      }),
     [myRequests]
   );
 

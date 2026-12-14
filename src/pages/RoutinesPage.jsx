@@ -168,9 +168,10 @@ export default function RoutinesPage({
 
   const pendingFrequencyRequests = useMemo(
     () =>
-      (Array.isArray(frequencyRequests) ? frequencyRequests : []).filter(
-        (r) => String(r?.status || r?.estado || 'pendiente').toLowerCase() === 'pendiente'
-      ),
+      (Array.isArray(frequencyRequests) ? frequencyRequests : []).filter((r) => {
+        const st = String(r?.status || r?.estado || 'pendiente').toLowerCase();
+        return st === 'pendiente' || st === 'pending';
+      }),
     [frequencyRequests]
   );
 
@@ -546,9 +547,7 @@ export default function RoutinesPage({
                 const waMsg = `Hola ${memberDisplayName}, recibimos tu solicitud (${reqTypeText}) en ${
                   gymConfig?.nombreGym || 'BLACK HORSE'
                 }. Ya la estamos preparando.`;
-                const waHref = waPhone
-                  ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`
-                  : `https://wa.me/?text=${encodeURIComponent(waMsg)}`;
+                const waHref = `https://wa.me/${waPhone || '5219711160394'}?text=${encodeURIComponent(waMsg)}`;
                 return (
                   <div
                     key={req.id}

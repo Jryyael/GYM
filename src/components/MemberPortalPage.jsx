@@ -272,6 +272,40 @@ async function resizeAvatarTo400WebpBlob(file) {
   }
 }
 
+async function compressWorkoutPhotoJpeg(file) {
+  if (!file || typeof document === 'undefined' || typeof URL === 'undefined') return file;
+  const sourceUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = sourceUrl;
+    });
+    const origW = Number(img.naturalWidth || img.width) || 0;
+    const origH = Number(img.naturalHeight || img.height) || 0;
+    if (origW <= 0 || origH <= 0) return file;
+    const maxWidth = 1080;
+    const scale = origW > maxWidth ? maxWidth / origW : 1;
+    const targetW = Math.max(1, Math.round(origW * scale));
+    const targetH = Math.max(1, Math.round(origH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    const compressedBlob = await new Promise((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.72)
+    );
+    return compressedBlob || file;
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(sourceUrl);
+  }
+}
+
 function buildExerciseTechniqueGuide(exName = '', muscle = '', equipment = '') {
   const mNorm = String(muscle || '')
     .normalize('NFD')
@@ -786,6 +820,9 @@ export default function MemberPortalPage({
   const [selfieShareFeedback, setSelfieShareFeedback] = useState('');
   const finishCanvasRef = useRef(null);
   const selfieFileInputRef = useRef(null);
+  const directWorkoutPhotoInputRef = useRef(null);
+  const [isUploadingWorkoutPhoto, setIsUploadingWorkoutPhoto] = useState(false);
+  const [workoutPhotoStatusMsg, setWorkoutPhotoStatusMsg] = useState('');
 
   const startRestTimer = useCallback((seconds, mode = 'rest', label = 'Descanso') => {
     const secs = Math.max(15, Number(seconds) || 90);
@@ -2126,6 +2163,16 @@ export default function MemberPortalPage({
       const k = normalizeText(c.name || c.id);
       if (c?.id && !byName.has(k)) byName.set(k, c);
     });
+    if (byName.size === 0) {
+      byName.set('osvaldo sanchez', {
+        id: 'coach-osvaldo-default',
+        name: 'Lic. Nutrición Osvaldo Sánchez',
+        phone: '5219711160394',
+        specialty: 'Nutrición Clínica y Deportiva',
+        is_active: true,
+        active: true,
+      });
+    }
     return Array.from(byName.values());
   }, [hasCloudPortal, remoteCoaches, gymState?.coaches, gymId]);
 
@@ -2419,6 +2466,14 @@ export default function MemberPortalPage({
   };
 
   const selectedCoachObj = useMemo(() => {
+    if (selectedCoachId === '__general__') {
+      return {
+        id: '__general__',
+        name: 'Rutina General Black Horse',
+        phone: '5219711160394',
+        specialty: 'Programa integral automatizado por objetivo',
+      };
+    }
     if (activeCoachesList.length === 0) return null;
     return (
       activeCoachesList.find((c) => c.id === selectedCoachId) ||
@@ -2436,12 +2491,13 @@ export default function MemberPortalPage({
 
   const coachWaHref = useMemo(() => {
     const rawDigits = String(gymConfig?.whatsappNumero || '').replace(/\D/g, '');
+    const formattedEnv = rawDigits.length === 10 ? `521${rawDigits}` : rawDigits;
+    const recipient =
+      /osvaldo/i.test(coachNombre) || !formattedEnv ? '5219711160394' : formattedEnv;
     const text = `Hola ${coachNombre}, soy ${member?.nombre || 'socio'} (${
-      remoteGym?.nombreGym || gymConfig?.nombreGym || 'Gym'
+      remoteGym?.nombreGym || gymConfig?.nombreGym || 'BLACK HORSE'
     }) y me gustaría pedir asesoría sobre mi rutina.`;
-    return rawDigits
-      ? `https://wa.me/${rawDigits}?text=${encodeURIComponent(text)}`
-      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    return `https://wa.me/${recipient}?text=${encodeURIComponent(text)}`;
   }, [gymConfig?.whatsappNumero, gymConfig?.nombreGym, remoteGym?.nombreGym, coachNombre, member?.nombre]);
 
   const frequencyEvaluation = useMemo(
@@ -3176,9 +3232,11 @@ export default function MemberPortalPage({
 
       const chosenGoal = String(advisoryGoal || ADVISORY_GOALS[0]).trim();
       const requestType = `Asesoría · ${chosenGoal}`;
-      const chosenCoachId = selectedCoachObj?.id || '';
+      const isGeneralOption = selectedCoachObj?.id === '__general__';
+      const chosenCoachId = isGeneralOption ? '' : selectedCoachObj?.id || '';
       const chosenCoachName = selectedCoachObj?.name || coachNombre;
-      const chosenCoachPhone = selectedCoachObj?.phone || gymConfig?.whatsappNumero || '';
+      const chosenCoachPhone =
+        selectedCoachObj?.phone || gymConfig?.whatsappNumero || '5219711160394';
       const nowIso = new Date().toISOString();
       const nextAllowedIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
       const payload = {
@@ -4123,9 +4181,24 @@ export default function MemberPortalPage({
     latestWeightKg !== null && previousWeightKg !== null
       ? Math.round((Number(latestWeightKg) - Number(previousWeightKg)) * 10) / 10
       : null;
-  const heightMeters = Number(member.estaturaCm) > 0 ? Number(member.estaturaCm) / 100 : null;
-  const bmiValue =
-    latestWeightKg && heightMeters ? (latestWeightKg / (heightMeters * heightMeters)).toFixed(1) : null;
+  const effectiveBmiWeightKg = (() => {
+    const typed = Number(weightInput);
+    if (Number.isFinite(typed) && typed > 0) return typed;
+    const rec = Number(latestMeasurementEntry?.weight_kg ?? latestWeightKg);
+    return Number.isFinite(rec) && rec > 0 ? rec : null;
+  })();
+  const effectiveBmiHeightCm = (() => {
+    const typed = Number(heightInput);
+    if (Number.isFinite(typed) && typed > 0) return typed;
+    const rec = Number(latestMeasurementEntry?.height_cm ?? member?.estaturaCm);
+    return Number.isFinite(rec) && rec > 0 ? rec : null;
+  })();
+  const heightMeters = effectiveBmiHeightCm ? effectiveBmiHeightCm / 100 : null;
+  const bmiRaw =
+    effectiveBmiWeightKg && heightMeters
+      ? effectiveBmiWeightKg / (heightMeters * heightMeters)
+      : null;
+  const bmiValue = bmiRaw && Number.isFinite(bmiRaw) ? bmiRaw.toFixed(1) : null;
 
   const recentWeightSeries = weightHistory.slice(-10);
   const weightChartCoords = (() => {
@@ -4244,6 +4317,42 @@ export default function MemberPortalPage({
     }
   };
 
+  const handleDirectWorkoutPhotoSelect = async (file) => {
+    if (!file) return;
+    setIsUploadingWorkoutPhoto(true);
+    setWorkoutPhotoStatusMsg('');
+    try {
+      const doneTotal = doneCount > 0 ? doneCount : Math.max(1, activeExercises.length);
+      await handleFinishDailyRoutine(activeDayPlan);
+      if (hasCloudPortal && member?.id) {
+        const compressed = await compressWorkoutPhotoJpeg(file);
+        const res = await saveWorkoutSessionWithPhotoToCloud({
+          blobOrFile: compressed,
+          memberId: member.id,
+          memberName: member.nombre || member.name || 'Socio',
+          gymId: member?.gym_id || gymId || 'black-horse',
+          dayLabel: activeDayPlan?.dayLabel || activeDayPlan?.focusLabel || 'Hoy',
+          exercisesCompleted: doneTotal,
+          streakAfter: Math.max(1, Number(currentStreak) || 1),
+        });
+        if (res?.ok) {
+          setWorkoutPhotoStatusMsg('¡Foto del día publicada en el Muro! ✓');
+          loadWorkoutWall().catch(() => {});
+        } else {
+          setWorkoutPhotoStatusMsg(
+            res?.message || 'Tu rutina se guardó, pero la foto no pudo subirse ahora.'
+          );
+        }
+      } else {
+        setWorkoutPhotoStatusMsg('✓ Rutina completada localmente.');
+      }
+    } catch {
+      setWorkoutPhotoStatusMsg('Rutina guardada; intenta subir tu foto nuevamente.');
+    } finally {
+      setIsUploadingWorkoutPhoto(false);
+    }
+  };
+
   const triggerSelfiePngDownload = (canvasEl) => {
     if (!canvasEl) return;
     const url = canvasEl.toDataURL('image/png');
@@ -4268,8 +4377,10 @@ export default function MemberPortalPage({
           blobOrFile: blob,
           memberId: member.id,
           memberName: member.nombre || member.name || 'Socio',
-          gymId,
+          gymId: member?.gym_id || gymId || 'black-horse',
+          dayLabel: activeDayPlan?.dayLabel || activeDayPlan?.focusLabel || 'Hoy',
           exercisesCompleted: doneCount > 0 ? doneCount : activeExercises.length,
+          streakAfter: Math.max(1, Number(currentStreak) || 1),
         })
           .then(() => loadWorkoutWall())
           .catch(() => {});
@@ -4319,8 +4430,10 @@ export default function MemberPortalPage({
         blobOrFile: cardBlob,
         memberId: member.id,
         memberName: member.nombre || member.name || 'Socio',
-        gymId,
+        gymId: member?.gym_id || gymId || 'black-horse',
+        dayLabel: activeDayPlan?.dayLabel || activeDayPlan?.focusLabel || 'Hoy',
         exercisesCompleted: doneCount > 0 ? doneCount : activeExercises.length,
+        streakAfter: Math.max(1, Number(currentStreak) || 1),
       })
         .then(() => loadWorkoutWall())
         .catch(() => {});
@@ -4624,7 +4737,7 @@ export default function MemberPortalPage({
         )}
       </header>
 
-      <main className="max-w-3xl mx-auto px-4 pt-4 space-y-4">
+      <main className="max-w-3xl mx-auto px-4 pt-4 pb-28 space-y-4">
         {/* Selector rápido de Coach dentro de /mi-gym: Vista Socio vs Mis Alumnos */}
         {isCoachMember && (
           <div className="rounded-2xl border border-[#DC2626]/50 bg-[#141417] p-2 flex items-center justify-between gap-2">
@@ -5373,6 +5486,13 @@ export default function MemberPortalPage({
                   injuryZone={athleticProfile.injuryZone}
                   injurySeverity={athleticProfile.injurySeverity}
                   onStartWarmupTimer={(secs) => startRestTimer(secs, 'warmup', 'Calentamiento')}
+                  onStopWarmupTimer={stopRestTimer}
+                  timerMode={activeTimerState?.mode || null}
+                  timerRemainingDiffMs={
+                    activeTimerState?.mode === 'warmup' && restTimerEndTs !== null
+                      ? restTimerEndTs - restNowTs
+                      : null
+                  }
                   warmupTimerActive={activeTimerState?.mode === 'warmup'}
                 />
 
@@ -5448,102 +5568,106 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                {/* Tarjeta Unificada de Coach + Pastillas Neutras de Disciplina y Nivel */}
-                <section className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2.5">
-                    <div className="min-w-0 space-y-2 flex-1">
-                      <div>
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                          {routineOriginBadge.isPersonalized ? 'Coach asignado' : 'Plan asignado'}
-                        </div>
-                        <div className="text-sm sm:text-base font-black text-white break-words">
-                          {routineOriginBadge.isPersonalized || rawMember?.coachAsignado
-                            ? coachNombre
-                            : 'Rutina General Black Horse'}
-                        </div>
+                {/* Tarjeta Unificada PLAN ASIGNADO + Pastillas de Objetivo/Nivel + Coach 2 columnas simétricas */}
+                <section className="relative rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
+                  {/* Arriba a ancho completo: etiqueta sutil PLAN ASIGNADO + nombre completo de rutina en una línea limpia */}
+                  <div className="space-y-2">
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        PLAN ASIGNADO
                       </div>
-
-                      {/* Pastillas interactivas discretas (mín. 36px alto) para abrir selector de Disciplina / Nivel */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAthleticStep(1);
-                            setAthleticWizardOpen(true);
-                          }}
-                          className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-zinc-200 hover:border-zinc-500 transition cursor-pointer"
-                        >
-                          <span>{getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal)}</span>
-                          <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAthleticStep(2);
-                            setAthleticWizardOpen(true);
-                          }}
-                          className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-zinc-200 hover:border-zinc-500 transition cursor-pointer"
-                        >
-                          <span>
-                            {athleticProfile.experienceLevel === 'beginner'
-                              ? 'Principiante'
-                              : athleticProfile.experienceLevel === 'advanced'
-                              ? 'Avanzado'
-                              : 'Intermedio'}
-                          </span>
-                          <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
-                        </button>
+                      <div className="text-sm sm:text-base font-black text-white truncate">
+                        {activeDayPlan?.fromMemberRoutines && effectiveMemberRoutine?.title
+                          ? effectiveMemberRoutine.title
+                          : routineOriginBadge.isPersonalized || rawMember?.coachAsignado
+                          ? coachNombre
+                          : 'Rutina General Black Horse'}
                       </div>
-
-                      {coachRequestCooldown.isLocked && (
-                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/50 px-2.5 py-1 text-[11px] font-extrabold text-amber-200">
-                          <Lock className="h-3 w-3 shrink-0 text-amber-400" />
-                          <span>
-                            Coach solicitado · Podrás pedir un nuevo cambio en{' '}
-                            {coachRequestCooldown.daysRemaining}{' '}
-                            {coachRequestCooldown.daysRemaining === 1 ? 'día' : 'días'}
-                          </span>
-                        </div>
-                      )}
                     </div>
 
-                    <div className="flex flex-col items-end gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setIsCoachRequestExpanded((prev) => !prev)}
-                        className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
-                          isCoachRequestExpanded
-                            ? 'border-zinc-500 bg-zinc-700 text-white'
-                            : 'border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
-                        }`}
-                      >
-                        {coachRequestCooldown.isLocked ? (
-                          <Lock className="h-3.5 w-3.5 shrink-0" />
-                        ) : null}
-                        <span>Cambiar Coach</span>
-                        {isCoachRequestExpanded ? (
-                          <ChevronUp className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                      </button>
-
+                    {/* En medio: 2 chips editables (Objetivo y Nivel) compactos lado a lado */}
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
-                          setOsvaldoRequestFeedback('');
-                          setOsvaldoCoachModalOpen(true);
+                          setAthleticStep(1);
+                          setAthleticWizardOpen(true);
                         }}
-                        className="whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-bold text-zinc-200 hover:border-[#DC2626] hover:text-white cursor-pointer"
+                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-zinc-200 hover:border-zinc-500 transition cursor-pointer"
                       >
-                        <UserCheck className="h-3 w-3 text-[#DC2626]" />
-                        <span>Conoce a tu Coach</span>
+                        <span className="text-zinc-400 font-bold">Objetivo:</span>
+                        <span>{getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal)}</span>
+                        <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAthleticStep(2);
+                          setAthleticWizardOpen(true);
+                        }}
+                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-zinc-200 hover:border-zinc-500 transition cursor-pointer"
+                      >
+                        <span className="text-zinc-400 font-bold">Nivel:</span>
+                        <span>
+                          {athleticProfile.experienceLevel === 'beginner'
+                            ? 'Principiante'
+                            : athleticProfile.experienceLevel === 'advanced'
+                            ? 'Avanzado'
+                            : 'Intermedio'}
+                        </span>
+                        <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
                       </button>
                     </div>
+
+                    {coachRequestCooldown.isLocked && (
+                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/50 px-2.5 py-1 text-[11px] font-extrabold text-amber-200">
+                        <Lock className="h-3 w-3 shrink-0 text-amber-400" />
+                        <span>
+                          Coach solicitado · Podrás pedir un nuevo cambio en{' '}
+                          {coachRequestCooldown.daysRemaining}{' '}
+                          {coachRequestCooldown.daysRemaining === 1 ? 'día' : 'días'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Abajo: 2 botones simétricos (Conoce a tu Coach y Cambiar Coach) */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOsvaldoRequestFeedback('');
+                        setOsvaldoCoachModalOpen(true);
+                      }}
+                      className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-extrabold text-zinc-200 hover:border-[#DC2626] hover:text-white transition cursor-pointer"
+                    >
+                      <UserCheck className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
+                      <span className="truncate">Conoce a tu Coach</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsCoachRequestExpanded((prev) => !prev)}
+                      className={`min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
+                        isCoachRequestExpanded
+                          ? 'border-zinc-500 bg-zinc-700 text-white'
+                          : 'border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
+                      }`}
+                    >
+                      {coachRequestCooldown.isLocked ? (
+                        <Lock className="h-3.5 w-3.5 shrink-0" />
+                      ) : null}
+                      <span className="truncate">Cambiar Coach</span>
+                      {isCoachRequestExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                    </button>
                   </div>
 
                   {isCoachRequestExpanded && (
-                    <div className="pt-3 border-t border-zinc-800 space-y-3.5">
+                    <div className="relative z-40 pt-3 border-t border-zinc-800 space-y-3.5">
                       <button
                         type="button"
                         onClick={() => {
@@ -5630,6 +5754,33 @@ export default function MemberPortalPage({
                                   </button>
                                 );
                               })}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCoachId('__general__');
+                                  setFreqErrorMsg('');
+                                  setFreqStatusMsg('');
+                                }}
+                                className={`text-left rounded-xl border p-3 transition cursor-pointer ${
+                                  selectedCoachObj?.id === '__general__'
+                                    ? 'border-[#E10600] bg-[#211013] ring-1 ring-[#E10600]/40'
+                                    : 'border-zinc-800 bg-zinc-950 hover:border-zinc-600'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs sm:text-sm font-black text-white truncate">
+                                    Rutina General Black Horse
+                                  </span>
+                                  {selectedCoachObj?.id === '__general__' && (
+                                    <span className="rounded-full bg-[#E10600] px-2 py-0.5 text-[10px] font-extrabold text-white shrink-0">
+                                      Elegido
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">
+                                  Programa automatizado adaptado a tu objetivo y nivel
+                                </div>
+                              </button>
                             </div>
                           </div>
 
@@ -5703,9 +5854,14 @@ export default function MemberPortalPage({
                                     gymConfig?.whatsappNumero ||
                                     ''
                                 );
-                                const waTarget = coachDigits.length === 10 ? `52${coachDigits}` : coachDigits;
+                                const formattedTarget =
+                                  coachDigits.length === 10 ? `521${coachDigits}` : coachDigits;
                                 const coachTargetLabel =
                                   lastSubmittedCoachReq.coachName || selectedCoachObj?.name || coachNombre;
+                                const waTarget =
+                                  /osvaldo/i.test(coachTargetLabel) && !formattedTarget
+                                    ? '5219711160394'
+                                    : formattedTarget || '5219711160394';
                                 const msg = `Hola ${coachTargetLabel}, soy ${member?.nombre || 'socio'} (${
                                   member?.telefono || ''
                                 }). Acabo de enviarte una solicitud de asesoría (${
@@ -5713,12 +5869,10 @@ export default function MemberPortalPage({
                                 }) en ${remoteGym?.nombreGym || gymConfig?.nombreGym || 'BLACK HORSE'}.${
                                   lastSubmittedCoachReq.nota ? ` Mensaje: ${lastSubmittedCoachReq.nota}` : ''
                                 }`;
-                                return waTarget
-                                  ? `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`
-                                  : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                                return `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`;
                               })()}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#DC2626] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-red-700 transition shadow-sm"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
@@ -5969,7 +6123,7 @@ export default function MemberPortalPage({
                     );
                   })()}
 
-                  {restTimerEndTs !== null && (() => {
+                  {restTimerEndTs !== null && activeTimerState?.mode !== 'warmup' && (() => {
                     const diffMs = restTimerEndTs - restNowTs;
                     const isOvertime = diffMs <= 0;
                     const absSecs = isOvertime
@@ -6198,35 +6352,69 @@ export default function MemberPortalPage({
                         })
                       )}
 
-                      {isViewingToday && activeExercises.length > 0 && (
-                        <div className="pt-2 space-y-2">
-                          <button
-                            type="button"
-                            disabled={isTodayRoutineCompleted || isCompletingRoutine}
-                            onClick={() => {
-                              setSelfiePreviewDataUrl('');
-                              setSelfieShareFeedback('');
-                              setWorkoutFinishModalOpen(true);
-                            }}
-                            className={`w-full rounded-2xl py-3.5 px-4 text-sm font-black transition ${
-                              isTodayRoutineCompleted
-                                ? 'bg-[#141417] border border-[#DC2626]/50 text-red-200 cursor-not-allowed opacity-85'
-                                : 'bg-[#DC2626] text-white hover:bg-red-700 cursor-pointer shadow-lg shadow-[#DC2626]/25 disabled:opacity-50'
-                            }`}
-                          >
-                            {isCompletingRoutine
-                              ? 'Guardando progreso...'
-                              : isTodayRoutineCompleted
-                              ? '✓ Entrenamiento de hoy finalizado'
-                              : 'Finalizar Entrenamiento y Tomar Foto'}
-                          </button>
-                          {routineCompleteMessage && !isTodayRoutineCompleted && (
-                            <p className="text-center text-xs font-semibold text-red-200">
-                              {routineCompleteMessage}
-                            </p>
-                          )}
-                        </div>
-                      )}
+                      {isViewingToday && activeExercises.length > 0 && (() => {
+                        const viewerMemberId = String(member?.id || sessionMemberId || '');
+                        const hasPostedToday = (workoutWallSessions || []).some(
+                          (s) =>
+                            viewerMemberId &&
+                            String(s?.member_id || '') === viewerMemberId &&
+                            getMexicoDateString(s?.completed_at) === todayISO
+                        );
+                        const canSubmitWorkoutPhoto =
+                          doneCount >= 1 && !isCompletingRoutine && !isUploadingWorkoutPhoto;
+                        return (
+                          <div className="pt-2 space-y-2">
+                            <input
+                              ref={directWorkoutPhotoInputRef}
+                              type="file"
+                              accept="image/*"
+                              capture="user"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                if (file) handleDirectWorkoutPhotoSelect(file);
+                              }}
+                            />
+                            {hasPostedToday ? (
+                              <div className="w-full rounded-2xl border border-[#DC2626]/50 bg-[#DC2626]/15 py-3.5 px-4 text-center text-sm font-black text-red-100">
+                                ¡Foto del día publicada! ✓
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!canSubmitWorkoutPhoto}
+                                onClick={() => {
+                                  if (!canSubmitWorkoutPhoto) return;
+                                  directWorkoutPhotoInputRef.current?.click();
+                                }}
+                                className={`w-full rounded-2xl py-3.5 px-4 text-sm font-black transition inline-flex items-center justify-center gap-2 ${
+                                  canSubmitWorkoutPhoto
+                                    ? 'bg-[#DC2626] text-white hover:bg-red-700 cursor-pointer shadow-lg shadow-[#DC2626]/25'
+                                    : 'bg-zinc-900 border border-zinc-800 text-zinc-500 cursor-not-allowed opacity-75'
+                                }`}
+                              >
+                                <Camera className="h-4 w-4 shrink-0" />
+                                <span>
+                                  {isUploadingWorkoutPhoto || isCompletingRoutine
+                                    ? 'Subiendo foto y guardando...'
+                                    : 'Finalizar rutina y subir foto'}
+                                </span>
+                              </button>
+                            )}
+                            {doneCount < 1 && !hasPostedToday && (
+                              <p className="text-center text-[11px] font-semibold text-zinc-400">
+                                Completa al menos 1 ejercicio para habilitar tu foto de cierre.
+                              </p>
+                            )}
+                            {(workoutPhotoStatusMsg || (routineCompleteMessage && !isTodayRoutineCompleted)) && (
+                              <p className="text-center text-xs font-semibold text-red-200">
+                                {workoutPhotoStatusMsg || routineCompleteMessage}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   ) : null}
                 </section>
@@ -6236,28 +6424,23 @@ export default function MemberPortalPage({
             {/* Sub-tab 2: Mi Progreso (Calendario Asistencias + Peso y Medidas public.member_measurements) */}
             {(routineSubTab === 'progreso' || routineSubTab === 'peso') && (
               <div className="space-y-4">
-                {attendanceStats && (
+                {attendanceStats && (() => {
+                  const diasEntrenados = Number(attendanceStats.diasEntrenadosMes || 0);
+                  const faltasMes = Number(attendanceStats.faltasMes || 0);
+                  const diasTranscurridos = Math.max(1, diasEntrenados + faltasMes);
+                  const constanciaPct = Math.min(
+                    100,
+                    Math.round((diasEntrenados / diasTranscurridos) * 100)
+                  );
+                  return (
                   <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3.5">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                          <CalendarCheck className="h-4 w-4 text-[#DC2626]" /> Calendario ({attendanceStats.monthLabel})
-                        </h2>
-                        <p className="text-xs text-zinc-400">
-                          Fuego rojo en asistencias · Escudo en días cerrados protegidos.
-                        </p>
-                      </div>
-                      {onToggleRestDay && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleDayRest(todayISO)}
-                          className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-[#DC2626] cursor-pointer"
-                        >
-                          {(member?.diasDescanso ?? []).includes(todayISO)
-                            ? 'Quitar descanso hoy'
-                            : 'Marcar hoy Día de descanso'}
-                        </button>
-                      )}
+                    <div>
+                      <h2 className="text-sm font-black text-white flex items-center gap-1.5">
+                        <CalendarCheck className="h-4 w-4 text-[#DC2626]" /> Calendario ({attendanceStats.monthLabel})
+                      </h2>
+                      <p className="text-xs text-zinc-400">
+                        Fuego rojo en asistencias · Escudo en días cerrados protegidos.
+                      </p>
                     </div>
 
                     {restDayFeedback && (
@@ -6269,22 +6452,22 @@ export default function MemberPortalPage({
                     <div className="grid grid-cols-3 gap-2">
                       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-center">
                         <div className="font-mono text-xl font-black text-white">
-                          {attendanceStats.diasEntrenadosMes}
+                          {diasEntrenados}
                         </div>
                         <div className="text-[11px] font-semibold text-zinc-400">Entrenados</div>
                       </div>
-                      <div className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 p-3 text-center">
-                        <div className="font-mono text-xl font-black text-white inline-flex items-center gap-1">
+                      <div className="rounded-xl border border-[#DC2626]/70 bg-gradient-to-b from-[#DC2626]/25 to-[#DC2626]/10 p-3 text-center shadow-sm shadow-[#DC2626]/20">
+                        <div className="font-mono text-2xl font-black text-white inline-flex items-center justify-center gap-1">
                           <Flame className="h-4 w-4 text-[#DC2626]" />
                           {currentStreak}
                         </div>
-                        <div className="text-[11px] font-semibold text-red-200">Racha</div>
+                        <div className="text-[11px] font-black uppercase tracking-wide text-red-200">Racha</div>
                       </div>
                       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-center">
                         <div className="font-mono text-xl font-black text-white">
-                          {attendanceStats.faltasMes}
+                          {constanciaPct}%
                         </div>
-                        <div className="text-[11px] font-semibold text-zinc-400">Faltas</div>
+                        <div className="text-[11px] font-semibold text-zinc-400">Constancia %</div>
                       </div>
                     </div>
 
@@ -6357,12 +6540,25 @@ export default function MemberPortalPage({
                         </div>
                       );
                     })()}
-                  </section>
-                )}
 
-                {/* Peso y Medidas privadas (public.member_measurements) */}
+                    {onToggleRestDay && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleDayRest(todayISO)}
+                        className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-xs font-extrabold text-zinc-200 hover:border-[#DC2626] hover:text-white transition cursor-pointer"
+                      >
+                        {(member?.diasDescanso ?? []).includes(todayISO)
+                          ? 'Quitar descanso hoy'
+                          : 'Marcar hoy Día de descanso'}
+                      </button>
+                    )}
+                  </section>
+                  );
+                })()}
+
+                {/* Composición Corporal y Medidas privadas (public.member_measurements) */}
                 <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-4">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <h2 className="text-base font-black text-white flex items-center gap-1.5">
                         <Scale className="h-4 w-4 text-[#DC2626]" />
@@ -6370,16 +6566,21 @@ export default function MemberPortalPage({
                           ? `Peso de hoy: ${todayWeightEntry.pesoKg} kg`
                           : latestMeasurementEntry?.weight_kg ?? latestWeightKg
                           ? `Último peso: ${latestMeasurementEntry?.weight_kg ?? latestWeightKg} kg`
-                          : 'Peso y Medidas'}
+                          : 'Composición Corporal y Medidas'}
                       </h2>
                       <p className="text-xs text-zinc-400 mt-0.5">
                         Estatura:{' '}
                         <strong className="text-white">
-                          {latestMeasurementEntry?.height_cm ?? member?.estaturaCm
-                            ? `${latestMeasurementEntry?.height_cm ?? member?.estaturaCm} cm`
-                            : 'Sin definir'}
+                          {effectiveBmiHeightCm ? `${effectiveBmiHeightCm} cm` : 'Sin definir'}
                         </strong>
-                        {bmiValue ? ` · IMC ${bmiValue}` : ''}
+                        {' · '}
+                        {bmiValue ? (
+                          <span>
+                            IMC <strong className="text-white">{bmiValue}</strong>
+                          </span>
+                        ) : (
+                          <span>Completa peso y estatura</span>
+                        )}
                       </p>
                     </div>
                     {weightDeltaPrevKg !== null && (
@@ -6406,96 +6607,126 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
-                  <form onSubmit={handleSaveWeight} className="space-y-2.5">
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <form onSubmit={handleSaveWeight} className="space-y-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Peso (kg)
+                          Peso
                         </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          min={30}
-                          max={250}
-                          required
-                          value={weightInput}
-                          onChange={(e) => {
-                            setWeightError('');
-                            setWeightInput(e.target.value);
-                          }}
-                          placeholder="Ej. 75"
-                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono font-bold text-white placeholder-zinc-600"
-                        />
+                        <div className="relative">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min={30}
+                            max={250}
+                            required
+                            value={weightInput}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setWeightInput(e.target.value);
+                            }}
+                            placeholder="Ej. 75"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono font-bold text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            kg
+                          </span>
+                        </div>
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Estatura (cm)
+                          Estatura
                         </label>
-                        <input
-                          type="number"
-                          min={120}
-                          max={220}
-                          required
-                          value={heightInput}
-                          onChange={(e) => {
-                            setWeightError('');
-                            setHeightInput(e.target.value);
-                          }}
-                          placeholder="Ej. 175"
-                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white placeholder-zinc-600"
-                        />
+                        <div className="relative">
+                          <input
+                            type="number"
+                            min={120}
+                            max={220}
+                            required
+                            value={heightInput}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setHeightInput(e.target.value);
+                            }}
+                            placeholder="Ej. 175"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            cm
+                          </span>
+                        </div>
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Bíceps (cm)
+                          Bíceps
                         </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={bicepsInput}
-                          onChange={(e) => setBicepsInput(e.target.value)}
-                          placeholder="Ej. 36"
-                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white placeholder-zinc-600"
-                        />
+                        <div className="relative">
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={bicepsInput}
+                            onChange={(e) => setBicepsInput(e.target.value)}
+                            placeholder="Ej. 36"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            cm
+                          </span>
+                        </div>
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Pecho (cm)
+                          Pecho
                         </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={chestInput}
-                          onChange={(e) => setChestInput(e.target.value)}
-                          placeholder="Ej. 102"
-                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white placeholder-zinc-600"
-                        />
+                        <div className="relative">
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={chestInput}
+                            onChange={(e) => setChestInput(e.target.value)}
+                            placeholder="Ej. 102"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            cm
+                          </span>
+                        </div>
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Cintura (cm)
+                          Cintura
                         </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={waistInput}
-                          onChange={(e) => setWaistInput(e.target.value)}
-                          placeholder="Ej. 82"
-                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white placeholder-zinc-600"
-                        />
+                        <div className="relative">
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={waistInput}
+                            onChange={(e) => setWaistInput(e.target.value)}
+                            placeholder="Ej. 82"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            cm
+                          </span>
+                        </div>
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Muslo (cm)
+                          Muslo
                         </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          value={thighInput}
-                          onChange={(e) => setThighInput(e.target.value)}
-                          placeholder="Ej. 58"
-                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white placeholder-zinc-600"
-                        />
+                        <div className="relative">
+                          <input
+                            type="number"
+                            step="0.1"
+                            value={thighInput}
+                            onChange={(e) => setThighInput(e.target.value)}
+                            placeholder="Ej. 58"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            cm
+                          </span>
+                        </div>
                       </div>
                     </div>
 
@@ -6558,6 +6789,43 @@ export default function MemberPortalPage({
                       </svg>
                     )}
                   </div>
+
+                  {/* Mini-historial fechado de mediciones registradas */}
+                  {Array.isArray(remoteMeasurements) && remoteMeasurements.length > 0 && (
+                    <div className="pt-2 border-t border-zinc-800 space-y-2">
+                      <div className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
+                        Historial reciente de medidas
+                      </div>
+                      <div className="space-y-1.5">
+                        {[...remoteMeasurements]
+                          .slice(-6)
+                          .reverse()
+                          .map((m, idx) => {
+                            const dateTxt = String(m.measured_at || m.created_at || '').slice(0, 10);
+                            const chips = [
+                              m.weight_kg ? `${m.weight_kg} kg` : null,
+                              m.biceps_cm ? `Bíc ${m.biceps_cm}` : null,
+                              m.chest_cm ? `Pec ${m.chest_cm}` : null,
+                              m.waist_cm ? `Cin ${m.waist_cm}` : null,
+                              m.thigh_cm ? `Mus ${m.thigh_cm}` : null,
+                            ].filter(Boolean);
+                            return (
+                              <div
+                                key={m.id || `${dateTxt}-${idx}`}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/70 px-3 py-2 text-[11px]"
+                              >
+                                <span className="font-mono font-bold text-zinc-300">
+                                  {dateTxt || 'Reciente'}
+                                </span>
+                                <span className="font-mono font-semibold text-zinc-400">
+                                  {chips.join(' · ') || 'Registro guardado'}
+                                </span>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
                 </section>
 
                 {weeklySummary && (
@@ -6906,9 +7174,21 @@ export default function MemberPortalPage({
                                 <div className="text-xs font-black text-white truncate">
                                   {post.member_name || 'Atleta Black Horse'}
                                 </div>
-                                <div className="text-[11px] text-zinc-400">
-                                  {isTodayPost ? `Hoy · ${timeLabel}` : `${postDate} · ${timeLabel}`} ·{' '}
-                                  {Number(post.exercises_completed) || 0} ejercicios
+                                <div className="text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                  <span>
+                                    {isTodayPost ? `Hoy · ${timeLabel}` : `${postDate} · ${timeLabel}`}
+                                  </span>
+                                  {post.day_label && (
+                                    <span>· {post.day_label}</span>
+                                  )}
+                                  <span>
+                                    · {Number(post.exercises_completed) || 0} ejercicios
+                                  </span>
+                                  {Number(post.streak_after) > 0 && (
+                                    <span className="font-bold text-red-300">
+                                      · 🔥 {post.streak_after}d
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -8705,9 +8985,11 @@ export default function MemberPortalPage({
 
                 <div className="grid grid-cols-2 gap-2">
                   <a
-                    href="https://wa.me/529711160394"
+                    href={`https://wa.me/5219711160394?text=${encodeURIComponent(
+                      `Hola Lic. Osvaldo Sánchez, soy ${member?.nombre || 'socio'} en BLACK HORSE y me gustaría pedir asesoría sobre mi plan.`
+                    )}`}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 px-3 text-center text-xs font-bold text-white hover:border-[#DC2626] inline-flex items-center justify-center gap-1.5"
                   >
                     <Phone className="h-3.5 w-3.5 text-[#DC2626]" />

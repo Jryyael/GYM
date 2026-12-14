@@ -1700,14 +1700,18 @@ export async function saveWorkoutSessionWithPhotoToCloud({
   memberId,
   memberName,
   gymId = 'default',
+  dayLabel = 'Entrenamiento de hoy',
   exercisesCompleted = 0,
+  streakAfter = 0,
   completedAt,
 }: {
   blobOrFile?: Blob | File | null;
   memberId: string;
   memberName: string;
   gymId?: string;
+  dayLabel?: string;
   exercisesCompleted?: number;
+  streakAfter?: number;
   completedAt?: string;
 }): Promise<{ ok: boolean; photoUrl?: string; session?: Record<string, any>; message?: string }> {
   const client = getSupabaseClient();
@@ -1721,13 +1725,14 @@ export async function saveWorkoutSessionWithPhotoToCloud({
   try {
     if (blobOrFile) {
       const safeId = String(memberId).replace(/[^a-zA-Z0-9_-]/g, '');
-      const storagePath = `${effectiveGymId}/${safeId}-${Date.now()}.png`;
+      const cleanGym = String(effectiveGymId || 'black-horse').replace(/[^a-zA-Z0-9_-]/g, '') || 'black-horse';
+      const storagePath = `${cleanGym}/${safeId}-${Date.now()}.jpg`;
       const { error: uploadErr } = await client.storage
         .from('workout-photos')
         .upload(storagePath, blobOrFile, {
           cacheControl: '3600',
           upsert: true,
-          contentType: blobOrFile.type || 'image/png',
+          contentType: blobOrFile.type || 'image/jpeg',
         });
       if (!uploadErr) {
         const { data: pubData } = client.storage.from('workout-photos').getPublicUrl(storagePath);
@@ -1740,8 +1745,10 @@ export async function saveWorkoutSessionWithPhotoToCloud({
       gym_id: effectiveGymId,
       member_id: String(memberId),
       member_name: String(memberName || 'Socio').trim(),
-      photo_url: photoUrl || null,
+      day_label: String(dayLabel || 'Entrenamiento de hoy').trim(),
       exercises_completed: Math.max(0, Math.round(Number(exercisesCompleted) || 0)),
+      photo_url: photoUrl || null,
+      streak_after: Math.max(0, Math.round(Number(streakAfter) || 0)),
       completed_at: nowIso,
     };
 
@@ -1775,7 +1782,7 @@ export async function saveWorkoutSessionWithPhotoToCloud({
 }
 
 /**
- * Descarga las sesiones post-entreno (`public.workout_sessions`) filtradas por `gym_id`
+ * Descarga las sesiones post-entreno del día en hora local (`public.workout_sessions`) filtradas por `gym_id`
  * junto con sus reacciones 🔥 almacenadas en `public.gym_feedback` (`category = 'workout_fire'`).
  */
 export async function fetchWorkoutSessionsWallFromCloud(gymId = 'default'): Promise<{
@@ -1785,14 +1792,17 @@ export async function fetchWorkoutSessionsWallFromCloud(gymId = 'default'): Prom
   const client = getSupabaseClient();
   if (!client) return { ok: false, sessions: [] };
   const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
   try {
     const [sessionsRes, firesRes] = await Promise.all([
       client
         .from('workout_sessions')
         .select('*')
         .eq('gym_id', effectiveGymId)
+        .gte('completed_at', startOfDay.toISOString())
         .order('completed_at', { ascending: false })
-        .limit(80),
+        .limit(30),
       client
         .from('gym_feedback')
         .select('id, machine_name, sender_name, message, created_at')
@@ -5129,7 +5139,7 @@ export async function createCoachRequestInCloud({
     member_phone: String(memberPhone || '').trim(),
     request_type: String(requestType || 'Asesoría').trim(),
     notes: String(notes || '').trim(),
-    status: 'pendiente',
+    status: 'pending',
     created_at: nowIso,
   };
   const extendedPayload = {
@@ -5332,13 +5342,27 @@ export async function fetchCoachesFromCloud(
       .eq('gym_id', effectiveGymId)
       .order('created_at', { ascending: true });
 
-    if (error && (error.code === 'PGRST204' || error.code === '42703') && /created_at/i.test(error.message || '')) {
+    if (
+      error &&
+      (error.code === 'PGRST204' || error.code === '42703') &&
+      /created_at/i.test(error.message || '')
+    ) {
       const retry = await client
         .from('gym_coaches')
         .select('*')
         .eq('gym_id', effectiveGymId);
       data = retry.data;
       error = retry.error;
+    }
+
+    if (!error && Array.isArray(data) && data.length === 0) {
+      const altGym = effectiveGymId === 'default' ? 'black-horse' : effectiveGymId === 'black-horse' ? 'default' : '';
+      if (altGym) {
+        const altRes = await client.from('gym_coaches').select('*').eq('gym_id', altGym);
+        if (!altRes.error && Array.isArray(altRes.data) && altRes.data.length > 0) {
+          data = altRes.data;
+        }
+      }
     }
 
     if (error) {
@@ -7484,8 +7508,9 @@ export async function fetchMemberMeasurementsFromCloud(memberId: string): Promis
   try {
     let { data, error } = await client
       .from('member_measurements')
-      .select('id, member_id, weight_kg, height_cm, biceps_cm, chest_cm, waist_cm, thigh_cm, recorded_at, created_at')
+      .select('id, member_id, weight_kg, height_cm, biceps_cm, chest_cm, waist_cm, thigh_cm, measured_at, recorded_by, created_at')
       .eq('member_id', memberId)
+      .order('measured_at', { ascending: true })
       .order('created_at', { ascending: true })
       .limit(120);
 
@@ -7505,18 +7530,25 @@ export async function fetchMemberMeasurementsFromCloud(memberId: string): Promis
 
     return {
       ok: true,
-      measurements: data.map((row: any) => ({
-        id: String(row.id || ''),
-        member_id: String(row.member_id || memberId),
-        weight_kg: row.weight_kg !== null && row.weight_kg !== undefined ? Number(row.weight_kg) : null,
-        height_cm: row.height_cm !== null && row.height_cm !== undefined ? Number(row.height_cm) : null,
-        biceps_cm: row.biceps_cm !== null && row.biceps_cm !== undefined ? Number(row.biceps_cm) : null,
-        chest_cm: row.chest_cm !== null && row.chest_cm !== undefined ? Number(row.chest_cm) : null,
-        waist_cm: row.waist_cm !== null && row.waist_cm !== undefined ? Number(row.waist_cm) : null,
-        thigh_cm: row.thigh_cm !== null && row.thigh_cm !== undefined ? Number(row.thigh_cm) : null,
-        fecha: getMexicoDateString(row.recorded_at || row.created_at || new Date()),
-        created_at: row.recorded_at || row.created_at || '',
-      })),
+      measurements: data.map((row: any) => {
+        const measuredISO = row.measured_at
+          ? String(row.measured_at).slice(0, 10)
+          : getMexicoDateString(row.created_at || new Date());
+        return {
+          id: String(row.id || ''),
+          member_id: String(row.member_id || memberId),
+          weight_kg: row.weight_kg !== null && row.weight_kg !== undefined ? Number(row.weight_kg) : null,
+          height_cm: row.height_cm !== null && row.height_cm !== undefined ? Number(row.height_cm) : null,
+          biceps_cm: row.biceps_cm !== null && row.biceps_cm !== undefined ? Number(row.biceps_cm) : null,
+          chest_cm: row.chest_cm !== null && row.chest_cm !== undefined ? Number(row.chest_cm) : null,
+          waist_cm: row.waist_cm !== null && row.waist_cm !== undefined ? Number(row.waist_cm) : null,
+          thigh_cm: row.thigh_cm !== null && row.thigh_cm !== undefined ? Number(row.thigh_cm) : null,
+          measured_at: measuredISO,
+          recorded_by: String(row.recorded_by || 'member'),
+          fecha: measuredISO,
+          created_at: row.created_at || '',
+        };
+      }),
     };
   } catch (err: any) {
     return {
@@ -7528,7 +7560,7 @@ export async function fetchMemberMeasurementsFromCloud(memberId: string): Promis
 }
 
 /**
- * Inserta o actualiza una medición física en `public.member_measurements`.
+ * Inserta una medición física en `public.member_measurements`.
  */
 export async function saveMemberMeasurementInCloud({
   memberId,
@@ -7539,6 +7571,7 @@ export async function saveMemberMeasurementInCloud({
   waist_cm,
   thigh_cm,
   dateISO,
+  recorded_by = 'member',
 }: {
   memberId: string;
   weight_kg?: number | null;
@@ -7548,6 +7581,7 @@ export async function saveMemberMeasurementInCloud({
   waist_cm?: number | null;
   thigh_cm?: number | null;
   dateISO?: string;
+  recorded_by?: string;
 }): Promise<{ ok: boolean; measurement?: Record<string, any>; message?: string }> {
   const client = getSupabaseClient();
   const targetDate = dateISO || getMexicoDateString();
@@ -7560,6 +7594,8 @@ export async function saveMemberMeasurementInCloud({
     chest_cm: Number.isFinite(Number(chest_cm)) && Number(chest_cm) > 0 ? Number(chest_cm) : null,
     waist_cm: Number.isFinite(Number(waist_cm)) && Number(waist_cm) > 0 ? Number(waist_cm) : null,
     thigh_cm: Number.isFinite(Number(thigh_cm)) && Number(thigh_cm) > 0 ? Number(thigh_cm) : null,
+    measured_at: targetDate,
+    recorded_by: String(recorded_by || 'member'),
   };
 
   if (!client || !memberId) {
@@ -7570,18 +7606,20 @@ export async function saveMemberMeasurementInCloud({
     const { data, error } = await client
       .from('member_measurements')
       .insert(payload)
-      .select('id, member_id, weight_kg, height_cm, biceps_cm, chest_cm, waist_cm, thigh_cm, created_at')
+      .select('id, member_id, weight_kg, height_cm, biceps_cm, chest_cm, waist_cm, thigh_cm, measured_at, recorded_by, created_at')
       .single();
 
     if (error) {
       return { ok: false, message: error.message };
     }
 
+    const savedDate = data?.measured_at ? String(data.measured_at).slice(0, 10) : targetDate;
     return {
       ok: true,
       measurement: {
         ...(data || payload),
-        fecha: targetDate,
+        measured_at: savedDate,
+        fecha: savedDate,
         created_at: data?.created_at || nowIso,
       },
       message: 'Medidas guardadas en tu historial privado.',

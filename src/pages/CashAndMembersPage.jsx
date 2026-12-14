@@ -206,9 +206,10 @@ export default function CashAndMembersPage({
   );
   const pendingCoachRequests = useMemo(
     () =>
-      (frequencyRequests || []).filter(
-        (r) => String(r?.status || r?.estado || 'pendiente').toLowerCase() === 'pendiente'
-      ),
+      (frequencyRequests || []).filter((r) => {
+        const st = String(r?.status || r?.estado || 'pendiente').toLowerCase();
+        return st === 'pendiente' || st === 'pending';
+      }),
     [frequencyRequests]
   );
 
@@ -943,9 +944,7 @@ export default function CashAndMembersPage({
           const waMsg = `Hola ${memberDisplayName}, recibimos tu solicitud "${reqTypeLabel}" en ${
             gymConfig?.nombreGym || 'BLACK HORSE'
           }. Ya la estamos revisando para ajustar tu rutina.`;
-          const waHref = waPhone
-            ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`
-            : `https://wa.me/?text=${encodeURIComponent(waMsg)}`;
+          const waHref = `https://wa.me/${waPhone || '5219711160394'}?text=${encodeURIComponent(waMsg)}`;
 
           return (
             <div

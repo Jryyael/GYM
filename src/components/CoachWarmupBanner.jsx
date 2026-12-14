@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame } from 'lucide-react';
+import { Flame, RotateCcw, Timer } from 'lucide-react';
 import { COACH_OSVALDO_WARMUP_NOTICE } from '../utils/exerciseCatalog';
 
 function resolveContextualWarmupText(
@@ -76,38 +76,101 @@ export default function CoachWarmupBanner({
   injuryZone = 'none',
   injurySeverity = 'none',
   onStartWarmupTimer = null,
+  onStopWarmupTimer = null,
   warmupTimerActive = false,
+  timerMode = null,
+  timerRemainingDiffMs = null,
 }) {
   if (dark) {
     const { titleSuffix, subtitle } = resolveCompactWarmupMeta(focusLabel, grupos);
+    const isWarmupRunning = timerMode === 'warmup' && timerRemainingDiffMs !== null;
+    const isWarmupFinished = isWarmupRunning && timerRemainingDiffMs <= 0;
+    const absSecs = isWarmupRunning
+      ? isWarmupFinished
+        ? Math.floor(Math.abs(timerRemainingDiffMs) / 1000)
+        : Math.ceil(timerRemainingDiffMs / 1000)
+      : 0;
+    const mm = String(Math.floor(absSecs / 60)).padStart(2, '0');
+    const ss = String(absSecs % 60).padStart(2, '0');
+
     return (
       <div
         role="note"
-        className="rounded-2xl border border-zinc-800 bg-[#141417] px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-sm"
+        className={`rounded-2xl border px-3.5 py-2.5 space-y-2.5 shadow-sm transition ${
+          isWarmupFinished
+            ? 'border-amber-500/70 bg-amber-950/35'
+            : isWarmupRunning
+            ? 'border-[#DC2626]/70 bg-[#1B1013]'
+            : 'border-zinc-800 bg-[#141417]'
+        }`}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="h-9 w-9 rounded-xl bg-[#DC2626]/15 border border-[#DC2626]/45 flex items-center justify-center shrink-0">
-            <Flame className="h-4 w-4 text-[#DC2626]" />
-          </span>
-          <div className="min-w-0">
-            <div className="text-xs sm:text-sm font-black text-white truncate">
-              Calentamiento · {titleSuffix}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="h-9 w-9 rounded-xl bg-[#DC2626]/15 border border-[#DC2626]/45 flex items-center justify-center shrink-0">
+              <Flame className="h-4 w-4 text-[#DC2626]" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-black text-white truncate">
+                Calentamiento · {titleSuffix}
+              </div>
+              <p className="text-[11px] sm:text-xs text-zinc-400 truncate">{subtitle}</p>
             </div>
-            <p className="text-[11px] sm:text-xs text-zinc-400 truncate">{subtitle}</p>
           </div>
+          {typeof onStartWarmupTimer === 'function' && !isWarmupRunning && (
+            <button
+              type="button"
+              onClick={() => onStartWarmupTimer(180)}
+              className="shrink-0 whitespace-nowrap rounded-xl bg-[#DC2626] px-3 py-2 text-xs font-black text-white hover:bg-red-700 shadow-xs transition cursor-pointer"
+            >
+              Iniciar 3:00
+            </button>
+          )}
         </div>
-        {typeof onStartWarmupTimer === 'function' && (
-          <button
-            type="button"
-            onClick={() => onStartWarmupTimer(180)}
-            className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-black transition cursor-pointer ${
-              warmupTimerActive
-                ? 'border border-[#DC2626] bg-[#DC2626]/20 text-red-200 hover:bg-[#DC2626] hover:text-white'
-                : 'bg-[#DC2626] text-white hover:bg-red-700 shadow-xs'
-            }`}
+
+        {isWarmupRunning && (
+          <div
+            role="status"
+            className="rounded-xl border border-zinc-800/80 bg-zinc-950/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
           >
-            {warmupTimerActive ? 'Reiniciar 3:00' : 'Iniciar 3:00'}
-          </button>
+            <div className="flex items-center gap-2 text-xs font-black text-white">
+              <Timer
+                className={`h-4 w-4 shrink-0 ${
+                  isWarmupFinished
+                    ? 'text-amber-400 animate-bounce'
+                    : 'text-[#DC2626] animate-pulse'
+                }`}
+              />
+              <span className="font-mono">
+                {isWarmupFinished
+                  ? `¡Calentamiento cumplido! +${mm}:${ss}`
+                  : `Calentamiento: ${mm}:${ss}`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {typeof onStartWarmupTimer === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => onStartWarmupTimer(180)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-[#DC2626] cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" /> Reiniciar 3:00
+                </button>
+              )}
+              {typeof onStopWarmupTimer === 'function' && (
+                <button
+                  type="button"
+                  onClick={onStopWarmupTimer}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-black cursor-pointer ${
+                    isWarmupFinished
+                      ? 'bg-[#DC2626] text-white hover:bg-red-700'
+                      : 'border border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-white'
+                  }`}
+                >
+                  {isWarmupFinished ? 'Listo' : 'Omitir'}
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </div>
     );
