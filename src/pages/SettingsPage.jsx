@@ -578,26 +578,41 @@ export default function SettingsPage({
     if (plansSaving || !isAdmin) return;
     setPlansSaving(true);
     setPlansFeedback(null);
-    const gymIdScope = gymConfig?.gym_id || 'default';
+    const gymIdScope = gymConfig?.gym_id || 'black-horse';
     const normalizedPlans = normalizeMembershipPlans(membershipPlans);
-    const pricesMap = buildPricesMapFromPlans(normalizedPlans);
     try {
-      await onSaveGymConfig?.(
-        {
-          membershipPlans: normalizedPlans,
-          preciosPlanes: pricesMap,
-        },
-        { stayOnSettings: true }
-      );
       if (isSupabaseConfigured()) {
         const res = await upsertMembershipPlansToCloud(normalizedPlans, gymIdScope);
+        if (!res?.ok) {
+          setPlansFeedback({
+            ok: false,
+            text: `Error Supabase: ${res?.message || 'No se pudieron actualizar los precios en membership_plans.'}`,
+          });
+          return;
+        }
+        const confirmedPlans = Array.isArray(res.plans) && res.plans.length > 0 ? res.plans : normalizedPlans;
+        const confirmedPricesMap = buildPricesMapFromPlans(confirmedPlans);
+        setMembershipPlans(confirmedPlans);
+        await onSaveGymConfig?.(
+          {
+            membershipPlans: confirmedPlans,
+            preciosPlanes: confirmedPricesMap,
+          },
+          { stayOnSettings: true }
+        );
         setPlansFeedback({
-          ok: Boolean(res?.ok),
-          text: res?.ok
-            ? res.message || 'Precios guardados en Supabase ✓'
-            : `Error Supabase: ${res?.message || 'No se pudieron guardar los planes.'}`,
+          ok: true,
+          text: res.message || 'Precios guardados en Supabase ✓',
         });
       } else {
+        const pricesMap = buildPricesMapFromPlans(normalizedPlans);
+        await onSaveGymConfig?.(
+          {
+            membershipPlans: normalizedPlans,
+            preciosPlanes: pricesMap,
+          },
+          { stayOnSettings: true }
+        );
         setPlansFeedback({ ok: true, text: 'Precios actualizados localmente ✓' });
       }
     } catch (err) {

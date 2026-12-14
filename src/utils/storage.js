@@ -541,6 +541,14 @@ export function loadCoachSession() {
       name: String(parsed.name || parsed.nombre || 'Coach'),
       phone: normalizarTelefono(parsed.phone || parsed.telefono || ''),
       specialty: String(parsed.specialty || 'General'),
+      photo_url: String(parsed.photo_url || parsed.avatar_url || '').trim(),
+      avatar_url: String(parsed.photo_url || parsed.avatar_url || '').trim(),
+      role_type:
+        String(parsed.role_type || 'coach').trim().toLowerCase() === 'receptionist'
+          ? 'receptionist'
+          : 'coach',
+      can_sell_pos: Boolean(parsed.can_sell_pos),
+      can_manage_stock: Boolean(parsed.can_manage_stock),
       is_active: parsed.is_active !== false,
       first_login_at: parsed.first_login_at || null,
       role: 'coach',
@@ -558,6 +566,14 @@ export function saveCoachSession(coach = {}) {
     name: String(coach.name || coach.nombre || 'Coach'),
     phone: normalizarTelefono(coach.phone || coach.telefono || ''),
     specialty: String(coach.specialty || 'General'),
+    photo_url: String(coach.photo_url || coach.avatar_url || '').trim(),
+    avatar_url: String(coach.photo_url || coach.avatar_url || '').trim(),
+    role_type:
+      String(coach.role_type || 'coach').trim().toLowerCase() === 'receptionist'
+        ? 'receptionist'
+        : 'coach',
+    can_sell_pos: Boolean(coach.can_sell_pos),
+    can_manage_stock: Boolean(coach.can_manage_stock),
     is_active: coach.is_active !== false,
     first_login_at: coach.first_login_at || null,
     role: 'coach',

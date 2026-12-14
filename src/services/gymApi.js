@@ -3354,10 +3354,12 @@ export function getTurnstileBadgeInfo(turnstileUsb = {}) {
 
 export function filterCollectionByGymId(list = [], gymId = DEFAULT_GYM_ID) {
   if (!Array.isArray(list)) return [];
+  const isRootDefault =
+    gymId === DEFAULT_GYM_ID || gymId === 'default' || gymId === 'black-horse';
   return list.filter((item) => {
     const itemGym = item?.gym_id || DEFAULT_GYM_ID;
     if (itemGym === gymId) return true;
-    return gymId === DEFAULT_GYM_ID && itemGym === 'default';
+    return isRootDefault && (itemGym === 'default' || itemGym === 'black-horse' || itemGym === DEFAULT_GYM_ID);
   });
 }
 

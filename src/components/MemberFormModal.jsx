@@ -243,7 +243,7 @@ export default function MemberFormModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white shadow-xl overflow-hidden">
+      <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl border border-neutral-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-4">
           <div className="flex items-center gap-2">
             <UserPlus className="h-4 w-4 text-neutral-900" />
@@ -481,7 +481,7 @@ export default function MemberFormModal({
           />
 
           {isEditing ? (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
                   ID Huella (DigitalPersona)
@@ -502,10 +502,10 @@ export default function MemberFormModal({
                   type="date"
                   value={fechaVencimiento}
                   onChange={(e) => setFechaVencimiento(e.target.value)}
-                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                  className="w-full min-w-[155px] rounded-xl border border-neutral-300 bg-white px-2.5 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
                   Estatus
                 </label>

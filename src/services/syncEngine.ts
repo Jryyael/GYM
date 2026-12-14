@@ -10,10 +10,12 @@ import {
 } from '../utils/syncQueue.js';
 import {
   DEFAULT_GYM_ID,
+  loadCoachSession,
   loadGymState,
   normalizeMachineRecord,
   normalizePhone,
   resolveMemberPortalPin,
+  saveCoachSession,
   saveGymState,
 } from '../utils/storage.js';
 import {
@@ -391,6 +393,14 @@ export function ensureValidUuid(raw?: unknown): string {
 export function resolveCloudGymFilterId(gymId?: string | null): string {
   const clean = String(gymId || '').trim();
   if (!clean || clean === DEFAULT_GYM_ID || clean === 'default') return 'default';
+  return clean;
+}
+
+export function resolveBlackHorseScopedGymId(gymId?: string | null): string {
+  const clean = String(gymId || '').trim();
+  if (!clean || clean === DEFAULT_GYM_ID || clean === 'default' || clean === 'black-horse') {
+    return 'black-horse';
+  }
   return clean;
 }
 
@@ -5093,7 +5103,7 @@ export async function upsertGymSchedulesToCloud(
  * Carga los planes activos desde `public.membership_plans` ordenados por `sort_order ASC` (con fallback local).
  */
 export async function fetchMembershipPlansFromCloud(
-  gymId = 'default'
+  gymId = 'black-horse'
 ): Promise<{
   ok: boolean;
   plans: Record<string, any>[];
@@ -5106,31 +5116,31 @@ export async function fetchMembershipPlansFromCloud(
   if (!client) {
     return { ok: false, plans: fallback, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
-  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const effectiveGymId = resolveBlackHorseScopedGymId(gymId);
   try {
     let { data, error } = await client
       .from('membership_plans')
-      .select('*')
-      .eq('active', true)
+      .select('id, name, duration_days, price, sort_order, is_active, active, gym_id')
       .eq('gym_id', effectiveGymId)
       .order('sort_order', { ascending: true });
 
-    if (error && (error.code === '42703' || error.code === 'PGRST204' || /gym_id/i.test(error.message || ''))) {
+    if (error && (error.code === '42703' || error.code === 'PGRST204' || /is_active|active|gym_id/i.test(error.message || ''))) {
       const retry = await client
         .from('membership_plans')
         .select('*')
-        .eq('active', true)
+        .eq('gym_id', effectiveGymId)
         .order('sort_order', { ascending: true });
       data = retry.data;
       error = retry.error;
-    } else if (!error && Array.isArray(data) && data.length === 0) {
-      const retryGlobal = await client
+    }
+
+    if (!error && Array.isArray(data) && data.length === 0) {
+      const retryAlt = await client
         .from('membership_plans')
         .select('*')
-        .eq('active', true)
         .order('sort_order', { ascending: true });
-      if (!retryGlobal.error && Array.isArray(retryGlobal.data) && retryGlobal.data.length > 0) {
-        data = retryGlobal.data;
+      if (!retryAlt.error && Array.isArray(retryAlt.data) && retryAlt.data.length > 0) {
+        data = retryAlt.data;
       }
     }
 
@@ -5161,11 +5171,12 @@ export async function fetchMembershipPlansFromCloud(
 }
 
 /**
- * Actualiza/guarda los precios de los 5 planes directo en `public.membership_plans`.
+ * Actualiza los precios de los planes en `public.membership_plans` validando `error` y `data.length === 0`,
+ * y devuelve exactamente las filas confirmadas por Supabase.
  */
 export async function upsertMembershipPlansToCloud(
   plans: Record<string, any>[] = [],
-  gymId = 'default'
+  gymId = 'black-horse'
 ): Promise<{
   ok: boolean;
   plans: Record<string, any>[];
@@ -5178,71 +5189,60 @@ export async function upsertMembershipPlansToCloud(
   if (!client) {
     return { ok: false, plans: normalized, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
-  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const defaultScopedGym = resolveBlackHorseScopedGymId(gymId);
 
   try {
-    const rows = normalized.map((p: any) => ({
-      ...(p.id && !String(p.id).startsWith('plan-') ? { id: p.id } : {}),
-      gym_id: effectiveGymId,
-      name: p.name,
-      duration_days: p.duration_days,
-      price: Number(p.price) || 0,
-      sort_order: p.sort_order,
-      active: p.active !== false,
-    }));
+    const updatedRows: Record<string, any>[] = [];
 
-    let { error } = await client
-      .from('membership_plans')
-      .upsert(rows, { onConflict: 'gym_id,name' });
-
-    if (
-      error &&
-      (error.code === '42703' ||
-        error.code === 'PGRST204' ||
-        error.code === '42P10' ||
-        /gym_id|on conflict/i.test(error.message || ''))
-    ) {
-      const globalRows = normalized.map((p: any) => ({
-        name: p.name,
-        duration_days: p.duration_days,
-        price: Number(p.price) || 0,
-        sort_order: p.sort_order,
-        active: p.active !== false,
-      }));
-      const retry = await client
-        .from('membership_plans')
-        .upsert(globalRows, { onConflict: 'name' });
-      error = retry.error;
-    }
-
-    if (error && (error.code === '42P10' || /on conflict/i.test(error.message || ''))) {
-      for (const p of normalized) {
-        await client
-          .from('membership_plans')
-          .update({
-            price: Number(p.price) || 0,
-            duration_days: p.duration_days,
-            sort_order: p.sort_order,
-            active: p.active !== false,
-          })
-          .eq('name', p.name);
+    for (const p of normalized) {
+      const planId = String(p.id || '').trim();
+      const targetGymId =
+        p.gym_id && p.gym_id !== DEFAULT_GYM_ID && p.gym_id !== 'default'
+          ? String(p.gym_id).trim()
+          : defaultScopedGym;
+      const numericPrice = Number(p.price);
+      if (!planId || !Number.isFinite(numericPrice) || numericPrice <= 0) {
+        return {
+          ok: false,
+          plans: normalized,
+          errorCode: 'INVALID_PLAN_PRICE',
+          message: `Precio inválido para "${p.name}".`,
+        };
       }
-      error = null;
+
+      const { data, error } = await client
+        .from('membership_plans')
+        .update({ price: numericPrice })
+        .eq('id', planId)
+        .eq('gym_id', targetGymId)
+        .select();
+
+      if (error) {
+        return {
+          ok: false,
+          plans: normalized,
+          errorCode: error.code || 'MEMBERSHIP_PLANS_UPDATE_ERROR',
+          isNetworkError: isNetworkFailureError(error.code, error.message),
+          message: `Error actualizando "${p.name}": ${error.message}`,
+        };
+      }
+
+      if (!Array.isArray(data) || data.length === 0) {
+        return {
+          ok: false,
+          plans: normalized,
+          errorCode: 'ZERO_ROWS_UPDATED',
+          message: `No se actualizó "${p.name}" (id="${planId}", gym_id="${targetGymId}"): Supabase devolvió 0 filas. Verifica gym_id o políticas RLS.`,
+        };
+      }
+
+      updatedRows.push(data[0]);
     }
 
-    if (error) {
-      return {
-        ok: false,
-        plans: normalized,
-        errorCode: error.code || 'MEMBERSHIP_PLANS_UPSERT_ERROR',
-        isNetworkError: isNetworkFailureError(error.code, error.message),
-        message: error.message,
-      };
-    }
-
+    const syncedPlans = normalizeMembershipPlans(updatedRows);
     return {
       ok: true,
-      plans: normalized,
+      plans: syncedPlans,
       message: 'Precios de membresías actualizados en Supabase ✓',
     };
   } catch (err: any) {
@@ -5621,6 +5621,8 @@ function hydrateCoachRow(row: Record<string, any>) {
     can_manage_stock: Boolean(row.can_manage_stock ?? false),
     active: resolvedActive,
     is_active: resolvedActive,
+    photo_url: String(row.photo_url || row.avatar_url || '').trim(),
+    avatar_url: String(row.photo_url || row.avatar_url || '').trim(),
     first_login_at: row.first_login_at || null,
     created_at: row.created_at || new Date().toISOString(),
     updated_at: row.updated_at || new Date().toISOString(),
@@ -5772,7 +5774,12 @@ export async function upsertCoachInCloud(
     mode: 'update' | 'upsert' | 'insert',
     targetId?: string
   ) => {
-    const buildPayload = (withUpdatedAt: boolean, withPin: boolean, activeCol: 'active' | 'is_active') => {
+    const buildPayload = (
+      withUpdatedAt: boolean,
+      withPin: boolean,
+      activeCol: 'active' | 'is_active',
+      withPhoto = true
+    ) => {
       const p: Record<string, any> = {
         gym_id: effectiveGymId,
         name: cleanName,
@@ -5783,6 +5790,10 @@ export async function upsertCoachInCloud(
         can_manage_stock: resolvedCanManageStock,
         [activeCol]: resolvedActive,
       };
+      const resolvedPhoto = coach.photo_url !== undefined ? coach.photo_url : coach.avatar_url;
+      if (withPhoto && resolvedPhoto !== undefined) {
+        p.photo_url = resolvedPhoto ? String(resolvedPhoto).trim() : null;
+      }
       if (withPin) {
         p.pin = cleanPin;
       }
@@ -5795,8 +5806,13 @@ export async function upsertCoachInCloud(
       return p;
     };
 
-    const exec = async (withUpdatedAt: boolean, withPin: boolean, activeCol: 'active' | 'is_active') => {
-      const payload = buildPayload(withUpdatedAt, withPin, activeCol);
+    const exec = async (
+      withUpdatedAt: boolean,
+      withPin: boolean,
+      activeCol: 'active' | 'is_active',
+      withPhoto = true
+    ) => {
+      const payload = buildPayload(withUpdatedAt, withPin, activeCol, withPhoto);
       if (mode === 'update' && targetId) {
         return client
           .from('gym_coaches')
@@ -5819,13 +5835,20 @@ export async function upsertCoachInCloud(
         .single();
     };
 
-    let res = await exec(true, true, 'active');
+    let res = await exec(true, true, 'active', true);
+    if (
+      res.error &&
+      (res.error.code === 'PGRST204' || res.error.code === '42703') &&
+      /photo_url|avatar_url/i.test(res.error.message || '')
+    ) {
+      res = await exec(true, true, 'active', false);
+    }
     if (
       res.error &&
       (res.error.code === 'PGRST204' || res.error.code === '42703') &&
       /updated_at/i.test(res.error.message || '')
     ) {
-      res = await exec(false, true, 'active');
+      res = await exec(false, true, 'active', false);
     }
     if (
       res.error &&
@@ -5932,6 +5955,138 @@ export async function upsertCoachInCloud(
       coach: hydrated,
       errorCode: err?.code || 'NETWORK_ERROR',
       message: err instanceof Error ? err.message : 'Error de red guardando en public.gym_coaches.',
+    };
+  }
+}
+
+/**
+ * Sube la foto de perfil del coach (<= 500x500 JPEG) al bucket público `member-photos` en `coaches/${coach.id}.jpg`
+ * con `upsert: true`, agrega `?v=${Date.now()}` anti-caché, guarda en `public.gym_coaches.photo_url`
+ * y sincroniza de inmediato `localStorage` (`gym_coach_session`).
+ */
+export async function uploadCoachAvatarToStorageAndCloud({
+  blobOrFile,
+  coachId,
+  coachName = '',
+  gymId = 'black-horse',
+}: {
+  blobOrFile: Blob | File;
+  coachId: string;
+  coachName?: string;
+  gymId?: string;
+}): Promise<{ ok: boolean; photoUrl?: string; avatarUrl?: string; coach?: Record<string, any>; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client || !blobOrFile || !coachId) {
+    return { ok: false, message: 'Faltan datos o Supabase no configurado.' };
+  }
+
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  const rawId = String(coachId || '').trim();
+
+  try {
+    // Resolver ID real en public.gym_coaches si el ID local es sintético (COACH-...)
+    let targetCoachId = rawId;
+    if (/^(COACH-|coach-)/i.test(rawId) && coachName) {
+      const existingByName = await client
+        .from('gym_coaches')
+        .select('id')
+        .eq('gym_id', effectiveGymId)
+        .ilike('name', coachName.trim())
+        .limit(1);
+      if (existingByName.data?.[0]?.id) {
+        targetCoachId = String(existingByName.data[0].id);
+      }
+    }
+
+    const safeId = targetCoachId.replace(/[^a-zA-Z0-9_-]/g, '') || 'coach';
+    const versionStamp = Date.now();
+    const storagePath = `coaches/${safeId}.jpg`;
+
+    const { error: uploadErr } = await client.storage
+      .from('member-photos')
+      .upload(storagePath, blobOrFile, {
+        cacheControl: '3600',
+        upsert: true,
+        contentType: 'image/jpeg',
+      });
+
+    if (uploadErr) {
+      return {
+        ok: false,
+        message: `Error subiendo foto a member-photos: ${uploadErr.message}`,
+      };
+    }
+
+    const { data: urlData } = client.storage.from('member-photos').getPublicUrl(storagePath);
+    const rawPublicUrl = String(urlData?.publicUrl || '').trim();
+    if (!rawPublicUrl) {
+      return { ok: false, message: 'No se obtuvo la URL pública de la foto del coach.' };
+    }
+
+    const basePublicUrl = rawPublicUrl.split('?')[0];
+    const cacheBustedUrl = `${basePublicUrl}?v=${versionStamp}`;
+
+    const nowIso = new Date().toISOString();
+    let { data: updatedRow, error: updateErr } = await client
+      .from('gym_coaches')
+      .update({ photo_url: cacheBustedUrl, updated_at: nowIso })
+      .eq('id', targetCoachId)
+      .select('*')
+      .maybeSingle();
+
+    if (
+      updateErr &&
+      (updateErr.code === 'PGRST204' || updateErr.code === '42703') &&
+      /updated_at/i.test(updateErr.message || '')
+    ) {
+      const retry = await client
+        .from('gym_coaches')
+        .update({ photo_url: cacheBustedUrl })
+        .eq('id', targetCoachId)
+        .select('*')
+        .maybeSingle();
+      updatedRow = retry.data;
+      updateErr = retry.error;
+    }
+
+    if (updateErr) {
+      return {
+        ok: false,
+        photoUrl: cacheBustedUrl,
+        avatarUrl: cacheBustedUrl,
+        message: `Foto subida pero error actualizando photo_url en gym_coaches: ${updateErr.message}`,
+      };
+    }
+
+    const hydratedCoach = updatedRow ? hydrateCoachRow(updatedRow) : undefined;
+    try {
+      const currentStored = loadCoachSession();
+      if (
+        currentStored &&
+        (String(currentStored.id) === rawId || String(currentStored.id) === targetCoachId)
+      ) {
+        saveCoachSession({
+          ...currentStored,
+          ...(hydratedCoach || {}),
+          photo_url: cacheBustedUrl,
+          avatar_url: cacheBustedUrl,
+        });
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    return {
+      ok: true,
+      photoUrl: cacheBustedUrl,
+      avatarUrl: cacheBustedUrl,
+      coach: hydratedCoach,
+      message: 'Foto de perfil actualizada en la nube ✓',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error subiendo foto de perfil del coach.',
     };
   }
 }
@@ -7058,13 +7213,13 @@ function hydrateProductCloudRow(row: Record<string, any>) {
   };
 }
 
-export async function fetchProductsFromCloud(gymId = 'default'): Promise<{
+export async function fetchProductsFromCloud(gymId = 'black-horse'): Promise<{
   ok: boolean;
   products: Record<string, any>[];
 }> {
   const client = getSupabaseClient();
   if (!client) return { ok: false, products: [] };
-  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const effectiveGymId = resolveBlackHorseScopedGymId(gymId);
 
   for (const tableName of ['gym_products', 'products']) {
     try {
@@ -7073,6 +7228,12 @@ export async function fetchProductsFromCloud(gymId = 'default'): Promise<{
         .select('*')
         .eq('gym_id', effectiveGymId)
         .limit(1000);
+      if (!error && Array.isArray(data) && data.length === 0 && tableName === 'gym_products') {
+        const legacyRes = await client.from(tableName).select('*').limit(1000);
+        if (!legacyRes.error && Array.isArray(legacyRes.data) && legacyRes.data.length > 0) {
+          data = legacyRes.data;
+        }
+      }
       if (
         error &&
         (error.code === 'PGRST204' || error.code === '42703' || /gym_id/i.test(error.message || ''))
@@ -7104,10 +7265,10 @@ export async function fetchProductsFromCloud(gymId = 'default'): Promise<{
 
 export async function upsertProductToCloud(
   product: Record<string, any>,
-  gymId = 'default'
+  gymId = 'black-horse'
 ): Promise<{ ok: boolean; product: Record<string, any>; message?: string }> {
   const nowIso = new Date().toISOString();
-  const effectiveGymId = resolveCloudGymFilterId(gymId || product?.gym_id);
+  const effectiveGymId = resolveBlackHorseScopedGymId(gymId || product?.gym_id);
   const cleanId = String(
     product?.id || `PRD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`
   );
@@ -7136,6 +7297,7 @@ export async function upsertProductToCloud(
               cost_price: hydrated.costoMXN ?? 0,
               stock: hydrated.stock,
               is_active: hydrated.is_active,
+              gym_id: effectiveGymId,
             }
           : {
               id: hydrated.id,
@@ -7228,76 +7390,85 @@ export async function decrementGymProductsStockInCloud(
 
 export async function deleteOrDeactivateProductInCloud(
   productId: string,
-  gymId = 'default'
+  gymId = 'black-horse'
 ): Promise<{ ok: boolean; softDeleted?: boolean; message?: string }> {
   if (!productId) return { ok: false, message: 'ID de producto faltante.' };
   const client = getSupabaseClient();
   if (!client) {
     return { ok: true, softDeleted: false, message: 'Producto eliminado localmente.' };
   }
-  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const effectiveGymId = resolveBlackHorseScopedGymId(gymId);
   const nowIso = new Date().toISOString();
 
   for (const tableName of ['gym_products', 'products']) {
     try {
-      const { error } = await client
+      let { data: delRows, error } = await client
         .from(tableName)
         .delete()
         .eq('id', productId)
-        .eq('gym_id', effectiveGymId);
+        .eq('gym_id', effectiveGymId)
+        .select('id');
 
-      if (!error) {
+      if (!error && (!Array.isArray(delRows) || delRows.length === 0)) {
+        const fallbackDel = await client
+          .from(tableName)
+          .delete()
+          .eq('id', productId)
+          .select('id');
+        if (!fallbackDel.error && Array.isArray(fallbackDel.data) && fallbackDel.data.length > 0) {
+          delRows = fallbackDel.data;
+        } else if (fallbackDel.error) {
+          error = fallbackDel.error;
+        }
+      }
+
+      if (!error && Array.isArray(delRows) && delRows.length > 0) {
         return { ok: true, softDeleted: false, message: 'Producto eliminado de la tienda.' };
       }
 
       const missingTable =
-        error.code === '42P01' ||
-        error.code === 'PGRST205' ||
-        /relation .* does not exist|could not find the table/i.test(error.message || '');
+        error &&
+        (error.code === '42P01' ||
+          error.code === 'PGRST205' ||
+          /relation .* does not exist|could not find the table/i.test(error.message || ''));
       if (missingTable) continue;
 
       const isFkViolation =
-        error.code === '23503' ||
-        /foreign key|violates foreign key constraint|referenced/i.test(error.message || '');
+        error &&
+        (error.code === '23503' ||
+          /foreign key|violates foreign key constraint|referenced/i.test(error.message || ''));
       if (isFkViolation) {
         const soft = await client
           .from(tableName)
-          .update({ is_active: false, updated_at: nowIso })
+          .update({ is_active: false })
           .eq('id', productId)
-          .eq('gym_id', effectiveGymId);
-        if (!soft.error) {
+          .select('id');
+        if (!soft.error && Array.isArray(soft.data) && soft.data.length > 0) {
           return {
             ok: true,
             softDeleted: true,
             message: 'Producto desactivado (`is_active = false`) manteniendo historial de ventas.',
           };
         }
-        return { ok: false, message: soft.error.message };
+        return { ok: false, message: soft.error?.message || 'No se pudo desactivar el producto.' };
       }
 
-      // If column gym_id caused filter error, try by id only
-      if (error.code === '42703' || /gym_id/i.test(error.message || '')) {
-        const retryDel = await client.from(tableName).delete().eq('id', productId);
-        if (!retryDel.error) return { ok: true, softDeleted: false, message: 'Producto eliminado.' };
-        const fk2 =
-          retryDel.error.code === '23503' ||
-          /foreign key|violates foreign key constraint/i.test(retryDel.error.message || '');
-        if (fk2) {
-          const soft2 = await client
-            .from(tableName)
-            .update({ is_active: false, updated_at: nowIso })
-            .eq('id', productId);
-          if (!soft2.error) {
-            return { ok: true, softDeleted: true, message: 'Producto archivado (borrado lógico).' };
-          }
+      if (!error && (!Array.isArray(delRows) || delRows.length === 0)) {
+        if (tableName === 'gym_products') {
+          return {
+            ok: false,
+            message: `No se encontró o no se permitió eliminar el producto "${productId}" en public.gym_products.`,
+          };
         }
+        continue;
       }
-      return { ok: false, message: error.message };
+
+      return { ok: false, message: error?.message || 'Error eliminando producto en Supabase.' };
     } catch {
       continue;
     }
   }
-  return { ok: true, softDeleted: true, message: 'Producto ocultado localmente.' };
+  return { ok: false, message: 'No se pudo eliminar el producto en public.gym_products.' };
 }
 
 export async function fetchGymExercisesFromCloud(gymId = 'default'): Promise<{

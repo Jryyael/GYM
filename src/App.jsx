@@ -3896,6 +3896,9 @@ export default function App() {
           variant: 'warning',
         });
       } else {
+        if (cloudRes?.product) {
+          applyServiceTransition(saveCatalogProduct, cloudRes.product);
+        }
         showToast(`Producto "${cleanPayload.nombre}" guardado en tienda.`);
       }
     } else {

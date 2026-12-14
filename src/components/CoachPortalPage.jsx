@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
   BellRing,
+  Camera,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -19,6 +20,7 @@ import {
   Package,
   Phone,
   QrCode,
+  RefreshCw,
   Search,
   ShieldCheck,
   ShoppingCart,
@@ -43,11 +45,13 @@ import {
   reportMachineFaultInCloud,
   resolveCoachRequestInCloud,
   touchCoachFirstLoginInCloud,
+  uploadCoachAvatarToStorageAndCloud,
   upsertGymTransactionToCloud,
   upsertMemberRoutineInCloud,
   upsertMemberToCloud,
   upsertProductToCloud,
 } from '../services/syncEngine';
+import { compressCoachAvatarJpeg } from '../utils/avatarCompress';
 import {
   analyzeWorkoutProgressAndStaleSessions,
   computeMemberAttendanceStats,
@@ -83,6 +87,7 @@ export default function CoachPortalPage({
   hasMemberRole = false,
   onSwitchToMemberView = null,
   onExternalLogout = null,
+  onCoachSessionUpdated = null,
 }) {
   const gymConfig = gymState?.gymConfig || {};
   const gymId = gymConfig?.gym_id || DEFAULT_GYM_ID;
@@ -141,6 +146,10 @@ export default function CoachPortalPage({
   const [isSubmittingFault, setIsSubmittingFault] = useState(false);
   const [faultSuccessMsg, setFaultSuccessMsg] = useState('');
   const [faultErrorMsg, setFaultErrorMsg] = useState('');
+
+  const coachAvatarInputRef = useRef(null);
+  const [isUploadingCoachAvatar, setIsUploadingCoachAvatar] = useState(false);
+  const [coachAvatarMsg, setCoachAvatarMsg] = useState('');
 
   useEffect(() => {
     if (!coachSession?.id) return undefined;
@@ -533,6 +542,45 @@ export default function CoachPortalPage({
     setCoachSession(null);
     setActionFeedback('');
     onExternalLogout?.();
+  };
+
+  const handleCoachAvatarSelect = async (file) => {
+    if (!file || !coachSession?.id || isUploadingCoachAvatar) return;
+    setIsUploadingCoachAvatar(true);
+    setCoachAvatarMsg('');
+    try {
+      const compressedBlob = await compressCoachAvatarJpeg(file, {
+        maxDim: 500,
+        initialQuality: 0.8,
+        maxBytes: 100 * 1024,
+      });
+      const res = await uploadCoachAvatarToStorageAndCloud({
+        blobOrFile: compressedBlob,
+        coachId: coachSession.id,
+        coachName: coachSession.name || '',
+        gymId: coachSession.gym_id || gymId || 'default',
+      });
+      if (!res?.ok || !(res.photoUrl || res.avatarUrl)) {
+        setCoachAvatarMsg(res?.message || 'No se pudo subir la foto de perfil.');
+        return;
+      }
+
+      const resolvedPhotoUrl = res.photoUrl || res.avatarUrl;
+      const updatedSession = saveCoachSession({
+        ...coachSession,
+        ...(res.coach || {}),
+        photo_url: resolvedPhotoUrl,
+        avatar_url: resolvedPhotoUrl,
+      });
+      setCoachSession(updatedSession);
+      onCoachSessionUpdated?.(updatedSession);
+      setCoachAvatarMsg('Foto actualizada ✓');
+      setTimeout(() => setCoachAvatarMsg(''), 3500);
+    } catch (err) {
+      setCoachAvatarMsg(err?.message || 'Error al procesar o subir la foto.');
+    } finally {
+      setIsUploadingCoachAvatar(false);
+    }
   };
 
   const handleUpdateRequestStatus = async (req, nextAccion) => {
@@ -964,6 +1012,13 @@ export default function CoachPortalPage({
               lightText={true}
               size="sm"
             />
+            {(coachSession.photo_url || coachSession.avatar_url) ? (
+              <img
+                src={coachSession.photo_url || coachSession.avatar_url}
+                alt={coachSession.name}
+                className="h-8 w-8 rounded-full object-cover border border-[#E10600]/80 shrink-0 bg-zinc-900"
+              />
+            ) : null}
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="text-xs sm:text-sm font-black text-white truncate">
@@ -1003,17 +1058,63 @@ export default function CoachPortalPage({
       <main className="mx-auto w-full max-w-5xl flex-1 px-3 sm:px-4 pt-4 pb-28 space-y-4">
         {/* Tarjeta compacta de actividad + botón ? ¿Cómo usar? (se oculta automáticamente a los 30 días) */}
         <section className="rounded-2xl border border-[#E2E8F0] bg-white p-3.5 sm:p-4 shadow-2xs space-y-3">
+          <input
+            ref={coachAvatarInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const picked = e.target.files?.[0];
+              e.target.value = '';
+              if (picked) handleCoachAvatarSelect(picked);
+            }}
+          />
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="h-9 w-9 rounded-xl bg-[#E10600] text-white flex items-center justify-center shrink-0 shadow-xs">
-                <Award className="h-4.5 w-4.5" />
-              </span>
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                disabled={isUploadingCoachAvatar}
+                onClick={() => coachAvatarInputRef.current?.click()}
+                title="Cambiar foto de perfil"
+                className="relative h-12 w-12 rounded-2xl bg-[#E10600] text-white flex items-center justify-center shrink-0 shadow-xs overflow-hidden cursor-pointer group disabled:opacity-60"
+              >
+                {(coachSession.photo_url || coachSession.avatar_url) ? (
+                  <img
+                    src={coachSession.photo_url || coachSession.avatar_url}
+                    alt={coachSession.name}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Award className="h-5 w-5" />
+                )}
+                <span className="absolute bottom-0 right-0 h-5 w-5 rounded-tl-lg bg-[#09090B]/90 text-white flex items-center justify-center border-t border-l border-white/20">
+                  {isUploadingCoachAvatar ? (
+                    <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                  ) : (
+                    <Camera className="h-2.5 w-2.5" />
+                  )}
+                </span>
+              </button>
               <div className="min-w-0">
                 <div className="text-xs sm:text-sm font-black text-[#0F172A] truncate">
                   {coachSession.name}
                 </div>
                 <div className="text-[11px] text-slate-500 truncate">
                   {coachSession.specialty || 'Entrenamiento Black Horse'}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isUploadingCoachAvatar}
+                    onClick={() => coachAvatarInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-extrabold text-[#0F172A] hover:border-[#E10600] hover:text-[#E10600] transition cursor-pointer disabled:opacity-50"
+                  >
+                    <Camera className="h-3 w-3" />
+                    <span>{isUploadingCoachAvatar ? 'Subiendo foto...' : 'Cambiar foto'}</span>
+                  </button>
+                  {coachAvatarMsg && (
+                    <span className="text-[10px] font-bold text-[#E10600]">{coachAvatarMsg}</span>
+                  )}
                 </div>
               </div>
             </div>

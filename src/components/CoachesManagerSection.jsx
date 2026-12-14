@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   Dumbbell,
   KeyRound,
@@ -9,6 +10,8 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
+import { compressCoachAvatarJpeg } from '../utils/avatarCompress';
+import { uploadCoachAvatarToStorageAndCloud } from '../services/syncEngine';
 import { normalizarTelefono } from '../utils/storage';
 
 const SPECIALTY_SUGGESTIONS = [
@@ -45,6 +48,44 @@ export default function CoachesManagerSection({
   const [isSaving, setIsSaving] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [togglingId, setTogglingId] = useState('');
+  const [uploadingAvatarCoachId, setUploadingAvatarCoachId] = useState('');
+  const [editingAvatarUrl, setEditingAvatarUrl] = useState('');
+  const adminAvatarInputRef = useRef(null);
+  const avatarTargetCoachRef = useRef(null);
+
+  const handleAdminCoachAvatarPick = async (file) => {
+    const targetCoach = avatarTargetCoachRef.current;
+    avatarTargetCoachRef.current = null;
+    if (!file || !targetCoach?.id || uploadingAvatarCoachId) return;
+    setFormError('');
+    setFormSuccess('');
+    setUploadingAvatarCoachId(targetCoach.id);
+    try {
+      const compressed = await compressCoachAvatarJpeg(file, {
+        maxDim: 500,
+        initialQuality: 0.8,
+        maxBytes: 100 * 1024,
+      });
+      const res = await uploadCoachAvatarToStorageAndCloud({
+        blobOrFile: compressed,
+        coachId: targetCoach.id,
+        coachName: targetCoach.name || '',
+        gymId: targetCoach.gym_id || 'default',
+      });
+      if (!res?.ok || !(res.photoUrl || res.avatarUrl)) {
+        setFormError(res?.message || 'No se pudo subir la foto del coach.');
+        return;
+      }
+      setFormSuccess(`Foto de ${targetCoach.name || 'coach'} actualizada en la nube ✓`);
+      if (onRefreshCoaches) {
+        await onRefreshCoaches();
+      }
+    } catch (err) {
+      setFormError(err?.message || 'Error subiendo la foto del coach.');
+    } finally {
+      setUploadingAvatarCoachId('');
+    }
+  };
 
   const handleLoadFromCloud = async () => {
     if (!onRefreshCoaches || isRefreshing) return;
@@ -73,6 +114,7 @@ export default function CoachesManagerSection({
     setCanManageStock(false);
     setPin(generate4DigitPin());
     setActiveField(true);
+    setEditingAvatarUrl('');
     setFormError('');
   };
 
@@ -96,6 +138,7 @@ export default function CoachesManagerSection({
     setCanManageStock(Boolean(coach.can_manage_stock ?? false));
     setPin(autoPin || generate4DigitPin());
     setActiveField(isAct);
+    setEditingAvatarUrl(String(coach.photo_url || coach.avatar_url || '').trim());
     setFormError('');
     setFormSuccess('');
     setShowForm(true);
@@ -132,6 +175,7 @@ export default function CoachesManagerSection({
         pin: cleanPin,
         active: activeField,
         is_active: activeField,
+        ...(editingAvatarUrl ? { photo_url: editingAvatarUrl, avatar_url: editingAvatarUrl } : {}),
       });
 
       if (res && res.ok === false) {
@@ -410,9 +454,21 @@ export default function CoachesManagerSection({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+          <input
+            ref={adminAvatarInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) handleAdminCoachAvatarPick(f);
+            }}
+          />
           {coaches.map((c) => {
             const isActive = c.active !== undefined ? Boolean(c.active) : c.is_active !== false;
             const busy = togglingId === c.id;
+            const uploadingAvatar = uploadingAvatarCoachId === c.id;
             return (
               <div
                 key={c.id}
@@ -423,16 +479,41 @@ export default function CoachesManagerSection({
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Dumbbell className="h-4 w-4 text-[#E10600] shrink-0" />
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      disabled={uploadingAvatar}
+                      onClick={() => {
+                        avatarTargetCoachRef.current = c;
+                        adminAvatarInputRef.current?.click();
+                      }}
+                      title="Subir o cambiar foto de perfil"
+                      className="relative h-11 w-11 rounded-full bg-slate-100 border border-[#E2E8F0] flex items-center justify-center shrink-0 overflow-hidden cursor-pointer hover:border-[#E10600] transition disabled:opacity-60"
+                    >
+                      {(c.photo_url || c.avatar_url) ? (
+                        <img
+                          src={c.photo_url || c.avatar_url}
+                          alt={c.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Dumbbell className="h-4 w-4 text-[#E10600]" />
+                      )}
+                      <span className="absolute bottom-0 right-0 h-4 w-4 rounded-tl-md bg-[#09090B]/90 text-white flex items-center justify-center">
+                        {uploadingAvatar ? (
+                          <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                        ) : (
+                          <Camera className="h-2.5 w-2.5" />
+                        )}
+                      </span>
+                    </button>
+                    <div className="min-w-0">
                       <h3 className="text-sm sm:text-base font-black text-[#0F172A] truncate">
                         {c.name}
                       </h3>
-                    </div>
-                    <p className="text-xs text-slate-600 mt-0.5 truncate">
-                      {c.specialty || 'Entrenador General'}
-                    </p>
+                      <p className="text-xs text-slate-600 mt-0.5 truncate">
+                        {c.specialty || 'Entrenador General'}
+                      </p>
                     <div className="mt-1 flex flex-wrap items-center gap-1">
                       <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-slate-700">
                         {String(c.role_type || 'coach').toLowerCase() === 'receptionist'
@@ -450,6 +531,7 @@ export default function CoachesManagerSection({
                         </span>
                       )}
                     </div>
+                  </div>
                   </div>
 
                   <button

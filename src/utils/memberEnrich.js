@@ -95,11 +95,11 @@ export function addMonthsAndDaysISO(baseDateStr, monthsToAdd = 1, extraDays = 1)
 }
 
 export const CANONICAL_PLANS_FALLBACK = [
-  { id: 'plan-mensualidad', name: 'Mensualidad', duration_days: 30, price: 750, sort_order: 1, active: true },
-  { id: 'plan-mensualidad-estudiante', name: 'Mensualidad Estudiante', duration_days: 30, price: 600, sort_order: 2, active: true },
-  { id: 'plan-quincena', name: 'Quincena', duration_days: 15, price: 420, sort_order: 3, active: true },
-  { id: 'plan-semana', name: 'Semana', duration_days: 7, price: 260, sort_order: 4, active: true },
-  { id: 'plan-visita', name: 'Visita', duration_days: 1, price: 90, sort_order: 5, active: true },
+  { id: 'mensual', name: 'Mensualidad', duration_days: 30, price: 750, sort_order: 1, is_active: true, active: true },
+  { id: 'estudiante', name: 'Mensualidad Estudiante', duration_days: 30, price: 600, sort_order: 2, is_active: true, active: true },
+  { id: 'quincena', name: 'Quincena', duration_days: 15, price: 420, sort_order: 3, is_active: true, active: true },
+  { id: 'semana', name: 'Semana', duration_days: 7, price: 260, sort_order: 4, is_active: true, active: true },
+  { id: 'visita', name: 'Visita', duration_days: 1, price: 90, sort_order: 5, is_active: true, active: true },
 ];
 
 export const CANONICAL_SCHEDULES_FALLBACK = [
@@ -162,28 +162,47 @@ export function schedulesToDiasApertura(schedules = []) {
   return out;
 }
 
+const LEGACY_PLAN_ID_MAP = {
+  'plan-mensualidad': 'mensual',
+  'plan-mensualidad-estudiante': 'estudiante',
+  'plan-quincena': 'quincena',
+  'plan-semana': 'semana',
+  'plan-visita': 'visita',
+};
+
 export function normalizeMembershipPlans(rawPlans = null, preciosPlanes = null) {
   const arr = Array.isArray(rawPlans) ? rawPlans : [];
   const priceMap = preciosPlanes && typeof preciosPlanes === 'object' ? preciosPlanes : {};
+  const byId = new Map();
   const byName = new Map();
   for (const p of arr) {
-    if (!p || typeof p !== 'object' || !p.name) continue;
-    if (p.active === false) continue;
-    byName.set(String(p.name).trim().toLowerCase(), p);
+    if (!p || typeof p !== 'object') continue;
+    if (p.active === false || p.is_active === false) continue;
+    const rawId = String(p.id || '').trim().toLowerCase();
+    const canonicalId = LEGACY_PLAN_ID_MAP[rawId] || rawId;
+    if (canonicalId) byId.set(canonicalId, p);
+    if (p.name) byName.set(String(p.name).trim().toLowerCase(), p);
   }
   const merged = CANONICAL_PLANS_FALLBACK.map((def) => {
-    const found = byName.get(def.name.toLowerCase());
+    const found = byId.get(def.id) || byName.get(def.name.toLowerCase());
     const overridePrice = priceMap[def.name] ?? priceMap[def.name.toLowerCase()];
     const resolvedPrice = Number(found?.price ?? overridePrice ?? def.price);
     const resolvedDays = Number(found?.duration_days ?? def.duration_days);
+    const resolvedIdRaw = String(found?.id || '').trim();
+    const resolvedId =
+      resolvedIdRaw && !resolvedIdRaw.startsWith('plan-')
+        ? resolvedIdRaw
+        : LEGACY_PLAN_ID_MAP[resolvedIdRaw] || def.id;
+    const isAct = found ? found.active !== false && found.is_active !== false : true;
     return {
-      id: found?.id || def.id,
+      id: resolvedId,
       ...(found?.gym_id ? { gym_id: found.gym_id } : {}),
       name: found?.name || def.name,
       duration_days: Number.isFinite(resolvedDays) && resolvedDays > 0 ? Math.round(resolvedDays) : def.duration_days,
       price: Number.isFinite(resolvedPrice) && resolvedPrice > 0 ? resolvedPrice : def.price,
       sort_order: Number(found?.sort_order ?? def.sort_order) || def.sort_order,
-      active: found?.active !== false,
+      is_active: isAct,
+      active: isAct,
     };
   });
   return merged.sort((a, b) => a.sort_order - b.sort_order);

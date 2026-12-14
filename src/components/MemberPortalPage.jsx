@@ -3993,6 +3993,15 @@ export default function MemberPortalPage({
         hasMemberRole={hasMemberRole}
         onSwitchToMemberView={() => setPortalViewMode('member')}
         onExternalLogout={handleLogout}
+        onCoachSessionUpdated={(updatedCoach) => {
+          if (!updatedCoach?.id) return;
+          setActiveCoachAccount(updatedCoach);
+          setRemoteCoaches((prev) =>
+            (prev || []).map((c) =>
+              String(c.id) === String(updatedCoach.id) ? { ...c, ...updatedCoach } : c
+            )
+          );
+        }}
       />
     );
   }
@@ -6008,9 +6017,21 @@ export default function MemberPortalPage({
                         className="w-full rounded-xl border border-zinc-700 bg-zinc-900/90 px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:border-[#DC2626] transition cursor-pointer"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="h-8 w-8 rounded-full bg-[#DC2626] text-white text-xs font-black flex items-center justify-center shrink-0">
-                            OS
-                          </span>
+                          {(() => {
+                            const osvaldoObj = activeCoachesList.find((c) => /osvaldo/i.test(c?.name || ''));
+                            const osvaldoAvatar = osvaldoObj?.photo_url || osvaldoObj?.avatar_url || '';
+                            return osvaldoAvatar ? (
+                              <img
+                                src={osvaldoAvatar}
+                                alt="Lic. Nutrición Osvaldo Sánchez"
+                                className="h-8 w-8 rounded-full object-cover border border-[#DC2626]/70 shrink-0"
+                              />
+                            ) : (
+                              <span className="h-8 w-8 rounded-full bg-[#DC2626] text-white text-xs font-black flex items-center justify-center shrink-0">
+                                OS
+                              </span>
+                            );
+                          })()}
                           <div className="min-w-0">
                             <div className="text-xs font-black text-white truncate">
                               Conoce a tu Coach · Lic. Nutrición Osvaldo Sánchez
@@ -9346,9 +9367,21 @@ export default function MemberPortalPage({
           >
             <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="h-11 w-11 rounded-full bg-[#DC2626] text-white font-black text-sm flex items-center justify-center shrink-0">
-                  OS
-                </div>
+                {(() => {
+                  const osvaldoObj = activeCoachesList.find((c) => /osvaldo/i.test(c?.name || ''));
+                  const osvaldoAvatar = osvaldoObj?.photo_url || osvaldoObj?.avatar_url || '';
+                  return osvaldoAvatar ? (
+                    <img
+                      src={osvaldoAvatar}
+                      alt="Lic. Nutrición Osvaldo Sánchez"
+                      className="h-11 w-11 rounded-full object-cover border border-[#DC2626]/70 shrink-0"
+                    />
+                  ) : (
+                    <div className="h-11 w-11 rounded-full bg-[#DC2626] text-white font-black text-sm flex items-center justify-center shrink-0">
+                      OS
+                    </div>
+                  );
+                })()}
                 <div className="min-w-0">
                   <div className="text-sm font-black text-white truncate">
                     Lic. Nutrición Osvaldo Sánchez
