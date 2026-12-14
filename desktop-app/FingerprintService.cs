@@ -26,6 +26,7 @@ namespace JsoRecepcion
         public string MemberStatus { get; set; } = "active";
         public string ExpiryDate { get; set; } = "";
         public int Streak { get; set; }
+        public long VerifyLatencyMs { get; set; }
         public string TemplateBase64 { get; set; } = "";
         public string FpHash { get; set; } = "";
         public string HuellaId { get; set; } = "";
@@ -1000,6 +1001,7 @@ namespace JsoRecepcion
         private void HandleVerificationTouch(Sample sample)
         {
             if (IsEnrollmentPaused) return;
+            Stopwatch sw = Stopwatch.StartNew();
 
             FeatureSet fs = ExtractFeatureSet(sample, DataPurpose.Verification);
             if (fs == null)
@@ -1015,18 +1017,13 @@ namespace JsoRecepcion
             string fpHash = ComputeSha256(fsBytes);
             string huellaId = "FP-" + fpHash.Substring(0, 12).ToUpperInvariant();
 
+            // Lectura atómica exclusiva de los DPFPTemplate cargados en RAM (0 peticiones HTTP / 0 espera a disco)
             List<IndexedTemplateEntry> ramPool = Volatile.Read(ref _ramTemplatesPool);
-            if ((ramPool == null || ramPool.Count == 0) && (binaryTemplates.Count > 0 || membersPool.Count > 0))
-            {
-                RebuildIndexedRamPool();
-                ramPool = Volatile.Read(ref _ramTemplatesPool);
-            }
 
             Verification verifier = new Verification { FARRequested = TargetFarRequested };
             IndexedTemplateEntry bestMatch = null;
             int bestFarAchieved = int.MaxValue;
 
-            // Búsqueda 1:N en lista atómica en memoria RAM eligiendo el mejor score biométrico (FARAchieved más bajo)
             if (ramPool != null)
             {
                 foreach (IndexedTemplateEntry entry in ramPool)
@@ -1079,6 +1076,7 @@ namespace JsoRecepcion
                 }
 
                 bool isActive = IsExpiryValidLocal(bestMatch.Status, bestMatch.ExpiryDate);
+                sw.Stop();
 
                 FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
                 {
@@ -1092,6 +1090,7 @@ namespace JsoRecepcion
                     MemberStatus = !string.IsNullOrWhiteSpace(bestMatch.Status) ? bestMatch.Status : "active",
                     ExpiryDate = bestMatch.ExpiryDate ?? "",
                     Streak = bestMatch.Streak,
+                    VerifyLatencyMs = sw.ElapsedMilliseconds,
                     TemplateBase64 = fsB64,
                     FpHash = fpHash,
                     HuellaId = !string.IsNullOrWhiteSpace(bestMatch.FingerprintId) ? bestMatch.FingerprintId : matchedMemberId
@@ -1100,12 +1099,14 @@ namespace JsoRecepcion
             }
 
             ActivateCooldown(1.5);
+            sw.Stop();
             FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
             {
                 Matched = false,
                 IsActive = false,
                 MemberId = "",
                 MemberName = "",
+                VerifyLatencyMs = sw.ElapsedMilliseconds,
                 TemplateBase64 = fsB64,
                 FpHash = fpHash,
                 HuellaId = huellaId

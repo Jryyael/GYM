@@ -53,12 +53,12 @@ namespace JsoRecepcion
             };
             Controls.Add(webView);
 
-            // Recargar caché RAM de plantillas DPFPTemplate de Supabase cada 60 segundos
+            // Recargar caché RAM de plantillas DPFPTemplate de Supabase cada 60 segundos en hilo separado
             cloudSyncTimer = new System.Windows.Forms.Timer
             {
                 Interval = 60000
             };
-            cloudSyncTimer.Tick += async (_, _) => await RunBackgroundSyncAsync();
+            cloudSyncTimer.Tick += (_, _) => _ = Task.Run(() => RunBackgroundSyncAsync());
 
             // Reintentar subida en segundo plano de check-ins pendientes guardados offline
             offlineFlushTimer = new System.Windows.Forms.Timer
@@ -130,14 +130,14 @@ namespace JsoRecepcion
                 try { webView.Dispose(); } catch { }
             };
 
-            syncService.MembersRealtimeChanged += async (_, _) =>
+            syncService.MembersRealtimeChanged += (_, _) =>
             {
-                await RunBackgroundSyncAsync();
+                _ = Task.Run(() => RunBackgroundSyncAsync());
             };
 
-            fingerprint.FingerprintVerified += async (_, e) =>
+            fingerprint.FingerprintVerified += (_, e) =>
             {
-                await HandleNativeFingerprintMatchAsync(e);
+                HandleNativeFingerprintMatchImmediate(e);
             };
 
             fingerprint.EnrollmentStep += async (_, e) =>
@@ -145,15 +145,8 @@ namespace JsoRecepcion
                 await HandleNativeEnrollmentStepAsync(e);
             };
 
-            bool wasReaderConnected = fingerprint.IsReaderConnected;
             fingerprint.ReaderStatusChanged += (_, _) =>
             {
-                bool nowConnected = fingerprint.IsReaderConnected;
-                if (nowConnected && !wasReaderConnected)
-                {
-                    _ = RunBackgroundSyncAsync();
-                }
-                wasReaderConnected = nowConnected;
                 PostHardwareStatus();
             };
 
@@ -170,9 +163,9 @@ namespace JsoRecepcion
 
         private async Task InitializeDesktopAsync()
         {
-            // 1) Iniciar caché local + plantillas binarias (*.fpt) + lector DigitalPersona inmediatamente
-            fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
+            // 1) Carga síncrona inmediata desde disco (huellas/*.fpt y data/members_cache.json) en RAM antes de capturar
             fingerprint.LoadAllBinaryTemplatesFromDisk();
+            fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
             bool captureStarted = fingerprint.StartContinuousCapture();
             if (!captureStarted && fingerprint.IsReaderBusyConflict && !bootAutoReleaseAttempted)
             {
@@ -192,7 +185,13 @@ namespace JsoRecepcion
                 PostHardwareStatus();
             });
 
-            // 2) Inicializar WebView2 con perfil persistente compartido en C:\JSO-Recepcion\webview-data
+            // 2) Iniciar sincronización de socios con Supabase en hilo separado (Task.Run) sin bloquear el arranque ni la captura
+            syncService.StartRealtimeMembersSubscription();
+            _ = Task.Run(() => RunBackgroundSyncAsync());
+            cloudSyncTimer.Start();
+            offlineFlushTimer.Start();
+
+            // 3) Inicializar WebView2 con perfil persistente compartido en C:\JSO-Recepcion\webview-data
             try
             {
                 string userDataDir = Program.WebViewDataRoot;
@@ -242,12 +241,8 @@ namespace JsoRecepcion
                 );
             }
 
-            // 3) Sincronizar caché RAM con Supabase, suscribir Realtime de public.members y emitir HARDWARE_STATUS
+            // 4) Emitir HARDWARE_STATUS periódico cada 3s
             hardwareStatusTimer.Start();
-            syncService.StartRealtimeMembersSubscription();
-            await RunBackgroundSyncAsync();
-            cloudSyncTimer.Start();
-            offlineFlushTimer.Start();
         }
 
         private void ReloadWebApp()
@@ -532,8 +527,12 @@ namespace JsoRecepcion
 
         private async Task ExecuteTurnstileAsync(string port, int baud, int pulse, string cmd, string reqId)
         {
-            string resolvedPort = TurnstileSerialService.ResolveComPort(string.IsNullOrWhiteSpace(port) ? config.comPort : port);
-            SerialPulseResult res = await Task.Run(() => TurnstileSerialService.OpenTurnstile(resolvedPort, baud, pulse, cmd));
+            string targetPortCfg = string.IsNullOrWhiteSpace(port) ? config.comPort : port;
+            SerialPulseResult res = await Task.Run(() =>
+            {
+                string resolvedPort = TurnstileSerialService.ResolveComPort(targetPortCfg);
+                return TurnstileSerialService.OpenTurnstile(resolvedPort, baud, pulse, cmd);
+            });
             if (res.Ok)
             {
                 turnstilePortBusy = false;
@@ -576,40 +575,23 @@ namespace JsoRecepcion
             }
         }
 
-        private Task HandleNativeFingerprintMatchAsync(FingerprintMatchEventArgs e)
+        private void HandleNativeFingerprintMatchImmediate(FingerprintMatchEventArgs e)
         {
             if (e.Matched && !string.IsNullOrWhiteSpace(e.MemberId))
             {
-                MemberCacheEntry m = syncService
-                    .GetCachedMembersSnapshot()
-                    .FirstOrDefault(x => string.Equals(x.id, e.MemberId, StringComparison.OrdinalIgnoreCase));
+                // Usar únicamente datos validados en RAM (sin bloqueos ni HTTP antes de abrir)
+                bool isActive = e.IsActive;
+                string expiresAt = e.ExpiryDate ?? "";
+                string resolvedStatus = !string.IsNullOrWhiteSpace(e.MemberStatus) ? e.MemberStatus : "active";
+                string resolvedName = !string.IsNullOrWhiteSpace(e.MemberName) ? e.MemberName : "Socio";
+                string resolvedGymId = !string.IsNullOrWhiteSpace(e.GymId) ? e.GymId : config.gymId;
 
-                string expiresAt = m != null
-                    ? (!string.IsNullOrWhiteSpace(m.expiry_date) ? m.expiry_date : (m.expires_at ?? ""))
-                    : (e.ExpiryDate ?? "");
-                string resolvedStatus = m != null ? (m.status ?? "active") : (e.MemberStatus ?? "active");
-                bool isActive = m != null
-                    ? FingerprintService.IsExpiryValidLocal(resolvedStatus, expiresAt)
-                    : e.IsActive;
+                string checkinUuid = isActive ? Guid.NewGuid().ToString() : "";
 
-                string resolvedName = !string.IsNullOrWhiteSpace(m?.name)
-                    ? m.name
-                    : (!string.IsNullOrWhiteSpace(e.MemberName) ? e.MemberName : "Socio");
-                string resolvedGymId = !string.IsNullOrWhiteSpace(m?.gym_id)
-                    ? m.gym_id
-                    : (!string.IsNullOrWhiteSpace(e.GymId) ? e.GymId : config.gymId);
-
-                // Apertura instantánea del torniquete + cola persistente offline con UUID antes de subir en Task.Run
-                string checkinUuid = "";
+                // 1) Disparar relevador y bienvenida a WebView2 / 2do Monitor al instante (< 150ms)
                 if (isActive)
                 {
                     _ = ExecuteTurnstileAsync(config.comPort, config.baudRate, config.pulseMs, config.serialCommand, "");
-                    checkinUuid = syncService.QueueCheckinAndUploadInBackground(
-                        e.MemberId,
-                        resolvedName,
-                        resolvedGymId,
-                        "fingerprint"
-                    );
                 }
 
                 PostMessageToWeb(new
@@ -618,6 +600,7 @@ namespace JsoRecepcion
                     matched = true,
                     gateOpened = isActive,
                     checkinId = checkinUuid,
+                    verifyLatencyMs = e.VerifyLatencyMs,
                     memberId = e.MemberId,
                     memberName = resolvedName,
                     active = isActive,
@@ -625,18 +608,30 @@ namespace JsoRecepcion
                     {
                         id = e.MemberId,
                         name = resolvedName,
-                        phone = !string.IsNullOrWhiteSpace(m?.phone) ? m.phone : (e.Phone ?? ""),
-                        fingerprint_id = !string.IsNullOrWhiteSpace(m?.fingerprint_id) ? m.fingerprint_id : e.MemberId,
+                        phone = e.Phone ?? "",
+                        fingerprint_id = !string.IsNullOrWhiteSpace(e.HuellaId) ? e.HuellaId : e.MemberId,
                         status = resolvedStatus,
                         expires_at = expiresAt,
                         expiry_date = expiresAt,
-                        plan = !string.IsNullOrWhiteSpace(m?.plan) ? m.plan : (e.Plan ?? "Mensualidad"),
-                        streak = m != null ? m.streak : e.Streak
+                        plan = !string.IsNullOrWhiteSpace(e.Plan) ? e.Plan : "Mensualidad",
+                        streak = e.Streak
                     },
                     fpHash = e.FpHash,
                     huellaId = e.HuellaId,
                     sampleBase64 = e.TemplateBase64
                 });
+
+                // 2) Encolar check-in offline en data/pending_checkins.json y subir a Supabase en Task.Run después de abrir
+                if (isActive)
+                {
+                    syncService.QueueCheckinAndUploadInBackground(
+                        e.MemberId,
+                        resolvedName,
+                        resolvedGymId,
+                        "fingerprint",
+                        checkinUuid
+                    );
+                }
             }
             else
             {
@@ -644,6 +639,7 @@ namespace JsoRecepcion
                 {
                     type = "FINGERPRINT_MATCH",
                     matched = false,
+                    verifyLatencyMs = e.VerifyLatencyMs,
                     memberId = "",
                     templateBase64 = e.TemplateBase64,
                     sampleBase64 = e.TemplateBase64,
@@ -651,7 +647,6 @@ namespace JsoRecepcion
                     huellaId = e.HuellaId
                 });
             }
-            return Task.CompletedTask;
         }
 
         private async Task HandleNativeEnrollmentStepAsync(EnrollmentStepEventArgs e)

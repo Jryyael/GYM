@@ -192,6 +192,8 @@ namespace JsoRecepcion
             }
         }
 
+        public Task<bool> SyncMembers() => SyncFromSupabaseAsync();
+
         public async Task<bool> SyncFromSupabaseAsync()
         {
             await FlushPendingCheckinsAsync();
@@ -358,18 +360,18 @@ namespace JsoRecepcion
         /// ANTES de subirlo en segundo plano (`Task.Run`) a `public.checkins`, eliminándolo del archivo local
         /// únicamente tras confirmar éxito HTTP en Supabase.
         /// </summary>
-        public string QueueCheckinAndUploadInBackground(
+        private PendingCloudOp CreateCheckinOp(
             string memberId,
             string memberName,
             string gymId,
-            string method = "fingerprint")
+            string method,
+            string explicitOpId)
         {
-            if (string.IsNullOrWhiteSpace(memberId)) return "";
             string scope = string.IsNullOrWhiteSpace(gymId) ? config.gymId : gymId.Trim();
-            string opId = Guid.NewGuid().ToString();
-            string createdIso = DateTime.UtcNow.ToString("o");
-
-            PendingCloudOp record = new PendingCloudOp
+            string opId = Guid.TryParse(explicitOpId, out Guid parsedId)
+                ? parsedId.ToString()
+                : Guid.NewGuid().ToString();
+            return new PendingCloudOp
             {
                 opId = opId,
                 kind = "checkin",
@@ -377,29 +379,44 @@ namespace JsoRecepcion
                 member_id = memberId.Trim(),
                 member_name = string.IsNullOrWhiteSpace(memberName) ? "Socio" : memberName.Trim(),
                 method = string.IsNullOrWhiteSpace(method) ? "fingerprint" : method.Trim(),
-                created_at = createdIso
+                created_at = DateTime.UtcNow.ToString("o")
             };
+        }
 
-            // Persistir en data\pending_checkins.json ANTES de disparar la subida en segundo plano
-            EnqueuePendingCheckin(record);
+        public string QueueCheckinAndUploadInBackground(
+            string memberId,
+            string memberName,
+            string gymId,
+            string method = "fingerprint",
+            string explicitOpId = null)
+        {
+            if (string.IsNullOrWhiteSpace(memberId)) return "";
+            PendingCloudOp record = CreateCheckinOp(memberId, memberName, gymId, method, explicitOpId);
 
+            // Despachar guardado offline en cola y subida HTTP a Supabase sin bloquear la apertura del torniquete
             _ = Task.Run(async () =>
             {
                 try
                 {
+                    EnqueuePendingCheckin(record);
                     await FlushPendingCheckinsAsync();
                 }
                 catch { }
             });
 
-            return opId;
+            return record.opId;
         }
 
         public async Task<bool> UploadCheckinAsync(string memberId, string memberName, string gymId, string method)
         {
-            string opId = QueueCheckinAndUploadInBackground(memberId, memberName, gymId, method);
-            await FlushPendingCheckinsAsync();
-            return !IsCheckinStillPending(opId);
+            if (string.IsNullOrWhiteSpace(memberId)) return false;
+            PendingCloudOp record = CreateCheckinOp(memberId, memberName, gymId, method, null);
+            await Task.Run(async () =>
+            {
+                EnqueuePendingCheckin(record);
+                await FlushPendingCheckinsAsync();
+            });
+            return !IsCheckinStillPending(record.opId);
         }
 
         public async Task FlushPendingCheckinsAsync()

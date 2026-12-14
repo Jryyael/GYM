@@ -13,6 +13,8 @@ namespace JsoRecepcion
         private static readonly Regex ComPortInParensRegex =
             new Regex(@"\((COM\d+)\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static volatile string _cachedAutoComPort = "";
+
         private static readonly string[] UsbSerialKeywords =
         {
             "CH340",
@@ -125,12 +127,20 @@ namespace JsoRecepcion
         public static string ResolveComPort(string configuredPort)
         {
             string raw = (configuredPort ?? "").Trim();
+            string[] activePorts = GetAvailablePorts();
             if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw, "AUTO", StringComparison.OrdinalIgnoreCase))
             {
-                return DetectarPuertoTorniquete();
+                string cached = _cachedAutoComPort;
+                if (!string.IsNullOrWhiteSpace(cached) &&
+                    Array.Exists(activePorts, p => string.Equals(p, cached, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return cached;
+                }
+                string detected = DetectarPuertoTorniquete();
+                _cachedAutoComPort = detected ?? "";
+                return detected;
             }
 
-            string[] activePorts = GetAvailablePorts();
             string exact = Array.Find(activePorts, p => string.Equals(p, raw, StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrWhiteSpace(exact))
             {
@@ -138,7 +148,9 @@ namespace JsoRecepcion
             }
 
             // Si el puerto configurado ya no existe (ej. se cambió de entrada USB), autodetección CH340 en tiempo real
-            return DetectarPuertoTorniquete();
+            string fallback = DetectarPuertoTorniquete();
+            _cachedAutoComPort = fallback ?? "";
+            return fallback;
         }
 
         public static SerialPulseResult ProbePortAvailability(string configuredPort)
@@ -180,6 +192,7 @@ namespace JsoRecepcion
             }
             catch (Exception ex)
             {
+                _cachedAutoComPort = "";
                 string raw = ex.Message ?? "";
                 string lower = raw.ToLowerInvariant();
                 if (lower.Contains("access is denied") || lower.Contains("acceso denegado") || lower.Contains("in use") || lower.Contains("en uso"))
@@ -270,6 +283,7 @@ namespace JsoRecepcion
             }
             catch (Exception ex)
             {
+                _cachedAutoComPort = "";
                 string raw = ex.Message ?? "";
                 string lower = raw.ToLowerInvariant();
                 if (lower.Contains("access is denied") || lower.Contains("acceso denegado") || lower.Contains("in use") || lower.Contains("en uso"))
