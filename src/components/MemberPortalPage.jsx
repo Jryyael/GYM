@@ -74,6 +74,7 @@ import {
   fetchLatestMemberCoachRequestFromCloud,
   fetchLiveMemberPortalSnapshot,
   fetchMemberEffectiveRoutineFromCloud,
+  fetchMemberRecentWorkoutSessionsFromCloud,
   fetchMembershipPlansFromCloud,
   fetchStreakRoulettesFromCloud,
   fetchWorkoutSessionsWallFromCloud,
@@ -157,12 +158,15 @@ import {
   adaptTemplateDaysForLevel,
   annotateManualRoutineWithInjuryWarning,
   computeAgeFromBirthDate,
+  computeConsecutiveWorkoutDays,
   findEquivalentExerciseInEngine,
   generateExpertWorkoutDay,
   getDisciplineLabel,
   getEquivalentSwapVariantsInEngine,
   getInjuryZoneLabel,
+  parseExerciseBiserieParts,
   resolveSafeAthleticProfile,
+  resolveSequentialRotationDayKey,
   selectOsvaldoMasterTemplate,
   splitExerciseSupersetParts,
 } from '../utils/workoutEngine';
@@ -763,6 +767,8 @@ export default function MemberPortalPage({
   const [communityTabMode, setCommunityTabMode] = useState('ranking'); // 'ranking' | 'muro'
   const [workoutWallSessions, setWorkoutWallSessions] = useState([]);
   const [isLoadingWorkoutWall, setIsLoadingWorkoutWall] = useState(false);
+  const [memberRecentWorkoutSessions, setMemberRecentWorkoutSessions] = useState([]);
+  const userPickedDayRef = useRef(false);
 
   const loadWorkoutWall = useCallback(async () => {
     if (!hasCloudPortal) return;
@@ -1134,6 +1140,13 @@ export default function MemberPortalPage({
               .then((rRes) => {
                 if (active && rRes?.ok && Array.isArray(rRes.allRoutines)) {
                   setRemoteMemberRoutinesList(rRes.allRoutines);
+                }
+              })
+              .catch(() => {});
+            fetchMemberRecentWorkoutSessionsFromCloud(activeSession.memberId, 14)
+              .then((wsRes) => {
+                if (active && wsRes?.ok && Array.isArray(wsRes.sessions)) {
+                  setMemberRecentWorkoutSessions(wsRes.sessions);
                 }
               })
               .catch(() => {});
@@ -2832,9 +2845,9 @@ export default function MemberPortalPage({
                   Number(matchedMachine.unidadesDisponibles) === 0
               : ex?.enMantenimiento || ex?.machine?.is_active === false
           );
-          const vsPartsCount = splitExerciseSupersetParts(rawName, ex?.reps).length;
-          const isTri = /^triserie\s*:/i.test(rawName) || vsPartsCount >= 3;
-          const isBi = !isTri && (vsPartsCount === 2 || /\s+VS\s+/i.test(rawName));
+          const parsedVs = parseExerciseBiserieParts(rawName, ex?.reps);
+          const isTri = parsedVs.isTriserie;
+          const isBi = parsedVs.isBiserie;
           return {
             uid: ex?.uid || `MR-${dayKey}-${idx + 1}`,
             ejercicio: rawName,
@@ -2844,7 +2857,7 @@ export default function MemberPortalPage({
             equipment_type: ex?.equipment_type || matchedMachine?.zona || 'Máquina',
             machine_name: ex?.machine_name || '',
             series: ex?.series ?? ex?.sets ?? '4',
-            reps: ex?.reps || '12',
+            reps: isTri || isBi ? ex?.reps || '12' : parsedVs.repsA || '12',
             methodBadge: isTri ? 'TRISERIE VS' : isBi ? 'BISERIE VS' : '',
             supersetGroup: isTri ? 'TRISERIE' : isBi ? 'BISERIE' : null,
             descansoSeg:
@@ -3000,6 +3013,43 @@ export default function MemberPortalPage({
           }),
     [effectiveMemberRoutine, baseMonthlyDays, todayKey, attendanceStats?.missedLastWorkout, routineAdjustmentMode]
   );
+
+  const consecutiveWorkoutDays = useMemo(
+    () =>
+      computeConsecutiveWorkoutDays(
+        memberRecentWorkoutSessions,
+        todayISO,
+        getMexicoDateString
+      ),
+    [memberRecentWorkoutSessions, todayISO]
+  );
+
+  const sequentialDefaultDayKey = useMemo(
+    () =>
+      resolveSequentialRotationDayKey({
+        monthlyDays,
+        recentSessions: memberRecentWorkoutSessions,
+        completedDaysMap: rawMember?.routine?.completedDays || {},
+        todayISO,
+        getDateFn: getMexicoDateString,
+      }),
+    [monthlyDays, memberRecentWorkoutSessions, rawMember?.routine?.completedDays, todayISO]
+  );
+
+  useEffect(() => {
+    userPickedDayRef.current = false;
+  }, [member?.id, selectedMemberRoutineId]);
+
+  useEffect(() => {
+    if (
+      !userPickedDayRef.current &&
+      sequentialDefaultDayKey &&
+      monthlyDays.some((d) => d.dayKey === sequentialDefaultDayKey) &&
+      selectedDayKey !== sequentialDefaultDayKey
+    ) {
+      setSelectedDayKey(sequentialDefaultDayKey);
+    }
+  }, [sequentialDefaultDayKey, monthlyDays, selectedDayKey]);
 
   const memberPendingNotices = useMemo(() => {
     if (!member) return [];
@@ -3724,6 +3774,15 @@ export default function MemberPortalPage({
           exercisesCompleted: doneTotal,
           streakAfter: Math.max(1, Number(currentStreak) || 1),
         }).catch(() => null);
+        setMemberRecentWorkoutSessions((prev) => [
+          {
+            id: `LOCAL-${Date.now()}`,
+            day_label: dayPlan?.dayLabel || dayPlan?.focusLabel || 'Hoy',
+            exercises_completed: doneTotal,
+            completed_at: new Date().toISOString(),
+          },
+          ...(Array.isArray(prev) ? prev : []),
+        ]);
       }
 
       const nowIso = new Date().toISOString();
@@ -4201,13 +4260,11 @@ export default function MemberPortalPage({
   const realTodayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
   const activeDayPlan =
     monthlyDays.find((d) => d.dayKey === selectedDayKey) ||
+    monthlyDays.find((d) => d.dayKey === sequentialDefaultDayKey) ||
     monthlyDays.find((d) => Array.isArray(d.matchedWeekdays) && d.matchedWeekdays.includes(realTodayKey)) ||
     monthlyDays[0] ||
     null;
-  const isViewingToday =
-    Boolean(activeDayPlan?.fromMemberRoutines) ||
-    activeDayPlan?.dayKey === realTodayKey ||
-    (Array.isArray(activeDayPlan?.matchedWeekdays) && activeDayPlan.matchedWeekdays.includes(realTodayKey));
+  const isViewingToday = Boolean(activeDayPlan);
   const isTodayRoutineCompleted =
     localRoutineCompletedToday ||
     member?.routine?.completedDays?.[todayISO]?.status === 'completed';
@@ -4356,17 +4413,118 @@ export default function MemberPortalPage({
     }
   };
 
-  const applySwapCandidate = async (dayKey, exIdx, replacement) => {
+  const applySwapCandidate = async (dayKey, exIdx, candidate, options = {}) => {
     const prevList = Array.isArray(swappedDayExercises[dayKey])
       ? swappedDayExercises[dayKey]
       : baseActiveExercises;
-    const nextList = prevList.map((item, idx) => (idx === exIdx ? replacement : item));
+    const origEx = options?.originalExercise || prevList[exIdx] || {};
+    const swapMode = options?.swapMode || 'single';
+    const applyScope = options?.applyScope === 'persist' ? 'persist' : 'today';
+
+    const origName = String(origEx?.machine?.nombre || origEx?.ejercicio || origEx?.name || '').trim();
+    const parsedOrig = parseExerciseBiserieParts(origName, origEx?.reps || '12');
+    const candidateName = String(candidate?.ejercicio || candidate?.name || 'Ejercicio').trim();
+    const candidateCleanNote = String(
+      candidate?.notas || candidate?.notes || candidate?.tip || candidate?.description || ''
+    ).trim();
+    const singleReps =
+      String(parsedOrig.repsA || candidate?.reps || '12')
+        .split(/\s+VS\s+/i)[0]
+        .trim() || '12';
+
+    let finalExercise;
+    if (parsedOrig.isBiserie && swapMode === 'part1') {
+      const nextName = `${candidateName} VS ${parsedOrig.partB}`.trim();
+      const nextReps = `${parsedOrig.repsA || '12'} VS ${parsedOrig.repsB || parsedOrig.repsA || '12'}`;
+      finalExercise = {
+        ...origEx,
+        uid: `SWAP-${Date.now().toString(36)}-${candidate?.id || exIdx}`,
+        ejercicio: nextName,
+        name: nextName,
+        reps: nextReps,
+        muscle_group: origEx?.muscle_group || candidate?.muscle_group || 'Entrenamiento',
+        category: origEx?.category || candidate?.muscle_group || 'Entrenamiento',
+        equipment_type: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
+        machine_name: candidate?.machine_name || origEx?.machine_name || '',
+        notas: candidateCleanNote,
+        notes: candidateCleanNote,
+        methodBadge: 'BISERIE VS',
+        supersetGroup: 'BISERIE',
+        supersetLabel: null,
+        machine: {
+          ...(origEx?.machine || {}),
+          nombre: nextName,
+          zona: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
+          is_active: true,
+          estado: 'activa',
+        },
+      };
+    } else if (parsedOrig.isBiserie && swapMode === 'part2') {
+      const nextName = `${parsedOrig.partA} VS ${candidateName}`.trim();
+      const nextReps = `${parsedOrig.repsA || '12'} VS ${parsedOrig.repsB || parsedOrig.repsA || '12'}`;
+      finalExercise = {
+        ...origEx,
+        uid: `SWAP-${Date.now().toString(36)}-${candidate?.id || exIdx}`,
+        ejercicio: nextName,
+        name: nextName,
+        reps: nextReps,
+        muscle_group: origEx?.muscle_group || candidate?.muscle_group || 'Entrenamiento',
+        category: origEx?.category || candidate?.muscle_group || 'Entrenamiento',
+        equipment_type: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
+        machine_name: candidate?.machine_name || origEx?.machine_name || '',
+        notas: candidateCleanNote,
+        notes: candidateCleanNote,
+        methodBadge: 'BISERIE VS',
+        supersetGroup: 'BISERIE',
+        supersetLabel: null,
+        machine: {
+          ...(origEx?.machine || {}),
+          nombre: nextName,
+          zona: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
+          is_active: true,
+          estado: 'activa',
+        },
+      };
+    } else {
+      // Ejercicio normal o conversión de biserie a ejercicio individual limpio (sin VS ni notas viejas)
+      finalExercise = {
+        ...origEx,
+        ...candidate,
+        uid: `SWAP-${Date.now().toString(36)}-${candidate?.id || exIdx}`,
+        ejercicio: candidateName,
+        name: candidateName,
+        reps: singleReps,
+        notas: candidateCleanNote,
+        notes: candidateCleanNote,
+        methodBadge: '',
+        supersetGroup: null,
+        supersetLabel: null,
+        machine: {
+          ...(candidate?.machine || {}),
+          id: String(candidate?.id || origEx?.machine?.id || `SWAP-${exIdx}`),
+          nombre: candidateName,
+          zonaMuscular: candidate?.muscle_group || origEx?.muscle_group || 'General',
+          grupoMuscular: candidate?.muscle_group || origEx?.muscle_group || 'General',
+          zona: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
+          estado: 'activa',
+          is_active: true,
+        },
+      };
+    }
+
+    const nextList = prevList.map((item, idx) => (idx === exIdx ? finalExercise : item));
     setSwappedDayExercises((prev) => ({
       ...prev,
       [dayKey]: nextList,
     }));
     setSwapPickerState(null);
-    await persistSwappedExerciseToCloud(dayKey, nextList, replacement);
+
+    if (applyScope === 'persist') {
+      await persistSwappedExerciseToCloud(dayKey, nextList, finalExercise);
+    } else {
+      setSwapFeedbackMsg('🔄 Cambio aplicado solo para tu sesión de hoy.');
+      setTimeout(() => setSwapFeedbackMsg(''), 3000);
+    }
   };
 
   const handleSwapExercise = (ex, exIdx) => {
@@ -4375,6 +4533,8 @@ export default function MemberPortalPage({
     const currentList = Array.isArray(swappedDayExercises[dayKey])
       ? swappedDayExercises[dayKey]
       : baseActiveExercises;
+    const currentName = ex?.machine?.nombre || ex?.ejercicio || ex?.name || 'Ejercicio';
+    const parsedVs = parseExerciseBiserieParts(currentName, ex?.reps || '12');
     const exMuscle = String(
       ex?.muscle_group || ex?.category || ex?.grupoMuscular || ex?.machine?.zonaMuscular || ''
     ).trim();
@@ -4387,41 +4547,25 @@ export default function MemberPortalPage({
           .filter(Boolean)
       : [];
 
-    const variants = getEquivalentSwapVariantsInEngine({
-      currentExercise: ex,
-      currentSessionExercises: currentList,
+    setSwapEquipmentFilter('Todos');
+    setSwapPickerState({
+      dayKey,
+      exIdx,
+      originalExercise: ex,
+      currentName,
+      muscleLabel: exMuscle || allowedGroups[0] || 'Músculo',
       allowedGroups,
-      gymExercises: remoteExercises,
-      athleticProfile,
-      machines: machinesList,
+      currentList,
+      isBiserie: parsedVs.isBiserie,
+      isTriserie: parsedVs.isTriserie,
+      partA: parsedVs.partA,
+      partB: parsedVs.partB,
+      repsA: parsedVs.repsA,
+      repsB: parsedVs.repsB,
+      swapMode: parsedVs.isBiserie ? 'part1' : 'single',
+      rejectedIds: [],
+      applyScope: 'today',
     });
-
-    if (variants.length > 0) {
-      setSwapEquipmentFilter('Todos');
-      setSwapPickerState({
-        dayKey,
-        exIdx,
-        currentName: ex?.machine?.nombre || ex?.ejercicio || ex?.name || 'Ejercicio',
-        muscleLabel: exMuscle || allowedGroups[0] || 'Músculo',
-        variants: variants.slice(0, 4),
-      });
-      return;
-    }
-
-    const fallbackOne = findEquivalentExerciseInEngine({
-      currentExercise: ex,
-      currentSessionExercises: currentList,
-      allowedGroups,
-      gymExercises: remoteExercises,
-      athleticProfile,
-      machines: machinesList,
-    });
-    if (fallbackOne) {
-      applySwapCandidate(dayKey, exIdx, fallbackOne);
-    } else {
-      setSwapFeedbackMsg('No hay más variantes sin repetir patrón de movimiento para este día.');
-      setTimeout(() => setSwapFeedbackMsg(''), 3000);
-    }
   };
 
   const todayWeightEntry = weightHistory.find((w) => w.fecha === todayISO) || null;
@@ -5894,6 +6038,23 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
+                {consecutiveWorkoutDays >= 6 && (
+                  <div
+                    role="status"
+                    className="rounded-2xl border border-amber-500/60 bg-gradient-to-r from-amber-950/60 to-[#DC2626]/20 p-3.5 text-xs font-semibold text-amber-100 flex items-start gap-2.5"
+                  >
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                    <div>
+                      <div className="font-black text-amber-300 uppercase tracking-wide text-[11px]">
+                        Alerta preventiva de recuperación ({consecutiveWorkoutDays} días seguidos)
+                      </div>
+                      <p className="mt-0.5 text-zinc-200 leading-relaxed">
+                        Llevas {consecutiveWorkoutDays} días consecutivos completando entrenamientos. Considera tomar un día de descarga o recuperación activa para proteger articulaciones y sistema nervioso.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {/* Tarjeta Unificada PLAN ASIGNADO + Pastillas de Objetivo/Nivel + Coach 2 columnas simétricas */}
                 <section className="relative rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
                   {/* Arriba a ancho completo: etiqueta sutil PLAN ASIGNADO + nombre completo de rutina en una línea limpia */}
@@ -6360,7 +6521,10 @@ export default function MemberPortalPage({
                         <button
                           key={d.dayKey}
                           type="button"
-                          onClick={() => setSelectedDayKey(d.dayKey)}
+                          onClick={() => {
+                            userPickedDayRef.current = true;
+                            setSelectedDayKey(d.dayKey);
+                          }}
                           className={`w-full rounded-xl px-1.5 py-1.5 text-center text-[11px] font-bold border transition cursor-pointer whitespace-normal leading-tight ${
                             active
                               ? 'border-[#DC2626] bg-[#DC2626] text-white'
@@ -6606,8 +6770,16 @@ export default function MemberPortalPage({
                             ? 0
                             : 75;
                           const exerciseButtonsDisabled = !isViewingToday || isTodayRoutineCompleted;
+                          const parsedExVs = parseExerciseBiserieParts(exName, ex?.reps || '8–12 reps');
+                          const hasVsSeries = parsedExVs.isBiserie || parsedExVs.isTriserie;
+                          const effectiveBadgeLabel = (() => {
+                            const rawBadge = String(ex?.methodBadge || ex?.supersetLabel || '').trim();
+                            if (!hasVsSeries && /biserie|triserie|\bvs\b/i.test(rawBadge)) return '';
+                            return rawBadge;
+                          })();
                           const renderWithVsBadge = (rawStr) => {
                             const txt = String(rawStr || '');
+                            if (!hasVsSeries) return txt;
                             const parts = txt.split(/\s+VS\s+/i);
                             if (parts.length <= 1) return txt;
                             return parts.map((p, pIdx) => (
@@ -6625,7 +6797,7 @@ export default function MemberPortalPage({
                             <div
                               key={key}
                               className={`w-full rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition ${
-                                ex?.supersetGroup ? 'border-l-4 border-l-[#DC2626]' : ''
+                                hasVsSeries ? 'border-l-4 border-l-[#DC2626]' : ''
                               } ${
                                 isDone
                                   ? 'border-[#DC2626]/70 bg-[#DC2626]/15 text-white'
@@ -6636,17 +6808,17 @@ export default function MemberPortalPage({
                             >
                               <div className="min-w-0 flex-1 space-y-1.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  {(ex?.methodBadge || ex?.supersetLabel) && (
+                                  {effectiveBadgeLabel && (
                                     <span
                                       className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                                        /base/i.test(String(ex?.methodBadge || ''))
+                                        /base/i.test(effectiveBadgeLabel)
                                           ? 'bg-amber-500 text-zinc-950'
-                                          : /activaci/i.test(String(ex?.methodBadge || ''))
+                                          : /activaci/i.test(effectiveBadgeLabel)
                                           ? 'bg-zinc-700 text-zinc-100'
                                           : 'bg-[#DC2626] text-white'
                                       }`}
                                     >
-                                      {ex.methodBadge || ex.supersetLabel}
+                                      {effectiveBadgeLabel}
                                     </span>
                                   )}
                                   <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-950 text-zinc-300">
@@ -6662,12 +6834,38 @@ export default function MemberPortalPage({
                                   )}
                                 </div>
                                 <div className={`text-sm font-bold whitespace-normal break-words leading-snug ${isDone ? 'line-through text-zinc-300' : 'text-white'}`}>
-                                  {idx + 1}. {renderWithVsBadge(exName)}
+                                  {idx + 1}.{' '}
+                                  {hasVsSeries ? (
+                                    <>
+                                      <span>{parsedExVs.partA}</span>
+                                      <span className="mx-1.5 inline-flex items-center rounded bg-[#DC2626] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white align-middle">
+                                        VS
+                                      </span>
+                                      <span>{renderWithVsBadge(parsedExVs.parts.slice(1).map((p) => p.name).join(' VS '))}</span>
+                                    </>
+                                  ) : (
+                                    <span>{parsedExVs.partA || exName}</span>
+                                  )}
                                 </div>
                                 <div className="text-xs text-zinc-300 whitespace-normal break-words leading-relaxed">
                                   <span className="font-mono font-bold text-white">{ex?.series ?? ex?.sets ?? 4} series</span>
                                   {' × '}
-                                  <span>{renderWithVsBadge(ex?.reps || '8–12 reps')}</span>
+                                  {hasVsSeries ? (
+                                    <span>
+                                      {parsedExVs.parts.map((p, pIdx) => (
+                                        <React.Fragment key={pIdx}>
+                                          {pIdx > 0 && (
+                                            <span className="mx-1.5 inline-flex items-center rounded bg-[#DC2626] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white align-middle">
+                                              VS
+                                            </span>
+                                          )}
+                                          <span>{p.reps}</span>
+                                        </React.Fragment>
+                                      ))}
+                                    </span>
+                                  ) : (
+                                    <span>{parsedExVs.repsA || '8–12 reps'}</span>
+                                  )}
                                   {ex?.rir ? ` · ${ex.rir}` : ''}
                                   {displayRest > 0 ? ` · ${displayRest}s desc.` : ''}
                                 </div>
@@ -9263,9 +9461,27 @@ export default function MemberPortalPage({
         );
       })()}
 
-      {/* Modal Selector de Variantes Reales de public.gym_exercises (↻ Cambiar sin mezcla muscular) */}
+      {/* Modal Selector Inteligente de Variantes Reales de public.gym_exercises (Biseries + Descarte + Alcance) */}
       {swapPickerState && (() => {
-        const enrichedVariants = (swapPickerState.variants || []).map((v) => ({
+        const targetPartName =
+          swapPickerState.swapMode === 'part1'
+            ? swapPickerState.partA
+            : swapPickerState.swapMode === 'part2'
+            ? swapPickerState.partB
+            : swapPickerState.partA || swapPickerState.currentName;
+
+        const computedVariants = getEquivalentSwapVariantsInEngine({
+          currentExercise: swapPickerState.originalExercise,
+          currentSessionExercises: swapPickerState.currentList,
+          allowedGroups: swapPickerState.allowedGroups,
+          gymExercises: remoteExercises,
+          athleticProfile,
+          machines: machinesList,
+          rejectedIds: swapPickerState.rejectedIds || [],
+          targetPartName,
+        });
+
+        const enrichedVariants = computedVariants.map((v) => ({
           raw: v,
           specificEquip: deduceSpecificEquipmentLabel(v),
           displayEquip:
@@ -9287,7 +9503,7 @@ export default function MemberPortalPage({
             onClick={() => setSwapPickerState(null)}
           >
             <div
-              className="w-full max-w-md rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[86vh] flex flex-col"
+              className="w-full max-w-md rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[88vh] flex flex-col"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
@@ -9296,7 +9512,13 @@ export default function MemberPortalPage({
                     Cambiar ejercicio · {swapPickerState.muscleLabel}
                   </div>
                   <h3 className="text-sm font-black text-white truncate">
-                    Alternativas para {swapPickerState.currentName}
+                    {swapPickerState.isBiserie
+                      ? swapPickerState.swapMode === 'part1'
+                        ? `Reemplazar Ej. 1: ${swapPickerState.partA}`
+                        : swapPickerState.swapMode === 'part2'
+                        ? `Reemplazar Ej. 2: ${swapPickerState.partB}`
+                        : 'Convertir biserie a ejercicio normal'
+                      : `Alternativas para ${swapPickerState.currentName}`}
                   </h3>
                 </div>
                 <button
@@ -9309,8 +9531,78 @@ export default function MemberPortalPage({
                 </button>
               </div>
 
+              {/* Opciones de biserie si el bloque actual tiene " VS " */}
+              {swapPickerState.isBiserie && (
+                <div className="px-4 pt-3 pb-2 border-b border-zinc-800/80 space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    ¿Qué parte de la biserie deseas cambiar?
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'part1', label: 'Ejercicio 1' },
+                      { id: 'part2', label: 'Ejercicio 2' },
+                      { id: 'convert_single', label: 'Pasar a normal' },
+                    ].map((opt) => {
+                      const active = swapPickerState.swapMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setSwapEquipmentFilter('Todos');
+                            setSwapPickerState((prev) =>
+                              prev ? { ...prev, swapMode: opt.id } : prev
+                            );
+                          }}
+                          className={`rounded-xl px-2 py-1.5 text-[11px] font-extrabold border transition cursor-pointer ${
+                            active
+                              ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                              : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Selector de alcance: Solo por hoy vs Guardar en mi rutina */}
+              <div className="px-4 py-2.5 border-b border-zinc-800/80 flex items-center justify-between gap-2 bg-zinc-950/50">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  Aplicar cambio:
+                </span>
+                <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-0.5">
+                  {[
+                    { id: 'today', label: 'Solo por hoy' },
+                    { id: 'persist', label: 'Guardar en mi rutina' },
+                  ].map((sc) => {
+                    const active = (swapPickerState.applyScope || 'today') === sc.id;
+                    return (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        onClick={() =>
+                          setSwapPickerState((prev) =>
+                            prev ? { ...prev, applyScope: sc.id } : prev
+                          )
+                        }
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
+                          active
+                            ? 'bg-[#DC2626] text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {sc.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {availableFilterChips.length > 1 && (
-                <div className="px-4 pt-3 pb-1 flex items-center gap-1.5 overflow-x-auto border-b border-zinc-800/70">
+                <div className="px-4 pt-2.5 pb-1.5 flex items-center gap-1.5 overflow-x-auto border-b border-zinc-800/70">
                   {availableFilterChips.map((chip) => {
                     const active = swapEquipmentFilter === chip;
                     return (
@@ -9332,23 +9624,80 @@ export default function MemberPortalPage({
               )}
 
               <div className="overflow-y-auto p-4 space-y-2 pb-6">
-                {visibleVariants.map(({ raw: variant, displayEquip }, vIdx) => (
-                  <button
-                    key={`${variant.id || variant.name}-${vIdx}`}
-                    type="button"
-                    onClick={() =>
-                      applySwapCandidate(swapPickerState.dayKey, swapPickerState.exIdx, variant)
-                    }
-                    className="w-full text-left rounded-2xl border border-zinc-800 bg-[#0A0A0B] p-3.5 hover:border-[#DC2626] transition cursor-pointer space-y-1"
-                  >
-                    <div className="text-base font-semibold text-white leading-snug">
-                      {variant.ejercicio || variant.name}
+                {visibleVariants.length === 0 ? (
+                  <div className="rounded-2xl border border-zinc-800 bg-[#0A0A0B] p-4 text-center space-y-2.5">
+                    <p className="text-xs text-zinc-400">
+                      No hay más alternativas disponibles sin repetir ejercicios del día o descartados.
+                    </p>
+                    {(swapPickerState.rejectedIds || []).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSwapPickerState((prev) =>
+                            prev ? { ...prev, rejectedIds: [] } : prev
+                          )
+                        }
+                        className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:border-[#DC2626] cursor-pointer"
+                      >
+                        Restablecer descartados
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  visibleVariants.map(({ raw: variant, displayEquip }, vIdx) => (
+                    <div
+                      key={`${variant.id || variant.name}-${vIdx}`}
+                      className="rounded-2xl border border-zinc-800 bg-[#0A0A0B] p-3.5 hover:border-[#DC2626] transition flex items-center justify-between gap-2.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applySwapCandidate(
+                            swapPickerState.dayKey,
+                            swapPickerState.exIdx,
+                            variant,
+                            {
+                              swapMode: swapPickerState.swapMode,
+                              originalExercise: swapPickerState.originalExercise,
+                              applyScope: swapPickerState.applyScope,
+                            }
+                          )
+                        }
+                        className="min-w-0 flex-1 text-left cursor-pointer space-y-0.5"
+                      >
+                        <div className="text-sm sm:text-base font-semibold text-white leading-snug">
+                          {variant.ejercicio || variant.name}
+                        </div>
+                        <div className="text-xs text-zinc-400">
+                          {variant.muscle_group || swapPickerState.muscleLabel} · {displayEquip}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        title="Descartar y ver otra opción"
+                        onClick={() => {
+                          const rejectTokens = [
+                            String(variant.id || '').trim(),
+                            String(variant.name || variant.ejercicio || '').trim(),
+                          ].filter(Boolean);
+                          setSwapPickerState((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  rejectedIds: Array.from(
+                                    new Set([...(prev.rejectedIds || []), ...rejectTokens])
+                                  ),
+                                }
+                              : prev
+                          );
+                        }}
+                        className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-bold text-zinc-300 hover:border-amber-500 hover:text-amber-300 cursor-pointer"
+                      >
+                        Otra
+                      </button>
                     </div>
-                    <div className="text-xs text-zinc-400">
-                      {displayEquip}
-                    </div>
-                  </button>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           </div>

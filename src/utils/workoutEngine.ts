@@ -963,10 +963,130 @@ export function normalizeMuscleGroupKey(raw: unknown): string {
   if (/cuadricep/.test(n)) return 'cuadriceps';
   if (/femoral|isquio/.test(n)) return 'femoral';
   if (/gluteo/.test(n)) return 'gluteos';
+  if (/pantorrilla|gemelo|soleo|costurera/.test(n)) return 'pantorrilla';
   if (/pierna/.test(n)) return 'pierna';
-  if (/core|abdom|abs/.test(n)) return 'core';
+  if (/core|abdom|abs/.test(n)) return 'abdomen';
   if (/cardio/.test(n)) return 'cardio';
   return n;
+}
+
+/**
+ * Resuelve grupos musculares específicos de `public.gym_exercises` a partir de categorías macro
+ * ("Brazo", "Pierna") y del nombre del ejercicio actual para evitar mezclar músculos.
+ */
+export function resolveSpecificMuscleGroups(macroGroup: unknown, exerciseName: unknown = ''): string[] {
+  const macroKey = normalizeMuscleGroupKey(macroGroup);
+  const exNorm = normText(exerciseName);
+
+  if (macroKey === 'brazo') {
+    if (/\b(curl|martillo|martillos|predicador|concentrado|scott|bicep|biceps)\b/.test(exNorm)) {
+      return ['biceps'];
+    }
+    if (
+      /\b(extension|copa|frances|rompe\s*craneo|patada|fondos|pushdown|polea\s*alta|tricep|triceps)\b/.test(
+        exNorm
+      )
+    ) {
+      return ['triceps'];
+    }
+    return ['biceps', 'triceps'];
+  }
+
+  if (macroKey === 'pierna') {
+    if (/\b(pantorrilla|gemelo|gemelos|costurera|soleo|talon|talones)\b/.test(exNorm)) {
+      return ['pantorrilla'];
+    }
+    if (/\b(gluteo|gluteos|hip\s*thrust|puente|pelvis|abduc|patada\s*(?:de\s*)?gluteo)\b/.test(exNorm)) {
+      return ['gluteos'];
+    }
+    if (/\b(femoral|isquio|peso\s*muerto|curl\s*(?:acostado|sentado|femoral|de\s*pierna)|leg\s*curl)\b/.test(exNorm)) {
+      return ['femoral'];
+    }
+    if (/\b(cuadricep|sentadilla|prensa|extension|hack|sissy|zancada|bulgar|desplante|leg\s*press)\b/.test(exNorm)) {
+      return ['cuadriceps'];
+    }
+    return ['cuadriceps', 'femoral', 'gluteos', 'pantorrilla'];
+  }
+
+  if (macroKey && macroKey !== 'entrenamiento' && macroKey !== 'general') {
+    return [macroKey];
+  }
+
+  // Fallback si el bloque no trae muscle_group útil: deducir por nombre del ejercicio
+  if (/\b(curl|martillo|predicador|bicep)\b/.test(exNorm)) return ['biceps'];
+  if (/\b(copa|frances|patada|fondos|tricep)\b/.test(exNorm)) return ['triceps'];
+  if (/\b(pantorrilla|gemelo|costurera|soleo)\b/.test(exNorm)) return ['pantorrilla'];
+  if (/\b(gluteo|hip\s*thrust|puente|abduc)\b/.test(exNorm)) return ['gluteos'];
+  if (/\b(femoral|isquio|peso\s*muerto|leg\s*curl)\b/.test(exNorm)) return ['femoral'];
+  if (/\b(cuadricep|sentadilla|prensa|hack|sissy|desplante|bulgar|zancada)\b/.test(exNorm)) {
+    return ['cuadriceps'];
+  }
+  if (/\b(press\s*(?:de\s*)?pecho|banca|peck|apertura|cruce|cristo|pectoral)\b/.test(exNorm)) {
+    return ['pecho'];
+  }
+  if (/\b(jalon|dominada|remo|pullover|dorsal|espalda)\b/.test(exNorm)) return ['espalda'];
+  if (/\b(hombro|militar|elevacion|lateral|pajaro|face\s*pull|deltoide)\b/.test(exNorm)) {
+    return ['hombro'];
+  }
+  if (/\b(crunch|abdom|plancha|elevacion\s*de\s*piernas|oblicuo|rueda)\b/.test(exNorm)) {
+    return ['abdomen'];
+  }
+  return [];
+}
+
+export function parseExerciseBiserieParts(rawName: unknown, rawReps?: unknown): {
+  isBiserie: boolean;
+  isTriserie: boolean;
+  partA: string;
+  partB: string;
+  repsA: string;
+  repsB: string;
+  parts: Array<{ name: string; reps: string }>;
+} {
+  const cleanName = String(rawName || '').trim();
+  const cleanReps = String(rawReps || '').trim();
+  const hasVs = /\s+VS\s+/i.test(cleanName);
+  const cleanBody = cleanName.replace(/^(?:triserie|biserie)\s*:\s*/i, '').trim();
+  const rawNameParts = hasVs
+    ? cleanBody
+        .split(/\s+VS\s+/i)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [cleanBody || cleanName].filter(Boolean);
+  const repParts = cleanReps
+    ? cleanReps
+        .split(/\s+VS\s+/i)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  if (!hasVs || rawNameParts.length <= 1) {
+    const singleReps = repParts[0] || cleanReps || '12';
+    const singleName = rawNameParts[0] || cleanName;
+    return {
+      isBiserie: false,
+      isTriserie: false,
+      partA: singleName,
+      partB: '',
+      repsA: singleReps,
+      repsB: '',
+      parts: singleName ? [{ name: singleName, reps: singleReps }] : [],
+    };
+  }
+
+  const parts = rawNameParts.map((part, idx) => ({
+    name: part,
+    reps: repParts[idx] || repParts[0] || cleanReps || '12',
+  }));
+  return {
+    isBiserie: parts.length === 2,
+    isTriserie: parts.length >= 3 || /^triserie\s*:/i.test(cleanName),
+    partA: parts[0]?.name || '',
+    partB: parts[1]?.name || '',
+    repsA: parts[0]?.reps || '12',
+    repsB: parts[1]?.reps || parts[0]?.reps || '12',
+    parts,
+  };
 }
 
 const MOVEMENT_PATTERN_RULES: Array<{ pattern: string; rx: RegExp }> = [
@@ -1264,9 +1384,10 @@ export function adaptTemplateDaysForLevel({
       }
 
       // Intermedio y Avanzado: conservar exactamente sets, reps y notes originales de Osvaldo
-      const vsCount = splitExerciseSupersetParts(rawName, rawReps).length;
-      const isTriserie = /^triserie\s*:/i.test(rawName) || vsCount >= 3;
-      const isBiserie = !isTriserie && (vsCount === 2 || /\s+VS\s+/i.test(rawName));
+      const parsedVs = parseExerciseBiserieParts(rawName, rawReps);
+      const isTriserie = parsedVs.isTriserie;
+      const isBiserie = parsedVs.isBiserie;
+      const cleanSingleReps = parsedVs.isBiserie || parsedVs.isTriserie ? rawReps : parsedVs.repsA || rawReps;
       const isHeavyBase = /base\s*pesad[oa]|m[aá]ximo\s*peso/i.test(`${rawName} ${rawNote}`);
       const isWarmupEx = /calentamiento|aproximaci/i.test(`${rawName} ${rawNote}`);
 
@@ -1294,7 +1415,7 @@ export function adaptTemplateDaysForLevel({
         machine_name: ex?.machine_name || '',
         series: rawSets,
         sets: rawSets,
-        reps: rawReps,
+        reps: cleanSingleReps,
         descansoSeg: restSecs,
         rest_seconds: restSecs,
         notas: rawNote,
@@ -1341,8 +1462,9 @@ export function adaptTemplateDaysForLevel({
 }
 
 /**
- * Devuelve variantes activas de `public.gym_exercises` filtrando por grupo muscular y rol similar,
- * prohibiendo repetir cualquier patrón de movimiento ya presente en todo ese día (ambos lados de cada ' VS '),
+ * Devuelve variantes activas de `public.gym_exercises` filtrando por grupo muscular específico
+ * (resolviendo "Brazo" -> Bíceps/Tríceps y "Pierna" -> Cuádriceps/Femoral/Glúteos/Pantorrilla),
+ * prohibiendo repetir ejercicios ya presentes en ese día o descartados localmente (`rejectedIds`),
  * y limitando a máximo 4 opciones reales compatibles con el equipo del gym.
  */
 export function getEquivalentSwapVariantsInEngine({
@@ -1352,6 +1474,8 @@ export function getEquivalentSwapVariantsInEngine({
   gymExercises = [],
   athleticProfile,
   machines = [],
+  rejectedIds = [],
+  targetPartName = '',
 }: {
   currentExercise: any;
   currentSessionExercises?: any[];
@@ -1359,10 +1483,16 @@ export function getEquivalentSwapVariantsInEngine({
   gymExercises?: GymExerciseRow[];
   athleticProfile?: ResolvedAthleticProfile;
   machines?: any[];
+  rejectedIds?: string[];
+  targetPartName?: string;
 }): EngineExerciseItem[] {
   if (!currentExercise) return [];
   const currentRawName = String(
-    currentExercise?.machine?.nombre || currentExercise?.ejercicio || currentExercise?.name || ''
+    targetPartName ||
+      currentExercise?.machine?.nombre ||
+      currentExercise?.ejercicio ||
+      currentExercise?.name ||
+      ''
   ).trim();
   const currentParts = splitExerciseSupersetParts(currentRawName).map((p) => p.name);
   const rawMuscle = String(
@@ -1373,7 +1503,16 @@ export function getEquivalentSwapVariantsInEngine({
       allowedGroups[0] ||
       ''
   ).trim();
-  const targetKey = normalizeMuscleGroupKey(rawMuscle);
+
+  let targetGroups = resolveSpecificMuscleGroups(rawMuscle, currentParts[0] || currentRawName);
+  if (targetGroups.length === 0 && Array.isArray(allowedGroups) && allowedGroups.length > 0) {
+    targetGroups = Array.from(
+      new Set(
+        allowedGroups.flatMap((g) => resolveSpecificMuscleGroups(g, currentParts[0] || currentRawName))
+      )
+    );
+  }
+  const targetGroupSet = new Set(targetGroups);
 
   // Recolectar TODOS los nombres y patrones de movimiento presentes en TODO ese día (incluyendo ambos lados de cada ' VS ')
   const usedNames = new Set<string>();
@@ -1389,12 +1528,27 @@ export function getEquivalentSwapVariantsInEngine({
       if (pat) usedPatterns.add(pat);
     }
   }
+  const fullBlockName = String(
+    currentExercise?.machine?.nombre || currentExercise?.ejercicio || currentExercise?.name || ''
+  ).trim();
+  for (const pName of splitExerciseSupersetParts(fullBlockName).map((p) => p.name)) {
+    const pn = normText(pName);
+    if (pn) usedNames.add(pn);
+    const pat = getMovementPatternKey(pName);
+    if (pat) usedPatterns.add(pat);
+  }
   for (const pName of currentParts) {
     const pn = normText(pName);
     if (pn) usedNames.add(pn);
     const pat = getMovementPatternKey(pName);
     if (pat) usedPatterns.add(pat);
   }
+
+  const rejectedSet = new Set(
+    (Array.isArray(rejectedIds) ? rejectedIds : [])
+      .map((val) => String(val ?? '').trim().toLowerCase())
+      .filter(Boolean)
+  );
 
   const activePool = (Array.isArray(gymExercises) ? gymExercises : []).filter(
     (item) => item && item.is_active !== false && String(item.name || '').trim() !== ''
@@ -1410,48 +1564,48 @@ export function getEquivalentSwapVariantsInEngine({
 
   const inferGroupForCandidate = (item: GymExerciseRow) => {
     const itemKey = normalizeMuscleGroupKey(item.muscle_group);
-    if (targetKey === 'brazo') {
-      return itemKey === 'biceps' || itemKey === 'triceps' || itemKey === 'brazo';
-    }
-    if (targetKey === 'pierna') {
-      return (
-        itemKey === 'pierna' ||
-        itemKey === 'cuadriceps' ||
-        itemKey === 'femoral' ||
-        itemKey === 'gluteos' ||
-        itemKey === 'pantorrilla'
-      );
-    }
-    if (targetKey && itemKey) {
-      return itemKey === targetKey;
+    if (targetGroupSet.size > 0 && itemKey) {
+      return targetGroupSet.has(itemKey);
     }
     return normText(item.muscle_group) === normText(rawMuscle);
   };
 
   const exactMuscleMatches = activePool.filter(inferGroupForCandidate);
 
-  const seenCandidateNames = new Set<string>();
-  const safeList: GymExerciseRow[] = [];
-  for (const item of exactMuscleMatches) {
-    const nKey = normText(item.name);
-    if (!nKey || usedNames.has(nKey) || seenCandidateNames.has(nKey)) continue;
-    if (maintenanceMachineNames.has(nKey) || maintenanceMachineNames.has(normText(item.machine_name))) {
-      continue;
-    }
-    // Regla anti-repetición estricta por patrón de movimiento en todo ese día
-    const itemPattern = getMovementPatternKey(item.name);
-    if (itemPattern && usedPatterns.has(itemPattern)) continue;
+  const filterPool = (strictPattern: boolean) => {
+    const seenCandidateNames = new Set<string>();
+    const list: GymExerciseRow[] = [];
+    for (const item of exactMuscleMatches) {
+      const nKey = normText(item.name);
+      const idKey = String(item.id ?? '').trim().toLowerCase();
+      if (!nKey || usedNames.has(nKey) || seenCandidateNames.has(nKey)) continue;
+      if ((idKey && rejectedSet.has(idKey)) || rejectedSet.has(nKey)) continue;
+      if (maintenanceMachineNames.has(nKey) || maintenanceMachineNames.has(normText(item.machine_name))) {
+        continue;
+      }
+      if (strictPattern) {
+        const itemPattern = getMovementPatternKey(item.name);
+        if (itemPattern && usedPatterns.has(itemPattern)) continue;
+      }
 
-    if (athleticProfile && athleticProfile.injuryZone !== 'none') {
-      const check = evaluateInjuryImpactForExercise(
-        item,
-        athleticProfile.injuryZone,
-        athleticProfile.injurySeverity
-      );
-      if (check.action === 'block') continue;
+      if (athleticProfile && athleticProfile.injuryZone !== 'none') {
+        const check = evaluateInjuryImpactForExercise(
+          item,
+          athleticProfile.injuryZone,
+          athleticProfile.injurySeverity
+        );
+        if (check.action === 'block') continue;
+      }
+      seenCandidateNames.add(nKey);
+      list.push(item);
     }
-    seenCandidateNames.add(nKey);
-    safeList.push(item);
+    return list;
+  };
+
+  let safeList = filterPool(true);
+  if (safeList.length === 0) {
+    // Si el catálogo ya descartó todos por patrón estricto, permitir otro equipo del mismo sub-músculo sin repetir nombres ni rechazados
+    safeList = filterPool(false);
   }
 
   // Priorizar rol similar / diversidad de equipo del gym, límite máximo 4 opciones reales
@@ -1503,6 +1657,16 @@ export function getEquivalentSwapVariantsInEngine({
 
   return ordered.map((safeCandidate) => {
     const equipLabel = normalizeEngineEquipmentLabel(safeCandidate.equipment_type, safeCandidate.name);
+    const candidateCleanNote = String(safeCandidate.tip || safeCandidate.description || '').trim();
+    const parsedOrigReps = parseExerciseBiserieParts(
+      currentExercise?.ejercicio || currentExercise?.name || '',
+      currentExercise?.reps || '12'
+    );
+    const singleRepsFallback =
+      currentExercise?.methodBadge === 'BISERIE VS' || currentExercise?.methodBadge === 'TRISERIE VS'
+        ? parsedOrigReps.repsA || '12'
+        : String(currentExercise?.reps || '12').split(/\s+VS\s+/i)[0].trim() || '12';
+
     return {
       ...currentExercise,
       uid: `SWAP-${Date.now().toString(36)}-${safeCandidate.id}`,
@@ -1510,16 +1674,24 @@ export function getEquivalentSwapVariantsInEngine({
       ejercicio: safeCandidate.name,
       name: safeCandidate.name,
       muscle_group: safeCandidate.muscle_group || rawMuscle || 'General',
+      category: safeCandidate.muscle_group || rawMuscle || 'General',
       grupoMuscular: safeCandidate.muscle_group || rawMuscle || 'General',
       equipment_type: equipLabel,
       machine_name: String(safeCandidate.machine_name || ''),
       patronMovimiento: getMovementPatternKey(safeCandidate.name) || equipLabel,
-      methodBadge: currentExercise.methodBadge === 'BISERIE VS' || currentExercise.methodBadge === 'TRISERIE VS'
-        ? 'SUSTITUCIÓN'
-        : currentExercise.methodBadge,
+      reps: isMildInjury ? '12–15 reps' : singleRepsFallback,
+      notas: candidateCleanNote,
+      notes: candidateCleanNote,
+      description: String(safeCandidate.description || ''),
+      tip: String(safeCandidate.tip || ''),
+      methodBadge:
+        currentExercise.methodBadge === 'BISERIE VS' || currentExercise.methodBadge === 'TRISERIE VS'
+          ? ''
+          : currentExercise.methodBadge || '',
+      supersetGroup: null,
+      supersetLabel: null,
       ...(isMildInjury
         ? {
-            reps: '12–15 reps',
             injuryBadge: `🟡 12–15 reps (molestia leve en ${getInjuryZoneLabel(
               athleticProfile!.injuryZone
             )})`,
@@ -1548,12 +1720,18 @@ export function findEquivalentExerciseInEngine({
   allowedGroups = [],
   gymExercises = [],
   athleticProfile,
+  machines = [],
+  rejectedIds = [],
+  targetPartName = '',
 }: {
   currentExercise: any;
   currentSessionExercises?: any[];
   allowedGroups?: string[];
   gymExercises?: GymExerciseRow[];
   athleticProfile?: ResolvedAthleticProfile;
+  machines?: any[];
+  rejectedIds?: string[];
+  targetPartName?: string;
 }): EngineExerciseItem | null {
   const variants = getEquivalentSwapVariantsInEngine({
     currentExercise,
@@ -1561,6 +1739,138 @@ export function findEquivalentExerciseInEngine({
     allowedGroups,
     gymExercises,
     athleticProfile,
+    machines,
+    rejectedIds,
+    targetPartName,
   });
   return variants[0] || null;
+}
+
+/**
+ * Cuenta cuántos días seguidos ha entrenado el socio según `public.workout_sessions` (usando fecha local CDMX).
+ * Si entrenó hoy o ayer y acumula >= 6 días consecutivos sin descanso, activa alerta preventiva de descarga.
+ */
+export function computeConsecutiveWorkoutDays(
+  sessions: Array<{ completed_at?: string; fecha?: string }> = [],
+  todayISO: string,
+  getDateFn: (val: unknown) => string
+): number {
+  if (!todayISO || typeof getDateFn !== 'function') return 0;
+  const dateSet = new Set<string>();
+  for (const s of Array.isArray(sessions) ? sessions : []) {
+    const iso = s?.fecha || getDateFn(s?.completed_at);
+    if (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+      dateSet.add(iso);
+    }
+  }
+  if (dateSet.size === 0) return 0;
+
+  const shiftIsoDate = (iso: string, deltaDays: number) => {
+    const dt = new Date(`${iso}T12:00:00.000Z`);
+    if (Number.isNaN(dt.getTime())) return '';
+    dt.setUTCDate(dt.getUTCDate() + deltaDays);
+    return dt.toISOString().slice(0, 10);
+  };
+
+  const yesterdayISO = shiftIsoDate(todayISO, -1);
+  let cursor = dateSet.has(todayISO) ? todayISO : dateSet.has(yesterdayISO) ? yesterdayISO : '';
+  if (!cursor) return 0;
+
+  let streak = 0;
+  while (cursor && dateSet.has(cursor) && streak < 60) {
+    streak += 1;
+    cursor = shiftIsoDate(cursor, -1);
+  }
+  return streak;
+}
+
+/**
+ * Determina el siguiente `dayKey` de la rutina de forma secuencial rotativa (Día 1 -> Día 2 -> ... -> Día N),
+ * sin amarrar las sesiones a días fijos de la semana (lunes..domingo) en gimnasios abiertos los 7 días.
+ */
+export function resolveSequentialRotationDayKey({
+  monthlyDays = [],
+  recentSessions = [],
+  completedDaysMap = {},
+  todayISO = '',
+  getDateFn,
+}: {
+  monthlyDays: Array<{ dayKey?: string; dayLabel?: string; focusLabel?: string }>;
+  recentSessions?: Array<{ day_label?: string; completed_at?: string }>;
+  completedDaysMap?: Record<string, { dayKey?: string; status?: string; completedAt?: string }>;
+  todayISO?: string;
+  getDateFn?: (val: unknown) => string;
+}): string {
+  if (!Array.isArray(monthlyDays) || monthlyDays.length === 0) return '';
+  if (monthlyDays.length === 1) return monthlyDays[0]?.dayKey || '';
+
+  const normLabel = (v: unknown) =>
+    String(v || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+  const findDayIndexByHint = (dayKeyHint?: string, labelHint?: string): number => {
+    if (dayKeyHint) {
+      const byKey = monthlyDays.findIndex((d) => d.dayKey === dayKeyHint);
+      if (byKey >= 0) return byKey;
+    }
+    const cleanLabel = normLabel(labelHint);
+    if (!cleanLabel) return -1;
+    const exact = monthlyDays.findIndex(
+      (d) =>
+        normLabel(d.dayLabel) === cleanLabel ||
+        normLabel(d.focusLabel) === cleanLabel ||
+        (d.dayLabel && cleanLabel.includes(normLabel(d.dayLabel))) ||
+        (d.focusLabel && cleanLabel.includes(normLabel(d.focusLabel)))
+    );
+    if (exact >= 0) return exact;
+    const diaNumMatch = cleanLabel.match(/dia\s*(\d+)/);
+    if (diaNumMatch) {
+      const n = Number(diaNumMatch[1]);
+      if (n >= 1 && n <= monthlyDays.length) return n - 1;
+    }
+    return -1;
+  };
+
+  // 1) Si ya terminó un entrenamiento hoy, mantener visible el día que cerró hoy
+  const todayMapEntry = todayISO ? completedDaysMap?.[todayISO] : null;
+  if (todayMapEntry?.status === 'completed' && todayMapEntry?.dayKey) {
+    const idxToday = findDayIndexByHint(todayMapEntry.dayKey);
+    if (idxToday >= 0) return monthlyDays[idxToday].dayKey || '';
+  }
+  const todayCloudSession =
+    todayISO && typeof getDateFn === 'function'
+      ? (Array.isArray(recentSessions) ? recentSessions : []).find(
+          (s) => getDateFn(s?.completed_at) === todayISO
+        )
+      : null;
+  if (todayCloudSession) {
+    const idxToday = findDayIndexByHint(undefined, todayCloudSession.day_label);
+    if (idxToday >= 0) return monthlyDays[idxToday].dayKey || '';
+  }
+
+  // 2) Buscar última sesión completada en workout_sessions o completedDaysMap y avanzar +1 en rotación
+  const sortedCloud = [...(Array.isArray(recentSessions) ? recentSessions : [])].sort((a, b) =>
+    String(b?.completed_at || '').localeCompare(String(a?.completed_at || ''))
+  );
+  if (sortedCloud.length > 0) {
+    const lastIdx = findDayIndexByHint(undefined, sortedCloud[0]?.day_label);
+    if (lastIdx >= 0) {
+      return monthlyDays[(lastIdx + 1) % monthlyDays.length]?.dayKey || monthlyDays[0]?.dayKey || '';
+    }
+  }
+
+  const completedEntries = Object.entries(completedDaysMap || {})
+    .filter(([, val]) => val && val.status === 'completed' && val.dayKey)
+    .sort(([dateA], [dateB]) => dateB.localeCompare(dateA));
+  if (completedEntries.length > 0) {
+    const lastIdx = findDayIndexByHint(completedEntries[0][1]?.dayKey);
+    if (lastIdx >= 0) {
+      return monthlyDays[(lastIdx + 1) % monthlyDays.length]?.dayKey || monthlyDays[0]?.dayKey || '';
+    }
+  }
+
+  return monthlyDays[0]?.dayKey || '';
 }

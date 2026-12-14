@@ -2034,6 +2034,39 @@ export async function fetchWorkoutSessionsWallFromCloud(gymId = 'default'): Prom
 }
 
 /**
+ * Descarga las sesiones completadas recientes de un socio en `public.workout_sessions`
+ * para calcular progresión secuencial (Día 1 -> Día 2...) y alertas de 6/7 días seguidos.
+ */
+export async function fetchMemberRecentWorkoutSessionsFromCloud(
+  memberId: string,
+  daysBack = 14
+): Promise<{
+  ok: boolean;
+  sessions: Record<string, any>[];
+}> {
+  const client = getSupabaseClient();
+  const cleanId = String(memberId || '').trim();
+  if (!client || !cleanId) return { ok: false, sessions: [] };
+  const safeDays = Math.max(1, Math.min(30, Number(daysBack) || 14));
+  const cutoff = new Date(Date.now() - (safeDays + 1) * 86400000);
+  try {
+    const { data, error } = await client
+      .from('workout_sessions')
+      .select('id, day_label, exercises_completed, completed_at')
+      .eq('member_id', cleanId)
+      .gte('completed_at', cutoff.toISOString())
+      .order('completed_at', { ascending: false })
+      .limit(60);
+    if (error || !Array.isArray(data)) {
+      return { ok: false, sessions: [] };
+    }
+    return { ok: true, sessions: data };
+  } catch {
+    return { ok: false, sessions: [] };
+  }
+}
+
+/**
  * Alterna la reacción 🔥 de un socio en una publicación del muro post-entreno.
  */
 export async function toggleWorkoutSessionFireInCloud({
