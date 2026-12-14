@@ -395,6 +395,7 @@ export default function SettingsPage({
   );
   const [plansSaving, setPlansSaving] = useState(false);
   const [plansFeedback, setPlansFeedback] = useState(null);
+  const plansDirtyRef = useRef(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -466,8 +467,10 @@ export default function SettingsPage({
     setSchedules(
       normalizeGymSchedules(gymConfig.schedules, gymConfig.diasApertura, gymConfig.horarioOperacion)
     );
-    setMembershipPlans(normalizeMembershipPlans(gymConfig.membershipPlans, prices));
-  }, [gymConfig]);
+    if (!plansDirtyRef.current && !plansSaving) {
+      setMembershipPlans(normalizeMembershipPlans(gymConfig.membershipPlans, prices));
+    }
+  }, [gymConfig, plansSaving]);
 
   useEffect(() => {
     let active = true;
@@ -506,7 +509,7 @@ export default function SettingsPage({
       }
     });
     fetchMembershipPlansFromCloud(gymIdScope).then((res) => {
-      if (active && res?.ok && Array.isArray(res.plans)) {
+      if (active && res?.ok && Array.isArray(res.plans) && !plansDirtyRef.current && !plansSaving) {
         setMembershipPlans(res.plans);
       }
     });
@@ -592,6 +595,7 @@ export default function SettingsPage({
         }
         const confirmedPlans = Array.isArray(res.plans) && res.plans.length > 0 ? res.plans : normalizedPlans;
         const confirmedPricesMap = buildPricesMapFromPlans(confirmedPlans);
+        plansDirtyRef.current = false;
         setMembershipPlans(confirmedPlans);
         await onSaveGymConfig?.(
           {
@@ -606,6 +610,7 @@ export default function SettingsPage({
         });
       } else {
         const pricesMap = buildPricesMapFromPlans(normalizedPlans);
+        plansDirtyRef.current = false;
         await onSaveGymConfig?.(
           {
             membershipPlans: normalizedPlans,
@@ -1516,9 +1521,10 @@ export default function SettingsPage({
                   value={plan.price}
                   onChange={(e) => {
                     const nextVal = e.target.value;
+                    plansDirtyRef.current = true;
                     setMembershipPlans((prev) =>
                       prev.map((p) =>
-                        p.name === plan.name
+                        (plan.id && p.id ? p.id === plan.id : p.name === plan.name)
                           ? { ...p, price: nextVal === '' ? '' : Number(nextVal) }
                           : p
                       )

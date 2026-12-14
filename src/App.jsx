@@ -2038,7 +2038,9 @@ export default function App() {
       },
     });
 
-    fingerprintService.setTemplateSyncHandler(() => handleManualSyncFingerprintsRef.current?.());
+    fingerprintService.setTemplateSyncHandler(() =>
+      handleManualSyncFingerprintsRef.current?.({ silent: true })
+    );
     fingerprintService.startAcquisition();
 
     return () => {
@@ -2326,13 +2328,14 @@ export default function App() {
     }
   };
 
-  const handleManualSyncFingerprints = async () => {
+  const handleManualSyncFingerprints = async (arg = {}) => {
+    const isSilent = Boolean(arg && typeof arg === 'object' && arg.silent === true);
     if (isSyncingTemplates) return;
     setIsSyncingTemplates(true);
     try {
       let currentMembers = scopedMembersRef.current || [];
       let currentExtras = gymStateRef.current?.memberFingerprints || [];
-      if (isSupabaseConfigured()) {
+      if (!isSilent && isSupabaseConfigured()) {
         const refreshed = await pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug });
         if (refreshed?.ok) {
           mergeCloudDataIntoState(refreshed);
@@ -2356,11 +2359,15 @@ export default function App() {
       const count = Array.isArray(indexed)
         ? indexed.length
         : fingerprintService.getState().ramTemplatesCount;
-      showToast(
-        `Huellas sincronizadas: ${count} plantilla${count === 1 ? '' : 's'} activa${count === 1 ? '' : 's'}.`
-      );
+      if (!isSilent) {
+        showToast(
+          `Huellas sincronizadas: ${count} plantilla${count === 1 ? '' : 's'} activa${count === 1 ? '' : 's'}.`
+        );
+      }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error sincronizando huellas desde Supabase.');
+      if (!isSilent) {
+        showToast(err instanceof Error ? err.message : 'Error sincronizando huellas desde Supabase.');
+      }
     } finally {
       setIsSyncingTemplates(false);
     }
