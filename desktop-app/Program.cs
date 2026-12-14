@@ -65,7 +65,30 @@ namespace JsoRecepcion
 
         private static string ResolveInstallRoot()
         {
-            string preferred = @"C:\JSO-Recepcion";
+            string baseDir = (AppDomain.CurrentDomain.BaseDirectory ?? AppContext.BaseDirectory ?? "")
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!string.IsNullOrWhiteSpace(baseDir) && Directory.Exists(baseDir))
+            {
+                return baseDir;
+            }
+            return AppContext.BaseDirectory;
+        }
+
+        private static string ResolveHuellasRoot()
+        {
+            string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "huellas");
+            try
+            {
+                Directory.CreateDirectory(dir);
+            }
+            catch { }
+            return dir;
+        }
+
+        private static string ResolveWebViewDataRoot()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string preferred = Path.Combine(baseDir, "webview-data");
             try
             {
                 Directory.CreateDirectory(preferred);
@@ -78,33 +101,12 @@ namespace JsoRecepcion
             {
                 string fallback = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "JSO-Recepcion"
+                    "JSO-Recepcion",
+                    "webview-data"
                 );
-                Directory.CreateDirectory(fallback);
+                try { Directory.CreateDirectory(fallback); } catch { }
                 return fallback;
             }
-        }
-
-        private static string ResolveHuellasRoot()
-        {
-            string dir = Path.Combine(AppInstallRoot, "huellas");
-            try
-            {
-                Directory.CreateDirectory(dir);
-            }
-            catch { }
-            return dir;
-        }
-
-        private static string ResolveWebViewDataRoot()
-        {
-            string dir = Path.Combine(AppInstallRoot, "webview-data");
-            try
-            {
-                Directory.CreateDirectory(dir);
-            }
-            catch { }
-            return dir;
         }
 
         private static void TryFocusExistingInstance()
@@ -129,6 +131,7 @@ namespace JsoRecepcion
         {
             return new[]
             {
+                AppDomain.CurrentDomain.BaseDirectory,
                 AppContext.BaseDirectory,
                 AppInstallRoot,
                 @"C:\Program Files (x86)\DigitalPersona\Bin",

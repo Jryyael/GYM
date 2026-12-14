@@ -1954,7 +1954,7 @@ export default function App() {
             }
             const latestLog = gymStateRef.current?.accessLogs?.[0] || null;
             syncOrQueueOperation('CHECKIN_MEMBER', {
-              id: ensureValidUuid(latestLog?.id),
+              id: ensureValidUuid(evt.checkinId || latestLog?.id),
               memberId: exactMatchedMember.id,
               nombre: accessResult.member?.nombre || exactMatchedMember.nombre || evt.memberName || 'Socio',
               metodo: 'DigitalPersona U.are.U 4500 (Nativo)',

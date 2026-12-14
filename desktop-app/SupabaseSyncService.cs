@@ -2,15 +2,19 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
+using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace JsoRecepcion
 {
-    public class SupabaseSyncService
+    public class SupabaseSyncService : IDisposable
     {
         private readonly object syncLock = new object();
+        private readonly object checkinQueueLock = new object();
+        private readonly SemaphoreSlim checkinFlushLock = new SemaphoreSlim(1, 1);
         private readonly HttpClient http;
         private readonly JsonSerializerOptions jsonOpts = new JsonSerializerOptions
         {
@@ -20,23 +24,28 @@ namespace JsoRecepcion
 
         private AppConfig config;
         private List<MemberCacheEntry> members = new List<MemberCacheEntry>();
+        private CancellationTokenSource realtimeCts;
+        private Task realtimeTask;
+        private DateTime lastRealtimeTriggerUtc = DateTime.MinValue;
+
+        public event EventHandler MembersRealtimeChanged;
 
         public string DataFolder { get; private set; }
         public string MembersCachePath { get; private set; }
+        public string PendingCheckinsPath { get; private set; }
         public string PendingOpsPath { get; private set; }
         public string ConfigPath { get; private set; }
 
         public SupabaseSyncService()
         {
-            DataFolder = Path.Combine(Program.AppInstallRoot, "data");
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            DataFolder = Path.Combine(baseDir, "data");
             Directory.CreateDirectory(DataFolder);
 
             MembersCachePath = Path.Combine(DataFolder, "members_cache.json");
+            PendingCheckinsPath = Path.Combine(DataFolder, "pending_checkins.json");
             PendingOpsPath = Path.Combine(DataFolder, "pending_ops.json");
-
-            string installCfg = Path.Combine(Program.AppInstallRoot, "appsettings.json");
-            string baseCfg = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
-            ConfigPath = File.Exists(installCfg) ? installCfg : baseCfg;
+            ConfigPath = Path.Combine(baseDir, "appsettings.json");
 
             config = LoadConfig();
             members = LoadMembersCache();
@@ -185,6 +194,7 @@ namespace JsoRecepcion
 
         public async Task<bool> SyncFromSupabaseAsync()
         {
+            await FlushPendingCheckinsAsync();
             await FlushPendingOpsAsync();
 
             string restBase = (config.supabaseUrl ?? "").Trim().TrimEnd('/') + "/rest/v1";
@@ -197,9 +207,12 @@ namespace JsoRecepcion
             try
             {
                 string scope = string.IsNullOrWhiteSpace(config.gymId) ? "default" : config.gymId.Trim();
-                string colsWithAlt = "id,name,phone,gym_id,status,plan,expiry_date,streak,fingerprint_id,fingerprint_template,fingerprint_template_alt,updated_at";
+                string gymFilterQuery = string.Equals(scope, "default", StringComparison.OrdinalIgnoreCase)
+                    ? "gym_id=in.(default,black-horse)"
+                    : ("gym_id=eq." + Uri.EscapeDataString(scope));
+                string colsWithAlt = "id,name,phone,gym_id,status,plan,expiry_date,streak,best_streak,last_checkin,photo_url,fingerprint_id,fingerprint_template,fingerprint_template_alt,updated_at";
                 string colsLegacy = "id,name,phone,gym_id,status,plan,expiry_date,streak,fingerprint_id,fingerprint_template,updated_at";
-                string url = restBase + "/members?select=" + colsWithAlt + "&gym_id=eq." + Uri.EscapeDataString(scope) + "&order=name.asc&limit=5000";
+                string url = restBase + "/members?select=" + colsWithAlt + "&" + gymFilterQuery + "&order=name.asc&limit=5000";
 
                 using HttpRequestMessage req = CreateRequest(HttpMethod.Get, url, key, null, null);
                 using HttpResponseMessage res = await http.SendAsync(req);
@@ -207,7 +220,7 @@ namespace JsoRecepcion
                 HttpResponseMessage fallbackAltRes = null;
                 if (!res.IsSuccessStatusCode)
                 {
-                    string legacyUrl = restBase + "/members?select=" + colsLegacy + "&gym_id=eq." + Uri.EscapeDataString(scope) + "&order=name.asc&limit=5000";
+                    string legacyUrl = restBase + "/members?select=" + colsLegacy + "&" + gymFilterQuery + "&order=name.asc&limit=5000";
                     using HttpRequestMessage reqLegacy = CreateRequest(HttpMethod.Get, legacyUrl, key, null, null);
                     fallbackAltRes = await http.SendAsync(reqLegacy);
                     activeRes = fallbackAltRes;
@@ -221,7 +234,7 @@ namespace JsoRecepcion
                 string body = await activeRes.Content.ReadAsStringAsync();
                 fallbackAltRes?.Dispose();
                 List<MemberCacheEntry> pulled = JsonSerializer.Deserialize<List<MemberCacheEntry>>(body, jsonOpts) ?? new List<MemberCacheEntry>();
-                if (pulled.Count == 0 && scope == "default")
+                if (pulled.Count == 0 && string.Equals(scope, "default", StringComparison.OrdinalIgnoreCase))
                 {
                     string fallbackUrl = restBase + "/members?select=" + colsLegacy + "&order=name.asc&limit=5000";
                     using HttpRequestMessage req2 = CreateRequest(HttpMethod.Get, fallbackUrl, key, null, null);
@@ -239,7 +252,7 @@ namespace JsoRecepcion
                 try
                 {
                     string fpCols = "id,member_id,fingerprint_id,fingerprint_template,finger_label,updated_at";
-                    string fpUrl = restBase + "/member_fingerprints?select=" + fpCols + "&gym_id=eq." + Uri.EscapeDataString(scope) + "&limit=10000";
+                    string fpUrl = restBase + "/member_fingerprints?select=" + fpCols + "&" + gymFilterQuery + "&limit=10000";
                     using HttpRequestMessage fpReq = CreateRequest(HttpMethod.Get, fpUrl, key, null, null);
                     using HttpResponseMessage fpRes = await http.SendAsync(fpReq);
                     if (fpRes.IsSuccessStatusCode)
@@ -340,30 +353,108 @@ namespace JsoRecepcion
             return ok;
         }
 
-        public async Task<bool> UploadCheckinAsync(string memberId, string memberName, string gymId, string method)
+        /// <summary>
+        /// Cola persistente offline-first: guarda el check-in con UUID único en `data\pending_checkins.json`
+        /// ANTES de subirlo en segundo plano (`Task.Run`) a `public.checkins`, eliminándolo del archivo local
+        /// únicamente tras confirmar éxito HTTP en Supabase.
+        /// </summary>
+        public string QueueCheckinAndUploadInBackground(
+            string memberId,
+            string memberName,
+            string gymId,
+            string method = "fingerprint")
         {
+            if (string.IsNullOrWhiteSpace(memberId)) return "";
             string scope = string.IsNullOrWhiteSpace(gymId) ? config.gymId : gymId.Trim();
             string opId = Guid.NewGuid().ToString();
             string createdIso = DateTime.UtcNow.ToString("o");
-            bool ok = await TryInsertCheckinAsync(opId, memberId, memberName, scope, method, createdIso);
-            if (!ok)
+
+            PendingCloudOp record = new PendingCloudOp
             {
-                EnqueueOp(new PendingCloudOp
+                opId = opId,
+                kind = "checkin",
+                gym_id = string.IsNullOrWhiteSpace(scope) ? "default" : scope,
+                member_id = memberId.Trim(),
+                member_name = string.IsNullOrWhiteSpace(memberName) ? "Socio" : memberName.Trim(),
+                method = string.IsNullOrWhiteSpace(method) ? "fingerprint" : method.Trim(),
+                created_at = createdIso
+            };
+
+            // Persistir en data\pending_checkins.json ANTES de disparar la subida en segundo plano
+            EnqueuePendingCheckin(record);
+
+            _ = Task.Run(async () =>
+            {
+                try
                 {
-                    opId = opId,
-                    kind = "checkin",
-                    gym_id = scope,
-                    member_id = memberId,
-                    member_name = memberName ?? "Socio",
-                    method = string.IsNullOrWhiteSpace(method) ? "fingerprint" : method,
-                    created_at = createdIso
-                });
+                    await FlushPendingCheckinsAsync();
+                }
+                catch { }
+            });
+
+            return opId;
+        }
+
+        public async Task<bool> UploadCheckinAsync(string memberId, string memberName, string gymId, string method)
+        {
+            string opId = QueueCheckinAndUploadInBackground(memberId, memberName, gymId, method);
+            await FlushPendingCheckinsAsync();
+            return !IsCheckinStillPending(opId);
+        }
+
+        public async Task FlushPendingCheckinsAsync()
+        {
+            await checkinFlushLock.WaitAsync();
+            try
+            {
+                List<PendingCloudOp> queue = LoadPendingCheckins();
+                if (queue.Count == 0) return;
+
+                HashSet<string> confirmedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (PendingCloudOp op in queue)
+                {
+                    if (op == null || string.IsNullOrWhiteSpace(op.opId) || string.IsNullOrWhiteSpace(op.member_id))
+                    {
+                        if (!string.IsNullOrWhiteSpace(op?.opId)) confirmedIds.Add(op.opId);
+                        continue;
+                    }
+                    bool ok = false;
+                    try
+                    {
+                        ok = await TryInsertCheckinAsync(
+                            op.opId,
+                            op.member_id,
+                            op.member_name,
+                            op.gym_id,
+                            op.method,
+                            op.created_at
+                        );
+                    }
+                    catch
+                    {
+                        ok = false;
+                    }
+                    if (ok)
+                    {
+                        confirmedIds.Add(op.opId);
+                    }
+                }
+
+                if (confirmedIds.Count > 0)
+                {
+                    RemoveConfirmedCheckins(confirmedIds);
+                }
             }
-            return ok;
+            finally
+            {
+                checkinFlushLock.Release();
+            }
         }
 
         public async Task FlushPendingOpsAsync()
         {
+            await FlushPendingCheckinsAsync();
+
             List<PendingCloudOp> queue = LoadPendingOps();
             if (queue.Count == 0) return;
             List<PendingCloudOp> remaining = new List<PendingCloudOp>();
@@ -494,20 +585,92 @@ namespace JsoRecepcion
             catch { }
         }
 
+        private List<PendingCloudOp> LoadPendingCheckins()
+        {
+            lock (checkinQueueLock)
+            {
+                return LoadQueueFileUnsafe(PendingCheckinsPath);
+            }
+        }
+
+        private bool IsCheckinStillPending(string opId)
+        {
+            if (string.IsNullOrWhiteSpace(opId)) return false;
+            lock (checkinQueueLock)
+            {
+                return LoadQueueFileUnsafe(PendingCheckinsPath)
+                    .Exists(x => string.Equals(x?.opId, opId, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        private void EnqueuePendingCheckin(PendingCloudOp op)
+        {
+            if (op == null) return;
+            lock (checkinQueueLock)
+            {
+                List<PendingCloudOp> q = LoadQueueFileUnsafe(PendingCheckinsPath);
+                if (!q.Exists(x => string.Equals(x?.opId, op.opId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    q.Add(op);
+                    SaveQueueFileUnsafe(PendingCheckinsPath, q);
+                }
+            }
+        }
+
+        private void RemoveConfirmedCheckins(HashSet<string> confirmedIds)
+        {
+            if (confirmedIds == null || confirmedIds.Count == 0) return;
+            lock (checkinQueueLock)
+            {
+                List<PendingCloudOp> q = LoadQueueFileUnsafe(PendingCheckinsPath);
+                int before = q.Count;
+                q.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.opId) || confirmedIds.Contains(x.opId));
+                if (q.Count != before)
+                {
+                    SaveQueueFileUnsafe(PendingCheckinsPath, q);
+                }
+            }
+        }
+
+        private List<PendingCloudOp> LoadQueueFileUnsafe(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return new List<PendingCloudOp>();
+                string raw = File.ReadAllText(path, Encoding.UTF8);
+                return JsonSerializer.Deserialize<List<PendingCloudOp>>(raw, jsonOpts) ?? new List<PendingCloudOp>();
+            }
+            catch
+            {
+                return new List<PendingCloudOp>();
+            }
+        }
+
+        private void SaveQueueFileUnsafe(string path, List<PendingCloudOp> list)
+        {
+            try
+            {
+                Directory.CreateDirectory(DataFolder);
+                string json = JsonSerializer.Serialize(list ?? new List<PendingCloudOp>(), jsonOpts);
+                string tmpPath = path + ".tmp";
+                File.WriteAllText(tmpPath, json, Encoding.UTF8);
+                File.Move(tmpPath, path, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    File.WriteAllText(path, JsonSerializer.Serialize(list ?? new List<PendingCloudOp>(), jsonOpts), Encoding.UTF8);
+                }
+                catch { }
+            }
+        }
+
         private List<PendingCloudOp> LoadPendingOps()
         {
             lock (syncLock)
             {
-                try
-                {
-                    if (!File.Exists(PendingOpsPath)) return new List<PendingCloudOp>();
-                    string raw = File.ReadAllText(PendingOpsPath, Encoding.UTF8);
-                    return JsonSerializer.Deserialize<List<PendingCloudOp>>(raw, jsonOpts) ?? new List<PendingCloudOp>();
-                }
-                catch
-                {
-                    return new List<PendingCloudOp>();
-                }
+                return LoadQueueFileUnsafe(PendingOpsPath);
             }
         }
 
@@ -515,9 +678,9 @@ namespace JsoRecepcion
         {
             lock (syncLock)
             {
-                List<PendingCloudOp> q = LoadPendingOps();
+                List<PendingCloudOp> q = LoadQueueFileUnsafe(PendingOpsPath);
                 q.Add(op);
-                SavePendingOpsUnsafe(q);
+                SaveQueueFileUnsafe(PendingOpsPath, q);
             }
         }
 
@@ -525,17 +688,166 @@ namespace JsoRecepcion
         {
             lock (syncLock)
             {
-                SavePendingOpsUnsafe(list);
+                SaveQueueFileUnsafe(PendingOpsPath, list);
             }
         }
 
-        private void SavePendingOpsUnsafe(List<PendingCloudOp> list)
+        public void StartRealtimeMembersSubscription()
+        {
+            if (realtimeTask != null && !realtimeTask.IsCompleted) return;
+            StopRealtimeMembersSubscription();
+
+            string supaUrl = (config.supabaseUrl ?? "").Trim().TrimEnd('/');
+            string key = (config.supabaseAnonKey ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(supaUrl) || string.IsNullOrWhiteSpace(key))
+            {
+                return;
+            }
+
+            realtimeCts = new CancellationTokenSource();
+            CancellationToken ct = realtimeCts.Token;
+            realtimeTask = Task.Run(() => RunRealtimeMembersLoopAsync(supaUrl, key, ct), ct);
+        }
+
+        public void StopRealtimeMembersSubscription()
         {
             try
             {
-                File.WriteAllText(PendingOpsPath, JsonSerializer.Serialize(list ?? new List<PendingCloudOp>(), jsonOpts), Encoding.UTF8);
+                realtimeCts?.Cancel();
+                realtimeCts?.Dispose();
             }
             catch { }
+            realtimeCts = null;
+            realtimeTask = null;
+        }
+
+        private async Task RunRealtimeMembersLoopAsync(string supaUrl, string apiKey, CancellationToken ct)
+        {
+            string wsBase = supaUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                ? ("wss://" + supaUrl.Substring("https://".Length))
+                : supaUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    ? ("ws://" + supaUrl.Substring("http://".Length))
+                    : ("wss://" + supaUrl);
+
+            string wsUrl = wsBase + "/realtime/v1/websocket?apikey=" + Uri.EscapeDataString(apiKey) + "&vsn=1.0.0";
+            byte[] recvBuf = new byte[16384];
+
+            while (!ct.IsCancellationRequested)
+            {
+                ClientWebSocket ws = null;
+                CancellationTokenSource hbCts = null;
+                try
+                {
+                    ws = new ClientWebSocket();
+                    ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(25);
+                    await ws.ConnectAsync(new Uri(wsUrl), ct);
+
+                    var joinMsg = new
+                    {
+                        topic = "realtime:public:members",
+                        @event = "phx_join",
+                        payload = new
+                        {
+                            config = new
+                            {
+                                broadcast = new { self = false },
+                                presence = new { key = "" },
+                                postgres_changes = new[]
+                                {
+                                    new { @event = "*", schema = "public", table = "members" }
+                                }
+                            },
+                            access_token = apiKey
+                        },
+                        @ref = "1"
+                    };
+                    byte[] joinBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(joinMsg));
+                    await ws.SendAsync(new ArraySegment<byte>(joinBytes), WebSocketMessageType.Text, true, ct);
+
+                    hbCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    _ = Task.Run(async () =>
+                    {
+                        int hbRef = 2;
+                        while (!hbCts.IsCancellationRequested && ws.State == WebSocketState.Open)
+                        {
+                            try
+                            {
+                                await Task.Delay(25000, hbCts.Token);
+                                string hbJson = JsonSerializer.Serialize(new
+                                {
+                                    topic = "phoenix",
+                                    @event = "heartbeat",
+                                    payload = new { },
+                                    @ref = "hb_" + hbRef++
+                                });
+                                byte[] hbBytes = Encoding.UTF8.GetBytes(hbJson);
+                                await ws.SendAsync(new ArraySegment<byte>(hbBytes), WebSocketMessageType.Text, true, hbCts.Token);
+                            }
+                            catch
+                            {
+                                break;
+                            }
+                        }
+                    }, hbCts.Token);
+
+                    using MemoryStream msgStream = new MemoryStream();
+                    while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+                    {
+                        WebSocketReceiveResult result = await ws.ReceiveAsync(new ArraySegment<byte>(recvBuf), ct);
+                        if (result.MessageType == WebSocketMessageType.Close)
+                        {
+                            break;
+                        }
+                        if (result.Count > 0)
+                        {
+                            msgStream.Write(recvBuf, 0, result.Count);
+                        }
+                        if (!result.EndOfMessage) continue;
+
+                        string text = Encoding.UTF8.GetString(msgStream.ToArray());
+                        msgStream.SetLength(0);
+                        if (string.IsNullOrWhiteSpace(text)) continue;
+
+                        try
+                        {
+                            using JsonDocument doc = JsonDocument.Parse(text);
+                            JsonElement root = doc.RootElement;
+                            string evtName = root.TryGetProperty("event", out JsonElement eEl) ? (eEl.GetString() ?? "") : "";
+                            if (string.Equals(evtName, "postgres_changes", StringComparison.OrdinalIgnoreCase))
+                            {
+                                DateTime now = DateTime.UtcNow;
+                                if ((now - lastRealtimeTriggerUtc).TotalMilliseconds >= 350)
+                                {
+                                    lastRealtimeTriggerUtc = now;
+                                    MembersRealtimeChanged?.Invoke(this, EventArgs.Empty);
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch
+                {
+                    // Reintento silencioso tras desconexión de Realtime
+                }
+                finally
+                {
+                    try { hbCts?.Cancel(); hbCts?.Dispose(); } catch { }
+                    try { ws?.Dispose(); } catch { }
+                }
+
+                if (!ct.IsCancellationRequested)
+                {
+                    try { await Task.Delay(5000, ct); } catch { break; }
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            StopRealtimeMembersSubscription();
+            try { http?.Dispose(); } catch { }
+            try { checkinFlushLock?.Dispose(); } catch { }
         }
     }
 }

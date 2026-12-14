@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -19,7 +20,9 @@ namespace JsoRecepcion
         private readonly FingerprintService fingerprint;
         private readonly AppConfig config;
         private readonly System.Windows.Forms.Timer cloudSyncTimer;
+        private readonly System.Windows.Forms.Timer offlineFlushTimer;
         private readonly System.Windows.Forms.Timer hardwareStatusTimer;
+        private readonly SemaphoreSlim cloudSyncSemaphore = new SemaphoreSlim(1, 1);
         private CoreWebView2Environment sharedWebViewEnv;
         private SecondMonitorForm secondMonitorForm;
         private bool webReady;
@@ -50,11 +53,19 @@ namespace JsoRecepcion
             };
             Controls.Add(webView);
 
+            // Recargar caché RAM de plantillas DPFPTemplate de Supabase cada 60 segundos
             cloudSyncTimer = new System.Windows.Forms.Timer
             {
-                Interval = Math.Max(5000, config.syncIntervalSeconds * 1000)
+                Interval = 60000
             };
             cloudSyncTimer.Tick += async (_, _) => await RunBackgroundSyncAsync();
+
+            // Reintentar subida en segundo plano de check-ins pendientes guardados offline
+            offlineFlushTimer = new System.Windows.Forms.Timer
+            {
+                Interval = 15000
+            };
+            offlineFlushTimer.Tick += (_, _) => _ = Task.Run(() => syncService.FlushPendingOpsAsync());
 
             hardwareStatusTimer = new System.Windows.Forms.Timer
             {
@@ -102,6 +113,7 @@ namespace JsoRecepcion
             FormClosing += (_, _) =>
             {
                 try { cloudSyncTimer.Stop(); } catch { }
+                try { offlineFlushTimer.Stop(); } catch { }
                 try { hardwareStatusTimer.Stop(); } catch { }
                 try
                 {
@@ -113,8 +125,14 @@ namespace JsoRecepcion
                     }
                 }
                 catch { }
+                try { syncService.Dispose(); } catch { }
                 try { fingerprint.Dispose(); } catch { }
                 try { webView.Dispose(); } catch { }
+            };
+
+            syncService.MembersRealtimeChanged += async (_, _) =>
+            {
+                await RunBackgroundSyncAsync();
             };
 
             fingerprint.FingerprintVerified += async (_, e) =>
@@ -224,10 +242,12 @@ namespace JsoRecepcion
                 );
             }
 
-            // 3) Sincronizar caché de socios con Supabase en segundo plano y emitir HARDWARE_STATUS cada 3s
+            // 3) Sincronizar caché RAM con Supabase, suscribir Realtime de public.members y emitir HARDWARE_STATUS
             hardwareStatusTimer.Start();
+            syncService.StartRealtimeMembersSubscription();
             await RunBackgroundSyncAsync();
             cloudSyncTimer.Start();
+            offlineFlushTimer.Start();
         }
 
         private void ReloadWebApp()
@@ -241,15 +261,24 @@ namespace JsoRecepcion
 
         private async Task RunBackgroundSyncAsync()
         {
+            if (!await cloudSyncSemaphore.WaitAsync(0))
+            {
+                return;
+            }
             try
             {
                 bool synced = await syncService.SyncFromSupabaseAsync();
                 if (synced)
                 {
                     fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
+                    PostHardwareStatus();
                 }
             }
             catch { }
+            finally
+            {
+                cloudSyncSemaphore.Release();
+            }
         }
 
         private void HandleWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -293,6 +322,7 @@ namespace JsoRecepcion
 
                     case "SYNC_TEMPLATES":
                     case "RELOAD_TEMPLATES":
+                    case "MEMBERS_REALTIME_CHANGED":
                         _ = Task.Run(async () =>
                         {
                             await RunBackgroundSyncAsync();
@@ -554,30 +584,40 @@ namespace JsoRecepcion
                     .GetCachedMembersSnapshot()
                     .FirstOrDefault(x => string.Equals(x.id, e.MemberId, StringComparison.OrdinalIgnoreCase));
 
-                bool isActive = IsMemberActive(m);
+                string expiresAt = m != null
+                    ? (!string.IsNullOrWhiteSpace(m.expiry_date) ? m.expiry_date : (m.expires_at ?? ""))
+                    : (e.ExpiryDate ?? "");
+                string resolvedStatus = m != null ? (m.status ?? "active") : (e.MemberStatus ?? "active");
+                bool isActive = m != null
+                    ? FingerprintService.IsExpiryValidLocal(resolvedStatus, expiresAt)
+                    : e.IsActive;
+
                 string resolvedName = !string.IsNullOrWhiteSpace(m?.name)
                     ? m.name
                     : (!string.IsNullOrWhiteSpace(e.MemberName) ? e.MemberName : "Socio");
+                string resolvedGymId = !string.IsNullOrWhiteSpace(m?.gym_id)
+                    ? m.gym_id
+                    : (!string.IsNullOrWhiteSpace(e.GymId) ? e.GymId : config.gymId);
 
-                // Apertura instantánea del torniquete directo desde C# (< 50ms) sin esperar red ni React
+                // Apertura instantánea del torniquete + cola persistente offline con UUID antes de subir en Task.Run
+                string checkinUuid = "";
                 if (isActive)
                 {
                     _ = ExecuteTurnstileAsync(config.comPort, config.baudRate, config.pulseMs, config.serialCommand, "");
-                    if (!webReady)
-                    {
-                        _ = syncService.UploadCheckinAsync(e.MemberId, resolvedName, m?.gym_id ?? config.gymId, "fingerprint");
-                    }
+                    checkinUuid = syncService.QueueCheckinAndUploadInBackground(
+                        e.MemberId,
+                        resolvedName,
+                        resolvedGymId,
+                        "fingerprint"
+                    );
                 }
-
-                string expiresAt = !string.IsNullOrWhiteSpace(m?.expires_at)
-                    ? m.expires_at
-                    : (m?.expiry_date ?? "");
 
                 PostMessageToWeb(new
                 {
                     type = "FINGERPRINT_MATCH",
                     matched = true,
                     gateOpened = isActive,
+                    checkinId = checkinUuid,
                     memberId = e.MemberId,
                     memberName = resolvedName,
                     active = isActive,
@@ -585,13 +625,13 @@ namespace JsoRecepcion
                     {
                         id = e.MemberId,
                         name = resolvedName,
-                        phone = m?.phone ?? "",
+                        phone = !string.IsNullOrWhiteSpace(m?.phone) ? m.phone : (e.Phone ?? ""),
                         fingerprint_id = !string.IsNullOrWhiteSpace(m?.fingerprint_id) ? m.fingerprint_id : e.MemberId,
-                        status = m?.status ?? "active",
+                        status = resolvedStatus,
                         expires_at = expiresAt,
                         expiry_date = expiresAt,
-                        plan = m?.plan ?? "Mensualidad",
-                        streak = m?.streak ?? 0
+                        plan = !string.IsNullOrWhiteSpace(m?.plan) ? m.plan : (e.Plan ?? "Mensualidad"),
+                        streak = m != null ? m.streak : e.Streak
                     },
                     fpHash = e.FpHash,
                     huellaId = e.HuellaId,
@@ -963,18 +1003,8 @@ namespace JsoRecepcion
         private static bool IsMemberActive(MemberCacheEntry m)
         {
             if (m == null) return false;
-            string s = (m.status ?? "").Trim().ToLowerInvariant();
-            if (s == "inactive" || s == "inactivo" || s == "suspended" || s == "suspendido") return false;
-            string expRaw = !string.IsNullOrWhiteSpace(m.expires_at) ? m.expires_at : m.expiry_date;
-            if (!string.IsNullOrWhiteSpace(expRaw))
-            {
-                string part = expRaw.Length >= 10 ? expRaw.Substring(0, 10) : expRaw.Trim();
-                if (DateTime.TryParse(part, out DateTime exp))
-                {
-                    return exp.Date >= DateTime.Today;
-                }
-            }
-            return true;
+            string expRaw = !string.IsNullOrWhiteSpace(m.expiry_date) ? m.expiry_date : m.expires_at;
+            return FingerprintService.IsExpiryValidLocal(m.status, expRaw);
         }
     }
 }

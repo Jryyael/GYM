@@ -18,8 +18,8 @@ if (Test-Path $PublishDir) { Remove-Item -Recurse -Force $PublishDir }
 if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
-Write-Host 'Publicando JSO-Recepcion.exe (.NET 8 win-x64 self-contained single-file)...' -ForegroundColor Cyan
-& dotnet publish (Join-Path $ScriptDir 'JSO-Recepcion.csproj') -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $PublishDir
+Write-Host 'Publicando JSO-Recepcion.exe (.NET 8 win-x86 / 32-bit self-contained single-file)...' -ForegroundColor Cyan
+& dotnet publish (Join-Path $ScriptDir 'JSO-Recepcion.csproj') -c Release -r win-x86 --self-contained true -p:PlatformTarget=x86 -p:Prefer32Bit=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $PublishDir
 if ($LASTEXITCODE -ne 0) {
   throw ('dotnet publish fallo con codigo ' + $LASTEXITCODE)
 }

@@ -39,6 +39,9 @@ namespace JsoRecepcion
         public string expiry_date { get; set; }
         public string expires_at { get; set; } = "";
         public int streak { get; set; }
+        public int best_streak { get; set; }
+        public string last_checkin { get; set; } = "";
+        public string photo_url { get; set; } = "";
         public string fingerprint_id { get; set; } = "";
         public string fingerprint_template { get; set; } = "";
         public string fingerprint_template_alt { get; set; } = "";
