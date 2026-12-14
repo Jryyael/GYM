@@ -9,7 +9,7 @@ import {
   syncNativeMembersCache,
   waitForBridgeNextScan,
 } from './hardwareBridge';
-import { enrichMember } from '../utils/memberEnrich';
+import { enrichMember, getMexicoDateString } from '../utils/memberEnrich';
 
 export const SampleFormat = {
   Intermediate: 'Intermediate',
@@ -35,6 +35,9 @@ export interface IndexedRamFingerprint {
   status: string;
   expiryDate: string;
   allowed: boolean;
+  photoUrl?: string;
+  streak?: number;
+  bestStreak?: number;
 }
 
 export interface FingerprintReaderState {
@@ -152,7 +155,25 @@ class FingerprintSingletonService {
   private startPromise: Promise<FingerprintReaderState> | null = null;
   private autoBootReleaseAttempted = false;
   private lastVerifyCaptureAt = 0;
+  private isEnrolling = false;
   private onReaderConnectedSyncHandler: (() => Promise<void> | void) | null = null;
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('jso:enrollment-active', (evt: Event) => {
+        const active = Boolean((evt as CustomEvent<{ active?: boolean }>)?.detail?.active);
+        this.isEnrolling = active;
+      });
+    }
+  }
+
+  setEnrolling(active: boolean): void {
+    this.isEnrolling = Boolean(active);
+  }
+
+  isEnrollmentInProgress(): boolean {
+    return this.isEnrolling;
+  }
 
   getState(): FingerprintReaderState {
     return { ...this.state };
@@ -418,7 +439,7 @@ class FingerprintSingletonService {
             this.applyBridgeStatusSnapshot(nativeSt);
           },
           onFingerprintMatch: (evt) => {
-            if (this.isInVerifyCooldown()) {
+            if (this.isEnrolling || this.isInVerifyCooldown()) {
               return;
             }
             this.sseDeliveredOrConnected = true;
@@ -432,6 +453,9 @@ class FingerprintSingletonService {
             });
           },
           onScan: (evt) => {
+            if (this.isEnrolling && evt?.mode !== 'enroll') {
+              return;
+            }
             if (evt?.mode !== 'enroll' && this.isInVerifyCooldown()) {
               return;
             }
@@ -696,20 +720,26 @@ class FingerprintSingletonService {
     const nextMembersMap = new Map<string, Record<string, any>>();
     const membersForNative: Record<string, any>[] = [];
 
+    const todayMexicoISO = getMexicoDateString();
+
     for (const rawMember of membersArr) {
       if (!rawMember?.id) continue;
       const memberId = String(rawMember.id).trim();
       const enriched = enrichMember(rawMember);
-      const allowed =
-        enriched.estadoVencimiento !== 'vencido' ||
-        (Boolean(graceRuleEnabled) && enriched.diasVencido <= (Number(graceDaysLimit) || 1));
-      const memberName = String(rawMember.nombre || rawMember.name || 'Socio').trim();
-      const phone = String(rawMember.telefono || rawMember.phone || '').trim();
       const expiryDate = String(
         rawMember.fechaVencimiento || rawMember.expiry_date || rawMember.expires_at || ''
       ).slice(0, 10);
+      const hasValidMexicoExpiry = expiryDate ? expiryDate >= todayMexicoISO : true;
+      const allowed =
+        (enriched.estadoVencimiento !== 'vencido' && hasValidMexicoExpiry) ||
+        (Boolean(graceRuleEnabled) && enriched.diasVencido <= (Number(graceDaysLimit) || 1));
+      const memberName = String(rawMember.nombre || rawMember.name || 'Socio').trim();
+      const phone = String(rawMember.telefono || rawMember.phone || '').trim();
       const status = String(rawMember.status || rawMember.estado || 'active');
       const fpId = String(rawMember.fingerprint_id || rawMember.huellaId || memberId).trim();
+      const photoUrl = String(rawMember.photo_url || rawMember.foto || '').trim();
+      const streak = Number(rawMember.streak) || 0;
+      const bestStreak = Number(rawMember.best_streak) || 0;
 
       const memberExtras = [
         ...(Array.isArray(rawMember.memberFingerprints) ? rawMember.memberFingerprints : []),
@@ -741,6 +771,9 @@ class FingerprintSingletonService {
           status,
           expiryDate,
           allowed,
+          photoUrl,
+          streak,
+          bestStreak,
         });
       };
 

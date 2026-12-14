@@ -78,7 +78,14 @@ export default function MemberFormModal({
   const [estaturaCm, setEstaturaCm] = useState(
     member?.estaturaCm ? String(member.estaturaCm) : ''
   );
-  const [fechaVencimiento, setFechaVencimiento] = useState(member?.fechaVencimiento || '');
+  const [fechaVencimiento, setFechaVencimiento] = useState(() => {
+    const raw = String(member?.expiry_date || member?.fechaVencimiento || '').trim();
+    return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : '';
+  });
+  const [status, setStatus] = useState(() => {
+    const raw = String(member?.status || member?.estado || 'active').trim().toLowerCase();
+    return raw === 'inactive' || raw === 'inactivo' ? 'inactive' : 'active';
+  });
 
   const [cobrarAhora, setCobrarAhora] = useState(true);
   const [feeType, setFeeType] = useState(availablePlans[0]?.name || 'Mensualidad');
@@ -157,6 +164,12 @@ export default function MemberFormModal({
       return;
     }
 
+    const cleanExpiryDate = String(fechaVencimiento || '').trim().slice(0, 10);
+    if (isEditing && cleanExpiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanExpiryDate)) {
+      setError('La fecha de vencimiento debe tener formato YYYY-MM-DD.');
+      return;
+    }
+
     if (submitLockRef.current || isSubmitting) return;
     submitLockRef.current = true;
     setIsSubmitting(true);
@@ -190,7 +203,11 @@ export default function MemberFormModal({
             ? Math.min(250, Math.max(100, Math.round(Number(estaturaCm))))
             : null,
         ...(isEditing
-          ? { fechaVencimiento }
+          ? {
+              fechaVencimiento: cleanExpiryDate,
+              expiry_date: cleanExpiryDate,
+              status,
+            }
           : {
               cobrarAhora,
               feeType,
@@ -464,7 +481,7 @@ export default function MemberFormModal({
           />
 
           {isEditing ? (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
                   ID Huella (DigitalPersona)
@@ -487,6 +504,19 @@ export default function MemberFormModal({
                   onChange={(e) => setFechaVencimiento(e.target.value)}
                   className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
                 />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                  Estatus
+                </label>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                >
+                  <option value="active">Activo</option>
+                  <option value="inactive">Inactivo / Suspendido</option>
+                </select>
               </div>
             </div>
           ) : (

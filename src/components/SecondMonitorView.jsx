@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   CheckCircle2,
@@ -26,6 +26,7 @@ import {
   JSO_CHECKIN_CHANNEL_NAME,
   LAST_CHECKIN_STORAGE_KEY,
   isNativeWebView2,
+  subscribeBridgeEvents,
 } from '../services/hardwareBridge.js';
 
 function getMemberInitials(fullName = '') {
@@ -210,7 +211,12 @@ export default function SecondMonitorView({
   onOpenTurnstile,
   onOpenTab,
 }) {
-  const [state, setState] = useState(() => initialState || loadGymState());
+  const [state, setState] = useState(() => {
+    const init = initialState || loadGymState();
+    return init ? { ...init, lastCheckinDisplay: null } : init;
+  });
+  const lastShownEventIdRef = useRef('');
+  const lastShownMemberHitRef = useRef({ memberId: '', at: 0 });
   const [streamConnected, setStreamConnected] = useState(false);
   const [registroActivo, setRegistroActivo] = useState(true);
   const [activeCenterTab, setActiveCenterTab] = useState('rutina'); // 'rutina' | 'muestras'
@@ -236,20 +242,15 @@ export default function SecondMonitorView({
     if (channel) {
       channel.onmessage = (event) => {
         if (event?.data?.type === 'SYNC_STATE' && event.data.payload) {
-          setState((prev) => {
-            if (!registroActivo && event.data.payload.lastCheckinDisplay) {
-              return {
-                ...event.data.payload,
-                lastCheckinDisplay: prev.lastCheckinDisplay,
-              };
-            }
-            return event.data.payload;
-          });
+          setState((prev) => ({
+            ...event.data.payload,
+            lastCheckinDisplay: prev?.lastCheckinDisplay || null,
+          }));
         } else if (event?.data?.type === 'SYNC') {
           const next = loadGymState();
           setState((prev) => ({
             ...next,
-            lastCheckinDisplay: registroActivo ? next.lastCheckinDisplay : prev.lastCheckinDisplay,
+            lastCheckinDisplay: prev?.lastCheckinDisplay || null,
           }));
         }
       };
@@ -264,10 +265,82 @@ export default function SecondMonitorView({
         ? new BroadcastChannel(JSO_CHECKIN_CHANNEL_NAME)
         : null;
 
-    const applyJsoCheckinEvent = (rawEvt) => {
-      if (!registroActivo) return;
-      const converted = convertJsoCheckinToDisplay(rawEvt);
+    // Sembrar lastShownEventId al montar sin disparar bienvenida fantasma de eventos previos
+    if (!lastShownEventIdRef.current) {
+      try {
+        const prevDisplay = initialState?.lastCheckinDisplay;
+        if (prevDisplay) {
+          lastShownEventIdRef.current = String(
+            prevDisplay.eventId ||
+              prevDisplay.event_id ||
+              prevDisplay.id ||
+              prevDisplay.timestamp ||
+              ''
+          ).trim();
+        }
+        const savedLast =
+          window.localStorage?.getItem(LAST_CHECKIN_STORAGE_KEY) ||
+          window.localStorage?.getItem(JSO_CHECKIN_CHANNEL_NAME);
+        if (savedLast) {
+          const parsedLast = JSON.parse(savedLast);
+          const seedId = String(
+            parsedLast?.eventId ||
+              parsedLast?.event_id ||
+              parsedLast?.id ||
+              parsedLast?.timestamp ||
+              ''
+          ).trim();
+          if (seedId) {
+            lastShownEventIdRef.current = seedId;
+          }
+        }
+      } catch {
+        // ignore storage seed errors
+      }
+    }
+
+    const applyJsoCheckinEvent = (rawEvt, { source = 'bridge' } = {}) => {
+      if (!registroActivo || !rawEvt || typeof rawEvt !== 'object') return;
+      const nowMs = Date.now();
+      const evtTs = Number(rawEvt.timestamp || rawEvt.created_at_ms) || 0;
+      if (evtTs > 0 && nowMs - evtTs > 20000) {
+        return;
+      }
+      const rawMemberId = String(rawEvt.memberId || rawEvt.member_id || rawEvt.member?.id || '').trim();
+      const eventId = String(
+        rawEvt.eventId ||
+          rawEvt.event_id ||
+          rawEvt.id ||
+          rawEvt.checkinId ||
+          (rawMemberId && evtTs ? `${rawMemberId}:${evtTs}` : '')
+      ).trim();
+
+      if (eventId && eventId === lastShownEventIdRef.current) {
+        return;
+      }
+      if (
+        source === 'supabase' &&
+        rawMemberId &&
+        lastShownMemberHitRef.current.memberId === rawMemberId &&
+        nowMs - lastShownMemberHitRef.current.at < 4500
+      ) {
+        return;
+      }
+
+      const converted = convertJsoCheckinToDisplay({
+        ...rawEvt,
+        eventId: eventId || `evt-${nowMs}`,
+        timestamp: evtTs || nowMs,
+      });
       if (!converted) return;
+
+      if (eventId) {
+        lastShownEventIdRef.current = eventId;
+      }
+      if (rawMemberId) {
+        lastShownMemberHitRef.current = { memberId: rawMemberId, at: nowMs };
+      }
+
       setState((prev) => ({
         ...prev,
         lastCheckinDisplay: converted,
@@ -287,13 +360,13 @@ export default function SecondMonitorView({
               msg.active === false
                 ? 'Membresía vencida'
                 : 'Acceso concedido · Puerta abierta',
-            timestamp: Date.now(),
+            timestamp: Number(msg.timestamp) || Date.now(),
           });
         } else if (msg.matched === false) {
           applyJsoCheckinEvent({
             status: 'unknown',
             motivo: 'Huella nueva detectada · Pendiente de vinculación',
-            timestamp: Date.now(),
+            timestamp: Number(msg.timestamp) || Date.now(),
           });
         }
       } else if (msg.type === 'CHECKIN_DISPLAY') {
@@ -312,6 +385,63 @@ export default function SecondMonitorView({
       }
     }
 
+    // Suscripción pasiva al puente local (localhost:5000 SSE/WS) sin inicializar el lector USB
+    const unsubscribeBridge = subscribeBridgeEvents({
+      onReconnectState: (online) => {
+        if (online) setStreamConnected(true);
+      },
+      onStatus: (nativeSt) => {
+        if (!nativeSt || typeof nativeSt !== 'object') return;
+        setStreamConnected(true);
+        setState((prev) => ({
+          ...prev,
+          gymConfig: {
+            ...prev.gymConfig,
+            usbReader: {
+              ...(prev.gymConfig?.usbReader || {}),
+              conectado: Boolean(
+                nativeSt?.fingerprintConnected ?? nativeSt?.hardware?.lector?.connected
+              ),
+              puerto: nativeSt?.readerLabel || prev.gymConfig?.usbReader?.puerto || 'U.are.U 4500',
+            },
+            turnstileUsb: {
+              ...(prev.gymConfig?.turnstileUsb || {}),
+              conectado: Boolean(
+                nativeSt?.turnstileConnected ?? nativeSt?.hardware?.torniquete?.connected
+              ),
+              puerto:
+                nativeSt?.turnstilePort ||
+                nativeSt?.hardware?.torniquete?.port ||
+                prev.gymConfig?.turnstileUsb?.puerto ||
+                'COM5',
+            },
+          },
+        }));
+      },
+      onCheckinDisplay: (evt) => {
+        setStreamConnected(true);
+        applyJsoCheckinEvent(evt, { source: 'bridge' });
+      },
+      onFingerprintMatch: (evt) => {
+        if (!evt || typeof evt !== 'object') return;
+        setStreamConnected(true);
+        if (evt.matched && (evt.memberId || evt.member?.id)) {
+          applyJsoCheckinEvent(
+            {
+              ...evt,
+              status: evt.allowed === false || evt.active === false ? 'denied' : 'granted',
+              motivo:
+                evt.allowed === false || evt.active === false
+                  ? evt.reason || evt.motivo || 'Membresía vencida'
+                  : evt.motivo || 'Acceso concedido · Puerta abierta',
+              timestamp: Number(evt.timestamp) || Date.now(),
+            },
+            { source: 'bridge' }
+          );
+        }
+      },
+    });
+
     let supabaseCheckinsChannel = null;
     try {
       const supaClient = getSupabaseClient();
@@ -329,13 +459,17 @@ export default function SecondMonitorView({
                 return;
               }
               setStreamConnected(true);
-              applyJsoCheckinEvent({
-                memberId: row.member_id || '',
-                nombre: row.member_name || row.member_nombre || 'Socio',
-                status: row.permitido === false ? 'denied' : 'granted',
-                motivo: row.motivo || 'Check-in confirmado en vivo',
-                timestamp: Date.now(),
-              });
+              applyJsoCheckinEvent(
+                {
+                  eventId: row.id ? String(row.id) : '',
+                  memberId: row.member_id || '',
+                  nombre: row.member_name || row.member_nombre || 'Socio',
+                  status: row.permitido === false ? 'denied' : 'granted',
+                  motivo: row.motivo || 'Check-in confirmado en vivo',
+                  timestamp: row.created_at ? Date.parse(row.created_at) || Date.now() : Date.now(),
+                },
+                { source: 'supabase' }
+              );
             }
           )
           .subscribe();
@@ -355,21 +489,6 @@ export default function SecondMonitorView({
       };
     }
 
-    try {
-      const savedLast =
-        window.localStorage?.getItem(LAST_CHECKIN_STORAGE_KEY) ||
-        window.localStorage?.getItem(JSO_CHECKIN_CHANNEL_NAME);
-      if (savedLast) {
-        const parsedLast = JSON.parse(savedLast);
-        const existingTs = Number(state?.lastCheckinDisplay?.timestamp) || 0;
-        if (parsedLast && (!existingTs || Number(parsedLast.timestamp) > existingTs)) {
-          applyJsoCheckinEvent(parsedLast);
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
-
     const onStorage = (e) => {
       if (
         (e?.key === LAST_CHECKIN_STORAGE_KEY || e?.key === JSO_CHECKIN_CHANNEL_NAME) &&
@@ -383,21 +502,29 @@ export default function SecondMonitorView({
         }
       }
       const next = loadGymState();
-      setState((prev) => {
-        if (!registroActivo) {
-          return {
-            ...next,
-            lastCheckinDisplay: prev.lastCheckinDisplay,
-          };
-        }
-        return next;
-      });
+      setState((prev) => ({
+        ...next,
+        lastCheckinDisplay: prev?.lastCheckinDisplay || null,
+      }));
     };
     window.addEventListener('storage', onStorage);
 
     const unsubscribeStream = subscribeAccessStream({
       onSnapshot: (snap) => {
         setStreamConnected(true);
+        // Al reconectar/snapshot inicial, sembrar eventId sin pintar tarjeta vieja fantasma
+        if (snap?.lastCheckinDisplay && !lastShownEventIdRef.current) {
+          const snapEvtId = String(
+            snap.lastCheckinDisplay.eventId ||
+              snap.lastCheckinDisplay.event_id ||
+              snap.lastCheckinDisplay.id ||
+              snap.lastCheckinDisplay.timestamp ||
+              ''
+          ).trim();
+          if (snapEvtId) {
+            lastShownEventIdRef.current = snapEvtId;
+          }
+        }
         setState((prev) => ({
           ...prev,
           gymConfig: {
@@ -406,15 +533,19 @@ export default function SecondMonitorView({
             usbReader: snap?.usbReader || prev.gymConfig.usbReader,
             turnstileUsb: snap?.turnstileUsb || prev.gymConfig.turnstileUsb,
           },
-          lastCheckinDisplay:
-            registroActivo && snap?.lastCheckinDisplay
-              ? snap.lastCheckinDisplay
-              : prev.lastCheckinDisplay,
+          lastCheckinDisplay: prev?.lastCheckinDisplay || null,
         }));
       },
       onCheckin: (event) => {
         setStreamConnected(true);
         if (!registroActivo) return;
+        const incomingDisplay = event?.display || null;
+        if (incomingDisplay) {
+          applyJsoCheckinEvent({
+            ...incomingDisplay,
+            eventId: event?.eventId || incomingDisplay.eventId || incomingDisplay.timestamp,
+          });
+        }
         setState((prev) => ({
           ...prev,
           gymConfig: {
@@ -426,7 +557,6 @@ export default function SecondMonitorView({
             : event?.checkinEntry
             ? [event.checkinEntry, ...(prev.checkins || [])].slice(0, 40)
             : prev.checkins,
-          lastCheckinDisplay: event?.display || prev.lastCheckinDisplay,
         }));
       },
       onMonitorStatus: (statusPayload) => {
@@ -478,6 +608,7 @@ export default function SecondMonitorView({
         } catch {}
       }
       window.removeEventListener('storage', onStorage);
+      unsubscribeBridge();
       unsubscribeStream();
     };
   }, [registroActivo]);

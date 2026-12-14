@@ -6,6 +6,7 @@ import {
   deleteNativeMemberFingerprint,
   getBridgeStatus,
   isNativeWebView2,
+  setBridgeListenerMode,
   subscribeBridgeEvents,
 } from '../services/hardwareBridge';
 
@@ -76,7 +77,7 @@ export default function FingerprintCaptureBox({
     if (!isReading) {
       if (value) {
         setStep(3);
-        setStatusMessage('Huella registrada correctamente ✓');
+        setStatusMessage('Huella vinculada ✓ (100%)');
       } else if (step >= 3) {
         setStep(0);
         setStatusMessage(DEFAULT_MESSAGE);
@@ -147,6 +148,7 @@ export default function FingerprintCaptureBox({
     setHardwareNote('');
     setStatusMessage('Coloca el dedo en el lector U.are.U 4500 (toque 1 de 3)...');
     notifyEnrollmentActive(true);
+    setBridgeListenerMode('enroll').catch(() => {});
 
     const unsubEvents = subscribeBridgeEvents({
       onScan: (evt) => {
@@ -168,7 +170,7 @@ export default function FingerprintCaptureBox({
           setStep(prog);
           setStatusMessage(
             prog >= 3
-              ? 'Huella registrada correctamente ✓ (3/3)'
+              ? 'Huella vinculada ✓ (100%)'
               : `Lectura ${prog} de 3 capturada ✓ Coloca el dedo nuevamente...`
           );
           setHardwareNote(`Enrolamiento biométrico ${prog}/3 (DPFP Template)`);
@@ -177,12 +179,17 @@ export default function FingerprintCaptureBox({
     });
 
     // 1) Captura nativa 3 toques (DPFP.Template) en J$O Recepción
-    const bridgeCap = await captureBridgeFingerprint({
-      memberId,
-      signal: controller.signal,
-    });
-    unsubEvents();
-    notifyEnrollmentActive(false);
+    let bridgeCap;
+    try {
+      bridgeCap = await captureBridgeFingerprint({
+        memberId,
+        signal: controller.signal,
+      });
+    } finally {
+      unsubEvents();
+      notifyEnrollmentActive(false);
+      setBridgeListenerMode('verify').catch(() => {});
+    }
 
     if (!mountedRef.current || controller.signal.aborted || bridgeCap?.aborted) {
       setIsReading(false);
@@ -197,7 +204,7 @@ export default function FingerprintCaptureBox({
       const nextHuellaId =
         memberId || bridgeCap.huellaId || `FP-${Date.now().toString().slice(-6)}`;
       setStep(3);
-      setStatusMessage('Huella registrada correctamente ✓ (3/3)');
+      setStatusMessage('Huella vinculada ✓ (100%)');
       setHardwareNote(`Plantilla binaria DPFP (.fpt) vinculada a ${nextHuellaId}.`);
       onChange?.(nextHuellaId, bridgeLectorLabel || activePort, {
         huellaTemplate: validBridgeTpl,

@@ -173,7 +173,10 @@ export function buildMemberCloudRow(
     email: member.email || member.correo || '',
     emergency_contact: member.emergency_contact || member.contactoEmergencia || '',
     notes: member.notes || member.notasRecomendacion || '',
-    expiry_date: member.expiry_date || member.fechaVencimiento || null,
+    expiry_date: (() => {
+      const rawExp = String(member.expiry_date ?? member.fechaVencimiento ?? '').trim();
+      return /^\d{4}-\d{2}-\d{2}/.test(rawExp) ? rawExp.slice(0, 10) : null;
+    })(),
     streak: Number(member.streak ?? member.rachaActual ?? member.asistenciasTotales ?? 0) || 0,
     best_streak: Math.max(
       Number(member.best_streak ?? member.rachaHistorica ?? 0) || 0,
@@ -643,7 +646,8 @@ export async function insertMemberToCloud(
  */
 export async function updateMemberProfileInCloud(
   member: Record<string, any>,
-  gymStateOrConfig: Record<string, any> = {}
+  gymStateOrConfig: Record<string, any> = {},
+  options: { strictUpdate?: boolean } = {}
 ): Promise<{
   ok: boolean;
   data?: Record<string, any> | null;
@@ -683,7 +687,7 @@ export async function updateMemberProfileInCloud(
       error = retry.error;
     }
 
-    if (error && error.code === 'PGRST116') {
+    if (error && error.code === 'PGRST116' && !options?.strictUpdate) {
       const ins = await upsertMemberToCloud(member, gymStateOrConfig);
       return {
         ok: ins.ok,
@@ -696,7 +700,10 @@ export async function updateMemberProfileInCloud(
 
     if (error || !data) {
       const code = error?.code || 'MEMBER_UPDATE_ERROR';
-      const msg = error?.message || `No se encontró al socio (${targetId}) en Supabase.`;
+      const msg =
+        error?.code === 'PGRST116'
+          ? `Supabase no permitió actualizar al socio (${targetId}): fila no encontrada o bloqueada por permisos RLS.`
+          : error?.message || `No se encontró al socio (${targetId}) en Supabase.`;
       lastCloudSyncError = `[${code}] ${msg}`;
       return {
         ok: false,
@@ -1403,11 +1410,13 @@ export async function registerMemberQrCheckinInCloud({
         announcements: annRes?.announcements || [],
         diasApertura: schedulesToDiasApertura(schedRes?.schedules || []),
       });
+      const nextBestStreak = Math.max(Number(memberSnapshot.best_streak || 0), nextStreak);
       await client
         .from('members')
         .update({
           last_checkin: nowIso,
           streak: nextStreak,
+          best_streak: nextBestStreak,
           updated_at: nowIso,
         })
         .eq('id', memberId)
@@ -1544,11 +1553,13 @@ export async function upsertCheckinToCloud(
         announcements: annRes?.announcements || [],
         diasApertura: schedulesToDiasApertura(schedRes?.schedules || []),
       });
+      const nextBestStreak = Math.max(Number(memberSnapshot.best_streak || 0), nextStreak);
       await client
         .from('members')
         .update({
           last_checkin: nowIso,
           streak: nextStreak,
+          best_streak: nextBestStreak,
           updated_at: nowIso,
         })
         .eq('id', memberSnapshot.id);
@@ -1718,6 +1729,104 @@ export async function uploadMemberAvatarToStorageAndCloud({
 /**
  * Sube la tarjeta visual post-rutina al bucket `workout-photos` y registra la sesión en `public.workout_sessions`.
  */
+function getLocalDayBoundsIso() {
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+  const endOfDay = new Date();
+  endOfDay.setHours(23, 59, 59, 999);
+  return {
+    startIso: startOfDay.toISOString(),
+    endIso: endOfDay.toISOString(),
+  };
+}
+
+/**
+ * Registra el cierre de la rutina diaria en `public.workout_sessions` SIN exigir foto (`photo_url: null`).
+ * Verifica el rango del día local para no duplicar si el socio ya finalizó hoy.
+ */
+export async function finalizeWorkoutSessionInCloud({
+  memberId,
+  memberName,
+  gymId = 'default',
+  dayLabel = 'Entrenamiento de hoy',
+  exercisesCompleted = 0,
+  streakAfter = 0,
+  completedAt,
+}: {
+  memberId: string;
+  memberName: string;
+  gymId?: string;
+  dayLabel?: string;
+  exercisesCompleted?: number;
+  streakAfter?: number;
+  completedAt?: string;
+}): Promise<{ ok: boolean; alreadyExists?: boolean; session?: Record<string, any>; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return { ok: false, message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  const nowIso = completedAt || new Date().toISOString();
+  const { startIso, endIso } = getLocalDayBoundsIso();
+
+  try {
+    const { data: existingRows } = await client
+      .from('workout_sessions')
+      .select('*')
+      .eq('member_id', String(memberId))
+      .gte('completed_at', startIso)
+      .lte('completed_at', endIso)
+      .order('completed_at', { ascending: false })
+      .limit(1);
+
+    if (Array.isArray(existingRows) && existingRows.length > 0) {
+      return {
+        ok: true,
+        alreadyExists: true,
+        session: existingRows[0],
+        message: 'Rutina de hoy ya registrada ✓',
+      };
+    }
+
+    const sessionRow = {
+      id: ensureValidUuid(),
+      gym_id: effectiveGymId,
+      member_id: String(memberId),
+      member_name: String(memberName || 'Socio').trim(),
+      day_label: String(dayLabel || 'Entrenamiento de hoy').trim(),
+      exercises_completed: Math.max(0, Math.round(Number(exercisesCompleted) || 0)),
+      photo_url: null,
+      streak_after: Math.max(0, Math.round(Number(streakAfter) || 0)),
+      completed_at: nowIso,
+    };
+
+    const { data, error } = await client
+      .from('workout_sessions')
+      .insert(sessionRow)
+      .select()
+      .single();
+
+    if (error) {
+      return {
+        ok: false,
+        message: `Error guardando cierre en workout_sessions: ${error.message}`,
+      };
+    }
+
+    return {
+      ok: true,
+      alreadyExists: false,
+      session: data || sessionRow,
+      message: 'Rutina de hoy finalizada ✓',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error guardando workout_sessions.',
+    };
+  }
+}
+
 export async function saveWorkoutSessionWithPhotoToCloud({
   blobOrFile,
   memberId,
@@ -1757,10 +1866,57 @@ export async function saveWorkoutSessionWithPhotoToCloud({
           upsert: true,
           contentType: blobOrFile.type || 'image/jpeg',
         });
-      if (!uploadErr) {
-        const { data: pubData } = client.storage.from('workout-photos').getPublicUrl(storagePath);
-        photoUrl = String(pubData?.publicUrl || '').trim();
+      if (uploadErr) {
+        return {
+          ok: false,
+          message: `No se pudo subir la foto a Storage: ${uploadErr.message}`,
+        };
       }
+      const { data: pubData } = client.storage.from('workout-photos').getPublicUrl(storagePath);
+      photoUrl = String(pubData?.publicUrl || '').trim();
+    }
+
+    // Si el socio ya finalizó su rutina hoy sin foto, actualizar esa misma fila en lugar de duplicar
+    const { startIso, endIso } = getLocalDayBoundsIso();
+    const { data: existingToday } = await client
+      .from('workout_sessions')
+      .select('*')
+      .eq('member_id', String(memberId))
+      .gte('completed_at', startIso)
+      .lte('completed_at', endIso)
+      .order('completed_at', { ascending: false })
+      .limit(1);
+
+    if (Array.isArray(existingToday) && existingToday.length > 0 && existingToday[0]?.id) {
+      const targetRow = existingToday[0];
+      const { data: updatedData, error: updateErr } = await client
+        .from('workout_sessions')
+        .update({
+          photo_url: photoUrl || targetRow.photo_url || null,
+          exercises_completed: Math.max(
+            Number(targetRow.exercises_completed) || 0,
+            Math.round(Number(exercisesCompleted) || 0)
+          ),
+          streak_after: Math.max(0, Math.round(Number(streakAfter) || 0)),
+        })
+        .eq('id', targetRow.id)
+        .select()
+        .single();
+
+      if (updateErr) {
+        return {
+          ok: false,
+          photoUrl,
+          message: `Error actualizando foto en workout_sessions: ${updateErr.message}`,
+        };
+      }
+
+      return {
+        ok: true,
+        photoUrl,
+        session: updatedData || { ...targetRow, photo_url: photoUrl },
+        message: 'Foto del entrenamiento publicada en el Muro ✓',
+      };
     }
 
     const sessionRow = {
@@ -1806,7 +1962,7 @@ export async function saveWorkoutSessionWithPhotoToCloud({
 
 /**
  * Descarga las sesiones post-entreno del día en hora local (`public.workout_sessions`) filtradas por `gym_id`
- * junto con sus reacciones 🔥 almacenadas en `public.gym_feedback` (`category = 'workout_fire'`).
+ * que tienen foto publicada (`photo_url` no nulo y no vacío), junto con sus reacciones 🔥.
  */
 export async function fetchWorkoutSessionsWallFromCloud(gymId = 'default'): Promise<{
   ok: boolean;
@@ -1823,6 +1979,8 @@ export async function fetchWorkoutSessionsWallFromCloud(gymId = 'default'): Prom
         .from('workout_sessions')
         .select('*')
         .eq('gym_id', effectiveGymId)
+        .not('photo_url', 'is', null)
+        .neq('photo_url', '')
         .gte('completed_at', startOfDay.toISOString())
         .order('completed_at', { ascending: false })
         .limit(30),

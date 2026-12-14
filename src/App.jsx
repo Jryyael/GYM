@@ -42,6 +42,7 @@ import {
   openBridgeGate,
   openBridgeTurnstile,
   subscribeBridgeEvents,
+  syncBridgeTemplates,
   syncNativeMembersCache,
   syncNativeMemberTemplate,
   verifyBridgeFingerprint,
@@ -4125,7 +4126,9 @@ export default function App() {
 
       if (!isCreate && targetMemberId) {
         if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
-          const cloudRes = await upsertMemberToCloud(cloudMemberPayload, ok);
+          const cloudRes = await updateMemberProfileInCloud(cloudMemberPayload, ok, {
+            strictUpdate: true,
+          });
           if (!cloudRes?.ok) {
             if (cloudRes?.isNetworkError) {
               setCloudReachable(false);
@@ -4134,6 +4137,15 @@ export default function App() {
                 member: cloudMemberPayload,
               });
             } else {
+              // Revertir estado local si Supabase/RLS rechazó la actualización
+              commitGymState(prevStateSnapshot);
+              const revertedScoped = filterCollectionByGymId(
+                prevStateSnapshot?.members || [],
+                activeGymId
+              );
+              scopedMembersRef.current = revertedScoped;
+              fingerprintService.reloadTemplates({ gymId: activeGymId, members: revertedScoped });
+              syncNativeMembersCache(activeGymId, prevStateSnapshot?.members || []);
               const errMsg = cloudRes?.message || 'Supabase rechazó la actualización del socio.';
               setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
               showToast({
@@ -4144,6 +4156,37 @@ export default function App() {
               return { ok: false, message: errMsg };
             }
           } else {
+            if (cloudRes.data) {
+              const verifiedRow = hydrateMemberFromSupabaseRow(cloudRes.data);
+              const reconciledMembers = (ok.members || []).map((m) =>
+                String(m.id) === String(targetMemberId)
+                  ? {
+                      ...m,
+                      ...verifiedRow,
+                      expiry_date:
+                        verifiedRow.expiry_date || cloudRes.data.expiry_date || m.expiry_date || null,
+                      fechaVencimiento:
+                        (verifiedRow.expiry_date || cloudRes.data.expiry_date || m.fechaVencimiento || '').slice(
+                          0,
+                          10
+                        ),
+                      status: cloudRes.data.status || verifiedRow.status || m.status || 'active',
+                    }
+                  : m
+              );
+              commitGymState({ ...ok, members: reconciledMembers });
+              const reconciledScoped = filterCollectionByGymId(reconciledMembers, activeGymId);
+              scopedMembersRef.current = reconciledScoped;
+              fingerprintService.reloadTemplates({
+                gymId: activeGymId,
+                members: reconciledScoped,
+                memberFingerprints: filterCollectionByGymId(ok.memberFingerprints || [], activeGymId),
+                graceRuleEnabled: Boolean(ok.graceRuleEnabled),
+                graceDaysLimit: Number(ok.graceDaysLimit) || 1,
+              });
+              syncNativeMembersCache(activeGymId, reconciledMembers);
+            }
+            syncBridgeTemplates().catch(() => {});
             setCloudSyncBanner({
               ok: true,
               message: cloudRes.message || '✅ Socio actualizado en Supabase',
@@ -4215,6 +4258,7 @@ export default function App() {
               ok: true,
               message: cloudRes.message || '✅ Socio registrado en Supabase',
             });
+            syncBridgeTemplates().catch(() => {});
             if (backendOnline) {
               backendSync.createMember(createPayload);
             }

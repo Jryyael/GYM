@@ -4,9 +4,30 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const { EventEmitter } = require('events');
 const { WebSocketServer } = require('ws');
+
+function getMexicoTodayISO() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Mexico_City',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date(Date.now() - 6 * 3600 * 1000).toISOString().slice(0, 10);
+  }
+}
+
+function generateEventUuid() {
+  try {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  } catch {}
+  return `evt-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
 
 const REQUIRED_DLLS = [
   'DPFPDevNET.dll',
@@ -118,10 +139,14 @@ class JsoBridgeEngine extends EventEmitter {
     this.appRoot = options.appRoot || path.resolve(__dirname, '..');
     this.supabaseConfig = loadSupabaseEnvConfig(this.appRoot);
     this.cachedSupabaseTemplates = [];
+    this.cachedMembersById = new Map();
+    this.pendingCheckinsQueue = [];
     this.configDir =
       options.configDir ||
       path.join(process.env.APPDATA || os.tmpdir(), 'jso-hardware-agent');
     this.configFile = path.join(this.configDir, 'config.json');
+    this.templatesCacheFile = path.join(this.configDir, 'templates_cache.json');
+    this.pendingCheckinsFile = path.join(this.configDir, 'pending_checkins.json');
     this.skipResident = Boolean(options.skipResident || process.env.JSO_SKIP_RESIDENT === '1');
     this.skipReader = Boolean(options.skipReader || process.env.JSO_SKIP_READER === '1');
 
@@ -133,7 +158,10 @@ class JsoBridgeEngine extends EventEmitter {
     this.pendingRequests = new Map();
     this.reqSeq = 0;
     this.hardwareBusy = false;
+    this.isEnrolling = false;
     this.listenerMode = 'verify';
+    this.templateSyncTimer = null;
+    this.checkinFlushTimer = null;
 
     this.state = {
       readerConnected: false,
@@ -168,6 +196,152 @@ class JsoBridgeEngine extends EventEmitter {
     this.lastCooldownedScanAt = 0;
   }
 
+  loadTemplatesCacheFromDisk() {
+    try {
+      fs.mkdirSync(this.configDir, { recursive: true });
+      if (!fs.existsSync(this.templatesCacheFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.templatesCacheFile, 'utf8'));
+      const todayIso = getMexicoTodayISO();
+      const loadedMembers = Array.isArray(parsed?.members) ? parsed.members : [];
+      const memberMap = new Map();
+      for (const m of loadedMembers) {
+        if (m?.id) memberMap.set(String(m.id), m);
+      }
+      const loadedTemplates = Array.isArray(parsed?.templates)
+        ? parsed.templates.map((t) => {
+            const exp = String(t.expiryDate || t.expiry_date || '').slice(0, 10);
+            const statusLow = String(t.status || 'active').trim().toLowerCase();
+            return {
+              ...t,
+              allowed: statusLow !== 'inactive' && statusLow !== 'suspended' && (!exp || exp >= todayIso),
+            };
+          })
+        : [];
+      if (loadedTemplates.length > 0 || loadedMembers.length > 0) {
+        this.cachedMembersById = memberMap;
+        this.cachedSupabaseTemplates = loadedTemplates;
+        this.state.enrolledTemplatesCount = loadedTemplates.length;
+        this.state.lastTemplateSyncAt = parsed.updatedAt || '';
+      }
+    } catch {
+      // ignore cache read error
+    }
+  }
+
+  saveTemplatesCacheToDisk(templates, membersArr) {
+    try {
+      fs.mkdirSync(this.configDir, { recursive: true });
+      fs.writeFileSync(
+        this.templatesCacheFile,
+        JSON.stringify({
+          updatedAt: new Date().toISOString(),
+          templates,
+          members: membersArr,
+        }),
+        'utf8'
+      );
+    } catch {
+      // ignore cache write error
+    }
+  }
+
+  loadPendingCheckinsQueue() {
+    try {
+      fs.mkdirSync(this.configDir, { recursive: true });
+      if (fs.existsSync(this.pendingCheckinsFile)) {
+        const parsed = JSON.parse(fs.readFileSync(this.pendingCheckinsFile, 'utf8'));
+        this.pendingCheckinsQueue = Array.isArray(parsed) ? parsed : [];
+      }
+    } catch {
+      this.pendingCheckinsQueue = [];
+    }
+  }
+
+  savePendingCheckinsQueue() {
+    try {
+      fs.mkdirSync(this.configDir, { recursive: true });
+      fs.writeFileSync(
+        this.pendingCheckinsFile,
+        JSON.stringify(this.pendingCheckinsQueue.slice(0, 500)),
+        'utf8'
+      );
+    } catch {
+      // ignore write error
+    }
+  }
+
+  enqueueIdempotentCheckin(entry = {}) {
+    const id = String(entry.id || generateEventUuid());
+    if (this.pendingCheckinsQueue.some((q) => q.id === id)) return id;
+    this.pendingCheckinsQueue.push({
+      id,
+      gym_id: entry.gym_id || this.supabaseConfig?.gymId || 'black-horse',
+      member_id: entry.member_id || '',
+      member_name: entry.member_name || 'Socio',
+      method: entry.method || 'Huella DigitalPersona U.are.U 4500',
+      created_at: entry.created_at || new Date().toISOString(),
+      nextStreak: typeof entry.nextStreak === 'number' ? entry.nextStreak : null,
+      nextBestStreak: typeof entry.nextBestStreak === 'number' ? entry.nextBestStreak : null,
+    });
+    this.savePendingCheckinsQueue();
+    this.flushCheckinsQueue().catch(() => {});
+    return id;
+  }
+
+  async flushCheckinsQueue() {
+    if (this.pendingCheckinsQueue.length === 0) return;
+    const { url, anonKey } = this.supabaseConfig || {};
+    if (!url || !anonKey) return;
+    const headers = {
+      apikey: anonKey,
+      Authorization: `Bearer ${anonKey}`,
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates',
+    };
+    const remaining = [];
+    for (const item of [...this.pendingCheckinsQueue]) {
+      try {
+        const res = await fetch(`${url}/rest/v1/checkins?on_conflict=id`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            id: item.id,
+            gym_id: item.gym_id,
+            member_id: item.member_id || null,
+            member_name: item.member_name || 'Socio',
+            method: item.method || 'Huella',
+            created_at: item.created_at,
+          }),
+        });
+        if (!res.ok) {
+          remaining.push(item);
+          continue;
+        }
+        if (item.member_id) {
+          const patch = {
+            last_checkin: item.created_at,
+            updated_at: new Date().toISOString(),
+            ...(item.nextStreak !== null ? { streak: item.nextStreak } : {}),
+            ...(item.nextBestStreak !== null ? { best_streak: item.nextBestStreak } : {}),
+          };
+          await fetch(`${url}/rest/v1/members?id=eq.${encodeURIComponent(item.member_id)}`, {
+            method: 'PATCH',
+            headers: {
+              apikey: anonKey,
+              Authorization: `Bearer ${anonKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(patch),
+          }).catch(() => {});
+        }
+      } catch {
+        remaining.push(item);
+      }
+    }
+    this.pendingCheckinsQueue = remaining;
+    this.savePendingCheckinsQueue();
+  }
+
   async loadTemplatesFromSupabase() {
     const { url, anonKey, gymId } = this.supabaseConfig || {};
     if (!url || !anonKey) {
@@ -178,12 +352,13 @@ class JsoBridgeEngine extends EventEmitter {
       Authorization: `Bearer ${anonKey}`,
       Accept: 'application/json',
     };
+    const gymCandidates = Array.from(new Set(['black-horse', 'default', gymId || 'default'].filter(Boolean)));
     try {
-      const cols = 'id,name,phone,gym_id,status,plan,expiry_date,fingerprint_id,fingerprint_template,fingerprint_template_alt';
-      const membersUrl = `${url}/rest/v1/members?select=${cols}&gym_id=eq.${encodeURIComponent(gymId || 'default')}&order=name.asc&limit=5000`;
+      const cols = 'id,name,phone,gym_id,status,plan,expiry_date,streak,best_streak,photo_url,fingerprint_id,fingerprint_template,fingerprint_template_alt';
+      const membersUrl = `${url}/rest/v1/members?select=${cols}&gym_id=in.(${gymCandidates.map(encodeURIComponent).join(',')})&order=name.asc&limit=5000`;
       let res = await fetch(membersUrl, { headers });
       if (!res.ok) {
-        const legacyUrl = `${url}/rest/v1/members?select=id,name,phone,gym_id,status,plan,expiry_date,fingerprint_id,fingerprint_template&order=name.asc&limit=5000`;
+        const legacyUrl = `${url}/rest/v1/members?select=id,name,phone,gym_id,status,plan,expiry_date,streak,photo_url,fingerprint_id,fingerprint_template,fingerprint_template_alt&order=name.asc&limit=5000`;
         res = await fetch(legacyUrl, { headers });
       }
       if (!res.ok) {
@@ -215,7 +390,9 @@ class JsoBridgeEngine extends EventEmitter {
 
       const nextTemplates = [];
       const seenTpl = new Set();
-      const todayIso = new Date().toISOString().slice(0, 10);
+      const memberMap = new Map();
+      const diskMembers = [];
+      const todayIso = getMexicoTodayISO();
 
       for (const row of Array.isArray(rows) ? rows : []) {
         if (!row?.id) continue;
@@ -224,6 +401,21 @@ class JsoBridgeEngine extends EventEmitter {
         const expDate = typeof row.expiry_date === 'string' ? row.expiry_date.slice(0, 10) : '';
         const allowed = statusLow !== 'inactive' && statusLow !== 'suspended' && (!expDate || expDate >= todayIso);
         const fpId = String(row.fingerprint_id || memberId).trim();
+        const memberSnap = {
+          id: memberId,
+          gym_id: row.gym_id || gymId || 'black-horse',
+          name: String(row.name || 'Socio').trim(),
+          photo_url: String(row.photo_url || '').trim(),
+          status: row.status || 'active',
+          plan: row.plan || 'Mensualidad',
+          expiry_date: expDate,
+          streak: Number(row.streak) || 0,
+          best_streak: Number(row.best_streak) || 0,
+          fingerprint_id: fpId,
+          allowed,
+        };
+        memberMap.set(memberId, memberSnap);
+        diskMembers.push(memberSnap);
 
         const pushTpl = (rawTpl, customFpId = fpId) => {
           const clean = String(rawTpl || '').trim();
@@ -234,7 +426,13 @@ class JsoBridgeEngine extends EventEmitter {
           nextTemplates.push({
             memberId,
             id: memberId,
-            memberName: String(row.name || 'Socio').trim(),
+            memberName: memberSnap.name,
+            photoUrl: memberSnap.photo_url,
+            plan: memberSnap.plan,
+            expiryDate: expDate,
+            status: memberSnap.status,
+            streak: memberSnap.streak,
+            best_streak: memberSnap.best_streak,
             huellaId: customFpId || memberId,
             fingerprintId: customFpId || memberId,
             template: clean,
@@ -249,11 +447,13 @@ class JsoBridgeEngine extends EventEmitter {
         }
       }
 
+      this.cachedMembersById = memberMap;
       this.cachedSupabaseTemplates = nextTemplates;
       this.state.enrolledTemplatesCount = nextTemplates.length;
       this.state.lastTemplateSyncAt = new Date().toISOString();
       this.state.lastTemplateSyncError = '';
-      console.log(`[JSO Bridge] Plantillas activas cargadas desde Supabase (${gymId}): ${nextTemplates.length}`);
+      this.saveTemplatesCacheToDisk(nextTemplates, diskMembers);
+      console.log(`[JSO Bridge] Plantillas activas cacheadas (RAM + disco): ${nextTemplates.length}`);
       this.broadcastAll('status', this.getStatusPayload());
       this.emit('state-changed', this.getStatusPayload());
       return { ok: true, count: nextTemplates.length, templates: nextTemplates };
@@ -602,11 +802,15 @@ class JsoBridgeEngine extends EventEmitter {
         timestamp: Date.now(),
       };
       this.state.lastScan = evt;
+      if (this.isEnrolling && evt.mode !== 'enroll') {
+        return;
+      }
       this.broadcastAll('scan', evt);
       this.emit('scan', evt);
 
       if (msg.type === 'scan') {
         for (const waiter of Array.from(this.scanWaiters)) {
+          if (this.isEnrolling && waiter.modeFilter !== 'enroll') continue;
           if (waiter.modeFilter && waiter.modeFilter !== evt.mode) continue;
           if (waiter.requireDone && !evt.done) continue;
           this.scanWaiters.delete(waiter);
@@ -620,6 +824,7 @@ class JsoBridgeEngine extends EventEmitter {
   setListenerMode(mode = 'verify') {
     const clean = mode === 'enroll' ? 'enroll' : 'verify';
     this.listenerMode = clean;
+    this.isEnrolling = clean === 'enroll';
     if (this.residentProc && !this.residentProc.killed && this.residentProc.stdin.writable) {
       try {
         this.residentProc.stdin.write(`MODE ${clean}\n`);
@@ -627,7 +832,7 @@ class JsoBridgeEngine extends EventEmitter {
         // ignore
       }
     }
-    this.broadcastAll('mode', { ok: true, mode: clean });
+    this.broadcastAll('mode', { ok: true, mode: clean, isEnrolling: this.isEnrolling });
     return clean;
   }
 
@@ -790,7 +995,11 @@ class JsoBridgeEngine extends EventEmitter {
     };
   }
 
-  async verifySample({ sample = '', templates = [], openGate = false, port = '' } = {}) {
+  async verifySample({ sample = '', templates = [], openGate = false, port = '', broadcastDisplay = false, logCheckin = false } = {}) {
+    if (this.isEnrolling) {
+      return { ok: false, verified: false, matched: false, error: 'Enrolamiento 3/3 en curso (identificación pausada).' };
+    }
+    const todayIso = getMexicoTodayISO();
     const incomingTemplates = Array.isArray(templates) ? templates.filter(Boolean) : [];
     const seenKeys = new Set(
       incomingTemplates.map((t) => `${t?.memberId || t?.id || ''}::${String(t?.template || '').trim()}`)
@@ -800,7 +1009,12 @@ class JsoBridgeEngine extends EventEmitter {
       const k = `${cached.memberId || ''}::${cached.template}`;
       if (!seenKeys.has(k)) {
         seenKeys.add(k);
-        cleanTemplates.push(cached);
+        const exp = String(cached.expiryDate || '').slice(0, 10);
+        const statusLow = String(cached.status || 'active').trim().toLowerCase();
+        cleanTemplates.push({
+          ...cached,
+          allowed: statusLow !== 'inactive' && statusLow !== 'suspended' && (!exp || exp >= todayIso),
+        });
       }
     }
     const tmpFile = path.join(
@@ -855,6 +1069,38 @@ class JsoBridgeEngine extends EventEmitter {
           latencyMs: res.gateLatencyMs ?? res.latencyMs ?? 0,
           timestamp: Date.now(),
         });
+      }
+      if (res?.matched && res?.memberId) {
+        const cachedMember = this.cachedMembersById.get(String(res.memberId)) || null;
+        const eventId = generateEventUuid();
+        res.eventId = eventId;
+        res.member = cachedMember;
+        if (broadcastDisplay || openGate) {
+          const dispPayload = {
+            eventId,
+            memberId: res.memberId,
+            nombre: cachedMember?.name || 'Socio',
+            foto: cachedMember?.photo_url || '',
+            plan: cachedMember?.plan || 'Mensualidad',
+            streak: cachedMember?.streak || 0,
+            best_streak: cachedMember?.best_streak || 0,
+            status: res.allowed ? 'granted' : 'denied',
+            motivo: res.allowed ? 'Acceso concedido · Torniquete abierto' : 'Membresía vencida',
+            member: cachedMember,
+            timestamp: Date.now(),
+          };
+          this.state.lastCheckinDisplay = dispPayload;
+          this.broadcastAll('checkin_display', { eventId, payload: dispPayload });
+        }
+        if (logCheckin && res.allowed) {
+          this.enqueueIdempotentCheckin({
+            id: eventId,
+            gym_id: cachedMember?.gym_id || this.supabaseConfig?.gymId || 'black-horse',
+            member_id: res.memberId,
+            member_name: cachedMember?.name || 'Socio',
+            method: 'Huella U.are.U 4500 (Offline-First)',
+          });
+        }
       }
       return res;
     } finally {
@@ -1083,6 +1329,7 @@ class JsoBridgeEngine extends EventEmitter {
           return;
         }
         this.hardwareBusy = true;
+        this.isEnrolling = true;
         const isSampleOnly = route.includes('sample');
         const ac = new AbortController();
         req.on('close', () => ac.abort());
@@ -1094,6 +1341,11 @@ class JsoBridgeEngine extends EventEmitter {
             timeoutMs: 25000,
             signal: ac.signal,
           });
+          // Detener brevemente captura USB al finalizar 3/3 para evitar colisiones
+          await this.sendResidentCommand('PAUSE_CAPTURE', '', 1500).catch(() => {});
+          await new Promise((r) => setTimeout(r, 120));
+          await this.sendResidentCommand('RESUME_VERIFY', '', 2000).catch(() => {});
+          this.isEnrolling = false;
           this.setListenerMode('verify');
           const tpl = isSampleOnly ? scan?.sample : scan?.template;
           if (!res.writableEnded) {
@@ -1105,7 +1357,7 @@ class JsoBridgeEngine extends EventEmitter {
                 huellaId: `FP-${Date.now().toString().slice(-6)}`,
                 fpHash: scan.fpHash || '',
                 format: isSampleOnly ? 'DPFP_FEATURESET' : 'DPFP_TEMPLATE',
-                message: 'Huella capturada correctamente.',
+                message: 'Huella vinculada ✓ (100%)',
               });
             } else {
               sendJson(res, 400, {
@@ -1116,6 +1368,7 @@ class JsoBridgeEngine extends EventEmitter {
             }
           }
         } finally {
+          this.isEnrolling = false;
           this.setListenerMode('verify');
           this.hardwareBusy = false;
         }
@@ -1156,7 +1409,9 @@ class JsoBridgeEngine extends EventEmitter {
 
       if (req.method === 'POST' && route === '/checkin-display') {
         const body = await readJsonBody(req);
+        const eventId = String(body?.eventId || generateEventUuid());
         const payload = {
+          eventId,
           memberId: body?.memberId || '',
           nombre: body?.nombre || 'Socio',
           foto: body?.foto || '',
@@ -1164,11 +1419,19 @@ class JsoBridgeEngine extends EventEmitter {
           diasRestantes: body?.diasRestantes ?? 0,
           status: body?.status || 'granted',
           motivo: body?.motivo || '',
+          member: body?.member || (body?.memberId ? this.cachedMembersById.get(String(body.memberId)) : null) || null,
           timestamp: body?.timestamp || Date.now(),
         };
         this.state.lastCheckinDisplay = payload;
-        this.broadcastAll('checkin_display', { payload });
-        sendJson(res, 200, { ok: true, payload });
+        this.broadcastAll('checkin_display', { eventId, payload });
+        sendJson(res, 200, { ok: true, eventId, payload });
+        return;
+      }
+
+      if (req.method === 'POST' && ['/checkin-queue', '/api/checkin-queue'].includes(route)) {
+        const body = await readJsonBody(req);
+        const id = this.enqueueIdempotentCheckin(body || {});
+        sendJson(res, 200, { ok: true, id, queued: this.pendingCheckinsQueue.length });
         return;
       }
 
@@ -1254,8 +1517,17 @@ class JsoBridgeEngine extends EventEmitter {
     });
 
     if (listenOk) {
-      await this.loadTemplatesFromSupabase();
+      this.loadTemplatesCacheFromDisk();
+      this.loadPendingCheckinsQueue();
+      this.loadTemplatesFromSupabase().catch(() => {});
+      this.flushCheckinsQueue().catch(() => {});
       this.startResidentWorker();
+      this.templateSyncTimer = setInterval(() => {
+        this.loadTemplatesFromSupabase().catch(() => {});
+      }, 60000);
+      this.checkinFlushTimer = setInterval(() => {
+        this.flushCheckinsQueue().catch(() => {});
+      }, 15000);
     }
     return this.getStatusPayload();
   }
@@ -1263,6 +1535,8 @@ class JsoBridgeEngine extends EventEmitter {
   async stop() {
     this.stopping = true;
     clearTimeout(this.restartTimer);
+    clearInterval(this.templateSyncTimer);
+    clearInterval(this.checkinFlushTimer);
     if (this.residentProc && !this.residentProc.killed) {
       try {
         this.residentProc.stdin.write('STOP\n');

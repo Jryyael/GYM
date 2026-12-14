@@ -1568,6 +1568,7 @@ export function formatMXN(amount) {
 
 export function formatTimeNow() {
   return new Date().toLocaleTimeString('es-MX', {
+    timeZone: 'America/Mexico_City',
     hour12: false,
     hour: '2-digit',
     minute: '2-digit',
@@ -1577,6 +1578,7 @@ export function formatTimeNow() {
 
 export function formatShortTimeNow() {
   return new Date().toLocaleTimeString('es-MX', {
+    timeZone: 'America/Mexico_City',
     hour12: false,
     hour: '2-digit',
     minute: '2-digit',

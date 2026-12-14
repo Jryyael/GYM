@@ -78,6 +78,7 @@ import {
   fetchStreakRoulettesFromCloud,
   fetchWorkoutSessionsWallFromCloud,
   finalizeStreakRouletteSpinInCloud,
+  finalizeWorkoutSessionInCloud,
   getSupabaseClient,
   isSupabaseConfigured,
   loadCachedGymBranding,
@@ -3694,12 +3695,15 @@ export default function MemberPortalPage({
     }
   };
 
-  const handleFinishDailyRoutine = async (dayPlan) => {
-    if (!member?.id || isCompletingRoutine || localRoutineCompletedToday) return;
+  const handleFinishDailyRoutine = async (dayPlan, options = {}) => {
+    const skipWorkoutSessionInsert = Boolean(options?.skipWorkoutSessionInsert);
+    if (!member?.id || isCompletingRoutine) return;
+    if (localRoutineCompletedToday && skipWorkoutSessionInsert) return;
     setIsCompletingRoutine(true);
     setRoutineCompleteMessage('');
     try {
       const baseRoutine = rawMember?.routine ?? rawMember?.rutinaSemanal ?? {};
+      const doneTotal = doneCount > 0 ? doneCount : Math.max(1, activeExercises.length);
       const cloudRes = isSupabaseConfigured()
         ? await completeMemberDailyRoutineInCloud({
             memberId: member.id,
@@ -3710,6 +3714,17 @@ export default function MemberPortalPage({
             completedExercises,
           })
         : null;
+
+      if (isSupabaseConfigured() && !skipWorkoutSessionInsert) {
+        await finalizeWorkoutSessionInCloud({
+          memberId: member.id,
+          memberName: member.nombre || member.name || 'Socio',
+          gymId: member?.gym_id || gymId || 'black-horse',
+          dayLabel: dayPlan?.dayLabel || dayPlan?.focusLabel || 'Hoy',
+          exercisesCompleted: doneTotal,
+          streakAfter: Math.max(1, Number(currentStreak) || 1),
+        }).catch(() => null);
+      }
 
       const nowIso = new Date().toISOString();
       const updatedRoutine = cloudRes?.routine || {
@@ -4623,7 +4638,9 @@ export default function MemberPortalPage({
     setWorkoutPhotoStatusMsg('');
     try {
       const doneTotal = doneCount > 0 ? doneCount : Math.max(1, activeExercises.length);
-      await handleFinishDailyRoutine(activeDayPlan);
+      if (!localRoutineCompletedToday) {
+        await handleFinishDailyRoutine(activeDayPlan, { skipWorkoutSessionInsert: true });
+      }
       if (hasCloudPortal && member?.id) {
         const compressed = await compressWorkoutPhotoJpeg(file);
         const res = await saveWorkoutSessionWithPhotoToCloud({
@@ -6718,17 +6735,26 @@ export default function MemberPortalPage({
                           (s) =>
                             viewerMemberId &&
                             String(s?.member_id || '') === viewerMemberId &&
-                            getMexicoDateString(s?.completed_at) === todayISO
+                            getMexicoDateString(s?.completed_at) === todayISO &&
+                            Boolean(String(s?.photo_url || '').trim())
                         );
+                        const isRoutineDone =
+                          Boolean(localRoutineCompletedToday) ||
+                          Boolean(isTodayRoutineCompleted) ||
+                          Boolean(
+                            member?.lastWorkoutCompletedAt &&
+                              getMexicoDateString(member.lastWorkoutCompletedAt) === todayISO
+                          );
+                        const canFinishRoutine =
+                          doneCount >= 1 && !isCompletingRoutine && !isRoutineDone;
                         const canSubmitWorkoutPhoto =
                           doneCount >= 1 && !isCompletingRoutine && !isUploadingWorkoutPhoto;
                         return (
-                          <div className="pt-2 space-y-2">
+                          <div className="pt-2 space-y-2.5">
                             <input
                               ref={directWorkoutPhotoInputRef}
                               type="file"
                               accept="image/*"
-                              capture="user"
                               className="hidden"
                               onChange={(e) => {
                                 const file = e.target.files?.[0];
@@ -6736,38 +6762,69 @@ export default function MemberPortalPage({
                                 if (file) handleDirectWorkoutPhotoSelect(file);
                               }}
                             />
-                            {hasPostedToday ? (
-                              <div className="w-full rounded-2xl border border-[#DC2626]/50 bg-[#DC2626]/15 py-3.5 px-4 text-center text-sm font-black text-red-100">
-                                ¡Foto del día publicada! ✓
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={!canSubmitWorkoutPhoto}
-                                onClick={() => {
-                                  if (!canSubmitWorkoutPhoto) return;
-                                  directWorkoutPhotoInputRef.current?.click();
-                                }}
-                                className={`w-full rounded-2xl py-3.5 px-4 text-sm font-black transition inline-flex items-center justify-center gap-2 ${
-                                  canSubmitWorkoutPhoto
-                                    ? 'bg-[#DC2626] text-white hover:bg-red-700 cursor-pointer shadow-lg shadow-[#DC2626]/25'
-                                    : 'bg-zinc-900 border border-zinc-800 text-zinc-500 cursor-not-allowed opacity-75'
-                                }`}
-                              >
-                                <Camera className="h-4 w-4 shrink-0" />
-                                <span>
-                                  {isUploadingWorkoutPhoto || isCompletingRoutine
-                                    ? 'Subiendo foto y guardando...'
-                                    : 'Finalizar rutina y subir foto'}
-                                </span>
-                              </button>
-                            )}
-                            {doneCount < 1 && !hasPostedToday && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {isRoutineDone ? (
+                                <div className="w-full rounded-2xl border border-emerald-600/40 bg-emerald-950/35 py-3 px-4 text-center text-xs sm:text-sm font-black text-emerald-200 inline-flex items-center justify-center gap-2">
+                                  <Check className="h-4 w-4 shrink-0" />
+                                  <span>Rutina finalizada hoy ✓</span>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={!canFinishRoutine}
+                                  onClick={() => {
+                                    if (!canFinishRoutine) return;
+                                    handleFinishDailyRoutine(activeDayPlan);
+                                  }}
+                                  className={`w-full rounded-2xl py-3.5 px-4 text-sm font-black transition inline-flex items-center justify-center gap-2 ${
+                                    canFinishRoutine
+                                      ? 'bg-[#DC2626] text-white hover:bg-red-700 cursor-pointer shadow-lg shadow-[#DC2626]/25'
+                                      : 'bg-zinc-900 border border-zinc-800 text-zinc-500 cursor-not-allowed opacity-75'
+                                  }`}
+                                >
+                                  <Check className="h-4 w-4 shrink-0" />
+                                  <span>
+                                    {isCompletingRoutine
+                                      ? 'Guardando rutina...'
+                                      : '✓ Finalizar rutina'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {hasPostedToday ? (
+                                <div className="w-full rounded-2xl border border-[#DC2626]/50 bg-[#DC2626]/15 py-3 px-4 text-center text-xs sm:text-sm font-black text-red-100 inline-flex items-center justify-center gap-2">
+                                  <Camera className="h-4 w-4 shrink-0" />
+                                  <span>¡Foto publicada en el Muro! ✓</span>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={!canSubmitWorkoutPhoto}
+                                  onClick={() => {
+                                    if (!canSubmitWorkoutPhoto) return;
+                                    directWorkoutPhotoInputRef.current?.click();
+                                  }}
+                                  className={`w-full rounded-2xl border py-3.5 px-4 text-xs sm:text-sm font-bold transition inline-flex items-center justify-center gap-2 ${
+                                    canSubmitWorkoutPhoto
+                                      ? 'border-zinc-700 bg-zinc-900 text-zinc-100 hover:border-zinc-500 hover:bg-zinc-800 cursor-pointer'
+                                      : 'border-zinc-800 bg-zinc-900/60 text-zinc-500 cursor-not-allowed opacity-70'
+                                  }`}
+                                >
+                                  <Camera className="h-4 w-4 shrink-0" />
+                                  <span>
+                                    {isUploadingWorkoutPhoto
+                                      ? 'Subiendo foto...'
+                                      : '📷 Subir foto al Muro (Opcional)'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                            {doneCount < 1 && !isRoutineDone && (
                               <p className="text-center text-[11px] font-semibold text-zinc-400">
-                                Completa al menos 1 ejercicio para habilitar tu foto de cierre.
+                                Completa al menos 1 ejercicio para finalizar tu rutina o subir foto.
                               </p>
                             )}
-                            {(workoutPhotoStatusMsg || (routineCompleteMessage && !isTodayRoutineCompleted)) && (
+                            {(workoutPhotoStatusMsg || routineCompleteMessage) && (
                               <p className="text-center text-xs font-semibold text-red-200">
                                 {workoutPhotoStatusMsg || routineCompleteMessage}
                               </p>

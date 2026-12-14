@@ -618,8 +618,36 @@ export function saveMemberProfile(state, payload) {
           payload.huellaFpHash !== undefined ? payload.huellaFpHash : m.huellaFpHash,
         huellaFormat:
           payload.huellaFormat !== undefined ? payload.huellaFormat : m.huellaFormat,
-        fechaVencimiento: payload.fechaVencimiento || m.fechaVencimiento,
-        expiry_date: payload.fechaVencimiento || m.expiry_date || m.fechaVencimiento,
+        fechaVencimiento: (() => {
+          const raw =
+            payload.fechaVencimiento !== undefined
+              ? String(payload.fechaVencimiento || '').trim()
+              : payload.expiry_date !== undefined
+              ? String(payload.expiry_date || '').trim()
+              : String(m.fechaVencimiento || m.expiry_date || '').trim();
+          return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : '';
+        })(),
+        expiry_date: (() => {
+          const raw =
+            payload.expiry_date !== undefined
+              ? String(payload.expiry_date || '').trim()
+              : payload.fechaVencimiento !== undefined
+              ? String(payload.fechaVencimiento || '').trim()
+              : String(m.expiry_date || m.fechaVencimiento || '').trim();
+          return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : null;
+        })(),
+        status:
+          payload.status === 'inactive' || payload.status === 'inactivo'
+            ? 'inactive'
+            : payload.status === 'active' || payload.status === 'activo'
+            ? 'active'
+            : m.status || 'active',
+        estado:
+          payload.status === 'inactive' || payload.status === 'inactivo'
+            ? 'Inactivo'
+            : payload.status === 'active' || payload.status === 'activo'
+            ? 'Activo'
+            : m.estado || 'Activo',
       };
       return updatedMemberRecord;
     });

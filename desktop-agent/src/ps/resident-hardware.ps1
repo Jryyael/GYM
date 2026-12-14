@@ -786,6 +786,26 @@ $dpfpFields
             if (op == "STOP") {
               Shutdown();
               break;
+            } else if (op == "PAUSE_CAPTURE") {
+              string reqId = parts.Length >= 2 ? parts[1] : "";
+              try {
+                StopReaderSafe();
+                ReaderConnected = false;
+              } catch {}
+              Emit(new { ok = true, type = "paused", reqId = reqId });
+            } else if (op == "RESUME_VERIFY") {
+              string reqId = parts.Length >= 2 ? parts[1] : "";
+              lock (syncRoot) {
+                currentMode = "verify";
+                if (hasDpfpInitNeeded()) ResetEnroller();
+              }
+              bool okRes = true;
+              try {
+                if (!ReaderConnected) {
+                  okRes = StartReader(false);
+                }
+              } catch { okRes = false; }
+              Emit(new { ok = okRes, type = "mode", mode = "verify", reqId = reqId });
             } else if (op == "MODE" && parts.Length >= 2) {
               lock (syncRoot) {
                 currentMode = string.Equals(parts[1], "enroll", StringComparison.OrdinalIgnoreCase) ? "enroll" : "verify";
