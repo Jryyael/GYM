@@ -170,6 +170,7 @@ import {
   markRoulettePrizeDeliveredInCloud,
   pullGymDataFromCloud,
   pushOperationToSupabase,
+  resetSeasonStreaksInCloud,
   resolveBrandingGymId,
   resolveCoachRequestInCloud,
   resolveGymBySlugOrIdFromCloud,
@@ -2825,6 +2826,38 @@ export default function App() {
     showToast('Ruleta eliminada de la cola.');
   };
 
+  const handleResetSeasonStreaks = async () => {
+    if (isOfflineEffective || !isSupabaseConfigured()) {
+      return {
+        ok: false,
+        message: 'Se requiere conexión activa con Supabase para reiniciar las rachas de temporada.',
+      };
+    }
+    const res = await resetSeasonStreaksInCloud(activeGymId);
+    if (!res?.ok) {
+      return {
+        ok: false,
+        message: res?.message || 'No se pudieron reiniciar las rachas en Supabase.',
+      };
+    }
+    commitGymState((prev) => ({
+      ...prev,
+      members: (prev.members || []).map((m) => {
+        const mGym = m?.gym_id || DEFAULT_GYM_ID;
+        const targetGym = activeGymId === 'black-horse' ? 'default' : activeGymId;
+        if (mGym !== activeGymId && mGym !== targetGym) return m;
+        return {
+          ...m,
+          streak: 0,
+          rachaActual: 0,
+          asistenciasTotales: 0,
+        };
+      }),
+    }));
+    showToast(res.message || 'Rachas de temporada reiniciadas a 0 ✓');
+    return res;
+  };
+
   const handleSaveGymExpense = async (payload) => {
     const nowIso = new Date().toISOString();
     const localId =
@@ -5289,6 +5322,7 @@ export default function App() {
             onMarkDelivered={handleMarkRouletteDelivered}
             onDeleteRoulette={handleDeleteStreakRoulette}
             onRefreshRoulettes={handleRefreshStreakRoulettes}
+            onResetSeasonStreaks={handleResetSeasonStreaks}
           />
         )}
 

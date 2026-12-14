@@ -243,32 +243,62 @@ function formatLocalDateDDMMYYYY(isoStr) {
   return `${d}/${m}/${y}`;
 }
 
-async function resizeAvatarTo400WebpBlob(file) {
-  const sourceUrl = URL.createObjectURL(file);
+const AVATAR_CROP_VIEWPORT_PX = 260;
+
+function clampAvatarCropOffset(offsetX, offsetY, imgWidth, imgHeight, zoom) {
+  if (!imgWidth || !imgHeight) return { x: 0, y: 0 };
+  const safeZoom = Math.max(1, Math.min(3, Number(zoom) || 1));
+  const coverScale = Math.max(
+    AVATAR_CROP_VIEWPORT_PX / imgWidth,
+    AVATAR_CROP_VIEWPORT_PX / imgHeight
+  );
+  const dispW = imgWidth * coverScale * safeZoom;
+  const dispH = imgHeight * coverScale * safeZoom;
+  const maxX = Math.max(0, (dispW - AVATAR_CROP_VIEWPORT_PX) / 2);
+  const maxY = Math.max(0, (dispH - AVATAR_CROP_VIEWPORT_PX) / 2);
+  return {
+    x: Math.max(-maxX, Math.min(maxX, Number(offsetX) || 0)),
+    y: Math.max(-maxY, Math.min(maxY, Number(offsetY) || 0)),
+  };
+}
+
+async function prepareAvatarEditorSource(file) {
+  const rawUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
       el.onerror = () => reject(new Error('No se pudo leer la imagen.'));
-      el.src = sourceUrl;
+      el.src = rawUrl;
     });
+    const origW = Number(img.naturalWidth || img.width) || 0;
+    const origH = Number(img.naturalHeight || img.height) || 0;
+    if (origW <= 0 || origH <= 0) {
+      throw new Error('Dimensiones de imagen inválidas.');
+    }
+    const maxDim = 1200;
+    const maxSide = Math.max(origW, origH);
+    const scale = maxSide > maxDim ? maxDim / maxSide : 1;
+    const targetW = Math.max(1, Math.round(origW * scale));
+    const targetH = Math.max(1, Math.round(origH * scale));
     const canvas = document.createElement('canvas');
-    canvas.width = 400;
-    canvas.height = 400;
+    canvas.width = targetW;
+    canvas.height = targetH;
     const ctx = canvas.getContext('2d');
-    const srcW = img.naturalWidth || img.width || 400;
-    const srcH = img.naturalHeight || img.height || 400;
-    const side = Math.min(srcW, srcH);
-    const sx = (srcW - side) / 2;
-    const sy = (srcH - side) / 2;
-    ctx.drawImage(img, sx, sy, side, side, 0, 0, 400, 400);
-    const blob = await new Promise((resolve) =>
-      canvas.toBlob((b) => resolve(b), 'image/webp', 0.88)
+    if (!ctx) throw new Error('No se pudo inicializar el editor de imagen.');
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    const scaledBlob = await new Promise((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
     );
-    if (blob) return blob;
-    return await new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.88));
+    const finalBlob = scaledBlob || file;
+    const previewUrl = URL.createObjectURL(finalBlob);
+    return {
+      previewUrl,
+      imgWidth: targetW,
+      imgHeight: targetH,
+    };
   } finally {
-    URL.revokeObjectURL(sourceUrl);
+    URL.revokeObjectURL(rawUrl);
   }
 }
 
@@ -617,6 +647,24 @@ export default function MemberPortalPage({
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [avatarUploadMsg, setAvatarUploadMsg] = useState('');
   const avatarFileInputRef = useRef(null);
+  const [avatarCropper, setAvatarCropper] = useState(null);
+  const [avatarCropZoom, setAvatarCropZoom] = useState(1);
+  const [avatarCropOffset, setAvatarCropOffset] = useState({ x: 0, y: 0 });
+  const avatarCropDragRef = useRef(null);
+  const avatarCropImgRef = useRef(null);
+
+  useEffect(() => {
+    const urlToRevoke = avatarCropper?.previewUrl;
+    return () => {
+      if (urlToRevoke) {
+        try {
+          URL.revokeObjectURL(urlToRevoke);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [avatarCropper?.previewUrl]);
   const membersList = useMemo(
     () => filterCollectionByGymId(gymState?.members || [], gymId),
     [gymState?.members, gymId]
@@ -1352,10 +1400,26 @@ export default function MemberPortalPage({
     const initHeight =
       latestCloudMeas?.height_cm ?? member?.estaturaCm ?? todayWeight?.estaturaCm ?? latestHist?.estaturaCm ?? null;
     setHeightInput(initHeight !== null && Number(initHeight) > 0 ? String(initHeight) : '');
-    if (latestCloudMeas?.biceps_cm) setBicepsInput(String(latestCloudMeas.biceps_cm));
-    if (latestCloudMeas?.chest_cm) setChestInput(String(latestCloudMeas.chest_cm));
-    if (latestCloudMeas?.waist_cm) setWaistInput(String(latestCloudMeas.waist_cm));
-    if (latestCloudMeas?.thigh_cm) setThighInput(String(latestCloudMeas.thigh_cm));
+    setBicepsInput(
+      latestCloudMeas?.biceps_cm != null && Number(latestCloudMeas.biceps_cm) > 0
+        ? String(latestCloudMeas.biceps_cm)
+        : ''
+    );
+    setChestInput(
+      latestCloudMeas?.chest_cm != null && Number(latestCloudMeas.chest_cm) > 0
+        ? String(latestCloudMeas.chest_cm)
+        : ''
+    );
+    setWaistInput(
+      latestCloudMeas?.waist_cm != null && Number(latestCloudMeas.waist_cm) > 0
+        ? String(latestCloudMeas.waist_cm)
+        : ''
+    );
+    setThighInput(
+      latestCloudMeas?.thigh_cm != null && Number(latestCloudMeas.thigh_cm) > 0
+        ? String(latestCloudMeas.thigh_cm)
+        : ''
+    );
     try {
       const bhDone =
         typeof window !== 'undefined' && window.localStorage
@@ -4254,14 +4318,85 @@ export default function MemberPortalPage({
     }
   };
 
+  const closeAvatarCropper = () => {
+    setAvatarCropper((prev) => {
+      if (prev?.previewUrl) {
+        try {
+          URL.revokeObjectURL(prev.previewUrl);
+        } catch {
+          // ignore
+        }
+      }
+      return null;
+    });
+    avatarCropDragRef.current = null;
+    setAvatarCropZoom(1);
+    setAvatarCropOffset({ x: 0, y: 0 });
+  };
+
   const handleSelectAvatarFile = async (file) => {
     if (!file || !member?.id || isUploadingAvatar) return;
+    setAvatarUploadMsg('');
+    try {
+      const prepared = await prepareAvatarEditorSource(file);
+      setAvatarCropper(prepared);
+      setAvatarCropZoom(1);
+      setAvatarCropOffset({ x: 0, y: 0 });
+    } catch (err) {
+      setAvatarUploadMsg(err?.message || 'No se pudo abrir la imagen seleccionada.');
+    }
+  };
+
+  const handleConfirmAvatarCrop = async () => {
+    if (!avatarCropper || !member?.id || isUploadingAvatar) return;
+    const { previewUrl, imgWidth, imgHeight } = avatarCropper;
     setIsUploadingAvatar(true);
     setAvatarUploadMsg('');
     try {
-      const webpBlob = await resizeAvatarTo400WebpBlob(file);
+      const imgEl =
+        avatarCropImgRef.current && avatarCropImgRef.current.complete
+          ? avatarCropImgRef.current
+          : await new Promise((resolve, reject) => {
+              const el = new Image();
+              el.onload = () => resolve(el);
+              el.onerror = () => reject(new Error('No se pudo cargar la imagen recortada.'));
+              el.src = previewUrl;
+            });
+
+      const coverScale = Math.max(
+        AVATAR_CROP_VIEWPORT_PX / imgWidth,
+        AVATAR_CROP_VIEWPORT_PX / imgHeight
+      );
+      const totalScale = coverScale * Math.max(1, Math.min(3, avatarCropZoom));
+      const dispW = imgWidth * totalScale;
+      const dispH = imgHeight * totalScale;
+      const clamped = clampAvatarCropOffset(
+        avatarCropOffset.x,
+        avatarCropOffset.y,
+        imgWidth,
+        imgHeight,
+        avatarCropZoom
+      );
+      const left = (AVATAR_CROP_VIEWPORT_PX - dispW) / 2 + clamped.x;
+      const top = (AVATAR_CROP_VIEWPORT_PX - dispH) / 2 + clamped.y;
+      const srcSize = AVATAR_CROP_VIEWPORT_PX / totalScale;
+      const srcX = Math.max(0, Math.min(imgWidth - srcSize, -left / totalScale));
+      const srcY = Math.max(0, Math.min(imgHeight - srcSize, -top / totalScale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 400;
+      canvas.height = 400;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('No se pudo procesar el recorte.');
+      ctx.drawImage(imgEl, srcX, srcY, srcSize, srcSize, 0, 0, 400, 400);
+
+      const jpegBlob = await new Promise((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.82)
+      );
+      if (!jpegBlob) throw new Error('No se pudo generar el archivo JPEG.');
+
       const res = await uploadMemberAvatarToStorageAndCloud({
-        blobOrFile: webpBlob,
+        blobOrFile: jpegBlob,
         memberId: member.id,
         gymId,
       });
@@ -4288,6 +4423,7 @@ export default function MemberPortalPage({
     } catch (err) {
       setAvatarUploadMsg(err?.message || 'Error procesando avatar.');
     } finally {
+      closeAvatarCropper();
       setIsUploadingAvatar(false);
     }
   };
@@ -6423,7 +6559,7 @@ export default function MemberPortalPage({
 
             {/* Sub-tab 2: Mi Progreso (Calendario Asistencias + Peso y Medidas public.member_measurements) */}
             {(routineSubTab === 'progreso' || routineSubTab === 'peso') && (
-              <div className="space-y-4">
+              <div className="space-y-4 pb-28">
                 {attendanceStats && (() => {
                   const diasEntrenados = Number(attendanceStats.diasEntrenadosMes || 0);
                   const faltasMes = Number(attendanceStats.faltasMes || 0);
@@ -7057,7 +7193,7 @@ export default function MemberPortalPage({
 
         {/* ==================== TAB 4: COMUNIDAD (RANKING DE RACHAS + MURO SOCIAL) ==================== */}
         {activeTab === 'comunidad' && (
-          <div className="space-y-3.5">
+          <div className="space-y-3.5 pb-28">
             {/* Switch Comunidad: Salón de la Fama | Muro de Logros 🔥 */}
             <div className="flex justify-center">
               <div className="inline-flex rounded-2xl border border-zinc-800 bg-[#121215] p-1 text-xs font-black">
@@ -7413,7 +7549,7 @@ export default function MemberPortalPage({
               </div>
               <div className="text-right shrink-0">
                 <div className="font-mono text-base font-black text-[#DC2626]">
-                  🔥 {currentStreak}d
+                  🔥 {myPosition.streakDays ?? currentStreak}d
                 </div>
                 <div className="text-[10px] text-zinc-400">de {myPosition.totalMembers}</div>
               </div>
@@ -9372,6 +9508,152 @@ export default function MemberPortalPage({
                     </div>
                   </form>
                 )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Z-50: Editor Circular de Foto de Perfil (Arrastre PointerEvents + Zoom 1x–3x) */}
+      {avatarCropper && (() => {
+        const { previewUrl, imgWidth, imgHeight } = avatarCropper;
+        const coverScale = Math.max(
+          AVATAR_CROP_VIEWPORT_PX / imgWidth,
+          AVATAR_CROP_VIEWPORT_PX / imgHeight
+        );
+        const totalScale = coverScale * Math.max(1, Math.min(3, avatarCropZoom));
+        const dispW = imgWidth * totalScale;
+        const dispH = imgHeight * totalScale;
+        const clamped = clampAvatarCropOffset(
+          avatarCropOffset.x,
+          avatarCropOffset.y,
+          imgWidth,
+          imgHeight,
+          avatarCropZoom
+        );
+        const leftPx = (AVATAR_CROP_VIEWPORT_PX - dispW) / 2 + clamped.x;
+        const topPx = (AVATAR_CROP_VIEWPORT_PX - dispH) / 2 + clamped.y;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm p-4"
+            onClick={() => {
+              if (!isUploadingAvatar) closeAvatarCropper();
+            }}
+          >
+            <div
+              className="w-full max-w-sm rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-black uppercase tracking-wide text-white">
+                    Ajustar foto de perfil
+                  </h3>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Arrastra con el dedo y ajusta el zoom dentro del círculo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isUploadingAvatar}
+                  onClick={closeAvatarCropper}
+                  className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer disabled:opacity-50"
+                  aria-label="Cerrar editor de foto"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex justify-center">
+                <div
+                  style={{ width: AVATAR_CROP_VIEWPORT_PX, height: AVATAR_CROP_VIEWPORT_PX }}
+                  onPointerDown={(e) => {
+                    if (isUploadingAvatar) return;
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    avatarCropDragRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      originX: clamped.x,
+                      originY: clamped.y,
+                    };
+                  }}
+                  onPointerMove={(e) => {
+                    const drag = avatarCropDragRef.current;
+                    if (!drag) return;
+                    const nextX = drag.originX + (e.clientX - drag.startX);
+                    const nextY = drag.originY + (e.clientY - drag.startY);
+                    setAvatarCropOffset(
+                      clampAvatarCropOffset(nextX, nextY, imgWidth, imgHeight, avatarCropZoom)
+                    );
+                  }}
+                  onPointerUp={(e) => {
+                    avatarCropDragRef.current = null;
+                    e.currentTarget.releasePointerCapture?.(e.pointerId);
+                  }}
+                  onPointerCancel={() => {
+                    avatarCropDragRef.current = null;
+                  }}
+                  className="relative rounded-full overflow-hidden border-2 border-[#DC2626] bg-black touch-none select-none cursor-grab active:cursor-grabbing shadow-[0_0_24px_rgba(220,38,38,0.25)]"
+                >
+                  <img
+                    ref={avatarCropImgRef}
+                    src={previewUrl}
+                    alt="Vista previa recorte de avatar"
+                    draggable={false}
+                    style={{
+                      position: 'absolute',
+                      left: `${leftPx}px`,
+                      top: `${topPx}px`,
+                      width: `${dispW}px`,
+                      height: `${dispH}px`,
+                      maxWidth: 'none',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-bold text-zinc-400">
+                  <span>Zoom</span>
+                  <span className="font-mono text-white">{avatarCropZoom.toFixed(2)}x</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={3}
+                  step={0.01}
+                  disabled={isUploadingAvatar}
+                  value={avatarCropZoom}
+                  onChange={(e) => {
+                    const nextZoom = Number(e.target.value) || 1;
+                    setAvatarCropZoom(nextZoom);
+                    setAvatarCropOffset((prev) =>
+                      clampAvatarCropOffset(prev.x, prev.y, imgWidth, imgHeight, nextZoom)
+                    );
+                  }}
+                  className="w-full accent-[#DC2626] cursor-pointer"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={isUploadingAvatar}
+                  onClick={closeAvatarCropper}
+                  className="rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 px-4 text-xs font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isUploadingAvatar}
+                  onClick={handleConfirmAvatarCrop}
+                  className="rounded-xl bg-[#DC2626] py-2.5 px-4 text-xs font-black text-white hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                >
+                  {isUploadingAvatar ? 'Subiendo...' : 'Guardar foto'}
+                </button>
               </div>
             </div>
           </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   CheckCircle2,
   Crown,
@@ -8,11 +9,13 @@ import {
   Image as ImageIcon,
   Play,
   RefreshCw,
+  RotateCcw,
   Save,
   Sparkles,
   Trash2,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
 import {
   computeSeasonTop100Ranking,
@@ -168,6 +171,7 @@ export default function StreakRouletteAdminPage({
   onMarkDelivered,
   onDeleteRoulette,
   onRefreshRoulettes,
+  onResetSeasonStreaks,
 }) {
   const selection = useMemo(
     () => pickActiveNextAndLastRoulettes(streakRoulettes),
@@ -196,6 +200,10 @@ export default function StreakRouletteAdminPage({
   const [isSpinningRequest, setIsSpinningRequest] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [isResettingStreaks, setIsResettingStreaks] = useState(false);
+  const [resetErrorMsg, setResetErrorMsg] = useState('');
 
   useEffect(() => {
     if (activeRoulette) {
@@ -395,6 +403,20 @@ export default function StreakRouletteAdminPage({
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             Refrescar
+          </button>
+
+          <button
+            type="button"
+            disabled={isResettingStreaks}
+            onClick={() => {
+              setResetConfirmText('');
+              setResetErrorMsg('');
+              setResetModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/50 bg-amber-950/50 px-3.5 py-2.5 text-xs font-extrabold text-amber-200 hover:bg-amber-900/60 cursor-pointer disabled:opacity-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reiniciar Rachas de Temporada
           </button>
 
           <button
@@ -871,6 +893,120 @@ export default function StreakRouletteAdminPage({
           </div>
         )}
       </div>
+
+      {/* Modal Confirmación Explícita: Reiniciar Rachas de Temporada */}
+      {resetModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
+          onClick={() => {
+            if (!isResettingStreaks) setResetModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2 text-[#E10600]">
+                <AlertTriangle className="h-5 w-5 shrink-0" />
+                <h3 className="text-base font-black text-slate-900">
+                  Reiniciar Rachas de Temporada
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={isResettingStreaks}
+                onClick={() => setResetModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer disabled:opacity-50"
+                aria-label="Cerrar confirmación"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1.5">
+              <p className="font-extrabold">
+                ⚠️ Antes de reiniciar, recuerda sortear/cerrar primero la ruleta activa (`streak_roulettes`).
+              </p>
+              <p className="text-amber-900">
+                Esta acción actualizará únicamente{' '}
+                <code className="font-mono font-bold">streak = 0</code> en los socios del gimnasio activo (sin modificar{' '}
+                <code className="font-mono">best_streak</code>,{' '}
+                <code className="font-mono">last_checkin</code>,{' '}
+                <code className="font-mono">last_workout_completed_at</code> ni{' '}
+                <code className="font-mono">checkins</code>).
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">
+                Para confirmar, escribe <span className="font-mono font-black text-[#E10600]">REINICIAR</span>:
+              </label>
+              <input
+                type="text"
+                autoFocus
+                disabled={isResettingStreaks}
+                value={resetConfirmText}
+                onChange={(e) => {
+                  setResetErrorMsg('');
+                  setResetConfirmText(e.target.value);
+                }}
+                placeholder="REINICIAR"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm font-black uppercase text-slate-900 focus:border-[#E10600] focus:outline-none"
+              />
+            </div>
+
+            {resetErrorMsg && (
+              <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-bold text-red-800">
+                {resetErrorMsg}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isResettingStreaks}
+                onClick={() => setResetModalOpen(false)}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isResettingStreaks || resetConfirmText.trim().toUpperCase() !== 'REINICIAR'
+                }
+                onClick={async () => {
+                  if (resetConfirmText.trim().toUpperCase() !== 'REINICIAR') return;
+                  setIsResettingStreaks(true);
+                  setResetErrorMsg('');
+                  try {
+                    const res = await onResetSeasonStreaks?.();
+                    if (!res?.ok) {
+                      setResetErrorMsg(
+                        res?.message || 'Error al reiniciar rachas en Supabase.'
+                      );
+                      return;
+                    }
+                    setResetModalOpen(false);
+                    setResetConfirmText('');
+                    showStatus(true, res.message || 'Rachas reiniciadas a 0 ✓');
+                  } catch (err) {
+                    setResetErrorMsg(
+                      err instanceof Error ? err.message : 'Error inesperado al reiniciar.'
+                    );
+                  } finally {
+                    setIsResettingStreaks(false);
+                  }
+                }}
+                className="rounded-xl bg-[#E10600] px-4 py-2 text-xs font-black text-white hover:bg-red-700 disabled:opacity-45 cursor-pointer"
+              >
+                {isResettingStreaks ? 'Reiniciando...' : 'Confirmar reinicio a 0'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

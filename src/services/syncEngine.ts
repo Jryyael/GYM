@@ -175,6 +175,10 @@ export function buildMemberCloudRow(
     notes: member.notes || member.notasRecomendacion || '',
     expiry_date: member.expiry_date || member.fechaVencimiento || null,
     streak: Number(member.streak ?? member.rachaActual ?? member.asistenciasTotales ?? 0) || 0,
+    best_streak: Math.max(
+      Number(member.best_streak ?? member.rachaHistorica ?? 0) || 0,
+      Number(member.streak ?? member.rachaActual ?? 0) || 0
+    ),
     last_checkin: member.last_checkin || member.ultimoCheckin || null,
     photo_url: member.photo_url || member.fotoUrl || '',
     fingerprint_id: (() => {
@@ -288,6 +292,8 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     fechaVencimiento: expiryDate,
     fechaInicioGym: createdDate,
     streak: Number(row.streak) || 0,
+    best_streak: Number(row.best_streak) || 0,
+    rachaHistorica: Number(row.best_streak) || 0,
     rachaActual: Number(row.streak) || 0,
     asistenciasTotales: Number(row.streak) || 0,
     last_checkin: row.last_checkin || '',
@@ -1653,7 +1659,11 @@ export async function uploadMemberAvatarToStorageAndCloud({
   }
   const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
   const safeId = String(memberId).replace(/[^a-zA-Z0-9_-]/g, '');
-  const storagePath = `${effectiveGymId}/${safeId}-${Date.now()}.webp`;
+  const blobType = String(blobOrFile?.type || '').toLowerCase();
+  const useJpeg = blobType.includes('jpeg') || blobType.includes('jpg') || !blobType.includes('webp');
+  const fileExt = useJpeg ? 'jpg' : 'webp';
+  const contentType = useJpeg ? 'image/jpeg' : 'image/webp';
+  const storagePath = `${effectiveGymId}/${safeId}-${Date.now()}.${fileExt}`;
 
   try {
     const { error: uploadErr } = await client.storage
@@ -1661,7 +1671,7 @@ export async function uploadMemberAvatarToStorageAndCloud({
       .upload(storagePath, blobOrFile, {
         cacheControl: '3600',
         upsert: true,
-        contentType: 'image/webp',
+        contentType,
       });
 
     if (uploadErr) {
@@ -3207,6 +3217,50 @@ export async function closeSeasonAndCrownChampionInCloud({
       ? `Temporada ${seasonCode} cerrada: #1 ${updatedRank1Member.nombre || updatedRank1Member.name} recibió mes gratis + corona dorada y se sorteó el premio en Top 100.`
       : `Temporada ${seasonCode} cerrada y sorteo ejecutado entre Top 100.`,
   };
+}
+
+/**
+ * Reinicia únicamente `streak = 0` para los socios del gimnasio activo al iniciar una nueva temporada,
+ * sin alterar `best_streak`, `last_checkin`, `last_workout_completed_at` ni `checkins`.
+ */
+export async function resetSeasonStreaksInCloud(
+  gymId = 'default'
+): Promise<{ ok: boolean; updatedCount?: number; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  try {
+    const { data, error } = await client
+      .from('members')
+      .update({ streak: 0 })
+      .eq('gym_id', effectiveGymId)
+      .select('id');
+
+    if (error) {
+      return {
+        ok: false,
+        message: `Error al reiniciar rachas en Supabase (RLS/Permisos): ${error.message}`,
+      };
+    }
+    if (!Array.isArray(data)) {
+      return {
+        ok: false,
+        message: 'Supabase no devolvió confirmación al reiniciar rachas.',
+      };
+    }
+    return {
+      ok: true,
+      updatedCount: data.length,
+      message: `Rachas reiniciadas a 0 para ${data.length} socio(s) sin alterar su historial ni best_streak.`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error inesperado al reiniciar rachas.',
+    };
+  }
 }
 
 export async function finalizeStreakRouletteSpinInCloud({

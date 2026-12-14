@@ -153,14 +153,21 @@ export function buildCommunityStreakRanking({
     const longestHist = Math.max(
       stats.rachaActual,
       computeLongestHistoricStreak(allDates),
+      Number(m.best_streak) || 0,
       Number(m.rachaHistorica) || 0
     );
     const totalVisitas = Math.max(allDates.size, Number(m.asistenciasMes) || 0);
-    const canonicalStreak = resolveCanonicalMemberStreak(m, stats.rachaActual);
-    const rawStreak =
-      scope === 'historico'
-        ? Math.max(longestHist, canonicalStreak)
-        : canonicalStreak;
+    const currentSeasonStreak =
+      m && m.streak !== undefined && m.streak !== null && m.streak !== ''
+        ? Math.max(0, Number(m.streak) || 0)
+        : resolveCanonicalMemberStreak(m, stats.rachaActual);
+    const historicBestStreak = Math.max(
+      Number(m.best_streak) || 0,
+      Number(m.rachaHistorica) || 0,
+      currentSeasonStreak,
+      longestHist
+    );
+    const rawStreak = scope === 'historico' ? historicBestStreak : currentSeasonStreak;
 
     return {
       memberId: m.id,
