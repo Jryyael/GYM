@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Award, BarChart3, Clock, FileDown, TrendingUp, UserCheck, Users, X } from 'lucide-react';
+import MembershipCalendar from '../components/MembershipCalendar';
 import ProfitAndLossSection from '../components/ProfitAndLossSection';
 import RevenueMembersChart from '../components/RevenueMembersChart';
 import { computeCashSummary } from '../services/gymApi';
@@ -77,9 +78,13 @@ export default function ReportsAndCutsPage({
   expenses = [],
   gymExpenses = [],
   shiftHistory = [],
+  renewals = [],
   accessLogs = [],
   members = [],
   theme,
+  isAdmin = true,
+  isCashOpen = true,
+  onQuickChargeMember,
   onCancelPosSale,
   onSaveGymExpense,
   onCloneRecurringExpenses,
@@ -987,6 +992,19 @@ export default function ReportsAndCutsPage({
           </div>
         );
       })()}
+
+      {/* Calendario Mensual de Renovaciones e Ingresos (Solo Admin en Reportes) */}
+      <div className="w-full pt-2">
+        <MembershipCalendar
+          members={retentionStats.enriched}
+          renewals={renewals}
+          transactions={transactions}
+          theme={theme}
+          isAdmin={isAdmin}
+          isCashOpen={isCashOpen}
+          onQuickChargeMember={onQuickChargeMember}
+        />
+      </div>
     </div>
   );
 }

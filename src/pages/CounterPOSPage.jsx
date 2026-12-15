@@ -42,6 +42,7 @@ export default function CounterPOSPage({
   theme,
   gymName = 'BLACK HORSE',
   embedded = false,
+  hideSubTabs = false,
   currentShift = 'Matutino',
   isCashOpen = true,
   onGoToOpenCash,
@@ -99,12 +100,17 @@ export default function CounterPOSPage({
   const [expandedSalesDay, setExpandedSalesDay] = useState(() => toISODate());
 
   useEffect(() => {
+    if (hideSubTabs) {
+      setPosTab('ventas');
+      if (initialPosTab) onClearInitialPosTab?.();
+      return;
+    }
     if (initialPosTab) {
       setPosTab(initialPosTab === 'inventario' && !isAdmin ? 'ventas' : initialPosTab);
       onClearInitialPosTab?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialPosTab, isAdmin]);
+  }, [initialPosTab, isAdmin, hideSubTabs]);
 
   const visibleCategories = useMemo(
     () => [{ id: 'Todo', label: 'Todo' }, ...PRODUCT_CATEGORY_OPTIONS],
@@ -526,79 +532,63 @@ export default function CounterPOSPage({
   };
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-2.5">
-      {/* Barra Compacta de Píldoras POS (sin ancho estirado) + Estado y Alta Rápida */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50/80 px-2.5 py-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { id: 'ventas', label: 'Mostrador' },
-            { id: 'conteo', label: 'Conteo de Cierre' },
-            { id: 'historial', label: 'Historial de Ventas' },
-            { id: 'inventario', label: 'Rellenar Inventario' },
-          ].map((t) => {
-            const isActive = posTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setPosTab(t.id)}
-                style={isActive ? theme?.buttonStyle : undefined}
-                className={`w-auto whitespace-nowrap px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  isActive
-                    ? 'bg-neutral-950 text-white shadow-xs'
-                    : 'bg-white text-neutral-700 hover:text-neutral-950 hover:bg-neutral-100 border border-neutral-200'
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
+    <div className="w-full max-w-full overflow-x-hidden space-y-3 text-white">
+      {!hideSubTabs && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-2.5 py-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: 'ventas', label: 'Mostrador' },
+              { id: 'conteo', label: 'Conteo de Cierre' },
+              { id: 'historial', label: 'Historial de Ventas' },
+              { id: 'inventario', label: 'Rellenar Inventario' },
+            ].map((t) => {
+              const isActive = posTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setPosTab(t.id)}
+                  className={`w-auto whitespace-nowrap px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    isActive
+                      ? 'bg-[#E10600] text-white shadow-xs'
+                      : 'bg-[#111114] text-zinc-300 hover:text-white border border-[#27272A]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span
-            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-              isCashOpen
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                : 'bg-red-50 text-red-800 border border-red-200'
-            }`}
-          >
-            {isCashOpen ? `Caja abierta · ${currentShift}` : 'Caja cerrada'}
-          </span>
-          {lowStockCount > 0 && (
-            <span className="whitespace-nowrap inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-              <AlertCircle className="h-3 w-3" />
-              {lowStockCount} stock bajo
-            </span>
-          )}
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => {
-                setEditingProduct(null);
-                setShowProductModal(true);
-              }}
-              style={theme?.buttonStyle}
-              className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold hover:opacity-90 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Nuevo Producto
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingProduct(null);
+                  setShowProductModal(true);
+                }}
+                className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg bg-[#E10600] px-2.5 py-1 text-xs font-bold text-white hover:bg-red-700 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Nuevo Producto
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {!isCashOpen && (
-        <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-red-900">
+        <div className="rounded-xl border border-[#E10600]/45 bg-[#09090B] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-red-200">
           <span className="inline-flex items-center gap-2">
-            <Lock className="h-4 w-4 shrink-0" />
+            <Lock className="h-4 w-4 shrink-0 text-[#E10600]" />
             La caja está cerrada. Debes abrir un turno antes de cobrar ventas en mostrador.
           </span>
           {onGoToOpenCash && (
             <button
               type="button"
               onClick={onGoToOpenCash}
-              className="whitespace-nowrap rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+              className="whitespace-nowrap rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-black text-white hover:bg-red-700 cursor-pointer"
             >
               Ir a Abrir Caja
             </button>
@@ -1161,9 +1151,9 @@ export default function CounterPOSPage({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-8 space-y-3">
           {cartDetails.length > 0 && (
-            <div className="lg:hidden rounded-xl border border-neutral-950 bg-neutral-950 text-white px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="lg:hidden rounded-xl border border-[#E10600]/40 bg-[#09090B] text-white px-3.5 py-2.5 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#E10600]">
                   Ticket activo ({cartDetails.reduce((s, d) => s + d.qty, 0)} art.)
                 </div>
                 <div className="font-mono text-sm font-black">{formatMXN(cartTotal)}</div>
@@ -1175,7 +1165,7 @@ export default function CounterPOSPage({
                     document.getElementById('pos-active-ticket')?.scrollIntoView({ behavior: 'smooth' });
                   }
                 }}
-                className="min-h-[44px] rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-neutral-950 shrink-0 cursor-pointer"
+                className="min-h-[40px] rounded-xl bg-[#E10600] px-3.5 py-2 text-xs font-black text-white shrink-0 cursor-pointer"
               >
                 Ir al ticket ↓
               </button>
@@ -1183,13 +1173,13 @@ export default function CounterPOSPage({
           )}
 
           {posFeedback && (
-            <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 flex items-center justify-between gap-2">
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-200 flex items-center justify-between gap-2">
               <span>{posFeedback}</span>
               {lastReceipt && (
                 <button
                   type="button"
                   onClick={() => handlePrintTicket(lastReceipt)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-700 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-[#09090B] px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-950 cursor-pointer shrink-0"
                 >
                   <Printer className="h-3 w-3" /> Imprimir ticket
                 </button>
@@ -1199,7 +1189,7 @@ export default function CounterPOSPage({
 
           <div className="flex flex-col sm:flex-row sm:items-center gap-2">
             <div className="relative flex-1">
-              <Barcode className="h-4 w-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Barcode className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 ref={posScanInputRef}
                 type="text"
@@ -1214,7 +1204,7 @@ export default function CounterPOSPage({
                 }}
                 placeholder="Escanea código de barras / SKU + Enter, o busca producto..."
                 aria-label="Escáner de código de barras o buscador de productos"
-                className="w-full rounded-xl border border-neutral-300 bg-white pl-9 pr-16 py-2 text-xs font-semibold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] pl-9 pr-16 py-2.5 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
               />
               {posScanQuery && (
                 <button
@@ -1223,16 +1213,29 @@ export default function CounterPOSPage({
                     setPosScanQuery('');
                     posScanInputRef.current?.focus();
                   }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md border border-neutral-200 bg-neutral-100 px-2 py-0.5 text-[10px] font-bold text-neutral-700 hover:bg-neutral-200 cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md border border-[#27272A] bg-[#18181B] px-2 py-0.5 text-[10px] font-bold text-zinc-200 hover:bg-zinc-700 cursor-pointer"
                 >
                   Limpiar
                 </button>
               )}
             </div>
+            {isAdmin && hideSubTabs && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingProduct(null);
+                  setShowProductModal(true);
+                }}
+                className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2.5 text-xs font-bold text-white hover:border-[#E10600] transition cursor-pointer shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5 text-[#E10600]" />
+                <span>Nuevo Producto</span>
+              </button>
+            )}
             {scanFlashMsg && (
               <div
                 role="status"
-                className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-900 shrink-0"
+                className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-extrabold text-emerald-300 shrink-0"
               >
                 {scanFlashMsg}
               </div>
@@ -1245,11 +1248,10 @@ export default function CounterPOSPage({
                 key={cat.id}
                 type="button"
                 onClick={() => setCategory(cat.id)}
-                style={category === cat.id ? theme.accentSolidStyle : undefined}
                 className={`whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   category === cat.id
-                    ? 'border-transparent'
-                    : 'border-neutral-200 bg-white text-neutral-600 hover:text-neutral-950'
+                    ? 'border-[#E10600] bg-[#E10600] text-white'
+                    : 'border-[#27272A] bg-[#09090B] text-zinc-300 hover:border-zinc-500 hover:text-white'
                 }`}
               >
                 {cat.label}
@@ -1265,12 +1267,12 @@ export default function CounterPOSPage({
               return (
                 <div
                   key={p.id}
-                  className={`relative rounded-xl border bg-white transition shadow-2xs ${
+                  className={`relative rounded-xl border bg-[#09090B] transition ${
                     outOfStock
-                      ? 'border-neutral-200 opacity-60'
+                      ? 'border-[#27272A] opacity-55'
                       : isLow
-                      ? 'border-amber-300 hover:border-neutral-950'
-                      : 'border-neutral-200 hover:border-neutral-950'
+                      ? 'border-amber-500/45 hover:border-[#E10600]'
+                      : 'border-[#27272A] hover:border-[#E10600]'
                   }`}
                 >
                   {isAdmin && (
@@ -1284,7 +1286,7 @@ export default function CounterPOSPage({
                           setShowProductModal(true);
                         }}
                         title="Editar producto o precio"
-                        className="rounded-lg border border-neutral-200 bg-white/95 p-1.5 text-neutral-600 hover:border-neutral-950 hover:text-neutral-950 cursor-pointer shadow-xs"
+                        className="rounded-lg border border-[#27272A] bg-[#111114]/95 p-1.5 text-zinc-300 hover:border-white hover:text-white cursor-pointer"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -1315,10 +1317,10 @@ export default function CounterPOSPage({
                               ? 'Clic de nuevo para confirmar eliminación'
                               : 'Eliminar producto'
                           }
-                          className={`rounded-lg border p-1.5 cursor-pointer shadow-xs transition ${
+                          className={`rounded-lg border p-1.5 cursor-pointer transition ${
                             confirmDeleteProdId === p.id
-                              ? 'border-red-600 bg-red-600 text-white px-2 text-[10px] font-black'
-                              : 'border-neutral-200 bg-white/95 text-neutral-500 hover:border-red-500 hover:text-red-600'
+                              ? 'border-[#E10600] bg-[#E10600] text-white px-2 text-[10px] font-black'
+                              : 'border-[#27272A] bg-[#111114]/95 text-zinc-400 hover:border-[#E10600] hover:text-red-400'
                           }`}
                         >
                           {confirmDeleteProdId === p.id ? (
@@ -1347,31 +1349,31 @@ export default function CounterPOSPage({
                       category={p.categoria}
                       customImage={p.imagenUrl}
                       productName={p.nombre}
-                      className="h-20 w-full rounded-lg"
+                      className="h-20 w-full rounded-lg bg-[#18181B]"
                       iconClassName="h-12 w-12"
                     />
 
                     <div className="space-y-1 w-full">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 truncate">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 truncate">
                         {getCategoryDisplayLabel(p.categoria, p.nombre)}
                       </div>
-                      <h3 className="text-sm sm:text-base font-extrabold text-neutral-950 leading-snug line-clamp-2">
+                      <h3 className="text-sm sm:text-base font-extrabold text-white leading-snug line-clamp-2">
                         {p.nombre}
                       </h3>
                     </div>
 
-                    <div className="w-full flex items-end justify-between pt-2.5 border-t border-neutral-100">
+                    <div className="w-full flex items-end justify-between pt-2.5 border-t border-[#27272A]">
                       <div>
-                        <div className="font-mono text-lg sm:text-xl font-black text-neutral-950">
+                        <div className="font-mono text-lg sm:text-xl font-black text-white">
                           {formatMXN(p.precioMXN)}
                         </div>
                         <div
                           className={`text-xs font-semibold ${
                             outOfStock
-                              ? 'text-red-600 line-through'
+                              ? 'text-red-400 line-through'
                               : isLow
-                              ? 'text-amber-700'
-                              : 'text-neutral-500'
+                              ? 'text-amber-300'
+                              : 'text-zinc-400'
                           }`}
                         >
                           {outOfStock
@@ -1380,7 +1382,7 @@ export default function CounterPOSPage({
                         </div>
                       </div>
 
-                      <span className="inline-flex items-center justify-center rounded-xl border border-neutral-950 bg-neutral-950 px-3 py-1.5 text-xs font-bold text-white">
+                      <span className="inline-flex items-center justify-center rounded-xl bg-[#E10600] px-3 py-1.5 text-xs font-black text-white">
                         <Plus className="h-3.5 w-3.5 mr-1" /> Agregar
                       </span>
                     </div>
@@ -1394,14 +1396,14 @@ export default function CounterPOSPage({
         {/* Fast Checkout Ticket linked to open shift */}
         <aside
           id="pos-active-ticket"
-          className="lg:col-span-4 rounded-2xl border border-neutral-200 bg-white p-3.5 space-y-3 sticky top-16"
+          className="lg:col-span-4 rounded-2xl border border-[#27272A] bg-[#09090B] p-4 space-y-3.5 sticky top-16 text-white"
         >
-          <div className="flex items-center justify-between border-b border-neutral-200 pb-2.5">
+          <div className="flex items-center justify-between border-b border-[#27272A] pb-2.5">
             <div className="flex items-center gap-2">
-              <ShoppingBag className="h-4 w-4 text-neutral-950" />
+              <ShoppingBag className="h-4 w-4 text-[#E10600]" />
               <div>
-                <h2 className="text-sm font-extrabold text-neutral-950">Ticket de Venta</h2>
-                <div className="text-[11px] text-neutral-500">Turno {currentShift}</div>
+                <h2 className="text-sm font-black text-white">Ticket de Venta</h2>
+                <div className="text-[11px] text-zinc-400">Turno {currentShift}</div>
               </div>
             </div>
             {cartDetails.length > 0 && (
@@ -1411,7 +1413,7 @@ export default function CounterPOSPage({
                   setCart([]);
                   setCashReceivedInput('');
                 }}
-                className="whitespace-nowrap text-xs text-neutral-500 hover:text-neutral-950 inline-flex items-center gap-1 cursor-pointer"
+                className="whitespace-nowrap text-xs text-zinc-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Vaciar
               </button>
@@ -1419,7 +1421,7 @@ export default function CounterPOSPage({
           </div>
 
           {cartDetails.length === 0 ? (
-            <div className="py-6 text-center text-xs text-neutral-400">
+            <div className="py-6 text-center text-xs text-zinc-500">
               Toca un producto para agregarlo al ticket.
             </div>
           ) : (
@@ -1427,18 +1429,18 @@ export default function CounterPOSPage({
               {cartDetails.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-neutral-950 truncate">
+                    <div className="text-xs font-bold text-white truncate">
                       {item.nombre}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-neutral-500">
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-zinc-400">
                       <span>
                         {formatMXN(item.precioMXN)} × {item.qty} = {formatMXN(item.subtotal)}
                       </span>
                       {item.isMembership && (
-                        <span className="rounded bg-amber-100 px-1.5 py-0.2 font-sans text-[10px] font-bold text-amber-800">
+                        <span className="rounded border border-[#E10600]/40 bg-[#E10600]/15 px-1.5 py-0.2 font-sans text-[10px] font-bold text-red-300">
                           Pendiente · Membresía
                         </span>
                       )}
@@ -1450,16 +1452,16 @@ export default function CounterPOSPage({
                       type="button"
                       onClick={() => updateCartQty(item.id, -1, item.stock)}
                       aria-label={`Disminuir cantidad de ${item.nombre}`}
-                      className="min-h-[40px] min-w-[36px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center rounded-lg border border-neutral-300 bg-white p-1 text-neutral-700 hover:border-neutral-950 cursor-pointer"
+                      className="min-h-[36px] min-w-[32px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center rounded-lg border border-[#27272A] bg-[#09090B] p-1 text-zinc-300 hover:border-zinc-500 hover:text-white cursor-pointer"
                     >
                       <Minus className="h-3 w-3" />
                     </button>
-                    <span className="font-mono text-xs font-bold w-5 text-center">{item.qty}</span>
+                    <span className="font-mono text-xs font-bold w-5 text-center text-white">{item.qty}</span>
                     <button
                       type="button"
                       onClick={() => updateCartQty(item.id, 1, item.stock)}
                       aria-label={`Aumentar cantidad de ${item.nombre}`}
-                      className="min-h-[40px] min-w-[36px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center rounded-lg border border-neutral-300 bg-white p-1 text-neutral-700 hover:border-neutral-950 cursor-pointer"
+                      className="min-h-[36px] min-w-[32px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center rounded-lg border border-[#27272A] bg-[#09090B] p-1 text-zinc-300 hover:border-zinc-500 hover:text-white cursor-pointer"
                     >
                       <Plus className="h-3 w-3" />
                     </button>
@@ -1468,7 +1470,7 @@ export default function CounterPOSPage({
                       onClick={() => removeFromCart(item.id)}
                       aria-label={`Eliminar ${item.nombre} del ticket`}
                       title="Quitar artículo del ticket"
-                      className="ml-0.5 min-h-[40px] min-w-[36px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 p-1 text-red-600 hover:bg-red-600 hover:text-white transition cursor-pointer"
+                      className="ml-0.5 min-h-[36px] min-w-[32px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center rounded-lg border border-[#E10600]/40 bg-[#E10600]/15 p-1 text-red-400 hover:bg-[#E10600] hover:text-white transition cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1478,18 +1480,17 @@ export default function CounterPOSPage({
             </div>
           )}
 
-          <div className="space-y-2.5 pt-2.5 border-t border-neutral-200">
+          <div className="space-y-2.5 pt-2.5 border-t border-[#27272A]">
             <div className="grid grid-cols-3 gap-1.5">
               {PAYMENT_METHODS.map((pm) => (
                 <button
                   key={pm}
                   type="button"
                   onClick={() => setPaymentMethod(pm)}
-                  style={paymentMethod === pm ? theme.buttonStyle : undefined}
                   className={`whitespace-nowrap rounded-lg border py-1.5 text-xs font-bold transition cursor-pointer ${
                     paymentMethod === pm
-                      ? 'border-transparent'
-                      : 'border-neutral-200 bg-white text-neutral-700'
+                      ? 'border-white bg-white text-[#09090B]'
+                      : 'border-[#27272A] bg-[#111114] text-zinc-400 hover:text-white'
                   }`}
                 >
                   {pm}
@@ -1498,24 +1499,24 @@ export default function CounterPOSPage({
             </div>
 
             {paymentMethod === 'Efectivo' && cartTotal > 0 && (
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-2.5 space-y-1.5">
+              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-neutral-700">Efectivo recibido:</span>
+                  <span className="font-semibold text-zinc-300">Efectivo recibido:</span>
                   <input
                     type="number"
                     min={0}
                     value={cashReceivedInput}
                     onChange={(e) => setCashReceivedInput(e.target.value)}
                     placeholder={String(cartTotal)}
-                    className="w-24 rounded-lg border border-neutral-300 bg-white px-2 py-1 text-right font-mono font-bold text-neutral-950"
+                    className="w-24 rounded-lg border border-[#27272A] bg-[#09090B] px-2 py-1 text-right font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
                   />
                 </div>
                 {posChangeDue !== null && (
                   <div className="flex items-center justify-between text-xs font-bold">
-                    <span className="text-neutral-600">Cambio:</span>
+                    <span className="text-zinc-400">Cambio:</span>
                     <span
                       className={`font-mono ${
-                        posChangeDue >= 0 ? 'text-emerald-700' : 'text-red-600'
+                        posChangeDue >= 0 ? 'text-emerald-400' : 'text-red-400'
                       }`}
                     >
                       {posChangeDue >= 0
@@ -1528,13 +1529,13 @@ export default function CounterPOSPage({
             )}
 
             <div className="space-y-1 pt-1">
-              <div className="flex items-center justify-between text-xs text-neutral-500">
+              <div className="flex items-center justify-between text-xs text-zinc-400">
                 <span>Subtotal</span>
-                <span className="font-mono font-semibold">{formatMXN(cartTotal)}</span>
+                <span className="font-mono font-semibold text-zinc-200">{formatMXN(cartTotal)}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-neutral-700">Total</span>
-                <span className="font-mono text-2xl font-extrabold text-neutral-950">
+                <span className="text-sm font-bold text-zinc-200">Total</span>
+                <span className="font-mono text-2xl font-black text-white">
                   {formatMXN(cartTotal)}
                 </span>
               </div>
@@ -1544,7 +1545,7 @@ export default function CounterPOSPage({
               type="button"
               disabled={isSubmitting || cartDetails.length === 0 || !isCashOpen}
               onClick={handleCheckout}
-              className="whitespace-nowrap w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-white py-2.5 text-sm font-bold disabled:bg-neutral-200 disabled:text-neutral-400 hover:bg-emerald-700 transition cursor-pointer"
+              className="whitespace-nowrap w-full min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E10600] text-white py-2.5 text-sm font-black disabled:bg-zinc-800 disabled:text-zinc-500 hover:bg-red-700 transition cursor-pointer shadow-lg shadow-[#E10600]/20"
             >
               {isSubmitting ? (
                 <>
@@ -1557,19 +1558,21 @@ export default function CounterPOSPage({
                   <span>
                     {!isCashOpen
                       ? 'Caja cerrada'
-                      : `Confirmar Compra / Cobrar (${formatMXN(cartTotal)})`}
+                      : cartTotal > 0
+                      ? `Confirmar Cobro (${formatMXN(cartTotal)})`
+                      : 'Confirmar Cobro'}
                   </span>
                 </>
               )}
             </button>
 
-            <label className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs font-semibold text-neutral-800 cursor-pointer">
+            <label className="flex items-center justify-between gap-2 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-semibold text-zinc-300 cursor-pointer">
               <span>Auto-imprimir ticket al cobrar</span>
               <input
                 type="checkbox"
                 checked={autoPrintTicket}
                 onChange={(e) => toggleAutoPrint(e.target.checked)}
-                className="h-4 w-4 accent-neutral-950 cursor-pointer"
+                className="h-4 w-4 accent-[#E10600] cursor-pointer"
               />
             </label>
 
@@ -1577,7 +1580,7 @@ export default function CounterPOSPage({
               type="button"
               disabled={cartDetails.length === 0 && !lastReceipt}
               onClick={() => handlePrintTicket()}
-              className="whitespace-nowrap w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-white py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 disabled:opacity-40 transition cursor-pointer"
+              className="whitespace-nowrap w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] py-2 text-xs font-bold text-zinc-200 hover:border-zinc-500 hover:text-white disabled:opacity-40 transition cursor-pointer"
             >
               <Printer className="h-3.5 w-3.5" />
               {cartDetails.length > 0

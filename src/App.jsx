@@ -4845,11 +4845,38 @@ export default function App() {
     gymState.currentShift ||
     detectShiftFromDate();
   const isHeaderCashOpen = gymState.cashShiftSession?.isOpen !== false;
+  const isDarkStageTab = activeTab === 'membresias' || activeTab === 'cash';
+
+  const handleQuickManualTurnstileOpen = () => {
+    const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
+    const rawPort = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
+    const targetPort = rawPort || 'AUTO';
+    openBridgeGate({
+      port: targetPort,
+      reason: 'Pulso manual desde recepción',
+    }).then((res) => {
+      if (res?.ok) {
+        showToast(res.message || `Torniquete abierto en ${targetPort} ✓`);
+      }
+    });
+    triggerTurnstileOpen(
+      'Pulso manual desde recepción',
+      gymState.gymConfig?.hardwareConfig?.accessHardware
+    ).catch(() => {});
+    if (backendOnline && !isOfflineEffective) {
+      backendSync.openTurnstile('manual_header', 'Apertura rápida desde recepción', secs, rawPort);
+    }
+    showToast(`Pulso de apertura enviado a puerta / torniquete (${targetPort}).`);
+  };
 
   return (
     <div
       style={theme?.cssVars}
-      className="bh-light-shell min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#F8FAFC] text-[#0F172A]"
+      className={
+        isDarkStageTab
+          ? 'min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#09090B] text-white'
+          : 'bh-light-shell min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#F8FAFC] text-[#0F172A]'
+      }
     >
       {superAdminImpersonate && (
         <div className="bg-[#09090B] text-white border-b border-[#DC2626] px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -4939,27 +4966,7 @@ export default function App() {
         onLockOrSwitchOperator={handleLockOrSwitchOperator}
         onOpenSecondMonitor={handleOpenSecondMonitor}
         onOpenSupportTicket={() => setSupportModalOpen(true)}
-        onQuickOpenDoor={() => {
-          const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
-          const rawPort = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
-          const targetPort = rawPort || 'AUTO';
-          openBridgeGate({
-            port: targetPort,
-            reason: 'Pulso manual desde barra superior',
-          }).then((res) => {
-            if (res?.ok) {
-              showToast(res.message || `Torniquete abierto en ${targetPort} ✓`);
-            }
-          });
-          triggerTurnstileOpen(
-            'Pulso manual desde barra superior',
-            gymState.gymConfig?.hardwareConfig?.accessHardware
-          ).catch(() => {});
-          if (backendOnline && !isOfflineEffective) {
-            backendSync.openTurnstile('manual_header', 'Apertura rápida desde barra superior', secs, rawPort);
-          }
-          showToast(`Pulso de apertura enviado a puerta / torniquete (${targetPort}).`);
-        }}
+        onQuickOpenDoor={handleQuickManualTurnstileOpen}
         onResetDemo={handleResetDemo}
         onLogout={handleStaffLogout}
         isResetting={isResetting}
@@ -5051,6 +5058,7 @@ export default function App() {
             theme={theme}
             activeUser={activeUser}
             liveOccupancy={liveOccupancy}
+            liveCapacity={GYM_CAPACITY}
             currentShift={detectShiftFromDate()}
             cashShiftSession={gymState.cashShiftSession}
             onOpenCashShift={handleOpenCashShift}
@@ -5252,7 +5260,12 @@ export default function App() {
                   : `Acceso denegado: ${res?.motivo || 'Membresía vencida'}`
               );
             }}
-            onGoToCash={() => handleSelectTab('cash')}
+            onGoToCash={() => {
+              setInitialCajaTab('inventario');
+              setInitialPosTab('ventas');
+              handleSelectTab('cash');
+            }}
+            onQuickOpenDoor={handleQuickManualTurnstileOpen}
             onGoToPos={() => {
               setInitialCajaTab('inventario');
               setInitialPosTab('inventario');
@@ -5507,9 +5520,17 @@ export default function App() {
             expenses={gymState.expenses}
             gymExpenses={scopedGymExpenses}
             shiftHistory={gymState.shiftHistory}
+            renewals={scopedRenewals}
             accessLogs={scopedAccessLogs}
             members={scopedMembers}
             theme={theme}
+            isAdmin={isAdmin}
+            isCashOpen={isHeaderCashOpen}
+            onQuickChargeMember={(member) => {
+              if (!member?.id) return;
+              setPreselectedMemberId(member.id);
+              handleSelectTab('membresias');
+            }}
             onSaveGymExpense={handleSaveGymExpense}
             onCloneRecurringExpenses={handleCloneRecurringExpenses}
             onDeleteGymExpense={handleDeleteGymExpense}
