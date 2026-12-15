@@ -317,23 +317,23 @@ export default function LocalBridgeConnectorCard({
 
   return (
     <section
-      className={`rounded-2xl border border-neutral-200 bg-white ${
+      className={`rounded-2xl border border-[#27272A] bg-[#111114] ${
         compact ? 'p-4 sm:p-5' : 'p-5 sm:p-6'
       } space-y-4`}
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-extrabold text-neutral-950">
+          <h2 className="text-base font-extrabold text-white">
             Hardware de Recepción y App de Windows
           </h2>
-          <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
+          <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
             Estado en vivo de lector biométrico, torniquete serial, escáner de códigos de barras e impresora térmica de mostrador.
           </p>
         </div>
 
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-900 shrink-0">
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-          {nativeMode ? 'J$O Recepción Windows Activo ✓' : 'Instalador Windows Todo-en-Uno'}
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-300 shrink-0">
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+          {nativeMode ? 'Recepción Windows Activo ✓' : 'Instalador Windows Todo-en-Uno'}
         </span>
       </div>
 
@@ -341,16 +341,16 @@ export default function LocalBridgeConnectorCard({
       {!compactInstallerOnly && (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {/* Lector Biométrico */}
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex items-center justify-between gap-3">
+        <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-xl bg-white border border-neutral-200 flex items-center justify-center shrink-0">
-              <Fingerprint className="h-5 w-5 text-neutral-900" />
+            <div className="h-10 w-10 rounded-xl bg-[#111114] border border-[#27272A] flex items-center justify-center shrink-0">
+              <Fingerprint className="h-5 w-5 text-[#E10600]" />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-extrabold text-neutral-950 truncate">
+              <div className="text-xs font-extrabold text-white truncate">
                 Lector Biométrico (U.are.U 4500)
               </div>
-              <div className="text-[11px] text-neutral-600 truncate">
+              <div className="text-[11px] text-zinc-400 truncate">
                 {lectorLabel}
                 {nativeMode ? ` · ${localTemplatesCount} huella(s) .fpt locales` : ''}
               </div>
@@ -359,8 +359,8 @@ export default function LocalBridgeConnectorCard({
           <span
             className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold border ${
               lectorConnected
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                : 'border-neutral-300 bg-white text-neutral-700'
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                : 'border-[#27272A] bg-[#111114] text-zinc-300'
             }`}
           >
             {nativeMode ? (lectorConnected ? 'Conectado' : 'En espera') : 'Nativo Windows'}
@@ -368,13 +368,13 @@ export default function LocalBridgeConnectorCard({
         </div>
 
         {/* Control de Torniquete */}
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-xl bg-white border border-neutral-200 flex items-center justify-center shrink-0">
-              <DoorOpen className="h-5 w-5 text-neutral-900" />
+            <div className="h-10 w-10 rounded-xl bg-[#111114] border border-[#27272A] flex items-center justify-center shrink-0">
+              <DoorOpen className="h-5 w-5 text-[#E10600]" />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-extrabold text-neutral-950 truncate">
+              <div className="text-xs font-extrabold text-white truncate">
                 Control de Torniquete
               </div>
               <div className="flex items-center gap-1.5 mt-0.5">
@@ -382,7 +382,7 @@ export default function LocalBridgeConnectorCard({
                   aria-label="Puerto COM del Torniquete"
                   value={selectedPort}
                   onChange={(e) => handlePortChange(e.target.value)}
-                  className="rounded-lg border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-mono font-bold text-neutral-950"
+                  className="rounded-lg border border-[#27272A] bg-[#111114] px-2 py-0.5 text-[11px] font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
                 >
                   {detectedPorts.map((cp) => (
                     <option key={cp.port} value={cp.port}>
@@ -397,7 +397,7 @@ export default function LocalBridgeConnectorCard({
                       </option>
                     ))}
                 </select>
-                <span className="text-[11px] font-mono text-neutral-500">{baudRate} baud</span>
+                <span className="text-[11px] font-mono text-zinc-400">{baudRate} baud</span>
               </div>
             </div>
           </div>
@@ -405,7 +405,7 @@ export default function LocalBridgeConnectorCard({
             type="button"
             disabled={isOpeningGate}
             onClick={handleOpenGateTest}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-950 bg-white px-3 py-1.5 text-xs font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 transition cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-3 py-1.5 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer shrink-0"
           >
             <DoorOpen className="h-3.5 w-3.5" />
             {isOpeningGate ? 'Abriendo...' : 'Probar Torniquete'}
@@ -413,33 +413,33 @@ export default function LocalBridgeConnectorCard({
         </div>
 
         {/* Escáner de Código de Barras */}
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex items-center justify-between gap-3">
+        <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-xl bg-white border border-neutral-200 flex items-center justify-center shrink-0">
-              <Barcode className="h-5 w-5 text-neutral-900" />
+            <div className="h-10 w-10 rounded-xl bg-[#111114] border border-[#27272A] flex items-center justify-center shrink-0">
+              <Barcode className="h-5 w-5 text-[#E10600]" />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-extrabold text-neutral-950 truncate">
+              <div className="text-xs font-extrabold text-white truncate">
                 Escáner de Código de Barras
               </div>
-              <div className="text-[11px] text-neutral-600 truncate">
+              <div className="text-[11px] text-zinc-400 truncate">
                 Modo HID USB / Bluetooth Plug &amp; Play en Mostrador POS
               </div>
             </div>
           </div>
-          <span className="shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold border border-emerald-300 bg-emerald-50 text-emerald-800">
+          <span className="shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
             Plug &amp; Play ✓
           </span>
         </div>
 
         {/* Impresora Térmica */}
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-xl bg-white border border-neutral-200 flex items-center justify-center shrink-0">
-              <Printer className="h-5 w-5 text-neutral-900" />
+            <div className="h-10 w-10 rounded-xl bg-[#111114] border border-[#27272A] flex items-center justify-center shrink-0">
+              <Printer className="h-5 w-5 text-[#E10600]" />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-extrabold text-neutral-950 truncate">
+              <div className="text-xs font-extrabold text-white truncate">
                 Impresora Térmica ({paperWidth})
               </div>
               <div className="flex items-center gap-1.5 mt-0.5">
@@ -450,14 +450,14 @@ export default function LocalBridgeConnectorCard({
                     onClick={() => handlePaperWidthChange(w)}
                     className={`rounded-md border px-2 py-0.5 text-[10px] font-mono font-bold cursor-pointer ${
                       paperWidth === w
-                        ? 'border-neutral-950 bg-neutral-950 text-white'
-                        : 'border-neutral-300 bg-white text-neutral-700'
+                        ? 'border-[#E10600] bg-[#E10600] text-white'
+                        : 'border-[#27272A] bg-[#111114] text-zinc-300'
                     }`}
                   >
                     {w}
                   </button>
                 ))}
-                <span className="text-[10px] text-neutral-500">Bluetooth / USB Windows</span>
+                <span className="text-[10px] text-zinc-400">Bluetooth / USB Windows</span>
               </div>
             </div>
           </div>
@@ -465,7 +465,7 @@ export default function LocalBridgeConnectorCard({
             type="button"
             disabled={isPrintingTest}
             onClick={handlePrintTest}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 disabled:opacity-50 transition cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-zinc-500 disabled:opacity-50 transition cursor-pointer shrink-0"
           >
             <Printer className="h-3.5 w-3.5" />
             {isPrintingTest ? 'Preparando...' : 'Imprimir Ticket de Prueba'}
@@ -477,7 +477,7 @@ export default function LocalBridgeConnectorCard({
       {actionNote && (
         <div
           role="status"
-          className="rounded-xl border border-neutral-300 bg-neutral-50 px-3.5 py-2 text-xs font-semibold text-neutral-900"
+          className="rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2 text-xs font-semibold text-zinc-200"
         >
           {actionNote}
         </div>
@@ -485,14 +485,14 @@ export default function LocalBridgeConnectorCard({
 
       {/* 2. Descargables Modulares Separados por Perfil de Sucursal */}
       <div className="space-y-3">
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 space-y-2.5">
+        <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-extrabold text-neutral-950 flex items-center gap-1.5">
+            <div className="text-xs font-extrabold text-white flex items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 text-[#E10600]" />
               <span>Perfil de Hardware para esta Sucursal ({gymName})</span>
             </div>
-            <span className="rounded-full bg-neutral-950 px-2.5 py-0.5 text-[10px] font-mono font-bold text-white">
-              gym_id: {gymId}
+            <span className="rounded-full bg-[#111114] border border-[#27272A] px-2.5 py-0.5 text-[10px] font-mono font-bold text-zinc-300">
+              Sucursal: {gymId}
             </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -505,12 +505,12 @@ export default function LocalBridgeConnectorCard({
                   onClick={() => persistProfileSelection(opt.id)}
                   className={`text-left rounded-xl border p-2.5 transition cursor-pointer ${
                     selected
-                      ? 'border-[#E10600] bg-white ring-1 ring-[#E10600] shadow-xs'
-                      : 'border-neutral-200 bg-white/70 hover:border-neutral-400'
+                      ? 'border-[#E10600] bg-[#E10600]/10 ring-1 ring-[#E10600]/40'
+                      : 'border-[#27272A] bg-[#111114] hover:border-zinc-500'
                   }`}
                 >
-                  <div className="text-xs font-extrabold text-neutral-950">{opt.label}</div>
-                  <div className="text-[11px] text-neutral-500 mt-0.5">{opt.summary}</div>
+                  <div className="text-xs font-extrabold text-white">{opt.label}</div>
+                  <div className="text-[11px] text-zinc-400 mt-0.5">{opt.summary}</div>
                 </button>
               );
             })}
@@ -519,17 +519,17 @@ export default function LocalBridgeConnectorCard({
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           {/* Paquete 1: Base Black Horse */}
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 flex flex-col justify-between gap-3">
-            <div className="space-y-1 text-xs text-neutral-700">
-              <div className="inline-flex items-center gap-1.5 rounded bg-neutral-950 px-2 py-0.5 text-[10px] font-black uppercase text-white">
+          <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1 text-xs text-zinc-300">
+              <div className="inline-flex items-center gap-1.5 rounded bg-[#E10600] px-2 py-0.5 text-[10px] font-black uppercase text-white">
                 Paquete 1 · Base Black Horse
               </div>
-              <div className="font-extrabold text-neutral-950 flex items-center gap-1.5 pt-1">
-                <Monitor className="h-3.5 w-3.5 text-neutral-700" />
+              <div className="font-extrabold text-white flex items-center gap-1.5 pt-1">
+                <Monitor className="h-3.5 w-3.5 text-zinc-400" />
                 <span>Lector U.are.U 4500 + Relé Serial COM5 + Impresora 58mm</span>
               </div>
               <div>
-                1. Descomprime <span className="font-mono font-semibold">{DESKTOP_APP_ZIP_FILENAME}</span> y ejecuta <span className="font-mono font-semibold">Instalar-JSO-Recepcion.bat</span> como Administrador.
+                1. Descomprime <span className="font-mono font-semibold text-white">{DESKTOP_APP_ZIP_FILENAME}</span> y ejecuta <span className="font-mono font-semibold text-white">Instalar-JSO-Recepcion.bat</span> como Administrador.
               </div>
               <div>
                 2. Sin drivers faciales ni cámaras para evitar conflictos USB.
@@ -541,7 +541,7 @@ export default function LocalBridgeConnectorCard({
                 <button
                   type="button"
                   onClick={handleDownloadCustomizedConfig}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-900 hover:border-neutral-950 transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-bold text-zinc-200 hover:border-zinc-500 transition cursor-pointer"
                 >
                   <FileCode2 className="h-3.5 w-3.5 shrink-0" />
                   Config sucursal (.json)
@@ -556,8 +556,7 @@ export default function LocalBridgeConnectorCard({
                     'Descargando Paquete 1 (Base Black Horse: JSO-Recepcion-Instalador.zip)... Descomprímelo y ejecuta Instalar-JSO-Recepcion.bat como Administrador.'
                   )
                 }
-                style={theme?.buttonStyle}
-                className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold hover:opacity-90 transition cursor-pointer shadow-xs no-underline"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-3.5 py-2 text-xs font-extrabold text-white hover:brightness-110 transition cursor-pointer shadow-sm no-underline"
               >
                 <Download className="h-3.5 w-3.5 shrink-0" />
                 Descargar Paquete 1 (.zip)
@@ -566,22 +565,22 @@ export default function LocalBridgeConnectorCard({
           </div>
 
           {/* Paquete 2: Módulo Extra - Reconocimiento Facial */}
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 flex flex-col justify-between gap-3">
-            <div className="space-y-1.5 text-xs text-neutral-700">
+          <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1.5 text-xs text-zinc-300">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded bg-[#E10600] px-2 py-0.5 text-[10px] font-black uppercase text-white">
                   Paquete 2 · Módulo Extra
                 </span>
-                <span className="text-[10px] font-bold text-neutral-500">
+                <span className="text-[10px] font-bold text-zinc-400">
                   {hardwareProfile === 'base_black_horse' ? 'Opcional (Desactivado)' : 'Activo en sucursal ✓'}
                 </span>
               </div>
-              <div className="font-extrabold text-neutral-950 flex items-center gap-1.5">
+              <div className="font-extrabold text-white flex items-center gap-1.5">
                 <Camera className="h-3.5 w-3.5 text-[#E10600]" />
                 <span>Conector de Reconocimiento Facial (Terminales / Cámaras)</span>
               </div>
-              <p className="text-[11px] text-neutral-600">
-                Descargable aparte en carpeta aislada (<span className="font-mono">C:\JSO-Facial-Module</span>) para sucursales con terminal facial sin interferir con el lector de huella.
+              <p className="text-[11px] text-zinc-400">
+                Descargable aparte en carpeta aislada (<span className="font-mono text-zinc-200">C:\JSO-Facial-Module</span>) para sucursales con terminal facial sin interferir con el lector de huella.
               </p>
               <input
                 type="text"
@@ -593,7 +592,7 @@ export default function LocalBridgeConnectorCard({
                   }
                 }}
                 placeholder="IP / Endpoint cámara o terminal facial (ej. http://192.168.1.201)"
-                className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-[11px] font-mono text-neutral-950 focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-lg border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-[11px] font-mono text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
               />
             </div>
 
@@ -602,7 +601,7 @@ export default function LocalBridgeConnectorCard({
                 type="button"
                 disabled={isPackagingFacial}
                 onClick={handleDownloadFacialModuleZip}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-950 bg-neutral-950 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-neutral-800 disabled:opacity-50 transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] px-3.5 py-2 text-xs font-extrabold text-white hover:border-zinc-500 disabled:opacity-50 transition cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5 shrink-0" />
                 {isPackagingFacial ? 'Empaquetando...' : 'Descargar Paquete 2 Facial (.zip)'}

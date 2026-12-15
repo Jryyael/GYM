@@ -25,21 +25,21 @@ import { getMexicoDateString } from '../utils/memberEnrich';
 const DAY_STATUS_OPTIONS = [
   {
     value: 'normal',
-    label: 'Aviso general o evento (normal)',
+    label: 'Aviso general o evento',
     badge: 'Aviso general',
-    badgeClass: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    badgeClass: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
   },
   {
     value: 'special_hours',
-    label: 'Horario especial (special_hours)',
+    label: 'Horario especial',
     badge: 'Horario especial',
-    badgeClass: 'border-amber-200 bg-amber-50 text-amber-800',
+    badgeClass: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
   },
   {
     value: 'closed',
-    label: 'Gimnasio Cerrado / Día Inhábil (closed · protege racha)',
+    label: 'Gimnasio Cerrado / Día Inhábil (protege racha)',
     badge: 'Cerrado · Racha protegida',
-    badgeClass: 'border-red-200 bg-red-50 text-red-800',
+    badgeClass: 'border-[#E10600]/45 bg-[#E10600]/15 text-red-300',
   },
 ];
 
@@ -114,12 +114,12 @@ export default function AnnouncementsAdminSection({
           ok: false,
           text:
             uploadRes.errorMessage ||
-            'No se pudieron subir las fotos a announcements-media. Verifica que el bucket exista y sea público.',
+            'No se pudieron subir las fotos a la nube. Verifica tu conexión e inténtalo de nuevo.',
         });
       } else {
         setFeedback({
           ok: true,
-          text: `${uploadRes.urls.length} foto(s) subida(s) a announcements-media ✓`,
+          text: `${uploadRes.urls.length} foto(s) subida(s) correctamente ✓`,
         });
       }
     } finally {
@@ -233,18 +233,18 @@ export default function AnnouncementsAdminSection({
   };
 
   return (
-    <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6 space-y-4">
+    <section className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 sm:p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-extrabold text-neutral-950 flex items-center gap-2">
+          <h2 className="text-base font-extrabold text-white flex items-center gap-2">
             <Megaphone className="h-4 w-4 text-[#E10600]" />
-            Avisos y Días Especiales (public.announcements)
+            Avisos y Días Especiales
           </h2>
-          <p className="text-xs text-neutral-600 mt-0.5">
-            Publica avisos con galería de fotos en <code>announcements-media</code> o marca días cerrados para congelar y proteger la racha de los socios (<code>America/Mexico_City</code>).
+          <p className="text-xs text-zinc-400 mt-0.5">
+            Publica avisos con galería de fotos o marca días cerrados para congelar y proteger la racha de los socios en el horario local.
           </p>
         </div>
-        <span className="rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[11px] font-mono font-bold text-neutral-700">
+        <span className="rounded-full border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-[11px] font-mono font-bold text-zinc-200">
           {announcements.filter((a) => a.active !== false).length} activos
         </span>
       </div>
@@ -253,8 +253,8 @@ export default function AnnouncementsAdminSection({
         <div
           className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
             feedback.ok
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : 'border-red-200 bg-red-50 text-red-800'
+              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
+              : 'border-red-500/40 bg-red-950/30 text-red-200'
           }`}
         >
           {feedback.text}
@@ -264,15 +264,15 @@ export default function AnnouncementsAdminSection({
       {isAdmin && (
         <form
           onSubmit={handleSubmit}
-          className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 grid grid-cols-1 sm:grid-cols-12 gap-3"
+          className="rounded-xl border border-[#27272A] bg-[#09090B] p-4 grid grid-cols-1 sm:grid-cols-12 gap-3"
         >
           {editingId && (
-            <div className="sm:col-span-12 flex items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900">
+            <div className="sm:col-span-12 flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-300">
               <span>Editando aviso existente</span>
               <button
                 type="button"
                 onClick={resetForm}
-                className="inline-flex items-center gap-1 text-neutral-700 hover:text-neutral-950 cursor-pointer"
+                className="inline-flex items-center gap-1 text-zinc-200 hover:text-white cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" /> Cancelar edición
               </button>
@@ -280,36 +280,36 @@ export default function AnnouncementsAdminSection({
           )}
 
           <div className="sm:col-span-5">
-            <label className="block text-xs font-bold text-neutral-700 mb-1">Título</label>
+            <label className="block text-xs font-bold text-zinc-300 mb-1">Título</label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Ej. Cerrado por Día Festivo / Torneo Black Horse"
-              className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
             />
           </div>
 
           <div className="sm:col-span-3">
-            <label className="block text-xs font-bold text-neutral-700 mb-1">
-              Fecha (YYYY-MM-DD)
+            <label className="block text-xs font-bold text-zinc-300 mb-1">
+              Fecha
             </label>
             <input
               type="date"
               value={eventDate}
               onChange={(e) => setEventDate(e.target.value)}
-              className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-sm font-mono text-white focus:border-[#E10600] focus:outline-none"
             />
           </div>
 
           <div className="sm:col-span-4">
-            <label className="block text-xs font-bold text-neutral-700 mb-1">
-              Estado del día (day_status)
+            <label className="block text-xs font-bold text-zinc-300 mb-1">
+              Tipo de día
             </label>
             <select
               value={dayStatus}
               onChange={(e) => setDayStatus(e.target.value)}
-              className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-semibold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-sm font-semibold text-white focus:border-[#E10600] focus:outline-none"
             >
               {DAY_STATUS_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -320,7 +320,7 @@ export default function AnnouncementsAdminSection({
           </div>
 
           <div className="sm:col-span-12">
-            <label className="block text-xs font-bold text-neutral-700 mb-1">
+            <label className="block text-xs font-bold text-zinc-300 mb-1">
               Descripción completa
             </label>
             <textarea
@@ -328,11 +328,11 @@ export default function AnnouncementsAdminSection({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Detalles completos para mostrar en el modal del portal móvil..."
-              className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
             />
           </div>
 
-          {/* Galería de fotos en bucket announcements-media */}
+          {/* Galería de fotos */}
           <div className="sm:col-span-9 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -347,13 +347,13 @@ export default function AnnouncementsAdminSection({
                 type="button"
                 disabled={uploadingPhotos}
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-800 hover:border-neutral-950 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-bold text-zinc-200 hover:border-zinc-500 disabled:opacity-50 cursor-pointer"
               >
-                <Upload className="h-3.5 w-3.5" />
+                <Upload className="h-3.5 w-3.5 text-[#E10600]" />
                 {uploadingPhotos ? 'Subiendo fotos...' : 'Subir 1 o múltiples fotos'}
               </button>
-              <span className="text-[11px] text-neutral-500">
-                Bucket público: <code>announcements-media</code> ({images.length} foto(s))
+              <span className="text-[11px] text-zinc-400">
+                Galería adjunta ({images.length} foto(s))
               </span>
             </div>
 
@@ -362,7 +362,7 @@ export default function AnnouncementsAdminSection({
                 {images.map((url, idx) => (
                   <div
                     key={`${url}-${idx}`}
-                    className="relative h-14 w-14 rounded-lg border border-neutral-300 bg-white overflow-hidden"
+                    className="relative h-14 w-14 rounded-lg border border-[#27272A] bg-[#111114] overflow-hidden"
                   >
                     <img
                       src={url}
@@ -375,7 +375,7 @@ export default function AnnouncementsAdminSection({
                       onClick={() =>
                         setImages((prev) => prev.filter((_, i) => i !== idx))
                       }
-                      className="absolute top-0.5 right-0.5 rounded-full bg-black/80 p-0.5 text-white hover:bg-red-600 cursor-pointer"
+                      className="absolute top-0.5 right-0.5 rounded-full bg-black/80 p-0.5 text-white hover:bg-[#E10600] cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -389,8 +389,7 @@ export default function AnnouncementsAdminSection({
             <button
               type="submit"
               disabled={saving || uploadingPhotos}
-              style={theme?.buttonStyle}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E10600] px-4 py-2 text-sm font-bold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer shadow-sm"
             >
               <Plus className="h-4 w-4 shrink-0" />
               {saving
@@ -404,10 +403,10 @@ export default function AnnouncementsAdminSection({
       )}
 
       {loading ? (
-        <div className="text-xs text-neutral-500 py-2">Cargando avisos desde Supabase...</div>
+        <div className="text-xs text-zinc-400 py-2">Cargando avisos...</div>
       ) : announcements.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-xs text-neutral-600 text-center">
-          No hay avisos registrados en <code>public.announcements</code>.
+        <div className="rounded-xl border border-dashed border-[#27272A] bg-[#09090B] p-4 text-xs text-zinc-400 text-center">
+          No hay avisos publicados aún.
         </div>
       ) : (
         <div className="space-y-2">
@@ -420,20 +419,20 @@ export default function AnnouncementsAdminSection({
                 key={item.id}
                 className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                   item.active !== false
-                    ? 'border-neutral-200 bg-white'
-                    : 'border-neutral-200 bg-neutral-100/75 opacity-75'
+                    ? 'border-[#27272A] bg-[#09090B]'
+                    : 'border-[#27272A] bg-[#09090B]/60 opacity-65'
                 }`}
               >
                 <div className="flex items-start gap-3 min-w-0">
                   {itemImages[0] && (
-                    <div className="relative h-14 w-14 rounded-lg border border-neutral-200 overflow-hidden shrink-0">
+                    <div className="relative h-14 w-14 rounded-lg border border-[#27272A] overflow-hidden shrink-0">
                       <img
                         src={itemImages[0]}
                         alt={item.title}
                         className="h-full w-full object-cover"
                       />
                       {itemImages.length > 1 && (
-                        <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 py-0.2 font-mono text-[9px] font-bold text-white">
+                        <span className="absolute bottom-0.5 right-0.5 rounded bg-black/85 px-1 py-0.2 font-mono text-[9px] font-bold text-white">
                           +{itemImages.length - 1}
                         </span>
                       )}
@@ -448,12 +447,12 @@ export default function AnnouncementsAdminSection({
                         {item.day_status === 'closed' && <Lock className="h-3 w-3" />}
                         {opt.badge}
                       </span>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] font-bold text-neutral-700">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#27272A] bg-[#111114] px-2 py-0.5 font-mono text-[10px] font-bold text-zinc-300">
                         <Calendar className="h-3 w-3" />
                         {item.event_date || 'Sin fecha'}
                       </span>
                       {itemImages.length > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] font-bold text-neutral-700">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#27272A] bg-[#111114] px-2 py-0.5 font-mono text-[10px] font-bold text-zinc-300">
                           <ImageIcon className="h-3 w-3" />
                           {itemImages.length}
                         </span>
@@ -461,16 +460,16 @@ export default function AnnouncementsAdminSection({
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                           item.active !== false
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-neutral-200 text-neutral-600'
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-[#111114] text-zinc-500'
                         }`}
                       >
                         {item.active !== false ? 'Activo' : 'Pausado'}
                       </span>
                     </div>
-                    <div className="text-sm font-bold text-neutral-950">{item.title}</div>
+                    <div className="text-sm font-bold text-white">{item.title}</div>
                     {item.description && (
-                      <p className="text-xs text-neutral-600 line-clamp-2">{item.description}</p>
+                      <p className="text-xs text-zinc-400 line-clamp-2">{item.description}</p>
                     )}
                   </div>
                 </div>
@@ -480,22 +479,22 @@ export default function AnnouncementsAdminSection({
                     <button
                       type="button"
                       onClick={() => handleStartEdit(item)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-xs font-semibold text-zinc-200 hover:border-zinc-500 cursor-pointer"
                     >
                       <Pencil className="h-3.5 w-3.5" /> Editar
                     </button>
                     <button
                       type="button"
                       onClick={() => handleToggleActive(item)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-xs font-semibold text-zinc-200 hover:border-zinc-500 cursor-pointer"
                     >
                       {item.active !== false ? (
                         <>
-                          <Power className="h-3.5 w-3.5 text-amber-600" /> Pausar
+                          <Power className="h-3.5 w-3.5 text-amber-400" /> Pausar
                         </>
                       ) : (
                         <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" /> Activar
+                          <Check className="h-3.5 w-3.5 text-emerald-400" /> Activar
                         </>
                       )}
                     </button>
@@ -503,7 +502,7 @@ export default function AnnouncementsAdminSection({
                       type="button"
                       onClick={() => handleDelete(item)}
                       aria-label={`Eliminar aviso ${item.title}`}
-                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-950/30 px-2.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-950/50 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" /> Eliminar
                     </button>

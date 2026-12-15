@@ -127,34 +127,34 @@ export default function TurnstileUsbPanel({
 
   return (
     <section
-      className={`rounded-2xl border border-neutral-200 bg-white ${
+      className={`rounded-2xl border border-[#27272A] bg-[#111114] ${
         compact ? 'p-4 sm:p-5' : 'p-5 sm:p-6'
       } space-y-4`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="text-base font-bold text-neutral-950 flex items-center gap-2">
-            <Usb className="h-5 w-5" /> Conexión USB de Acceso (Relevador / Controlador)
+          <h3 className="text-base font-bold text-white flex items-center gap-2">
+            <Usb className="h-5 w-5 text-[#E10600]" /> Conexión USB de Acceso (Relevador / Controlador)
           </h3>
-          <p className="text-xs sm:text-sm text-neutral-600 mt-0.5">
-            Conexión serial real (`serialport`): abre el puerto COM, envía &ldquo;1 / OPEN&rdquo; y
-            pulso DTR/RTS durante el tiempo configurado.
+          <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
+            Conexión serial directa: abre el puerto COM, envía &ldquo;1 / OPEN&rdquo; y
+            pulso de apertura durante el tiempo configurado.
           </p>
         </div>
 
         <span
           className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
             isConnected
-              ? 'border-neutral-950 bg-neutral-950 text-white'
+              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
               : isError
-              ? 'border-neutral-950 border-dashed bg-neutral-100 text-neutral-950'
-              : 'border-neutral-300 bg-white text-neutral-700'
+              ? 'border-[#E10600]/50 border-dashed bg-red-950/30 text-red-300'
+              : 'border-[#27272A] bg-[#09090B] text-zinc-300'
           }`}
         >
           {isConnected ? (
-            <CheckCircle2 className="h-3.5 w-3.5" />
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
           ) : (
-            <XCircle className="h-3.5 w-3.5" />
+            <XCircle className="h-3.5 w-3.5 text-zinc-400" />
           )}
           {statusBadgeText}
         </span>
@@ -162,7 +162,7 @@ export default function TurnstileUsbPanel({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div>
-          <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+          <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
             Selector de puerto
           </label>
           <select
@@ -172,7 +172,7 @@ export default function TurnstileUsbPanel({
                 setPortInput(e.target.value);
               }
             }}
-            className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm font-semibold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+            className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2.5 text-sm font-semibold text-white focus:border-[#E10600] focus:outline-none"
           >
             <option value="AUTO">AUTO (1er COM real)</option>
             {Array.from({ length: 20 }, (_, idx) => `COM${idx + 1}`).map((c) => (
@@ -186,7 +186,7 @@ export default function TurnstileUsbPanel({
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+          <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
             Puerto COM / USB
           </label>
           <input
@@ -194,18 +194,18 @@ export default function TurnstileUsbPanel({
             value={portInput}
             onChange={(e) => setPortInput(e.target.value)}
             placeholder="Ej. COM4, COM17"
-            className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+            className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2.5 text-sm font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
           />
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+          <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
             Velocidad (baudios)
           </label>
           <select
             value={effectiveBaud}
             onChange={(e) => setBaudInput(Number(e.target.value))}
-            className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+            className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2.5 text-sm font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
           >
             {BAUD_RATES.map((b) => (
               <option key={b} value={b}>
@@ -216,7 +216,7 @@ export default function TurnstileUsbPanel({
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+          <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
             Tiempo apertura (seg)
           </label>
           <input
@@ -225,14 +225,14 @@ export default function TurnstileUsbPanel({
             max={30}
             value={secondsInput}
             onChange={(e) => setSecondsInput(e.target.value)}
-            className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+            className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2.5 text-sm font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
           />
         </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+          <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
             Comando serial personalizable (OPEN / 1 / pulso relé)
           </label>
           <input
@@ -240,11 +240,11 @@ export default function TurnstileUsbPanel({
             value={commandInput}
             onChange={(e) => setCommandInput(e.target.value)}
             placeholder="Ej. OPEN, 1 o RELAY_HEX"
-            className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+            className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-sm font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
           />
         </div>
         <div>
-          <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+          <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
             Webhook HTTP local / IP (Arduino, ZKTeco, AccessPRO)
           </label>
             <input
@@ -252,7 +252,7 @@ export default function TurnstileUsbPanel({
               value={webhookInput}
               onChange={(e) => setWebhookInput(e.target.value)}
               placeholder="http://192.168.1.200/open-turnstile"
-              className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm font-mono text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-sm font-mono text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
             />
         </div>
       </div>
@@ -260,8 +260,8 @@ export default function TurnstileUsbPanel({
       {/* Real Windows/OS detected serial ports list */}
       {realPorts.length > 0 && (
         <div className="space-y-1.5">
-          <div className="text-xs font-semibold text-neutral-600">
-            Puertos físicos reales detectados (`SerialPort.list()`):
+          <div className="text-xs font-semibold text-zinc-400">
+            Puertos físicos reales detectados:
           </div>
           <div className="flex flex-wrap gap-1.5">
             {realPorts.map((p) => {
@@ -272,11 +272,10 @@ export default function TurnstileUsbPanel({
                   key={pName}
                   type="button"
                   onClick={() => setPortInput(pName)}
-                  style={selected ? theme?.buttonStyle : undefined}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-mono font-bold cursor-pointer ${
                     selected
-                      ? 'border-transparent'
-                      : 'border-neutral-950 bg-neutral-100 text-neutral-950 hover:bg-neutral-200'
+                      ? 'border-[#E10600] bg-[#E10600] text-white'
+                      : 'border-[#27272A] bg-[#09090B] text-white hover:border-zinc-500'
                   }`}
                 >
                   {p.label || pName}
@@ -293,7 +292,7 @@ export default function TurnstileUsbPanel({
             type="button"
             disabled={isDetecting}
             onClick={handleDetect}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-neutral-900 hover:border-neutral-950 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-zinc-200 hover:border-zinc-500 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`h-4 w-4 ${isDetecting ? 'animate-spin' : ''}`} />
             {isDetecting ? 'Leyendo COM...' : 'Detectar puertos reales'}
@@ -304,7 +303,7 @@ export default function TurnstileUsbPanel({
           type="button"
           disabled={isSaving}
           onClick={handleSave}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-950 bg-white px-4 py-2.5 text-xs sm:text-sm font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 transition cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:border-zinc-500 disabled:opacity-50 transition cursor-pointer"
         >
           <Save className="h-4 w-4" />
           {isSaving ? 'Guardando...' : 'Guardar configuración'}
@@ -314,8 +313,7 @@ export default function TurnstileUsbPanel({
           type="button"
           disabled={isTesting}
           onClick={handleTest}
-          style={theme?.buttonStyle}
-          className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer"
         >
           <DoorOpen className="h-4 w-4" />
           {isTesting ? 'Enviando pulso...' : 'Probar apertura (Pulso 600ms)'}
@@ -326,8 +324,8 @@ export default function TurnstileUsbPanel({
         <div
           className={`rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm font-medium ${
             isError
-              ? 'border-neutral-950 border-dashed bg-neutral-100 text-neutral-950'
-              : 'border-neutral-200 bg-neutral-50 text-neutral-900'
+              ? 'border-[#E10600]/50 border-dashed bg-red-950/30 text-red-200'
+              : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
           }`}
         >
           <strong>{isConnected ? 'Hardware OK — ' : isError ? 'Error del sistema — ' : ''}</strong>

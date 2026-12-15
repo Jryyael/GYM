@@ -87,9 +87,9 @@ function PrizePhotoField({ label, value, onChange, prizeName }) {
   const effectivePreview = resolveSeasonPrizeImage(safeVal);
 
   return (
-    <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+    <div className="space-y-2 rounded-xl border border-[#27272A] bg-[#09090B] p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700">
+        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-200">
           <ImageIcon className="h-3.5 w-3.5 text-[#E10600]" />
           {label}
         </span>
@@ -97,7 +97,7 @@ function PrizePhotoField({ label, value, onChange, prizeName }) {
           <button
             type="button"
             onClick={() => onChange('')}
-            className="text-[11px] font-bold text-red-600 hover:text-red-700 cursor-pointer"
+            className="text-[11px] font-bold text-[#E10600] hover:brightness-110 cursor-pointer"
           >
             Usar proteína por defecto
           </button>
@@ -108,7 +108,7 @@ function PrizePhotoField({ label, value, onChange, prizeName }) {
         <img
           src={effectivePreview}
           alt={prizeName || 'Premio'}
-          className="h-14 w-14 rounded-xl border border-amber-400/60 bg-black object-cover shrink-0"
+          className="h-14 w-14 rounded-xl border border-amber-500/50 bg-black object-cover shrink-0"
         />
         <div className="flex-1 min-w-0">
           <ImagePickerField
@@ -126,7 +126,7 @@ function PrizePhotoField({ label, value, onChange, prizeName }) {
         value={isHttpUrl ? safeVal : ''}
         onChange={(e) => onChange(e.target.value)}
         placeholder="O pega una URL directa de imagen (https://...)"
-        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] text-slate-900 focus:border-[#E10600] focus:outline-none"
+        className="w-full rounded-lg border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
       />
     </div>
   );
@@ -135,7 +135,7 @@ function PrizePhotoField({ label, value, onChange, prizeName }) {
 function SeasonDurationPicker({ value, onSelect }) {
   return (
     <div className="space-y-1.5">
-      <label className="text-xs font-bold text-slate-700">Duración de la temporada</label>
+      <label className="text-xs font-bold text-zinc-300">Duración de la temporada</label>
       <div className="flex flex-wrap gap-1.5">
         {SEASON_DURATION_OPTIONS.map((opt) => {
           const active = value === opt.id;
@@ -146,8 +146,8 @@ function SeasonDurationPicker({ value, onSelect }) {
               onClick={() => onSelect(opt.id)}
               className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition cursor-pointer ${
                 active
-                  ? 'border-[#E10600] bg-[#E10600] text-white shadow-xs'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-400'
+                  ? 'border-[#E10600] bg-[#E10600] text-white'
+                  : 'border-[#27272A] bg-[#09090B] text-zinc-300 hover:border-zinc-500'
               }`}
             >
               {opt.label}
@@ -373,7 +373,7 @@ export default function StreakRouletteAdminPage({
   return (
     <div className="space-y-6">
       {/* Header Exclusivo Admin PC: Pase de Temporada */}
-      <div className="rounded-2xl border border-amber-500/35 bg-[#09090B] p-5 text-white shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="rounded-2xl border border-amber-500/35 bg-[#111114] p-5 text-white flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-amber-400">
             <Crown className="h-4 w-4" />
@@ -399,7 +399,7 @@ export default function StreakRouletteAdminPage({
                 setIsRefreshing(false);
               }
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-xs font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             Refrescar
@@ -413,7 +413,7 @@ export default function StreakRouletteAdminPage({
               setResetErrorMsg('');
               setResetModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/50 bg-amber-950/50 px-3.5 py-2.5 text-xs font-extrabold text-amber-200 hover:bg-amber-900/60 cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2.5 text-xs font-extrabold text-amber-300 hover:bg-amber-500/25 cursor-pointer disabled:opacity-50"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reiniciar Rachas de Temporada
@@ -428,7 +428,7 @@ export default function StreakRouletteAdminPage({
               top100Participants.length === 0
             }
             onClick={handleCloseSeasonAndPickWinners}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#E10600] px-5 py-2.5 text-xs sm:text-sm font-black text-white shadow-lg hover:bg-red-700 disabled:opacity-50 transition cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#E10600] px-5 py-2.5 text-xs sm:text-sm font-black text-white shadow-sm hover:brightness-110 disabled:opacity-50 transition cursor-pointer"
           >
             <Play className="h-4 w-4 fill-current" />
             {activeRoulette?.status === 'girando'
@@ -445,8 +445,8 @@ export default function StreakRouletteAdminPage({
           role={feedback.ok ? 'status' : 'alert'}
           className={`rounded-xl border px-4 py-3 text-xs font-bold ${
             feedback.ok
-              ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-              : 'border-red-300 bg-red-50 text-red-900'
+              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
+              : 'border-red-500/40 bg-red-950/30 text-red-200'
           }`}
         >
           {feedback.text}
@@ -456,12 +456,12 @@ export default function StreakRouletteAdminPage({
       {/* Vista Previa de la Tarjeta Móvil (/mi-gym) + Ranking Top 100 Elegible */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-6 space-y-3">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+          <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-black uppercase tracking-wider text-slate-700">
+              <div className="text-xs font-black uppercase tracking-wider text-zinc-200">
                 Vista previa en celular (/mi-gym · Solo lectura)
               </div>
-              <span className="text-[11px] font-semibold text-slate-500">
+              <span className="text-[11px] font-semibold text-zinc-400">
                 Toca la tarjeta para probar el modal
               </span>
             </div>
@@ -476,21 +476,21 @@ export default function StreakRouletteAdminPage({
           </div>
 
           {rank1Leader && (
-            <div className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 to-white p-4 flex items-center justify-between gap-3">
+            <div className="rounded-2xl border border-amber-500/40 bg-[#111114] p-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <span className="h-10 w-10 rounded-xl bg-amber-400 text-zinc-950 flex items-center justify-center shrink-0 shadow">
+                <span className="h-10 w-10 rounded-xl bg-amber-400 text-zinc-950 flex items-center justify-center shrink-0">
                   <Crown className="h-5 w-5" />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-800">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">
                     Líder actual #1 · Ganador de Mes Gratis + Corona
                   </div>
-                  <div className="text-sm font-black text-slate-900 truncate">
+                  <div className="text-sm font-black text-white truncate">
                     {rank1Leader.nombre}
                   </div>
                 </div>
               </div>
-              <span className="rounded-full bg-zinc-950 px-3 py-1 font-mono text-xs font-black text-amber-400 shrink-0">
+              <span className="rounded-full bg-[#09090B] border border-amber-500/40 px-3 py-1 font-mono text-xs font-black text-amber-400 shrink-0">
                 🔥 {rank1Leader.streak}d
               </span>
             </div>
@@ -498,30 +498,30 @@ export default function StreakRouletteAdminPage({
         </div>
 
         {/* Lista en vivo Top 100 */}
-        <div className="xl:col-span-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div className="xl:col-span-6 rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2 border-b border-[#27272A] pb-3">
             <div className="flex items-center gap-2">
               <Users className="h-4 w-4 text-[#E10600]" />
               <div>
-                <h3 className="text-sm font-black text-slate-900">
+                <h3 className="text-sm font-black text-white">
                   Ranking Top 100 elegible ({top100Participants.length} / 100)
                 </h3>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-zinc-400">
                   Puestos #1 al #100 participan en el sorteo del producto
                 </p>
               </div>
             </div>
-            <span className="rounded-full bg-amber-100 text-amber-900 px-2.5 py-0.5 text-[11px] font-black">
+            <span className="rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-300 px-2.5 py-0.5 text-[11px] font-black">
               Top 100 en vivo
             </span>
           </div>
 
           {top100Participants.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+            <div className="rounded-xl border border-dashed border-[#27272A] bg-[#09090B] p-6 text-center text-xs text-zinc-400">
               Aún no hay socios en el ranking.
             </div>
           ) : (
-            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+            <div className="max-h-72 overflow-y-auto divide-y divide-[#27272A]">
               {top100Participants.map((p, idx) => (
                 <div key={p.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -531,27 +531,27 @@ export default function StreakRouletteAdminPage({
                           ? 'bg-amber-400 text-zinc-950'
                           : idx < 3
                           ? 'bg-zinc-800 text-amber-300'
-                          : 'bg-zinc-950 text-white'
+                          : 'bg-[#09090B] border border-[#27272A] text-white'
                       }`}
                     >
                       #{p.rank || idx + 1}
                     </span>
                     <div className="min-w-0">
-                      <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                      <div className="font-bold text-white truncate flex items-center gap-1.5">
                         <span>{p.nombre}</span>
                         {idx === 0 && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 border border-amber-300 px-1.5 py-0.2 text-[9px] font-black text-amber-900">
-                            <Crown className="h-2.5 w-2.5 text-amber-600" /> MES GRATIS
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.2 text-[9px] font-black text-amber-300">
+                            <Crown className="h-2.5 w-2.5 text-amber-400" /> MES GRATIS
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] font-mono text-slate-500">
+                      <div className="text-[11px] font-mono text-zinc-400">
                         {p.folio || p.id} · {p.plan}
                       </div>
                     </div>
                   </div>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 font-mono text-[11px] font-black text-emerald-800 shrink-0">
-                    <Flame className="h-3 w-3 text-orange-500" />
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-0.5 font-mono text-[11px] font-black text-emerald-300 shrink-0">
+                    <Flame className="h-3 w-3 text-orange-400" />
                     {p.streak}d
                   </span>
                 </div>
@@ -566,22 +566,22 @@ export default function StreakRouletteAdminPage({
         {/* Form 1: Temporada Actual */}
         <form
           onSubmit={handleSaveCurrent}
-          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
+          className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-4"
         >
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center justify-between gap-2 border-b border-[#27272A] pb-3">
             <div className="flex items-center gap-2">
-              <span className="h-8 w-8 rounded-xl bg-[#E10600]/10 border border-[#E10600]/30 flex items-center justify-center">
+              <span className="h-8 w-8 rounded-xl bg-[#E10600]/15 border border-[#E10600]/35 flex items-center justify-center">
                 <Gift className="h-4 w-4 text-[#E10600]" />
               </span>
               <div>
-                <h3 className="text-sm font-black text-slate-900">Temporada Actual en Juego</h3>
-                <p className="text-[11px] text-slate-500">
+                <h3 className="text-sm font-black text-white">Temporada Actual en Juego</h3>
+                <p className="text-[11px] text-zinc-400">
                   Configura etiqueta, premio, foto y duración visible en /mi-gym
                 </p>
               </div>
             </div>
             {activeRoulette?.id && (
-              <span className="rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 text-[10px] font-black uppercase">
+              <span className="rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 px-2.5 py-0.5 text-[10px] font-black uppercase">
                 {normalizeSeasonLabel(activeRoulette.season_label, 1)} Activa
               </span>
             )}
@@ -589,7 +589,7 @@ export default function StreakRouletteAdminPage({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Etiqueta temporada</label>
+              <label className="text-xs font-bold text-zinc-300">Etiqueta temporada</label>
               <input
                 type="text"
                 required
@@ -597,7 +597,7 @@ export default function StreakRouletteAdminPage({
                 value={curSeasonLabel}
                 onChange={(e) => setCurSeasonLabel(e.target.value.toUpperCase())}
                 placeholder="T01"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono font-black text-slate-900 uppercase focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-sm font-mono font-black text-white uppercase focus:border-[#E10600] focus:outline-none"
               />
               <div className="flex flex-wrap gap-1 pt-0.5">
                 {SEASON_PRESETS.map((tag) => (
@@ -605,7 +605,7 @@ export default function StreakRouletteAdminPage({
                     key={`cur-tag-${tag}`}
                     type="button"
                     onClick={() => setCurSeasonLabel(tag)}
-                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-mono font-bold text-slate-700 hover:border-[#E10600] cursor-pointer"
+                    className="rounded border border-[#27272A] bg-[#09090B] px-1.5 py-0.5 text-[10px] font-mono font-bold text-zinc-300 hover:border-[#E10600] cursor-pointer"
                   >
                     {tag}
                   </button>
@@ -614,14 +614,14 @@ export default function StreakRouletteAdminPage({
             </div>
 
             <div className="sm:col-span-2 space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Premio de temporada (Top 100)</label>
+              <label className="text-xs font-bold text-zinc-300">Premio de temporada (Top 100)</label>
               <input
                 type="text"
                 required
                 value={curPrize}
                 onChange={(e) => setCurPrize(e.target.value)}
                 placeholder="Ej. Bote de Proteína"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-sm font-semibold text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
               />
               <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {PRESET_PRIZES.map((preset) => (
@@ -629,7 +629,7 @@ export default function StreakRouletteAdminPage({
                     key={`cur-${preset}`}
                     type="button"
                     onClick={() => setCurPrize(preset)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:border-[#E10600] hover:text-[#E10600] cursor-pointer"
+                    className="rounded-lg border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[10px] font-bold text-zinc-300 hover:border-[#E10600] hover:text-[#E10600] cursor-pointer"
                   >
                     {preset}
                   </button>
@@ -639,7 +639,7 @@ export default function StreakRouletteAdminPage({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700">
+            <label className="text-xs font-bold text-zinc-300">
               Nota / detalle del premio (opcional)
             </label>
             <input
@@ -647,12 +647,12 @@ export default function StreakRouletteAdminPage({
               value={curDesc}
               onChange={(e) => setCurDesc(e.target.value)}
               placeholder="Ej. Bote de Proteína 5 lb · #1 Mes Gratis + Sorteo Top 100"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#E10600] focus:outline-none"
+              className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
             />
           </div>
 
           <PrizePhotoField
-            label="Foto del premio actual (`prize_image_url`)"
+            label="Foto del premio actual"
             value={curPrizeImage}
             onChange={setCurPrizeImage}
             prizeName={curPrize}
@@ -669,7 +669,7 @@ export default function StreakRouletteAdminPage({
           />
 
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700">Fecha y hora exacta de cierre</label>
+            <label className="text-xs font-bold text-zinc-300">Fecha y hora exacta de cierre</label>
             <input
               type="datetime-local"
               required
@@ -678,16 +678,16 @@ export default function StreakRouletteAdminPage({
                 setCurDuration('custom');
                 setCurDateTime(e.target.value);
               }}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-[#E10600] focus:outline-none"
+              className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs font-mono text-white focus:border-[#E10600] focus:outline-none"
             />
           </div>
 
           <button
             type="submit"
             disabled={isSavingCurrent}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#09090B] px-4 py-2.5 text-xs font-black text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#E10600] px-4 py-2.5 text-xs font-black text-white hover:brightness-110 disabled:opacity-50 cursor-pointer shadow-sm"
           >
-            <Save className="h-4 w-4 text-[#E10600]" />
+            <Save className="h-4 w-4" />
             {isSavingCurrent ? 'Guardando...' : 'Guardar Pase de Temporada Actual'}
           </button>
         </form>
@@ -695,16 +695,16 @@ export default function StreakRouletteAdminPage({
         {/* Form 2: Siguiente Temporada en Cola */}
         <form
           onSubmit={handleSaveNext}
-          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4"
+          className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-4"
         >
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center justify-between gap-2 border-b border-[#27272A] pb-3">
             <div className="flex items-center gap-2">
-              <span className="h-8 w-8 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center">
-                <Sparkles className="h-4 w-4 text-amber-700" />
+              <span className="h-8 w-8 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center">
+                <Sparkles className="h-4 w-4 text-amber-400" />
               </span>
               <div>
-                <h3 className="text-sm font-black text-slate-900">Siguiente Temporada en Cola</h3>
-                <p className="text-[11px] text-slate-500">
+                <h3 className="text-sm font-black text-white">Siguiente Temporada en Cola</h3>
+                <p className="text-[11px] text-zinc-400">
                   Se activa automáticamente al cerrar la temporada actual
                 </p>
               </div>
@@ -714,7 +714,7 @@ export default function StreakRouletteAdminPage({
                 type="button"
                 onClick={() => onDeleteRoulette?.(nextRoulette.id)}
                 title="Quitar siguiente temporada"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                className="rounded-lg p-1.5 text-zinc-400 hover:bg-red-950/40 hover:text-[#E10600] cursor-pointer"
               >
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -723,7 +723,7 @@ export default function StreakRouletteAdminPage({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Etiqueta</label>
+              <label className="text-xs font-bold text-zinc-300">Etiqueta</label>
               <input
                 type="text"
                 required
@@ -731,19 +731,19 @@ export default function StreakRouletteAdminPage({
                 value={nextSeasonLabel}
                 onChange={(e) => setNextSeasonLabel(e.target.value.toUpperCase())}
                 placeholder="T02"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono font-black text-slate-900 uppercase focus:border-amber-500 focus:outline-none"
+                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-sm font-mono font-black text-white uppercase focus:border-amber-500 focus:outline-none"
               />
             </div>
 
             <div className="sm:col-span-2 space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">Próximo premio en camino</label>
+              <label className="text-xs font-bold text-zinc-300">Próximo premio en camino</label>
               <input
                 type="text"
                 required
                 value={nextPrize}
                 onChange={(e) => setNextPrize(e.target.value)}
                 placeholder="Ej. Creatina Monohidratada"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-amber-500 focus:outline-none"
+                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-sm font-semibold text-white placeholder-zinc-500 focus:border-amber-500 focus:outline-none"
               />
               <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {PRESET_PRIZES.map((preset) => (
@@ -751,7 +751,7 @@ export default function StreakRouletteAdminPage({
                     key={`nxt-${preset}`}
                     type="button"
                     onClick={() => setNextPrize(preset)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:border-amber-500 hover:text-amber-700 cursor-pointer"
+                    className="rounded-lg border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[10px] font-bold text-zinc-300 hover:border-amber-500 hover:text-amber-300 cursor-pointer"
                   >
                     {preset}
                   </button>
@@ -761,7 +761,7 @@ export default function StreakRouletteAdminPage({
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700">
+            <label className="text-xs font-bold text-zinc-300">
               Nota / detalle opcional
             </label>
             <input
@@ -769,7 +769,7 @@ export default function StreakRouletteAdminPage({
               value={nextDesc}
               onChange={(e) => setNextDesc(e.target.value)}
               placeholder="Ej. Mantente en el Top 100 para entrar al sorteo"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-amber-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-amber-500 focus:outline-none"
             />
           </div>
 
@@ -791,7 +791,7 @@ export default function StreakRouletteAdminPage({
           />
 
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700">Fecha y hora del siguiente cierre</label>
+            <label className="text-xs font-bold text-zinc-300">Fecha y hora del siguiente cierre</label>
             <input
               type="datetime-local"
               required
@@ -800,41 +800,41 @@ export default function StreakRouletteAdminPage({
                 setNextDuration('custom');
                 setNextDateTime(e.target.value);
               }}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-amber-500 focus:outline-none"
+              className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs font-mono text-white focus:border-amber-500 focus:outline-none"
             />
           </div>
 
           <button
             type="submit"
             disabled={isSavingNext}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-900 bg-white px-4 py-2.5 text-xs font-black text-slate-900 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2.5 text-xs font-black text-white hover:border-zinc-500 disabled:opacity-50 cursor-pointer"
           >
-            <Calendar className="h-4 w-4 text-amber-600" />
+            <Calendar className="h-4 w-4 text-amber-400" />
             {isSavingNext ? 'Guardando...' : 'Guardar Siguiente Temporada en Cola'}
           </button>
         </form>
       </div>
 
       {/* Historial de Campeones y Entrega de Premios */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+      <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2 border-b border-[#27272A] pb-3">
           <div className="flex items-center gap-2">
-            <Trophy className="h-4 w-4 text-amber-600" />
-            <h3 className="text-sm font-black text-slate-900">
+            <Trophy className="h-4 w-4 text-amber-400" />
+            <h3 className="text-sm font-black text-white">
               Historial de Temporadas Cerradas y Entrega de Premios
             </h3>
           </div>
-          <span className="text-xs font-mono font-bold text-slate-500">
+          <span className="text-xs font-mono font-bold text-zinc-400">
             {finishedHistory.length} temporada(s)
           </span>
         </div>
 
         {finishedHistory.length === 0 ? (
-          <p className="text-xs text-slate-500 py-2">
+          <p className="text-xs text-zinc-400 py-2">
             Todavía no hay temporadas cerradas. Al cerrar una temporada aparecerá aquí el campeón #1 y el ganador del sorteo Top 100.
           </p>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-[#27272A]">
             {finishedHistory.map((item) => (
               <div
                 key={item.id}
@@ -844,26 +844,26 @@ export default function StreakRouletteAdminPage({
                   <img
                     src={resolveSeasonPrizeImage(item.prize_image_url)}
                     alt={item.prize_name || 'Premio'}
-                    className="h-11 w-11 rounded-xl border border-slate-200 bg-black object-cover shrink-0"
+                    className="h-11 w-11 rounded-xl border border-[#27272A] bg-black object-cover shrink-0"
                   />
                   <div className="space-y-0.5 min-w-0">
-                    <div className="font-black text-sm text-slate-900 flex items-center gap-2 flex-wrap">
-                      <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
+                    <div className="font-black text-sm text-white flex items-center gap-2 flex-wrap">
+                      <span className="rounded bg-[#09090B] border border-[#27272A] px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
                         {normalizeSeasonLabel(item.season_label, 1)}
                       </span>
                       <span>{item.winner_name}</span>
                       {item.winner_folio && (
-                        <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600">
+                        <span className="rounded bg-[#09090B] border border-[#27272A] px-2 py-0.5 font-mono text-[10px] font-bold text-zinc-300">
                           {item.winner_folio}
                         </span>
                       )}
                     </div>
-                    <div className="text-slate-600">
+                    <div className="text-zinc-400">
                       Premio Top 100: <strong className="text-[#E10600]">{item.prize_name}</strong>
                       {item.rank1_winner_name ? (
                         <>
                           {' '}
-                          · <span className="text-amber-800 font-bold">👑 #1 Mes Gratis: {item.rank1_winner_name}</span>
+                          · <span className="text-amber-300 font-bold">👑 #1 Mes Gratis: {item.rank1_winner_name}</span>
                         </>
                       ) : null}{' '}
                       · {formatRouletteScheduleDate(item.spin_started_at || item.scheduled_at)}
@@ -881,8 +881,8 @@ export default function StreakRouletteAdminPage({
                   }
                   className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black border transition cursor-pointer ${
                     item.prize_delivered
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                      : 'border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
                   }`}
                 >
                   <CheckCircle2 className="h-4 w-4" />
@@ -897,19 +897,19 @@ export default function StreakRouletteAdminPage({
       {/* Modal Confirmación Explícita: Reiniciar Rachas de Temporada */}
       {resetModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4"
           onClick={() => {
             if (!isResettingStreaks) setResetModalOpen(false);
           }}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-[#27272A] bg-[#111114] p-5 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2 text-[#E10600]">
                 <AlertTriangle className="h-5 w-5 shrink-0" />
-                <h3 className="text-base font-black text-slate-900">
+                <h3 className="text-base font-black text-white">
                   Reiniciar Rachas de Temporada
                 </h3>
               </div>
@@ -917,29 +917,24 @@ export default function StreakRouletteAdminPage({
                 type="button"
                 disabled={isResettingStreaks}
                 onClick={() => setResetModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer disabled:opacity-50"
+                className="rounded-lg p-1 text-zinc-400 hover:bg-[#1E1E24] hover:text-white cursor-pointer disabled:opacity-50"
                 aria-label="Cerrar confirmación"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1.5">
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/15 p-3.5 text-xs text-amber-200 space-y-1.5">
               <p className="font-extrabold">
-                ⚠️ Antes de reiniciar, recuerda sortear/cerrar primero la ruleta activa (`streak_roulettes`).
+                ⚠️ Antes de reiniciar, recuerda sortear y cerrar primero la temporada activa.
               </p>
-              <p className="text-amber-900">
-                Esta acción actualizará únicamente{' '}
-                <code className="font-mono font-bold">streak = 0</code> en los socios del gimnasio activo (sin modificar{' '}
-                <code className="font-mono">best_streak</code>,{' '}
-                <code className="font-mono">last_checkin</code>,{' '}
-                <code className="font-mono">last_workout_completed_at</code> ni{' '}
-                <code className="font-mono">checkins</code>).
+              <p className="text-amber-300/90">
+                Esta acción reiniciará únicamente las rachas actuales a 0 para todos los socios del gimnasio, conservando intactos sus récords históricos, fechas de último acceso y el historial de asistencias.
               </p>
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700">
+              <label className="block text-xs font-bold text-zinc-300">
                 Para confirmar, escribe <span className="font-mono font-black text-[#E10600]">REINICIAR</span>:
               </label>
               <input
@@ -952,12 +947,12 @@ export default function StreakRouletteAdminPage({
                   setResetConfirmText(e.target.value);
                 }}
                 placeholder="REINICIAR"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm font-black uppercase text-slate-900 focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 font-mono text-sm font-black uppercase text-white focus:border-[#E10600] focus:outline-none"
               />
             </div>
 
             {resetErrorMsg && (
-              <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-bold text-red-800">
+              <div className="rounded-xl border border-red-500/40 bg-red-950/30 px-3 py-2 text-xs font-bold text-red-200">
                 {resetErrorMsg}
               </div>
             )}
@@ -967,7 +962,7 @@ export default function StreakRouletteAdminPage({
                 type="button"
                 disabled={isResettingStreaks}
                 onClick={() => setResetModalOpen(false)}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2 text-xs font-bold text-zinc-300 hover:border-zinc-500 cursor-pointer disabled:opacity-50"
               >
                 Cancelar
               </button>
@@ -984,7 +979,7 @@ export default function StreakRouletteAdminPage({
                     const res = await onResetSeasonStreaks?.();
                     if (!res?.ok) {
                       setResetErrorMsg(
-                        res?.message || 'Error al reiniciar rachas en Supabase.'
+                        res?.message || 'Error al reiniciar rachas en la nube.'
                       );
                       return;
                     }
@@ -999,7 +994,7 @@ export default function StreakRouletteAdminPage({
                     setIsResettingStreaks(false);
                   }
                 }}
-                className="rounded-xl bg-[#E10600] px-4 py-2 text-xs font-black text-white hover:bg-red-700 disabled:opacity-45 cursor-pointer"
+                className="rounded-xl bg-[#E10600] px-4 py-2 text-xs font-black text-white hover:brightness-110 disabled:opacity-45 cursor-pointer"
               >
                 {isResettingStreaks ? 'Reiniciando...' : 'Confirmar reinicio a 0'}
               </button>

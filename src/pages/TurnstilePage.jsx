@@ -1,55 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
-  Barcode,
-  Bluetooth,
   DoorOpen,
   Fingerprint,
   LogOut,
-  Printer,
-  RefreshCw,
+  Monitor,
   Search,
-  Settings2,
-  Usb,
+  UserCheck,
   Users,
-  X,
 } from 'lucide-react';
 import {
-  isWebSerialSupported,
-  listAuthorizedSerialPorts,
   notifyAccessDeniedTone,
-  requestAndDetectSerialPort,
-  subscribeSerialPortEvents,
   triggerTurnstileOpen,
 } from '../services/accessHardwareService';
 import { getTurnstileBadgeInfo } from '../services/gymApi';
-import { loadHardwareConfig, saveHardwareConfig } from '../services/hardwareConfigStore';
-import {
-  checkBluetoothAvailability,
-  connectBluetoothPrinter,
-  connectBluetoothScannerDevice,
-  getBluetoothPrinterStatus,
-  getBluetoothScannerStatus,
-  printThermalTicket,
-  subscribeBluetoothAvailability,
-} from '../services/thermalPrinterService';
+import { loadHardwareConfig } from '../services/hardwareConfigStore';
 import { enrichMember, normalizeText } from '../utils/memberEnrich';
-import { formatMXN, formatTimeNow } from '../utils/storage';
-import HardwareGuidePanel from '../components/HardwareGuidePanel';
-import HardwarePeripheralsPanel from '../components/HardwarePeripheralsPanel';
-import LocalBridgeConnectorCard from '../components/LocalBridgeConnectorCard';
+import { formatTimeNow } from '../utils/storage';
 import SafeImage from '../components/SafeImage';
-import TurnstileUsbPanel from '../components/TurnstileUsbPanel';
-import UsbReaderPanel from '../components/UsbReaderPanel';
 import {
-  captureBridgeFingerprint,
   classifyComOpenError,
   getBridgeStatus,
   identifyBridgeFingerprint,
   isNativeWebView2,
   openBridgeTurnstile,
 } from '../services/hardwareBridge';
-import fingerprintService from '../services/fingerprintService';
 
 function formatLiveDateShort(date = new Date()) {
   try {
@@ -70,18 +46,11 @@ export default function TurnstilePage({
   members,
   accessLogs,
   gymConfig,
-  theme,
   liveOccupancy,
-  lastCheckinDisplay,
   graceRuleEnabled,
   graceDaysLimit,
-  isAdmin = true,
   localBridgeOnline = true,
   bridgeStatus: controlledBridgeStatus,
-  fingerprintState = null,
-  ramTemplatesCount = 0,
-  syncingTemplates = false,
-  onSyncFingerprints,
   autoCheckinEnabled: controlledAutoCheckinEnabled,
   onToggleAutoCheckin,
   autoListeningActive: controlledAutoListeningActive,
@@ -90,30 +59,17 @@ export default function TurnstilePage({
   onToggleSplash,
   onSimulateCheckIn,
   onPhysicalFingerprintCheckIn,
-  onSimulateUnmatchedFingerprint,
   onAutoFingerprintAccess,
   hasOpenModal = false,
   onManualOpenTurnstile,
   onSimulateExit,
   onChangeExitMode,
+  onOpenSecondMonitor,
   onGoToChargeMember,
-  onDetectUsbPorts,
-  onSaveUsbPort,
-  onTestUsbReader,
-  onSaveTurnstileUsbConfig,
-  onTestTurnstileUsb,
-  products = [],
-  onSaveHardwareConfig,
 }) {
-  const configuredSeconds = Math.min(
-    30,
-    Math.max(1, Math.round(Number(gymConfig?.turnstileUsb?.ventanaSegundos) || 5))
-  );
-  const { label: turnstileBadge, port: turnstilePort } = getTurnstileBadgeInfo(
+  const { port: turnstilePort } = getTurnstileBadgeInfo(
     gymConfig?.turnstileUsb
   );
-  const hardwareCfg = loadHardwareConfig(gymConfig?.hardwareConfig);
-  const btPrinterStatus = getBluetoothPrinterStatus();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isScanning, setIsScanning] = useState(false);
@@ -129,10 +85,6 @@ export default function TurnstilePage({
     }, 1500);
     return () => clearTimeout(timer);
   }, [physicalScanError]);
-  const [showUsbPanel, setShowUsbPanel] = useState(false);
-  const [showGuide, setShowGuide] = useState(false);
-  const [hardwareNote, setHardwareNote] = useState('');
-  const [detectedPortsLabel, setDetectedPortsLabel] = useState('');
   const [localBridgeStatus, setLocalBridgeStatus] = useState(null);
   const [localAutoCheckinEnabled, setLocalAutoCheckinEnabled] = useState(false);
   const [localAutoListeningActive, setLocalAutoListeningActive] = useState(false);
@@ -152,24 +104,6 @@ export default function TurnstilePage({
   const setAutoCheckinEnabled = setLocalAutoCheckinEnabled;
   const setAutoListeningActive = setLocalAutoListeningActive;
   const setAutoUnrecognizedAlert = setLocalAutoUnrecognizedAlert;
-  const [btAvailable, setBtAvailable] = useState(true);
-  const [btSupported, setBtSupported] = useState(true);
-  const [btOffAlert, setBtOffAlert] = useState(false);
-
-  const [scannerMode, setScannerMode] = useState(hardwareCfg.barcode.mode || 'usb');
-  const [scannerConnectedState, setScannerConnectedState] = useState(() =>
-    hardwareCfg.barcode.mode === 'bluetooth'
-      ? Boolean(getBluetoothScannerStatus().connected)
-      : Boolean(hardwareCfg.barcode.connected)
-  );
-  const [scannerNote, setScannerNote] = useState(hardwareCfg.barcode.deviceLabel || '');
-
-  const [printerMode, setPrinterMode] = useState(hardwareCfg.printer.mode || 'system_usb');
-  const [printerConnectedState, setPrinterConnectedState] = useState(() =>
-    hardwareCfg.printer.mode === 'bluetooth_escpos'
-      ? Boolean(btPrinterStatus.connected)
-      : Boolean(hardwareCfg.printer.usbConnected)
-  );
 
   const [turnstileState, setTurnstileState] = useState('Bloqueado');
   const [turnstileMessage, setTurnstileMessage] = useState(
@@ -190,18 +124,6 @@ export default function TurnstilePage({
   autoAccessRef.current = onAutoFingerprintAccess;
   const graceRef = useRef({ graceRuleEnabled, graceDaysLimit });
   graceRef.current = { graceRuleEnabled, graceDaysLimit };
-
-  const recheckBluetoothAvailability = async () => {
-    try {
-      const avail = await checkBluetoothAvailability();
-      setBtSupported(avail.supported);
-      setBtAvailable(avail.available);
-      setBtOffAlert(avail.supported && !avail.available);
-      return avail;
-    } catch {
-      return { supported: false, available: false };
-    }
-  };
 
   useEffect(() => {
     const tick = setInterval(() => {
@@ -228,59 +150,10 @@ export default function TurnstilePage({
       bridgePollTimer = setInterval(pollBridge, 15000);
     }
 
-    recheckBluetoothAvailability();
-    listAuthorizedSerialPorts().then((res) => {
-      if (res.portsCount > 0 && res.labels.length > 0) {
-        setDetectedPortsLabel(res.labels.slice(0, 3).join(', '));
-      }
-    });
-
-    const unsubBt = subscribeBluetoothAvailability((available) => {
-      setBtAvailable(available);
-      setBtOffAlert(!available);
-    });
-
-    const unsubSerial = subscribeSerialPortEvents({
-      onConnect: async () => {
-        const res = await listAuthorizedSerialPorts();
-        setDetectedPortsLabel(
-          res.labels.length > 0 ? res.labels.slice(0, 3).join(', ') : 'Puerto USB conectado'
-        );
-      },
-      onDisconnect: async () => {
-        const res = await listAuthorizedSerialPorts();
-        setDetectedPortsLabel(
-          res.labels.length > 0 ? res.labels.slice(0, 3).join(', ') : 'Sin puertos USB'
-        );
-      },
-    });
-
-    const handleHwChange = () => {
-      const latest = loadHardwareConfig(gymConfig?.hardwareConfig);
-      setPrinterConnectedState(
-        latest.printer.mode === 'bluetooth_escpos'
-          ? Boolean(getBluetoothPrinterStatus().connected)
-          : Boolean(latest.printer.usbConnected)
-      );
-      setScannerConnectedState(
-        latest.barcode.mode === 'bluetooth'
-          ? Boolean(getBluetoothScannerStatus().connected)
-          : Boolean(latest.barcode.connected)
-      );
-    };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('gymflow:hardware-status-changed', handleHwChange);
-    }
-
     return () => {
       mounted = false;
       clearInterval(tick);
       if (bridgePollTimer) clearInterval(bridgePollTimer);
-      unsubBt();
-      unsubSerial();
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('gymflow:hardware-status-changed', handleHwChange);
-      }
       if (timerRef.current) clearTimeout(timerRef.current);
       if (physicalAbortRef.current) physicalAbortRef.current.abort();
       if (autoLoopAbortRef.current) autoLoopAbortRef.current.abort();
@@ -322,16 +195,6 @@ export default function TurnstilePage({
       isNativeWebView2() ||
       bridgeStatus?.nativeApp
   );
-  const readerUiConnected = Boolean(
-    bridgeLectorOnline || gymConfig?.usbReader?.conectado
-  );
-  const rawReaderLabel =
-    bridgeStatus?.readerLabel ||
-    bridgeStatus?.hardware?.lector?.label ||
-    (/^com\d+$|^auto$/i.test(String(gymConfig?.usbReader?.puerto || '').trim())
-      ? ''
-      : gymConfig?.usbReader?.puerto) ||
-    'DigitalPersona U.are.U 4500';
 
   // Escucha automática continua en recepción (solo fallback standalone si App.jsx no controla el listener)
   useEffect(() => {
@@ -568,103 +431,6 @@ export default function TurnstilePage({
     }
   };
 
-  const triggerPhysicalFingerprintScan = async () => {
-    if (isScanning && !isNativeAppActive) return;
-    if (autoLoopAbortRef.current) autoLoopAbortRef.current.abort();
-    if (physicalAbortRef.current) physicalAbortRef.current.abort();
-
-    if (isNativeAppActive || isNativeWebView2()) {
-      setPhysicalScanError('');
-      if (hasExternalListener) {
-        onToggleAutoCheckin?.(true);
-      } else {
-        setAutoCheckinEnabled(true);
-      }
-      const fpState = await fingerprintService.startAcquisition({ forceRestart: false });
-      const nativeSt = fpState?.lastStatus || (await getBridgeStatus());
-      if (nativeSt) setBridgeStatus(nativeSt);
-      const readerOn = Boolean(
-        fpState?.connected ??
-          fpState?.capturing ??
-          nativeSt?.fingerprintConnected ??
-          nativeSt?.hardware?.lector?.connected ??
-          (isNativeWebView2() || nativeSt?.nativeApp)
-      );
-      const msg = readerOn
-        ? fpState?.capturing
-          ? 'Lector DigitalPersona U.are.U 4500 activo (sesión única compartida) ✓ · Coloca el dedo en el sensor.'
-          : 'Lector DigitalPersona U.are.U 4500 activo en Windows · Coloca el dedo en el sensor para lectura continua.'
-        : 'Puente Windows activo · Conecta el lector DigitalPersona U.are.U 4500 por USB.';
-      setPhysicalScanError('');
-      setHardwareNote(msg);
-      setTurnstileMessage(msg);
-      setIsScanning(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    physicalAbortRef.current = controller;
-    setIsScanning(true);
-    setPhysicalScanError('');
-    setHardwareNote('');
-    setTurnstileMessage('Encendiendo sensor DigitalPersona U.are.U 4500... Coloca el dedo.');
-
-    try {
-      const capRes = await captureBridgeFingerprint({ signal: controller.signal });
-      if (controller.signal.aborted || capRes?.aborted) {
-        setTurnstileMessage('Lectura de huella cancelada.');
-        return;
-      }
-
-      const capturedTpl = capRes?.templateBase64 || capRes?.template || '';
-      if (capRes?.ok && capturedTpl) {
-        setPhysicalScanError('');
-        if (onPhysicalFingerprintCheckIn) {
-          const checkRes = await onPhysicalFingerprintCheckIn({
-            preCapturedSample: capturedTpl,
-            signal: controller.signal,
-          });
-          if (controller.signal.aborted || checkRes?.aborted) {
-            setTurnstileMessage('Lectura de huella cancelada.');
-            return;
-          }
-          if (checkRes?.allowed) {
-            startTurnstileOpen(checkRes.message || 'Acceso concedido · Torniquete abierto ✓');
-            setHardwareNote(checkRes.message || `Huella reconocida ✓ (${capRes.huellaId || 'U.are.U 4500'})`);
-            return;
-          }
-          if (checkRes?.unrecognized) {
-            setHardwareNote('Huella nueva detectada · Selecciona un socio para vincularla.');
-            setTurnstileMessage('Huella nueva detectada · Selecciona un socio para vincularla.');
-            return;
-          }
-          notifyAccessDeniedTone();
-          const deniedMsg = checkRes?.message || 'Acceso denegado en lector U.are.U 4500.';
-          setHardwareNote(deniedMsg);
-          setTurnstileState('Acceso Denegado');
-          setTurnstileMessage(deniedMsg);
-          if (checkRes?.memberId) setDeniedMemberId(checkRes.memberId);
-          return;
-        }
-        setHardwareNote(`Huella leída correctamente ✓ (${capRes.huellaId || 'U.are.U 4500'})`);
-        setTurnstileState('Huella leída ✓');
-        setTurnstileMessage(
-          capRes.message || 'Huella física leída correctamente desde U.are.U 4500 ✓'
-        );
-        return;
-      }
-
-      const errMsg =
-        capRes?.error || capRes?.message || 'No se pudo capturar huella en U.are.U 4500.';
-      setPhysicalScanError(errMsg);
-      setHardwareNote(errMsg);
-      setTurnstileMessage(errMsg);
-    } finally {
-      physicalAbortRef.current = null;
-      setIsScanning(false);
-    }
-  };
-
   const triggerBiometricAccessVerify = async () => {
     if (isScanning) return;
     if (autoLoopAbortRef.current) autoLoopAbortRef.current.abort();
@@ -685,7 +451,6 @@ export default function TurnstilePage({
 
       if (result?.pendingNativeTouch) {
         setPhysicalScanError('');
-        setHardwareNote(result.message || 'Lector U.are.U 4500 activo en Windows.');
         setTurnstileMessage(result.message || 'Coloca el dedo en el lector U.are.U 4500...');
         return;
       }
@@ -710,24 +475,6 @@ export default function TurnstilePage({
     }
   };
 
-  const triggerSimulatedFingerprintRead = async () => {
-    setPhysicalScanError('');
-    setHardwareNote('Verificando lectura en el padrón de huellas...');
-    const res = await onPhysicalFingerprintCheckIn?.();
-    if (!res?.allowed && onSimulateUnmatchedFingerprint) {
-      onSimulateUnmatchedFingerprint();
-    }
-  };
-
-  const cancelPhysicalFingerprintScan = () => {
-    if (physicalAbortRef.current) {
-      physicalAbortRef.current.abort();
-      physicalAbortRef.current = null;
-    }
-    setIsScanning(false);
-    setTurnstileMessage('Lectura cancelada.');
-  };
-
   const handleManualOpen = async () => {
     const targetPort =
       turnstilePort && turnstilePort !== 'AUTO'
@@ -742,7 +489,7 @@ export default function TurnstilePage({
       reason: 'Apertura manual desde Acceso',
     });
     if (bridgeRes?.ok) {
-      startTurnstileOpen(bridgeRes.message || `Pulso 'OPEN' enviado a ${targetPort} ✓`);
+      startTurnstileOpen(bridgeRes.message || `Pulso enviado al torniquete ✓`);
       return;
     }
     if (!bridgeRes?.unreachable) {
@@ -756,522 +503,329 @@ export default function TurnstilePage({
       gymConfig?.hardwareConfig?.accessHardware
     ).catch(() => null);
     if (webRes?.ok) {
-      startTurnstileOpen(`Pulso serial enviado (${targetPort}) ✓`);
+      startTurnstileOpen('Pulso serial enviado ✓');
       return;
     }
     setTurnstileState('App Windows no detectada');
-    setTurnstileMessage(`Abre J$O Recepción en Windows para operar el torniquete (${targetPort}).`);
-  };
-
-  const handleDetectUsbSerialPorts = async (target = 'turnstile') => {
-    try {
-      let webSerialInfo = '';
-      if (isWebSerialSupported()) {
-        const serialRes = await requestAndDetectSerialPort();
-        if (serialRes.labels.length > 0) {
-          webSerialInfo = serialRes.labels.slice(0, 3).join(', ');
-        } else if (serialRes.portsCount > 0) {
-          webSerialInfo = `${serialRes.portsCount} puerto(s) Web Serial`;
-        }
-      }
-
-      const bridgeRes = await onDetectUsbPorts?.();
-      const portsList = Array.isArray(bridgeRes?.ports) ? bridgeRes.ports : [];
-      const portNames = portsList.map((p) => p.path || p.puerto).filter(Boolean);
-      const firstPort = portNames[0] || '';
-      if (firstPort) {
-        setDetectedPortsLabel(portNames.slice(0, 3).join(', '));
-        if (target === 'fingerprint' && onSaveUsbPort) {
-          onSaveUsbPort(firstPort);
-        } else if (target === 'turnstile' && onSaveTurnstileUsbConfig) {
-          onSaveTurnstileUsbConfig({ puerto: firstPort });
-        }
-        return firstPort;
-      } else if (webSerialInfo) {
-        setDetectedPortsLabel(webSerialInfo);
-        return webSerialInfo;
-      } else {
-        setDetectedPortsLabel('Sin puertos USB activos');
-        return '';
-      }
-    } catch {
-      setDetectedPortsLabel('Sin puertos USB activos');
-      return '';
-    }
-  };
-
-  const handleDetectScanner = async () => {
-    if (scannerMode === 'bluetooth') {
-      const avail = await recheckBluetoothAvailability();
-      if (avail.supported && !avail.available) {
-        setScannerConnectedState(false);
-        setScannerNote('Bluetooth apagado en PC');
-        return;
-      }
-      const res = await connectBluetoothScannerDevice();
-      setScannerConnectedState(Boolean(res?.connected));
-      setScannerNote(res?.deviceName || res?.message || 'Bluetooth verificado');
-      if (res?.bluetoothOff) setBtOffAlert(true);
-      return;
-    }
-
-    const detected = await handleDetectUsbSerialPorts('scanner');
-    const verifiedUsb = Boolean(detected);
-    saveHardwareConfig({
-      barcode: {
-        ...hardwareCfg.barcode,
-        mode: 'usb',
-        connected: verifiedUsb,
-        deviceLabel: verifiedUsb ? detected : '',
-      },
-    });
-    setScannerConnectedState(verifiedUsb);
-    setScannerNote(
-      verifiedUsb
-        ? `USB detectado (${detected})`
-        : 'Sin puerto USB detectado (escanea un código HID físico para verificar)'
-    );
-  };
-
-  const handleConnectPrinter = async () => {
-    if (printerMode === 'bluetooth_escpos') {
-      const avail = await recheckBluetoothAvailability();
-      if (avail.supported && !avail.available) {
-        setPrinterConnectedState(false);
-        setHardwareNote(
-          'El Bluetooth de tu PC está apagado. Enciéndelo en Windows para vincular el equipo'
-        );
-        return;
-      }
-      const res = await connectBluetoothPrinter();
-      setPrinterConnectedState(Boolean(res?.connected));
-      setHardwareNote(res?.message || 'Bluetooth verificado.');
-      if (res?.bluetoothOff) setBtOffAlert(true);
-      saveHardwareConfig({
-        printer: {
-          ...hardwareCfg.printer,
-          mode: 'bluetooth_escpos',
-          bluetoothConnected: Boolean(res?.connected),
-          bluetoothDeviceName: res?.deviceName || hardwareCfg.printer.bluetoothDeviceName,
-        },
-      });
-      return;
-    }
-
-    const portLabel = await handleDetectUsbSerialPorts('printer');
-    const verifiedUsb = Boolean(portLabel);
-    saveHardwareConfig({
-      printer: {
-        ...hardwareCfg.printer,
-        mode: 'system_usb',
-        usbConnected: verifiedUsb,
-        usbDeviceLabel: verifiedUsb ? portLabel : '',
-      },
-    });
-    setPrinterConnectedState(verifiedUsb);
-    setHardwareNote(
-      verifiedUsb
-        ? `Impresora USB detectada (${portLabel})`
-        : 'Sin impresora USB/Serial detectada. Conéctala y vuelve a intentar.'
-    );
+    setTurnstileMessage('Abre la app de recepción en Windows para operar el torniquete.');
   };
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-4">
-      {btOffAlert && (printerMode === 'bluetooth_escpos' || scannerMode === 'bluetooth') && (
-        <div
-          role="alert"
-          className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 flex flex-wrap items-center justify-between gap-2"
-        >
-          <span className="inline-flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
-            El Bluetooth de tu PC está apagado. Enciéndelo en Windows para vincular el equipo
-          </span>
-          <button
-            type="button"
-            onClick={recheckBluetoothAvailability}
-            className="rounded-xl border border-amber-800 bg-white px-3 py-1 text-[11px] font-extrabold text-amber-950 hover:bg-amber-950 hover:text-white transition cursor-pointer"
-          >
-            Volver a verificar
-          </button>
-        </div>
-      )}
-
-      {/* 1. Fila Horizontal Superior de 4 Tarjetas de Hardware (Lector, Torniquete, Escáner, Impresora) */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full">
-        {/* Card 1: Lector de Huella */}
-        <article className="rounded-2xl border border-neutral-200 bg-white p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-neutral-950">
-              <Fingerprint className={`h-4 w-4 shrink-0 ${isScanning ? 'animate-pulse' : ''}`} />
-              <span>Lector de Huella</span>
+    <div className="w-full max-w-full overflow-x-hidden space-y-4 text-white">
+      {/* Cabecera Operativa Diaria de Accesos */}
+      <section className="rounded-2xl border border-[#27272A] bg-[#111114] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-[#E10600]">
+              <span className="h-2 w-2 rounded-full bg-[#E10600]" />
+              <span>Operación Diaria de Puerta</span>
             </div>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                readerUiConnected
-                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
-              }`}
-            >
-              {readerUiConnected ? 'Conectado' : 'Desconectado'}
-            </span>
+            <h1 className="text-xl sm:text-2xl font-black text-white">
+              Accesos y Control de Aforo
+            </h1>
+            <p className="text-xs text-zinc-400 capitalize">
+              {dateNow} · <span className="font-mono text-zinc-300">{clockNow}</span>
+            </p>
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-600">
-            <span className="truncate">
-              Dispositivo:{' '}
-              <strong className="font-mono text-neutral-950">
-                {rawReaderLabel}
-              </strong>
-            </span>
-            <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-mono font-bold text-emerald-800">
-              {ramTemplatesCount || fingerprintState?.ramTemplatesCount || 0} huellas activas
-            </span>
-          </div>
-
-          {onSyncFingerprints && (
-            <button
-              type="button"
-              disabled={Boolean(syncingTemplates || fingerprintState?.syncingTemplates)}
-              onClick={onSyncFingerprints}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-white py-1.5 px-2 text-[11px] font-bold text-neutral-900 hover:border-neutral-950 disabled:opacity-50 cursor-pointer"
-            >
-              <RefreshCw
-                className={`h-3 w-3 shrink-0 ${
-                  syncingTemplates || fingerprintState?.syncingTemplates ? 'animate-spin' : ''
-                }`}
-              />
-              {syncingTemplates || fingerprintState?.syncingTemplates
-                ? 'Sincronizando huellas...'
-                : '↻ Sincronizar huellas'}
-            </button>
-          )}
-
-          {debouncedPhysicalScanError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-800 flex items-start gap-1.5">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-              <span className="line-clamp-2">{debouncedPhysicalScanError}</span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2 text-center">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Aforo actual
+              </div>
+              <div className="font-mono text-xl font-black text-white leading-tight">
+                {liveOccupancy} <span className="text-xs text-zinc-500">/ {gymConfig?.capacidadMaxima || 120}</span>
+              </div>
             </div>
-          )}
 
-          <div className="flex flex-col gap-1.5">
             <button
               type="button"
-              onClick={handleVerifyNativeReader}
-              className="w-full inline-flex items-center justify-center gap-1 rounded-xl border border-neutral-300 bg-neutral-50 py-1.5 px-2 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+              onClick={handleManualOpen}
+              className="min-h-[48px] whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-[#E10600] px-5 py-2.5 text-sm font-black text-white shadow-lg shadow-[#E10600]/20 hover:bg-red-700 transition cursor-pointer"
             >
-              <Fingerprint className="h-3 w-3 shrink-0" /> Verificar lector U.are.U 4500 (USB)
-            </button>
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                disabled={isScanning && !isNativeAppActive}
-                onClick={triggerPhysicalFingerprintScan}
-                style={!(isScanning && !isNativeAppActive) ? theme?.buttonStyle : undefined}
-                className="flex-1 rounded-xl bg-neutral-950 text-white py-1.5 px-2.5 text-xs font-bold disabled:bg-neutral-200 disabled:text-neutral-600 hover:opacity-90 cursor-pointer"
-              >
-                {isScanning && !isNativeAppActive ? 'Esperando dedo...' : 'Leer huella física'}
-              </button>
-              {isScanning && !isNativeAppActive && (
-                <button
-                  type="button"
-                  onClick={cancelPhysicalFingerprintScan}
-                  className="rounded-xl border border-neutral-950 bg-white px-2.5 py-1.5 text-xs font-bold text-neutral-950 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              disabled={isScanning}
-              onClick={triggerSimulatedFingerprintRead}
-              className="w-full rounded-xl border border-neutral-300 bg-white py-1.5 px-2.5 text-[11px] font-bold text-neutral-900 hover:border-neutral-950 cursor-pointer"
-            >
-              Simular / Probar lectura de huella
-            </button>
-          </div>
-        </article>
-
-        {/* Card 2: Torniquete */}
-        <article
-          className={`rounded-2xl border p-4 flex flex-col justify-between gap-2.5 transition ${
-            countdown > 0
-              ? 'border-neutral-950 bg-neutral-950 text-white'
-              : /Acceso Denegado|ocupado|no encontrado|Error|sin conexión/i.test(turnstileState)
-              ? 'border-red-300 bg-red-50 text-red-950'
-              : 'border-neutral-200 bg-white text-neutral-950'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold">
               <DoorOpen className="h-4 w-4 shrink-0" />
-              <span>Torniquete</span>
-            </div>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                countdown > 0
-                  ? 'bg-emerald-500 text-white'
-                  : bridgeStatus?.hardware?.torniquete?.connected ||
-                    gymConfig?.turnstileUsb?.conectado
-                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
-              }`}
-            >
-              {bridgeStatus?.hardware?.torniquete?.connected ||
-              gymConfig?.turnstileUsb?.conectado ||
-              countdown > 0
-                ? 'Conectado'
-                : 'Desconectado'}
-            </span>
-          </div>
-
-          <div className="text-[11px] opacity-85 truncate">
-            Puerto:{' '}
-            <strong className="font-mono">
-              {bridgeStatus?.detectedComPort || bridgeStatus?.hardware?.torniquete?.port || detectedPortsLabel || turnstileBadge}
-            </strong>{' '}
-            · {turnstileState}
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <button
-              type="button"
-              onClick={() => handleDetectUsbSerialPorts('turnstile')}
-              className={`w-full inline-flex items-center justify-center gap-1 rounded-xl border py-1.5 px-2 text-[11px] font-bold transition cursor-pointer ${
-                countdown > 0
-                  ? 'border-white/30 bg-white/10 text-white'
-                  : 'border-neutral-300 bg-neutral-50 text-neutral-800 hover:border-neutral-950'
-              }`}
-            >
-              <Usb className="h-3 w-3 shrink-0" /> Detectar Puerto USB / Serial
-            </button>
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                onClick={handleManualOpen}
-                className="relative z-10 flex-1 inline-flex items-center justify-center rounded-xl border border-neutral-950 bg-white py-1.5 px-2.5 text-xs font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white transition cursor-pointer select-none"
-              >
-                <span className="pointer-events-none">Probar Pulso</span>
-              </button>
-              {deniedMemberId && (
-                <button
-                  type="button"
-                  onClick={() => onGoToChargeMember(deniedMemberId)}
-                  style={theme.buttonStyle}
-                  className="rounded-xl px-2.5 py-1.5 text-xs font-bold hover:opacity-90 cursor-pointer"
-                >
-                  Cobrar
-                </button>
-              )}
-            </div>
-          </div>
-        </article>
-
-        {/* Card 3: Pistola Escáner */}
-        <article className="rounded-2xl border border-neutral-200 bg-white p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-neutral-950">
-              <Barcode className="h-4 w-4 shrink-0" />
-              <span>Pistola Escáner</span>
-            </div>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                scannerConnectedState
-                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  : 'bg-red-50 text-red-700 border border-red-200'
-              }`}
-            >
-              {scannerConnectedState ? 'Conectado' : 'Desconectado'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-neutral-200 bg-neutral-100 p-0.5">
-            {[
-              { id: 'usb', label: 'USB' },
-              { id: 'bluetooth', label: 'Bluetooth' },
-            ].map((sm) => (
-              <button
-                key={sm.id}
-                type="button"
-                onClick={async () => {
-                  setScannerMode(sm.id);
-                  saveHardwareConfig({
-                    barcode: { ...hardwareCfg.barcode, mode: sm.id },
-                  });
-                  if (sm.id === 'bluetooth') {
-                    const avail = await recheckBluetoothAvailability();
-                    setScannerConnectedState(
-                      Boolean(avail.available && getBluetoothScannerStatus().connected)
-                    );
-                  } else {
-                    setScannerConnectedState(Boolean(loadHardwareConfig().barcode.connected));
-                  }
-                }}
-                className={`rounded-lg py-1 text-[11px] font-bold cursor-pointer ${
-                  scannerMode === sm.id
-                    ? 'bg-white text-neutral-950 shadow-xs'
-                    : 'text-neutral-600'
-                }`}
-              >
-                {sm.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="text-[11px] text-neutral-600 truncate">
-            {scannerNote || (scannerMode === 'bluetooth' ? 'Bluetooth HID / BLE' : 'HID USB / Serial')}
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <button
-              type="button"
-              onClick={handleDetectScanner}
-              className="w-full inline-flex items-center justify-center gap-1 rounded-xl border border-neutral-300 bg-neutral-50 py-1.5 px-2 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
-            >
-              {scannerMode === 'bluetooth' ? (
-                <Bluetooth className="h-3 w-3 shrink-0" />
-              ) : (
-                <Usb className="h-3 w-3 shrink-0" />
-              )}
-              Detectar Equipo / Conexión
+              <span>Abrir Torniquete</span>
             </button>
 
             <button
               type="button"
               onClick={() => {
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(
-                    new CustomEvent('gymflow:simulate-barcode', {
-                      detail: { code: '7501000100014' },
-                    })
-                  );
-                }
+                onSimulateExit?.({ modeOverride: 'boton', method: 'Botón Torniquete' });
+                setTurnstileMessage('Salida anónima registrada (-1 aforo).');
               }}
-              className="w-full rounded-xl border border-neutral-950 bg-white py-1.5 px-2.5 text-xs font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white transition cursor-pointer"
+              className="min-h-[48px] whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:border-[#E10600] transition cursor-pointer"
             >
-              Probar Escáner
+              <LogOut className="h-4 w-4 text-[#E10600] shrink-0" />
+              <span>Registrar Salida Manual (-1)</span>
             </button>
-          </div>
-        </article>
 
-        {/* Card 4: Impresora de Tickets */}
-        <article className="rounded-2xl border border-neutral-200 bg-white p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-neutral-950">
-              <Printer className="h-4 w-4 shrink-0" />
-              <span>Impresora de Tickets</span>
-            </div>
+            {onOpenSecondMonitor && (
+              <button
+                type="button"
+                onClick={onOpenSecondMonitor}
+                className="min-h-[48px] whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-xs font-bold text-zinc-300 hover:border-zinc-500 hover:text-white transition cursor-pointer"
+              >
+                <Monitor className="h-4 w-4 shrink-0" />
+                <span>2do Monitor</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Estado de Puerta + Auto Check-in Huella + Búsqueda Rápida */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-3 border-t border-[#27272A] items-center">
+          <div className="lg:col-span-5 flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoCheckinEnabled}
+                onChange={(e) => {
+                  userOverrodeAutoRef.current = true;
+                  const next = e.target.checked;
+                  if (hasExternalListener) {
+                    onToggleAutoCheckin(next);
+                  } else {
+                    setAutoCheckinEnabled(next);
+                    if (!next && autoLoopAbortRef.current) {
+                      autoLoopAbortRef.current.abort();
+                    }
+                  }
+                }}
+                className="h-4 w-4 accent-[#E10600] cursor-pointer"
+              />
+              <span className="text-xs font-extrabold text-white">Auto Check-in (Huella)</span>
+            </label>
+
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                printerConnectedState
-                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                  : 'bg-red-50 text-red-700 border border-red-200'
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold border ${
+                autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : autoCheckinEnabled && hasOpenModal
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  : 'border-[#27272A] bg-[#09090B] text-zinc-400'
               }`}
             >
-              {printerConnectedState ? 'Conectado' : 'Desconectado'}
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
+                    ? 'bg-emerald-400 animate-pulse'
+                    : autoCheckinEnabled && bridgeLectorOnline
+                    ? 'bg-amber-400'
+                    : 'bg-zinc-500'
+                }`}
+              />
+              {autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
+                ? 'Escuchando huellas'
+                : autoCheckinEnabled && hasOpenModal
+                ? 'Pausado'
+                : autoCheckinEnabled && !bridgeLectorOnline
+                ? 'Esperando U.are.U 4500'
+                : 'Apagado'}
+            </span>
+
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={triggerBiometricAccessVerify}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs font-bold text-white hover:border-[#E10600] disabled:opacity-50 cursor-pointer"
+            >
+              <Fingerprint className="h-3.5 w-3.5 text-[#E10600]" />
+              <span>{isScanning ? 'Leyendo...' : 'Validar Huella'}</span>
+            </button>
+          </div>
+
+          {/* Buscador para check-in manual rápido */}
+          <div className="lg:col-span-4 relative">
+            <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Check-in rápido por nombre o teléfono..."
+              className="w-full rounded-xl border border-[#27272A] bg-[#09090B] pl-9 pr-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
+            />
+            {searchMatches.length > 0 && (
+              <div className="absolute left-0 right-0 top-full mt-1 z-30 rounded-xl border border-[#27272A] bg-[#111114] divide-y divide-[#27272A] shadow-2xl overflow-hidden">
+                {searchMatches.map((m) => (
+                  <button
+                    key={`qm-${m.id}`}
+                    type="button"
+                    onClick={() => triggerCheckInForMember(m.id, 'Check-in Manual Recepción')}
+                    className="w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-[#18181B] cursor-pointer"
+                  >
+                    <span className="font-bold text-white truncate">{m.nombre}</span>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 shrink-0">
+                      <UserCheck className="h-3 w-3" /> Check-in
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-3 flex flex-wrap items-center justify-end gap-3 text-xs">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-zinc-300 font-semibold">
+              <input
+                type="checkbox"
+                checked={gymConfig.mostrarPantallazo !== false}
+                onChange={() => onToggleSplash?.()}
+                className="h-3.5 w-3.5 accent-[#E10600] cursor-pointer"
+              />
+              <span>Pantallazo</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-zinc-300 font-semibold">
+              <input
+                type="checkbox"
+                checked={graceRuleEnabled}
+                onChange={() => onToggleGraceRule?.()}
+                className="h-3.5 w-3.5 accent-[#E10600] cursor-pointer"
+              />
+              <span>Tolerancia ({graceDaysLimit || 1}d)</span>
+            </label>
+          </div>
+        </div>
+
+        {/* Estado actual de puerta o alertas */}
+        <div
+          className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+            countdown > 0
+              ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+              : /Acceso Denegado|ocupado|no encontrado|Error|sin conexión/i.test(turnstileState)
+              ? 'border-[#E10600]/60 bg-[#E10600]/15 text-red-200'
+              : 'border-[#27272A] bg-[#09090B] text-zinc-300'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-black uppercase tracking-wider text-white shrink-0">
+              {turnstileState}:
+            </span>
+            <span className="truncate">{turnstileMessage}</span>
+          </div>
+          {deniedMemberId && onGoToChargeMember && (
+            <button
+              type="button"
+              onClick={() => onGoToChargeMember(deniedMemberId)}
+              className="rounded-lg bg-[#E10600] px-3 py-1 text-xs font-black text-white hover:bg-red-700 cursor-pointer shrink-0"
+            >
+              Cobrar socio
+            </button>
+          )}
+        </div>
+
+        {(autoUnrecognizedAlert || debouncedPhysicalScanError) && (
+          <div
+            role="alert"
+            className="rounded-xl border border-[#E10600]/50 bg-[#E10600]/15 px-3.5 py-2 text-xs font-bold text-red-200 flex items-center gap-2"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#E10600]" />
+            <span>{autoUnrecognizedAlert || debouncedPhysicalScanError}</span>
+          </div>
+        )}
+      </section>
+
+      {/* 2 Columnas Operativas: Bitácora en Vivo | Socios en Piso */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Izquierda: Bitácora en Vivo de Accesos */}
+        <section className="lg:col-span-7 rounded-2xl border border-[#27272A] bg-[#111114] p-4 sm:p-5 space-y-3 min-w-0">
+          <div className="flex items-center justify-between gap-2 border-b border-[#27272A] pb-3">
+            <div>
+              <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
+                <Activity className="h-4 w-4 text-[#E10600]" />
+                <span>Bitácora en Vivo de Accesos ({(accessLogs || []).length})</span>
+              </h2>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Entradas, salidas y validaciones biométricas recientes.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              En vivo
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-neutral-200 bg-neutral-100 p-0.5">
-            {[
-              { id: 'system_usb', label: 'USB' },
-              { id: 'bluetooth_escpos', label: 'Bluetooth' },
-            ].map((pm) => (
-              <button
-                key={pm.id}
-                type="button"
-                onClick={async () => {
-                  setPrinterMode(pm.id);
-                  saveHardwareConfig({
-                    printer: { ...hardwareCfg.printer, mode: pm.id },
-                  });
-                  if (pm.id === 'bluetooth_escpos') {
-                    const avail = await recheckBluetoothAvailability();
-                    setPrinterConnectedState(
-                      Boolean(avail.available && getBluetoothPrinterStatus().connected)
-                    );
-                  } else {
-                    setPrinterConnectedState(Boolean(loadHardwareConfig().printer.usbConnected));
-                  }
-                }}
-                className={`rounded-lg py-1 text-[11px] font-bold cursor-pointer ${
-                  printerMode === pm.id
-                    ? 'bg-white text-neutral-950 shadow-xs'
-                    : 'text-neutral-600'
-                }`}
-              >
-                {pm.label}
-              </button>
-            ))}
-          </div>
+          {!Array.isArray(accessLogs) || accessLogs.length === 0 ? (
+            <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-8 text-center text-xs text-zinc-500">
+              Aún no hay movimientos registrados en puerta.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+              {accessLogs.slice(0, 30).map((log, idx) => {
+                const isAllowed = log?.permitido !== false && log?.allowed !== false;
+                const who = log?.socioNombre || log?.member_name || log?.memberNombre || 'Socio';
+                const timeStr =
+                  log?.hora || (log?.timestamp ? String(log.timestamp).slice(11, 16) : '');
+                const methodStr = log?.metodo || log?.method || 'Puerta';
+                const detailStr = log?.detalle || log?.resultado || '';
+                const logMemberId = log?.memberId || log?.socioId || log?.member_id;
 
-          {hardwareNote && (
-            <p className="text-[10px] font-semibold text-neutral-600 truncate">{hardwareNote}</p>
+                return (
+                  <div
+                    key={log?.id || `acc-log-${idx}`}
+                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] font-bold text-zinc-400 shrink-0">
+                          {timeStr || '--:--'}
+                        </span>
+                        <span className="font-black text-white truncate">{who}</span>
+                      </div>
+                      <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                        {methodStr}
+                        {detailStr ? ` · ${detailStr}` : ''}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
+                          isAllowed
+                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                            : 'border-[#E10600]/45 bg-[#E10600]/15 text-red-300'
+                        }`}
+                      >
+                        {isAllowed ? 'Permitido' : 'Denegado'}
+                      </span>
+                      {!isAllowed && logMemberId && onGoToChargeMember && (
+                        <button
+                          type="button"
+                          onClick={() => onGoToChargeMember(logMemberId)}
+                          className="rounded-lg bg-[#E10600] px-2.5 py-1 text-[10px] font-black text-white hover:bg-red-700 cursor-pointer"
+                        >
+                          Cobrar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
+        </section>
 
-          <div className="flex flex-col gap-1.5">
-            <button
-              type="button"
-              onClick={handleConnectPrinter}
-              className="w-full inline-flex items-center justify-center gap-1 rounded-xl border border-neutral-300 bg-neutral-50 py-1.5 px-2 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
-            >
-              {printerMode === 'bluetooth_escpos' ? (
-                <Bluetooth className="h-3 w-3 shrink-0" />
-              ) : (
-                <Usb className="h-3 w-3 shrink-0" />
-              )}
-              Detectar Equipo / Conexión
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                printThermalTicket(
-                  {
-                    type: 'prueba',
-                    gymName: gymConfig?.nombreGym || 'J$O',
-                    turno: 'Acceso',
-                    items: [{ nombre: 'Ticket de prueba', qty: 1, precioMXN: 20, subtotal: 20 }],
-                    totalMXN: 20,
-                    metodo: 'Efectivo',
-                  },
-                  { ...hardwareCfg.printer, mode: printerMode }
-                ).then((res) => {
-                  if (res?.message) setHardwareNote(res.message);
-                })
-              }
-              className="w-full rounded-xl border border-neutral-950 bg-white py-1.5 px-2.5 text-xs font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white transition cursor-pointer"
-            >
-              Ticket de Prueba
-            </button>
-          </div>
-        </article>
-      </section>
-
-      {/* 2. Debajo de las 4 Tarjetas: 2 Columnas (Control de Salidas y Aforo | Hardware y App de Windows) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        {/* COLUMNA IZQUIERDA: Control de Salidas (manual 1 clic) y Aforo en Vivo */}
-        <section className="w-full rounded-2xl border border-neutral-200 bg-white p-4 space-y-3.5 min-w-0 order-2 lg:order-1">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-neutral-100 pb-3">
+        {/* Derecha: Socios en Piso + Modo de Salida */}
+        <section className="lg:col-span-5 rounded-2xl border border-[#27272A] bg-[#111114] p-4 sm:p-5 space-y-3.5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#27272A] pb-3">
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-extrabold text-neutral-950 flex items-center gap-2">
-                <LogOut className="h-4 w-4 shrink-0" /> Control de Salidas y Aforo en Vivo
+              <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
+                <Users className="h-4 w-4 text-[#E10600] shrink-0" />
+                <span>Socios en Piso Ahora ({membersOnFloor.length})</span>
               </h2>
-              <p className="text-[11px] text-neutral-500 mt-0.5">
+              <p className="text-[11px] text-zinc-400 mt-0.5">
                 {exitMode === 'huella'
-                  ? 'Huella automática activa al salir del gimnasio.'
-                  : 'Salida libre con botón físico o registro manual en 1 clic.'}
+                  ? 'Salida validada con huella.'
+                  : 'Salida libre con botón o 1 clic.'}
               </p>
             </div>
 
-            <div className="inline-flex rounded-xl bg-neutral-100 p-1 shrink-0">
+            <div className="inline-flex rounded-xl border border-[#27272A] bg-[#09090B] p-1 shrink-0">
               <button
                 type="button"
                 onClick={() => onChangeExitMode?.('huella')}
                 className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                   exitMode === 'huella'
-                    ? 'bg-neutral-950 text-white shadow-xs'
-                    : 'text-neutral-700 hover:text-neutral-950'
+                    ? 'bg-[#E10600] text-white'
+                    : 'text-zinc-400 hover:text-white'
                 }`}
               >
                 Con Huella
@@ -1281,8 +835,8 @@ export default function TurnstilePage({
                 onClick={() => onChangeExitMode?.('boton')}
                 className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                   exitMode === 'boton'
-                    ? 'bg-neutral-950 text-white shadow-xs'
-                    : 'text-neutral-700 hover:text-neutral-950'
+                    ? 'bg-[#E10600] text-white'
+                    : 'text-zinc-400 hover:text-white'
                 }`}
               >
                 Botón Libre
@@ -1290,268 +844,48 @@ export default function TurnstilePage({
             </div>
           </div>
 
-          {/* Aforo compacto + botón 1 clic */}
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
-                Aforo actual en vivo
-              </div>
-              <div className="font-mono text-2xl font-black text-neutral-950">
-                {liveOccupancy} <span className="text-sm font-bold text-neutral-400">/ {gymConfig?.capacidadMaxima || 120}</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                onSimulateExit?.({ modeOverride: 'boton', method: 'Botón Torniquete' });
-                setTurnstileMessage('Salida anónima por botón registrada (-1 aforo).');
-              }}
-              style={exitMode === 'boton' ? theme?.buttonStyle : undefined}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition cursor-pointer ${
-                exitMode === 'boton'
-                  ? 'hover:opacity-90'
-                  : 'border border-neutral-300 bg-white text-neutral-900 hover:border-neutral-950'
-              }`}
-            >
-              <LogOut className="h-3.5 w-3.5 shrink-0" />
-              Registrar Salida Manual (-1)
-            </button>
-          </div>
-
-          {/* Socios en piso ahora */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-neutral-600 inline-flex items-center gap-1.5">
-                <Users className="h-3.5 w-3.5" />
-                Socios en piso ahora ({membersOnFloor.length})
-              </span>
-            </div>
-
-            {membersOnFloor.length === 0 ? (
-              <p className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-6 text-center text-xs text-neutral-500">
-                Ningún socio marcado dentro del gimnasio en este momento.
-              </p>
-            ) : (
-              <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-                {membersOnFloor.map((m) => (
-                  <div
-                    key={`floor-${m.id}`}
-                    className="flex items-center justify-between gap-2.5 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2.5"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <SafeImage
-                        src={m.fotoUrl}
-                        fallbackLabel={m.nombre}
-                        className="h-9 w-9 rounded-lg shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-neutral-950 truncate">
-                          {m.nombre}
-                        </div>
-                        <div className="text-[11px] text-neutral-500 truncate">
-                          {m.ultimaVisita || 'En piso'}
-                        </div>
+          {membersOnFloor.length === 0 ? (
+            <p className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-8 text-center text-xs text-zinc-500">
+              Ningún socio marcado dentro del gimnasio en este momento.
+            </p>
+          ) : (
+            <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1">
+              {membersOnFloor.map((m) => (
+                <div
+                  key={`floor-${m.id}`}
+                  className="flex items-center justify-between gap-2.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2.5"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <SafeImage
+                      src={m.fotoUrl}
+                      fallbackLabel={m.nombre}
+                      className="h-9 w-9 rounded-lg shrink-0 border border-[#27272A]"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">{m.nombre}</div>
+                      <div className="text-[11px] text-zinc-400 truncate">
+                        {m.ultimaVisita || 'En piso'}
                       </div>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSimulateExit?.({
-                          memberId: m.id,
-                          method: 'Salida manual recepción',
-                        })
-                      }
-                      className="shrink-0 rounded-xl border border-neutral-300 bg-white px-3 py-1.5 text-xs font-bold text-neutral-900 hover:border-neutral-950 hover:bg-neutral-950 hover:text-white transition cursor-pointer"
-                    >
-                      Marcar salida
-                    </button>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
 
-        {/* COLUMNA DERECHA: Hardware y App de Windows + Controles Biométricos/USB */}
-        <div className="space-y-3 min-w-0 order-1 lg:order-2">
-          <LocalBridgeConnectorCard
-            compact
-            compactInstallerOnly
-            gymConfig={gymConfig}
-            theme={theme}
-            onSaveHardwareConfig={onSaveHardwareConfig}
-          />
-
-          {/* Controles rápidos biométricos y USB (lógica y listeners intactos) */}
-          <section className="w-full rounded-2xl border border-neutral-200 bg-white overflow-hidden">
-            <div className="bg-neutral-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={autoCheckinEnabled}
-                    onChange={(e) => {
-                      userOverrodeAutoRef.current = true;
-                      const next = e.target.checked;
-                      if (hasExternalListener) {
-                        onToggleAutoCheckin(next);
-                      } else {
-                        setAutoCheckinEnabled(next);
-                        if (!next && autoLoopAbortRef.current) {
-                          autoLoopAbortRef.current.abort();
-                        }
-                      }
-                    }}
-                    className="h-4 w-4 accent-emerald-600 cursor-pointer"
-                  />
-                  <span className="text-xs font-extrabold text-neutral-900">
-                    Auto Check-in (Huella)
-                  </span>
-                </label>
-
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold border ${
-                    autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                      : autoCheckinEnabled && hasOpenModal
-                      ? 'border-amber-300 bg-amber-50 text-amber-900'
-                      : 'border-neutral-200 bg-white text-neutral-600'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
-                        ? 'bg-emerald-500 animate-pulse'
-                        : autoCheckinEnabled && bridgeLectorOnline
-                        ? 'bg-amber-500'
-                        : 'bg-neutral-400'
-                    }`}
-                  />
-                  {autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
-                    ? 'Escuchando huellas'
-                    : autoCheckinEnabled && hasOpenModal
-                    ? 'Pausado'
-                    : autoCheckinEnabled && !bridgeLectorOnline
-                    ? 'Esperando U.are.U 4500'
-                    : 'Apagado'}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={isScanning}
-                  onClick={triggerBiometricAccessVerify}
-                  style={!isScanning ? theme.buttonStyle : undefined}
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-50 hover:opacity-90 cursor-pointer"
-                >
-                  <Fingerprint className="h-3.5 w-3.5" />
-                  {isScanning ? 'Leyendo...' : 'Validar Huella'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowUsbPanel((prev) => !prev)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                  {showUsbPanel ? 'Ocultar USB' : 'Conexión USB'}
-                </button>
-              </div>
-            </div>
-
-            {autoUnrecognizedAlert && (
-              <div
-                role="alert"
-                className="mx-4 my-2.5 rounded-xl border border-red-400 bg-red-50 px-3 py-2 text-xs font-extrabold text-red-700 flex items-center gap-2"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-                <span>{autoUnrecognizedAlert}</span>
-              </div>
-            )}
-
-            <div className="border-t border-neutral-100 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="font-mono text-[11px] font-bold text-neutral-500 capitalize">
-                {dateNow} · {clockNow}
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <span className="font-semibold text-neutral-800">Pantallazo</span>
-                  <input
-                    type="checkbox"
-                    checked={gymConfig.mostrarPantallazo !== false}
-                    onChange={() => onToggleSplash?.()}
-                    className="h-3.5 w-3.5 accent-neutral-950 cursor-pointer"
-                  />
-                </label>
-
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <span className="font-semibold text-neutral-800">
-                    Tolerancia ({graceDaysLimit || 1}d)
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={graceRuleEnabled}
-                    onChange={() => onToggleGraceRule?.()}
-                    className="h-3.5 w-3.5 accent-neutral-950 cursor-pointer"
-                  />
-                </label>
-              </div>
-            </div>
-          </section>
-
-          {showUsbPanel && (
-            <div className="space-y-3">
-              <HardwarePeripheralsPanel
-                gymConfig={gymConfig}
-                products={products}
-                theme={theme}
-                onSaveHardwareConfig={onSaveHardwareConfig}
-                onSimulateFingerprint={triggerSimulatedFingerprintRead}
-              />
-              <UsbReaderPanel
-                compact
-                usbReader={gymConfig?.usbReader}
-                theme={theme}
-                onDetectPorts={onDetectUsbPorts}
-                onSavePort={onSaveUsbPort}
-                onTestReader={onTestUsbReader}
-              />
-              <TurnstileUsbPanel
-                compact
-                turnstileUsb={gymConfig?.turnstileUsb}
-                theme={theme}
-                onDetectPorts={onDetectUsbPorts}
-                onSaveConfig={onSaveTurnstileUsbConfig}
-                onTestTurnstile={async (payload) => {
-                  const res = await onTestTurnstileUsb?.(payload);
-                  if (res?.conectado) {
-                    startTurnstileOpen(res.mensaje);
-                  } else if (res?.mensaje) {
-                    setTurnstileState(
-                      classifyComOpenError(res.mensaje, payload?.puerto || turnstilePort)
-                    );
-                    setTurnstileMessage(res.mensaje);
-                  }
-                  return res;
-                }}
-              />
-              {isAdmin && (
-                <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={() => setShowGuide((prev) => !prev)}
-                    className="text-xs font-semibold text-neutral-600 underline cursor-pointer"
+                    onClick={() =>
+                      onSimulateExit?.({
+                        memberId: m.id,
+                        method: 'Salida manual recepción',
+                      })
+                    }
+                    className="shrink-0 rounded-xl border border-[#27272A] bg-[#18181B] px-3 py-1.5 text-xs font-bold text-white hover:border-[#E10600] hover:bg-[#E10600] transition cursor-pointer"
                   >
-                    {showGuide ? 'Ocultar guía API local' : 'Ver guía API local'}
+                    Marcar salida
                   </button>
                 </div>
-              )}
-              {showGuide && isAdmin && <HardwareGuidePanel />}
+              ))}
             </div>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

@@ -3,56 +3,56 @@ import { Cpu, Flame, Server, WifiOff } from 'lucide-react';
 
 export default function HardwareGuidePanel() {
   return (
-    <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-200 pb-4">
+    <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#27272A] pb-4">
         <div>
-          <h3 className="text-sm font-bold text-neutral-950 flex items-center gap-2">
-            <Cpu className="h-4 w-4" />
+          <h3 className="text-sm font-bold text-white flex items-center gap-2">
+            <Cpu className="h-4 w-4 text-[#E10600]" />
             Conexión Física de Lector Biométrico + Torniquete
           </h3>
-          <p className="text-xs text-neutral-500 mt-0.5">
+          <p className="text-xs text-zinc-400 mt-0.5">
             Compatible con controladoras estándar Wiegand 26/34, RS485 y TCP/IP (ZKTeco, Hikvision).
           </p>
         </div>
-        <span className="font-mono text-[11px] rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-neutral-700 self-start">
+        <span className="font-mono text-[11px] rounded-lg border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-zinc-300 self-start">
           Relay 12V · Pulso 3000 ms
         </span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
-          <div className="font-semibold text-neutral-950 flex items-center gap-1.5 mb-1.5">
-            <Server className="h-3.5 w-3.5" /> Lector → Gateway → Relay
+        <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-4">
+          <div className="font-semibold text-white flex items-center gap-1.5 mb-1.5">
+            <Server className="h-3.5 w-3.5 text-[#E10600]" /> Lector → Gateway → Relay
           </div>
-          <p className="text-neutral-600 leading-relaxed">
+          <p className="text-zinc-400 leading-relaxed">
             El lector envía la huella digital por Wiegand/RS485 al Edge Gateway local, que consulta
-            estado de membresía y dispara el contacto seco <span className="font-mono">NO/COM</span>{' '}
+            estado de membresía y dispara el contacto seco <span className="font-mono text-zinc-200">NO/COM</span>{' '}
             durante 5 segundos.
           </p>
         </div>
 
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
-          <div className="font-semibold text-neutral-950 flex items-center gap-1.5 mb-1.5">
-            <WifiOff className="h-3.5 w-3.5" /> Modo Offline en Cortes
+        <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-4">
+          <div className="font-semibold text-white flex items-center gap-1.5 mb-1.5">
+            <WifiOff className="h-3.5 w-3.5 text-[#E10600]" /> Modo Offline en Cortes
           </div>
-          <p className="text-neutral-600 leading-relaxed">
-            Sincroniza una lista local SQLite cada 60 segundos. Si falla internet, el torniquete
+          <p className="text-zinc-400 leading-relaxed">
+            Sincroniza una lista local en disco cada 60 segundos. Si falla internet, el torniquete
             sigue abriendo a socios al día en menos de 25 ms.
           </p>
         </div>
 
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
-          <div className="font-semibold text-neutral-950 flex items-center gap-1.5 mb-1.5">
-            <Flame className="h-3.5 w-3.5" /> Emergencia Fail-Safe
+        <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-4">
+          <div className="font-semibold text-white flex items-center gap-1.5 mb-1.5">
+            <Flame className="h-3.5 w-3.5 text-[#E10600]" /> Emergencia Fail-Safe
           </div>
-          <p className="text-neutral-600 leading-relaxed">
-            Ante corte eléctrico o señal <span className="font-mono">FIRE_IN</span>, el solenoide
+          <p className="text-zinc-400 leading-relaxed">
+            Ante corte eléctrico o señal <span className="font-mono text-zinc-200">FIRE_IN</span>, el solenoide
             desacopla el brazo para evacuación libre inmediata.
           </p>
         </div>
       </div>
 
-      <pre className="overflow-x-auto rounded-xl border border-neutral-200 bg-neutral-950 p-4 text-[11px] font-mono text-neutral-200 leading-relaxed">
+      <pre className="overflow-x-auto rounded-xl border border-[#27272A] bg-[#09090B] p-4 text-[11px] font-mono text-zinc-300 leading-relaxed">
 {`POST /api/v1/access/verify
 { "deviceId": "TURN-01", "method": "FINGERPRINT_WIEGAND", "token": "fp_101" }
 → { "allow": true, "relayMs": 3000, "status": "Al día", "liveOccupancy": 49 }`}

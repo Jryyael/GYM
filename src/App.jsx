@@ -4845,7 +4845,6 @@ export default function App() {
     gymState.currentShift ||
     detectShiftFromDate();
   const isHeaderCashOpen = gymState.cashShiftSession?.isOpen !== false;
-  const isDarkStageTab = activeTab === 'membresias' || activeTab === 'cash';
 
   const handleQuickManualTurnstileOpen = () => {
     const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
@@ -4872,11 +4871,7 @@ export default function App() {
   return (
     <div
       style={theme?.cssVars}
-      className={
-        isDarkStageTab
-          ? 'min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#09090B] text-white'
-          : 'bh-light-shell min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#F8FAFC] text-[#0F172A]'
-      }
+      className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#09090B] text-white"
     >
       {superAdminImpersonate && (
         <div className="bg-[#09090B] text-white border-b border-[#DC2626] px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -5516,6 +5511,7 @@ export default function App() {
         {activeTab === 'reports' && isAdmin && canViewCharts && (
           <ReportsAndCutsPage
             gymId={activeGymId}
+            gymConfig={gymState.gymConfig}
             transactions={gymState.transactions}
             expenses={gymState.expenses}
             gymExpenses={scopedGymExpenses}
@@ -5526,6 +5522,7 @@ export default function App() {
             theme={theme}
             isAdmin={isAdmin}
             isCashOpen={isHeaderCashOpen}
+            onImportMembersBulk={handleImportMembersBulk}
             onQuickChargeMember={(member) => {
               if (!member?.id) return;
               setPreselectedMemberId(member.id);
@@ -5549,6 +5546,7 @@ export default function App() {
           <SettingsPage
             gymState={gymState}
             gymConfig={gymState.gymConfig}
+            products={gymState.products}
             theme={theme}
             backendOnline={backendOnline}
             users={gymState.users}
