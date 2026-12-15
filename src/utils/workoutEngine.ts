@@ -1320,6 +1320,19 @@ export function adaptTemplateDaysForLevel({
       : day?.focus || template?.title || 'Entrenamiento';
 
     const adaptedList: any[] = [];
+    const usedDayUids = new Set<string>();
+    const ensureUniqueDayUid = (candidateUid: string, fallbackIdx: number) => {
+      let uid = String(candidateUid || '').trim() || `OSV-${dayKey}-${fallbackIdx + 1}`;
+      if (usedDayUids.has(uid)) {
+        uid = `${uid}-${fallbackIdx}`;
+        let bump = 1;
+        while (usedDayUids.has(uid)) {
+          uid = `${candidateUid || `OSV-${dayKey}`}-${fallbackIdx}-${bump++}`;
+        }
+      }
+      usedDayUids.add(uid);
+      return uid;
+    };
     const sourceExercises = Array.isArray(day?.exercises) ? day.exercises : [];
 
     sourceExercises.forEach((ex: any, exIdx: number) => {
@@ -1357,7 +1370,7 @@ export function adaptTemplateDaysForLevel({
             .replace(/\b(?:dropset|drop set|al fallo|rir\s*0[-–]1)\b/gi, 'control técnico')
             .trim();
           adaptedList.push({
-            uid: `${ex?.uid || `OSV-${dayKey}-${exIdx + 1}`}-p${pIdx + 1}`,
+            uid: ensureUniqueDayUid(`${ex?.uid || `OSV-${dayKey}-${exIdx + 1}`}-p${pIdx + 1}`, adaptedList.length),
             ejercicio: cleanPartName,
             name: cleanPartName,
             muscle_group: rawMuscle,
@@ -1373,10 +1386,10 @@ export function adaptTemplateDaysForLevel({
             methodBadge: isWarmupEx ? 'ACTIVACIÓN' : 'TÉCNICA BASE',
             enMantenimiento,
             machine: {
+              ...(matchedMachine || {}),
               id: ex?.machineId || ex?.machine_id || `CAL-${dayKey}-${exIdx + 1}-${pIdx + 1}`,
               nombre: cleanPartName,
               zonaMuscular: rawMuscle,
-              ...(matchedMachine || {}),
             },
           });
         });
@@ -1406,7 +1419,7 @@ export function adaptTemplateDaysForLevel({
         (isHeavyBase ? 120 : 90);
 
       adaptedList.push({
-        uid: ex?.uid || `OSV-${dayKey}-${exIdx + 1}`,
+        uid: ensureUniqueDayUid(ex?.uid || `OSV-${dayKey}-${exIdx + 1}`, exIdx),
         ejercicio: rawName,
         name: rawName,
         muscle_group: rawMuscle,
@@ -1423,10 +1436,10 @@ export function adaptTemplateDaysForLevel({
         supersetGroup: isTriserie ? 'TRISERIE' : isBiserie ? 'BISERIE' : null,
         enMantenimiento,
         machine: {
+          ...(matchedMachine || {}),
           id: ex?.machineId || ex?.machine_id || `OSV-${dayKey}-${exIdx + 1}`,
           nombre: rawName,
           zonaMuscular: rawMuscle,
-          ...(matchedMachine || {}),
         },
       });
     });

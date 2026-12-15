@@ -1021,6 +1021,8 @@ export default function MemberPortalPage({
     return keys[new Date().getDay()] || getWeekdayKey();
   });
   const [completedExercises, setCompletedExercises] = useState({});
+  const completedExercisesRef = useRef({});
+  completedExercisesRef.current = completedExercises;
   const [localRoutineCompletedToday, setLocalRoutineCompletedToday] = useState(false);
   const [isCompletingRoutine, setIsCompletingRoutine] = useState(false);
   const [routineCompleteMessage, setRoutineCompleteMessage] = useState('');
@@ -1399,8 +1401,11 @@ export default function MemberPortalPage({
       const adjKey = `gymflow_portal_adj_${member.id}_${todayISO}`;
       try {
         const parsed = JSON.parse(window.localStorage.getItem(doneKey) || '{}');
-        setCompletedExercises(parsed && typeof parsed === 'object' ? parsed : {});
+        const safeParsed = parsed && typeof parsed === 'object' ? parsed : {};
+        completedExercisesRef.current = safeParsed;
+        setCompletedExercises(safeParsed);
       } catch {
+        completedExercisesRef.current = {};
         setCompletedExercises({});
       }
       try {
@@ -1678,32 +1683,52 @@ export default function MemberPortalPage({
     };
   }, [member?.id, activeTab, qrSubTab, scannerRetryNonce, handleProcessGymQrCode]);
 
-  const getExerciseStatus = (ex, dayKey) => {
-    const exName = ex?.machine?.nombre || ex?.ejercicio || '';
+  const getExerciseStatus = (ex, dayKey, exIdx) => {
+    const exName =
+      ex?.machine?.nombre ||
+      ex?.ejercicio ||
+      ex?.name ||
+      (exIdx !== undefined ? `Ejercicio ${exIdx + 1}` : '');
+    const uidKey = ex?.uid || (exIdx !== undefined ? `${dayKey}-${exIdx}` : `${dayKey}-${exName}`);
+    const uidVal = completedExercises?.[uidKey];
+    if (uidVal === 'hecho' || uidVal === true) return 'hecho';
+    if (uidVal === 'saltado') return 'saltado';
+    if (uidVal === 'pendiente') return 'pendiente';
+
+    const legacyKeys = [
+      ex?.machine?.id,
+      exName ? `${dayKey}-${exName}` : '',
+    ].filter(Boolean);
+    for (const lk of legacyKeys) {
+      const legacyVal = completedExercises?.[lk];
+      if (legacyVal === 'hecho' || legacyVal === true) return 'hecho';
+      if (legacyVal === 'saltado') return 'saltado';
+    }
+
     const fromLogs = (member?.exerciseLogs ?? []).find(
-      (item) => item?.fecha === todayISO && item?.diaKey === dayKey && item?.ejercicio === exName
+      (item) => item?.fecha === todayISO && item?.diaKey === dayKey && exName && item?.ejercicio === exName
     );
     if (fromLogs?.status === 'hecho' || fromLogs?.status === 'saltado') {
       return fromLogs.status;
     }
-    const uidKey = ex?.uid || ex?.machine?.id || `${dayKey}-${exName}`;
-    if (completedExercises[uidKey] === 'hecho' || completedExercises[uidKey] === true) return 'hecho';
-    if (completedExercises[uidKey] === 'saltado') return 'saltado';
     return 'pendiente';
   };
 
-  const handleLogExerciseStatus = async (ex, dayPlan, desiredStatus) => {
-    if (!member?.id) return;
-    const realTodayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
+  const handleLogExerciseStatus = async (ex, dayPlan, desiredStatus, exIdx) => {
+    if (!member?.id || !dayPlan) return;
     const dayKey = dayPlan?.dayKey || 'lunes';
     const isCompletedToday =
       localRoutineCompletedToday || member?.routine?.completedDays?.[todayISO]?.status === 'completed';
-    if ((!dayPlan?.fromMemberRoutines && dayKey !== realTodayKey) || isCompletedToday) {
+    if (isCompletedToday) {
       return;
     }
-    const exName = ex?.machine?.nombre || ex?.ejercicio || '';
-    const uidKey = ex?.uid || ex?.machine?.id || `${dayKey}-${exName}`;
-    const currentStatus = getExerciseStatus(ex, dayKey);
+    const exName =
+      ex?.machine?.nombre ||
+      ex?.ejercicio ||
+      ex?.name ||
+      (exIdx !== undefined ? `Ejercicio ${exIdx + 1}` : '');
+    const uidKey = ex?.uid || (exIdx !== undefined ? `${dayKey}-${exIdx}` : `${dayKey}-${exName}`);
+    const currentStatus = getExerciseStatus(ex, dayKey, exIdx);
     const nextStatus = currentStatus === desiredStatus ? 'pendiente' : desiredStatus;
     if (nextStatus === 'hecho') {
       const exRecommended = Number(ex?.rest_seconds ?? ex?.descansoSeg);
@@ -1720,8 +1745,27 @@ export default function MemberPortalPage({
       exName
     );
 
+    const legacyKeysToClear = [
+      ex?.machine?.id && ex.machine.id !== uidKey ? ex.machine.id : '',
+      exName && `${dayKey}-${exName}` !== uidKey ? `${dayKey}-${exName}` : '',
+    ].filter(Boolean);
+
+    const prevSnapshot =
+      completedExercisesRef.current && typeof completedExercisesRef.current === 'object'
+        ? completedExercisesRef.current
+        : completedExercises;
+    const nextCompletedMap = { ...prevSnapshot, [uidKey]: nextStatus };
+    legacyKeysToClear.forEach((lk) => {
+      delete nextCompletedMap[lk];
+    });
+    completedExercisesRef.current = nextCompletedMap;
+
     setCompletedExercises((prev) => {
-      const next = { ...prev, [uidKey]: nextStatus };
+      const next = { ...(prev && typeof prev === 'object' ? prev : {}), [uidKey]: nextStatus };
+      legacyKeysToClear.forEach((lk) => {
+        delete next[lk];
+      });
+      completedExercisesRef.current = next;
       try {
         if (typeof window !== 'undefined' && window.localStorage) {
           window.localStorage.setItem(
@@ -1735,65 +1779,71 @@ export default function MemberPortalPage({
       return next;
     });
 
-    const baseLogs = Array.isArray(rawMember?.exerciseLogs) ? rawMember.exerciseLogs : [];
-    const nextLogs = baseLogs.filter(
-      (item) => !(item?.fecha === todayISO && item?.diaKey === dayKey && item?.ejercicio === exName)
-    );
     const nowIso = new Date().toISOString();
-    if (nextStatus !== 'pendiente') {
-      nextLogs.unshift({
-        uuid: `exlog-${Date.now().toString().slice(-6)}`,
-        fecha: todayISO,
-        diaKey,
-        ejercicio: exName,
-        grupoMuscular,
-        status: nextStatus,
-        updated_at: nowIso,
+    let latestBaseRoutine =
+      rawMember?.routine && typeof rawMember.routine === 'object' ? rawMember.routine : {};
+
+    setRemoteMember((prevMember) => {
+      const baseSource =
+        prevMember && typeof prevMember === 'object' ? prevMember : rawMember || {};
+      const baseLogs = Array.isArray(baseSource?.exerciseLogs) ? baseSource.exerciseLogs : [];
+      const nextLogs = baseLogs.filter(
+        (item) => !(item?.fecha === todayISO && item?.diaKey === dayKey && exName && item?.ejercicio === exName)
+      );
+      if (nextStatus !== 'pendiente') {
+        nextLogs.unshift({
+          uuid: `exlog-${Date.now().toString().slice(-6)}`,
+          fecha: todayISO,
+          diaKey,
+          ejercicio: exName,
+          grupoMuscular,
+          status: nextStatus,
+          updated_at: nowIso,
+        });
+      }
+      const baseRoutine =
+        baseSource?.routine && typeof baseSource.routine === 'object' ? baseSource.routine : {};
+      latestBaseRoutine = baseRoutine;
+      const prevDayEntry = baseRoutine.completedDays?.[todayISO];
+      const nextRoutine = {
+        ...baseRoutine,
+        activeSessionDate: prevDayEntry?.status === 'completed' ? null : todayISO,
+        completedDays: {
+          ...(baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
+            ? baseRoutine.completedDays
+            : {}),
+          [todayISO]:
+            prevDayEntry?.status === 'completed'
+              ? prevDayEntry
+              : {
+                  dayKey,
+                  status: 'in_progress',
+                  updatedAt: nowIso,
+                  exercises: nextCompletedMap,
+                },
+        },
+      };
+      const optimisticMember = sanitizeMemberForClientPortal({
+        ...baseSource,
+        exerciseLogs: nextLogs.slice(0, 300),
+        routine: nextRoutine,
       });
-    }
-    const baseRoutine = rawMember?.routine && typeof rawMember.routine === 'object' ? rawMember.routine : {};
-    const prevDayEntry = baseRoutine.completedDays?.[todayISO];
-    const nextRoutine = {
-      ...baseRoutine,
-      ...(nextStatus === 'hecho' ? { lastWorkoutCompletedAt: nowIso } : {}),
-      activeSessionDate: prevDayEntry?.status === 'completed' ? null : todayISO,
-      completedDays: {
-        ...(baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
-          ? baseRoutine.completedDays
-          : {}),
-        [todayISO]:
-          prevDayEntry?.status === 'completed'
-            ? prevDayEntry
-            : { dayKey, status: 'in_progress', updatedAt: nowIso },
-      },
-    };
-    const optimisticMember = sanitizeMemberForClientPortal({
-      ...rawMember,
-      exerciseLogs: nextLogs.slice(0, 300),
-      routine: nextRoutine,
-      ...(nextStatus === 'hecho'
-        ? {
-            last_workout_completed_at: nowIso,
-            lastWorkoutCompletedAt: nowIso,
-          }
-        : {}),
+      if (portalSession && optimisticMember) {
+        savePortalSession({ ...portalSession, memberSnapshot: optimisticMember });
+      }
+      return optimisticMember;
     });
-    setRemoteMember(optimisticMember);
-    if (portalSession) {
-      savePortalSession({ ...portalSession, memberSnapshot: optimisticMember });
-    }
 
     try {
-      const nextCompletedMap = { ...completedExercises, [uidKey]: nextStatus };
       if (!onLogExercise && isSupabaseConfigured()) {
         saveMemberExerciseProgressInCloud({
           memberId: member.id,
           gymId,
-          routine: baseRoutine,
+          routine: latestBaseRoutine,
           dayKey,
           dateISO: todayISO,
           completedExercises: nextCompletedMap,
-          markLastWorkoutCompleted: nextStatus === 'hecho',
+          markLastWorkoutCompleted: false,
         }).catch(() => {});
       }
       const res = onLogExercise
@@ -2453,6 +2503,7 @@ export default function MemberPortalPage({
           '✓ Perfil actualizado. Se conserva tu rutina fija del Coach y se le notificó el ajuste en su bandeja.'
         );
       } else {
+        completedExercisesRef.current = {};
         setCompletedExercises({});
         try {
           if (typeof window !== 'undefined' && window.localStorage) {
@@ -2833,8 +2884,9 @@ export default function MemberPortalPage({
       return effectiveMemberRoutine.days.map((day, dIdx) => {
         const dayKey = `dia-${dIdx + 1}`;
         const dayLabel = day?.label || day?.day || `Día ${dIdx + 1}`;
+        const usedDayUids = new Set();
         const rawExercises = (Array.isArray(day?.exercises) ? day.exercises : []).map((ex, idx) => {
-          const rawName = ex?.name || ex?.nombre || `Ejercicio ${idx + 1}`;
+          const rawName = ex?.name || ex?.nombre || ex?.ejercicio || `Ejercicio ${idx + 1}`;
           const matchedMachine = (ex?.machineId || ex?.machine_id)
             ? machinesList.find((mc) => mc.id === (ex.machineId || ex.machine_id))
             : null;
@@ -2848,8 +2900,18 @@ export default function MemberPortalPage({
           const parsedVs = parseExerciseBiserieParts(rawName, ex?.reps);
           const isTri = parsedVs.isTriserie;
           const isBi = parsedVs.isBiserie;
+          const baseUid = String(ex?.uid || `MR-${dayKey}-${idx + 1}`).trim();
+          let uniqueUid = baseUid;
+          if (usedDayUids.has(uniqueUid)) {
+            uniqueUid = `${baseUid}-${idx}`;
+            let bump = 1;
+            while (usedDayUids.has(uniqueUid)) {
+              uniqueUid = `${baseUid}-${idx}-${bump++}`;
+            }
+          }
+          usedDayUids.add(uniqueUid);
           return {
-            uid: ex?.uid || `MR-${dayKey}-${idx + 1}`,
+            uid: uniqueUid,
             ejercicio: rawName,
             name: rawName,
             muscle_group: ex?.muscle_group || ex?.category || 'Entrenamiento',
@@ -2875,10 +2937,10 @@ export default function MemberPortalPage({
             notas: ex?.notes || ex?.notas || '',
             enMantenimiento,
             machine: {
+              ...(matchedMachine || {}),
               id: ex?.machineId || ex?.machine_id || `CAL-${dayKey}-${idx + 1}`,
               nombre: rawName,
               zonaMuscular: ex?.muscle_group || ex?.category || 'Entrenamiento',
-              ...(matchedMachine || {}),
             },
           };
         });
@@ -2932,7 +2994,7 @@ export default function MemberPortalPage({
           );
           return {
             uid: ex.uid || `SEED-${dayKey}-${idx + 1}`,
-            ejercicio: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
+            ejercicio: ex.nombre || ex.ejercicio || ex.name || `Ejercicio ${idx + 1}`,
             muscle_group: ex.grupoMuscular || customDay.grupos?.[0] || 'Fuerza',
             equipment_type: matchedMachine?.zona || 'Máquina',
             series: Number(ex.series) || 3,
@@ -2941,10 +3003,10 @@ export default function MemberPortalPage({
             notas: ex.notas || '',
             enMantenimiento,
             machine: {
-              id: ex.machineId || `SEED-${dayKey}-${idx + 1}`,
-              nombre: ex.nombre || ex.ejercicio || `Ejercicio ${idx + 1}`,
-              zonaMuscular: ex.grupoMuscular || customDay.grupos?.[0] || 'Fuerza',
               ...(matchedMachine || {}),
+              id: ex.machineId || `SEED-${dayKey}-${idx + 1}`,
+              nombre: ex.nombre || ex.ejercicio || ex.name || `Ejercicio ${idx + 1}`,
+              zonaMuscular: ex.grupoMuscular || customDay.grupos?.[0] || 'Fuerza',
             },
           };
         });
@@ -4274,7 +4336,7 @@ export default function MemberPortalPage({
       ? swappedDayExercises[activeDayPlan.dayKey]
       : baseActiveExercises;
   const doneCount = activeExercises.filter(
-    (ex) => getExerciseStatus(ex, activeDayPlan?.dayKey) === 'hecho'
+    (ex, idx) => getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho'
   ).length;
 
   const persistSwappedExerciseToCloud = async (dayKey, nextDayExercises, swappedEx) => {
@@ -4517,6 +4579,54 @@ export default function MemberPortalPage({
       ...prev,
       [dayKey]: nextList,
     }));
+
+    // Limpiar cualquier estado previo en completedExercises / exerciseLogs para que el ejercicio nuevo no herede ✓ Hecho o ✕ Saltar
+    const keysToClear = [
+      origEx?.uid,
+      origEx?.machine?.id,
+      `${dayKey}-${exIdx}`,
+      origName ? `${dayKey}-${origName}` : '',
+    ].filter(Boolean);
+    if (keysToClear.length > 0 || origName) {
+      setCompletedExercises((prev) => {
+        const next = { ...(prev && typeof prev === 'object' ? prev : {}) };
+        keysToClear.forEach((k) => {
+          delete next[k];
+        });
+        completedExercisesRef.current = next;
+        try {
+          if (member?.id && typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(
+              `gymflow_portal_done_${member.id}_${todayISO}`,
+              JSON.stringify(next)
+            );
+          }
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      if (origName) {
+        setRemoteMember((prevMember) => {
+          const baseSource =
+            prevMember && typeof prevMember === 'object' ? prevMember : rawMember || {};
+          if (!Array.isArray(baseSource?.exerciseLogs)) return prevMember;
+          const cleanedLogs = baseSource.exerciseLogs.filter(
+            (item) => !(item?.fecha === todayISO && item?.diaKey === dayKey && item?.ejercicio === origName)
+          );
+          if (cleanedLogs.length === baseSource.exerciseLogs.length) return prevMember;
+          const nextMember = sanitizeMemberForClientPortal({
+            ...baseSource,
+            exerciseLogs: cleanedLogs,
+          });
+          if (portalSession && nextMember) {
+            savePortalSession({ ...portalSession, memberSnapshot: nextMember });
+          }
+          return nextMember;
+        });
+      }
+    }
+
     setSwapPickerState(null);
 
     if (applyScope === 'persist') {
@@ -6563,7 +6673,9 @@ export default function MemberPortalPage({
                   {/* Temporizador de descanso recomendado del coach + Personalizar */}
                   {(() => {
                     const nextPendingEx =
-                      activeExercises.find((item) => getExerciseStatus(item, activeDayPlan?.dayKey) !== 'hecho') ||
+                      activeExercises.find(
+                        (item, idx) => getExerciseStatus(item, activeDayPlan?.dayKey, idx) !== 'hecho'
+                      ) ||
                       activeExercises[0] ||
                       null;
                     const recRaw = Number(nextPendingEx?.rest_seconds ?? nextPendingEx?.descansoSeg);
@@ -6741,9 +6853,10 @@ export default function MemberPortalPage({
                         </div>
                       ) : (
                         activeExercises.map((ex, idx) => {
-                          const exName = ex?.machine?.nombre || ex?.ejercicio || `Ejercicio ${idx + 1}`;
-                          const key = ex?.uid || ex?.machine?.id || `${activeDayPlan.dayKey}-${idx}`;
-                          const status = getExerciseStatus(ex, activeDayPlan.dayKey);
+                          const exName =
+                            ex?.machine?.nombre || ex?.ejercicio || ex?.name || `Ejercicio ${idx + 1}`;
+                          const key = ex?.uid || `${activeDayPlan.dayKey}-${idx}`;
+                          const status = getExerciseStatus(ex, activeDayPlan.dayKey, idx);
                           const canonicalMuscle = normalizeCanonicalMuscleGroup(
                             ex?.muscle_group || ex?.grupoMuscular || ex?.machine?.zonaMuscular || activeDayPlan.focusLabel,
                             exName
@@ -6889,7 +7002,7 @@ export default function MemberPortalPage({
                                 <button
                                   type="button"
                                   disabled={exerciseButtonsDisabled}
-                                  onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'hecho')}
+                                  onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'hecho', idx)}
                                   className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
                                     exerciseButtonsDisabled
                                       ? 'opacity-45 cursor-not-allowed border-zinc-800 bg-zinc-950 text-zinc-500'
@@ -6903,7 +7016,7 @@ export default function MemberPortalPage({
                                 <button
                                   type="button"
                                   disabled={exerciseButtonsDisabled}
-                                  onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'saltado')}
+                                  onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'saltado', idx)}
                                   className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
                                     exerciseButtonsDisabled
                                       ? 'opacity-45 cursor-not-allowed border-zinc-800 bg-zinc-950 text-zinc-500'
@@ -6920,6 +7033,7 @@ export default function MemberPortalPage({
                                     setTechniquePrepCountdown(null);
                                     setSelectedTechniqueExercise({
                                       rawEx: ex,
+                                      rawIdx: idx,
                                       dayPlan: activeDayPlan,
                                       name: exName,
                                       muscle: canonicalMuscle,
@@ -9434,7 +9548,8 @@ export default function MemberPortalPage({
                         handleLogExerciseStatus(
                           selectedTechniqueExercise.rawEx,
                           selectedTechniqueExercise.dayPlan,
-                          'hecho'
+                          'hecho',
+                          selectedTechniqueExercise.rawIdx
                         );
                         setSelectedTechniqueExercise(null);
                         setTechniquePrepCountdown(null);
