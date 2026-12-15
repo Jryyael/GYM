@@ -6,12 +6,15 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace JsoRecepcion
 {
     internal static class Program
     {
+        private static readonly object CrashLogLock = new object();
+
         public static string ResolvedDigitalPersonaDir { get; private set; } = "";
         public static string AppInstallRoot { get; private set; } = ResolveInstallRoot();
         public static string HuellasRoot { get; private set; } = ResolveHuellasRoot();
@@ -49,18 +52,50 @@ namespace JsoRecepcion
             AssemblyLoadContext.Default.Resolving += ResolveDigitalPersonaAssembly;
             PreloadDigitalPersonaDirectory();
 
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             ApplicationConfiguration.Initialize();
             Application.ThreadException += (_, e) =>
             {
-                // Resiliente ante excepciones en UI sin cerrar el programa
-                Console.Error.WriteLine("[JSO UI Error] " + e.Exception.Message);
+                // Resiliente ante excepciones recuperables en UI sin cerrar el proceso
+                LogCrash("UI ThreadException", e?.Exception);
             };
             AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             {
-                Console.Error.WriteLine("[JSO Fatal] " + e.ExceptionObject);
+                Exception ex = e?.ExceptionObject as Exception
+                    ?? new Exception(e?.ExceptionObject?.ToString() ?? "Unknown unhandled object");
+                LogCrash("AppDomain UnhandledException", ex);
+            };
+            TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                LogCrash("TaskScheduler UnobservedTaskException", e?.Exception);
+                e?.SetObserved();
             };
 
             Application.Run(new MainForm());
+        }
+
+        private static void LogCrash(string source, Exception ex)
+        {
+            try
+            {
+                string logPath = Path.Combine(AppContext.BaseDirectory, "crash.log");
+                string timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff");
+                string detail = ex != null ? ex.ToString() : "(Sin detalles de excepción)";
+                string entry =
+                    $"[{timestamp}] [{source}] {(ex?.GetType().FullName ?? "Exception")}: {ex?.Message ?? "Sin mensaje"}{Environment.NewLine}" +
+                    $"{detail}{Environment.NewLine}" +
+                    $"------------------------------------------------------------{Environment.NewLine}";
+
+                lock (CrashLogLock)
+                {
+                    File.AppendAllText(logPath, entry);
+                }
+                Console.Error.WriteLine($"[JSO {source}] {ex?.Message ?? detail}");
+            }
+            catch
+            {
+                // Nunca provocar una segunda excepción al escribir en crash.log
+            }
         }
 
         private static string ResolveInstallRoot()
