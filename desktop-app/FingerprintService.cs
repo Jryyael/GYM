@@ -49,7 +49,7 @@ namespace JsoRecepcion
     {
         // PROBABILITY_ONE / 10000 (0x7FFFFFFF / 10000 ≈ 0.01% FAR): umbral equilibrado para gimnasio
         private const int TargetFarRequested = 214748;
-        private const int PerMemberCooldownSeconds = 5;
+        private const int PerMemberCooldownSeconds = 1;
         private const int EnrollmentRequiredTouches = 4;
 
         private sealed class IndexedTemplateEntry
@@ -1011,7 +1011,7 @@ namespace JsoRecepcion
                 string matchedMemberId = bestMatch.MemberId.Trim();
                 DateTime nowLocal = DateTime.Now;
 
-                // Cooldown estricto de 5 segundos por member_id individual para evitar dobles registros del mismo socio
+                // Cooldown estricto de 1 segundo por member_id individual para evitar dobles registros del mismo socio
                 if (_memberCooldownUntil.TryGetValue(matchedMemberId, out DateTime cooldownUntil) && nowLocal < cooldownUntil)
                 {
                     return;
