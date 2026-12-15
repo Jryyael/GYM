@@ -1794,7 +1794,7 @@ export default function MemberPortalPage({
         nextLogs.unshift({
           uuid: `exlog-${Date.now().toString().slice(-6)}`,
           fecha: todayISO,
-          diaKey,
+          diaKey: dayKey,
           ejercicio: exName,
           grupoMuscular,
           status: nextStatus,
@@ -1851,7 +1851,7 @@ export default function MemberPortalPage({
             {
               memberId: member.id,
               fecha: todayISO,
-              diaKey,
+              diaKey: dayKey,
               ejercicio: exName,
               grupoMuscular,
               status: nextStatus,
@@ -1862,7 +1862,7 @@ export default function MemberPortalPage({
             {
               memberId: member.id,
               fecha: todayISO,
-              diaKey,
+              diaKey: dayKey,
               ejercicio: exName,
               grupoMuscular,
               status: nextStatus,
