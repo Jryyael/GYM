@@ -98,9 +98,25 @@ export default function CajaPage({
     [isOwnerAdmin]
   );
 
-  const [activeCajaTab, setActiveCajaTab] = useState(
-    visibleCajaMenuItems.some((t) => t.id === initialCajaTab) ? initialCajaTab : 'inventario'
+  const hasPendingMembershipInCart = useMemo(
+    () =>
+      Array.isArray(posCart) &&
+      posCart.some((it) => Boolean(it?.isMembership || it?.type === 'membership' || it?.pendingMembership)),
+    [posCart]
   );
+  const hasPendingPosCharge = useMemo(
+    () => hasPendingMembershipInCart || (Array.isArray(posCart) && posCart.length > 0),
+    [hasPendingMembershipInCart, posCart]
+  );
+
+  const [activeCajaTab, setActiveCajaTab] = useState(
+    hasPendingMembershipInCart || visibleCajaMenuItems.some((t) => t.id === initialCajaTab)
+      ? hasPendingMembershipInCart
+        ? 'inventario'
+        : initialCajaTab
+      : 'inventario'
+  );
+  const prioritizeCheckoutTop = Boolean(hasPendingPosCharge && activeCajaTab === 'inventario');
   const [actionError, setActionError] = useState('');
   const [actionFeedback, setActionFeedback] = useState('');
 
@@ -140,6 +156,12 @@ export default function CajaPage({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCajaTab, isOwnerAdmin]);
+
+  useEffect(() => {
+    if (hasPendingMembershipInCart) {
+      setActiveCajaTab('inventario');
+    }
+  }, [hasPendingMembershipInCart]);
 
   useEffect(() => {
     if (!visibleCajaMenuItems.some((t) => t.id === activeCajaTab)) {
@@ -726,8 +748,8 @@ export default function CajaPage({
     };
   }, [cloudTodayTransactions, visibleTransactions, visibleExpenses, mexicoTodayISO, activeUser?.nombre, activeUser?.rol]);
 
-  return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-3">
+  const financialOverviewSection = (
+    <>
       {/* 0. Resumen Ejecutivo Corte del Día (Efectivo vs. Transferencia — Solo Dueño/Admin) */}
       {isOwnerAdmin && (
         <section className="w-full rounded-2xl border border-neutral-200 bg-white p-3.5 sm:p-4 shadow-xs space-y-3">
@@ -1043,6 +1065,12 @@ export default function CajaPage({
           </div>
         )}
       </section>
+    </>
+  );
+
+  return (
+    <div className="w-full max-w-full overflow-x-hidden space-y-3">
+      {!prioritizeCheckoutTop && financialOverviewSection}
 
       {/* Closed Cash Blocker if Caja is Closed */}
       {!isCashOpen && (
@@ -1962,28 +1990,38 @@ export default function CajaPage({
 
           {/* PANEL 1 (TOP): INVENTARIO / MOSTRADOR (POS + CONTEO DE CIERRE + HISTORIAL + RELLENAR INVENTARIO) */}
           {activeCajaTab === 'inventario' && (
-            <CounterPOSPage
-              embedded
-              gymName={gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'BLACK HORSE'}
-              products={activeProducts}
-              inventoryMovements={inventoryMovements}
-              transactions={transactions}
-              shiftHistory={shiftHistory}
-              externalCart={posCart}
-              onExternalCartChange={onPosCartChange}
-              theme={theme}
-              currentShift={resolvedShift}
-              isCashOpen={isCashOpen}
-              onGoToOpenCash={() => setActiveCajaTab('corte')}
-              isAdmin={isAdmin}
-              initialPosTab={initialPosTab}
-              onClearInitialPosTab={onClearInitialPosTab}
-              onSaveProduct={onSaveProduct}
-              onDeleteProduct={onDeleteProduct}
-              onCompleteSale={onCompleteSale}
-              onSubmitPhysicalCount={onSubmitPhysicalCount}
-              onRegisterPurchaseOrExpense={onRegisterPurchaseOrExpense}
-            />
+            <>
+              {hasPendingMembershipInCart && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E10600]/30 bg-red-50 px-3.5 py-2 text-xs font-bold text-neutral-950">
+                  <span className="flex items-center gap-2">
+                    <span className="h-2 w-2 rounded-full bg-[#E10600] animate-pulse shrink-0" />
+                    Cobro pendiente listo en Ticket de Venta. Verifica el método de pago y confirma el cobro.
+                  </span>
+                </div>
+              )}
+              <CounterPOSPage
+                embedded
+                gymName={gymConfig?.nombreGym || gymConfig?.nombreGimnasio || 'BLACK HORSE'}
+                products={activeProducts}
+                inventoryMovements={inventoryMovements}
+                transactions={transactions}
+                shiftHistory={shiftHistory}
+                externalCart={posCart}
+                onExternalCartChange={onPosCartChange}
+                theme={theme}
+                currentShift={resolvedShift}
+                isCashOpen={isCashOpen}
+                onGoToOpenCash={() => setActiveCajaTab('corte')}
+                isAdmin={isAdmin}
+                initialPosTab={initialPosTab}
+                onClearInitialPosTab={onClearInitialPosTab}
+                onSaveProduct={onSaveProduct}
+                onDeleteProduct={onDeleteProduct}
+                onCompleteSale={onCompleteSale}
+                onSubmitPhysicalCount={onSubmitPhysicalCount}
+                onRegisterPurchaseOrExpense={onRegisterPurchaseOrExpense}
+              />
+            </>
           )}
 
           {/* PANEL 7: TOTAL DE MENSUALIDADES (DÍA / POR FECHA — SOLO ADMIN) */}
@@ -2318,6 +2356,8 @@ export default function CajaPage({
           </form>
         </div>
       )}
+
+      {prioritizeCheckoutTop && financialOverviewSection}
     </div>
   );
 }

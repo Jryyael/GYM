@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, CheckCircle2, Copy, ExternalLink, MessageCircle, X } from 'lucide-react';
 import Navbar from './components/Navbar';
 import CheckinSplashModal from './components/CheckinSplashModal';
 import MissingPhoneAlertModal from './components/MissingPhoneAlertModal';
@@ -128,8 +129,10 @@ import {
 } from './services/gymApi';
 import {
   DEFAULT_GYM_ID,
+  buildPortalAccessWhatsApp,
   clearStaffSession,
   createEmptyMobilePortalState,
+  formatMXN,
   loadGymState,
   loadOperatorLock,
   loadPortalSession,
@@ -139,6 +142,7 @@ import {
   purgeLegacyMobilePortalCache,
   resetGymState,
   resetSystemToZero,
+  resolveMemberPortalPin,
   saveGymState,
   saveOperatorLock,
   savePosCart,
@@ -365,14 +369,19 @@ export default function App() {
   const clearInitialCajaTab = useCallback(() => setInitialCajaTab(null), []);
   const clearInitialPosTab = useCallback(() => setInitialPosTab(null), []);
   const [posCart, setPosCartState] = useState(() => loadPosCart());
+  const posCartRef = React.useRef(posCart);
+  posCartRef.current = posCart;
   const setPosCart = useCallback((updaterOrNext) => {
     setPosCartState((prev) => {
       const next =
         typeof updaterOrNext === 'function' ? updaterOrNext(prev) : updaterOrNext;
+      posCartRef.current = next;
       savePosCart(next);
       return next;
     });
   }, []);
+  const [confirmedMembershipModal, setConfirmedMembershipModal] = useState(null);
+  const [copiedWelcomeMsg, setCopiedWelcomeMsg] = useState(false);
   const [barcodeDraftForNewProduct, setBarcodeDraftForNewProduct] = useState(null);
   const [handoverConfirmIntent, setHandoverConfirmIntent] = useState(null); // null | 'switch' | 'logout'
   const [backendOnline, setBackendOnline] = useState(false);
@@ -667,15 +676,22 @@ export default function App() {
 
   useEffect(() => {
     if (isMemberRoleActive) return;
-    if (activeTab === 'settings' && !isAdmin) {
+    if (
+      ['settings', 'reports', 'roulette', 'machines', 'coaches'].includes(activeTab) &&
+      !isAdmin
+    ) {
       setActiveTab(canReception ? 'membresias' : 'routines');
-    } else if (activeTab === 'reports' && !canViewCharts) {
-      setActiveTab(canReception ? 'membresias' : 'routines');
-    } else if (activeTab === 'roulette' && !isAdmin) {
-      setActiveTab(canReception ? 'membresias' : 'routines');
-    } else if (['membresias', 'cash', 'pos', 'access', 'turnstile'].includes(activeTab) && !canReception) {
+    } else if (
+      ['membresias', 'cash', 'pos', 'access', 'accesos', 'turnstile'].includes(activeTab) &&
+      !canReception
+    ) {
       setActiveTab('routines');
-    } else if ((activeTab === 'routines' || activeTab === 'machines') && !canEditCoach && !canReception && !isManagerAdmin) {
+    } else if (
+      (activeTab === 'routines' || activeTab === 'rutinas') &&
+      !canEditCoach &&
+      !canReception &&
+      !isManagerAdmin
+    ) {
       setActiveTab('membresias');
     }
   }, [activeTab, isMemberRoleActive, isAdmin, canViewCharts, canReception, canEditCoach, isManagerAdmin]);
@@ -2061,7 +2077,12 @@ export default function App() {
       setInitialCajaTab('inventario');
       setActiveTab('cash');
     } else {
-      const normalized = tab === 'turnstile' ? 'access' : tab;
+      const normalized =
+        tab === 'turnstile' || tab === 'accesos'
+          ? 'access'
+          : tab === 'rutinas'
+          ? 'routines'
+          : tab;
       setActiveTab(normalized);
     }
     if (typeof window !== 'undefined') {
@@ -3983,6 +4004,91 @@ export default function App() {
           backendSync.renewMember(mItem.memberId, renewPayload)
         );
       });
+
+      if (membershipItems.length > 0) {
+        const currentCartSnapshot = Array.isArray(posCartRef.current) ? posCartRef.current : [];
+        const enrichedMemberships = membershipItems.map((mItem) => {
+          const cartMatch = currentCartSnapshot.find(
+            (c) =>
+              (c?.productId && c.productId === mItem.productId) ||
+              (c?.memberId && mItem.memberId && String(c.memberId) === String(mItem.memberId))
+          );
+          const resolvedId = mItem.memberId || cartMatch?.memberId || mItem.memberData?.id || null;
+          const updatedMember =
+            (resolvedId && (ok.members || []).find((m) => String(m.id) === String(resolvedId))) ||
+            mItem.memberData ||
+            cartMatch?.memberData ||
+            null;
+          const memberName =
+            mItem.memberName ||
+            cartMatch?.memberName ||
+            updatedMember?.nombre ||
+            updatedMember?.name ||
+            String(mItem.nombre || '').replace(/^Membres[ií]a\s+[^-]+-\s*/i, '').trim() ||
+            'Socio';
+          const memberPhone =
+            mItem.memberPhone ||
+            cartMatch?.memberPhone ||
+            updatedMember?.telefono ||
+            updatedMember?.phone ||
+            '';
+          const memberPin = resolveMemberPortalPin({
+            ...(updatedMember || {}),
+            pinPortal:
+              mItem.memberPin ||
+              cartMatch?.memberPin ||
+              updatedMember?.pinPortal ||
+              updatedMember?.pin,
+          });
+          const planLabel =
+            mItem.planLabel ||
+            cartMatch?.planLabel ||
+            mItem.planName ||
+            mItem.planId ||
+            'Mensualidad';
+          const amount =
+            Number(mItem.amount ?? mItem.precioMXN ?? cartMatch?.amount ?? cartMatch?.precioMXN) || 0;
+          const method =
+            payload.method || mItem.method || mItem.paymentMethod || cartMatch?.method || 'Efectivo';
+          const isNewMember = Boolean(mItem.isNewMember || cartMatch?.isNewMember);
+
+          return {
+            memberId: resolvedId,
+            memberName,
+            memberPhone,
+            memberPin,
+            memberData: updatedMember,
+            planLabel,
+            amount,
+            method,
+            isNewMember,
+          };
+        });
+
+        const primaryMembership =
+          enrichedMemberships.find((x) => x.isNewMember) || enrichedMemberships[0];
+        if (primaryMembership) {
+          const waBundle = buildPortalAccessWhatsApp({
+            member: {
+              ...(primaryMembership.memberData || {}),
+              id: primaryMembership.memberId,
+              nombre: primaryMembership.memberName,
+              telefono: primaryMembership.memberPhone,
+              pinPortal: primaryMembership.memberPin,
+            },
+            pin: primaryMembership.memberPin,
+            gymConfig: gymStateRef.current?.gymConfig,
+          });
+          setCopiedWelcomeMsg(false);
+          setConfirmedMembershipModal({
+            ...primaryMembership,
+            pin: waBundle.pin,
+            portalUrl: waBundle.portalUrl,
+            plainText: waBundle.plainText,
+            waLink: waBundle.waLink,
+          });
+        }
+      }
     }
     return ok;
   };
@@ -3991,30 +4097,52 @@ export default function App() {
   const pushMembershipToTicketAndOpenCaja = ({
     nombre,
     precioMXN,
+    amount,
     metodo,
+    method,
     memberId,
+    memberName,
+    memberPhone,
+    memberPin,
     memberData = null,
     planId = 'Mensualidad',
     planName = 'Mensualidad',
+    planLabel,
     durationDays = null,
+    isNewMember = false,
   }) => {
-    const amt = Math.max(0, Number(precioMXN) || 0);
-    const pm = metodo || 'Efectivo';
+    const amt = Math.max(0, Number(amount ?? precioMXN) || 0);
+    const pm = method || metodo || 'Efectivo';
+    const resolvedMemberId = memberId || memberData?.id || null;
+    const resolvedMemberName =
+      memberName || memberData?.nombre || memberData?.name || 'Socio';
+    const resolvedMemberPhone =
+      memberPhone || memberData?.telefono || memberData?.phone || '';
+    const resolvedMemberPin =
+      memberPin ||
+      (memberData || resolvedMemberPhone ? resolveMemberPortalPin({ ...(memberData || {}), telefono: resolvedMemberPhone }) : '');
+    const resolvedPlanLabel = planLabel || planName || planId || 'Mensualidad';
     setPosCart((prev) => [
       ...prev,
       {
-        productId: `MEM-${Date.now()}-${memberId || 'NEW'}`,
+        productId: `MEM-${Date.now()}-${resolvedMemberId || 'NEW'}`,
         type: 'membership',
         isMembership: true,
         pendingMembership: true,
-        memberId: memberId || memberData?.id || null,
+        isNewMember: Boolean(isNewMember),
+        memberId: resolvedMemberId,
+        memberName: resolvedMemberName,
+        memberPhone: resolvedMemberPhone,
+        memberPin: resolvedMemberPin,
         memberData,
         planId,
         planName,
+        planLabel: resolvedPlanLabel,
         durationDays,
         nombre,
         amount: amt,
         precioMXN: amt,
+        method: pm,
         paymentMethod: pm,
         metodo: pm,
         qty: 1,
@@ -4272,15 +4400,30 @@ export default function App() {
             Number(payload.amount) || Number(configuredPrice) || 750
           );
           const ticketMethod = payload.method || 'Efectivo';
+          const resolvedPinForTicket = resolveMemberPortalPin({
+            ...createdMember,
+            pinPortal: explicitPin || createdMember.pinPortal || createdMember.pin,
+          });
           pushMembershipToTicketAndOpenCaja({
             nombre: `Membresía ${ticketPlan} - ${createdMember.nombre || payload.nombre || 'Socio'}`,
             precioMXN: ticketAmount,
+            amount: ticketAmount,
             metodo: ticketMethod,
+            method: ticketMethod,
             memberId: createdMember.id,
-            memberData: createdMember,
+            memberName: createdMember.nombre || payload.nombre || 'Socio',
+            memberPhone: createdMember.telefono || payload.telefono || '',
+            memberPin: resolvedPinForTicket,
+            memberData: {
+              ...createdMember,
+              pinPortal: resolvedPinForTicket,
+              pin: resolvedPinForTicket,
+            },
             planId: ticketPlan,
             planName: ticketPlan,
+            planLabel: ticketPlan,
             durationDays: payload.durationDays || null,
+            isNewMember: true,
           });
         }
       }
@@ -5309,7 +5452,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'machines' && (isAdmin || canReception || canEditCoach) && (
+        {activeTab === 'machines' && isAdmin && (
           <MachinesPage
             machines={gymState.machines}
             theme={theme}
@@ -5322,7 +5465,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'coaches' && (isAdmin || isManagerAdmin) && (
+        {activeTab === 'coaches' && isAdmin && (
           <CoachesManagerSection
             coaches={scopedCoaches}
             theme={theme}
@@ -5870,6 +6013,150 @@ export default function App() {
               {toast.actionLabel}
             </button>
           )}
+        </div>
+      )}
+
+      {confirmedMembershipModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Cobro Confirmado y Socio Listo"
+          onClick={() => setConfirmedMembershipModal(null)}
+          className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl border border-[#27272A] bg-[#09090B] text-white shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[#27272A] bg-[#111114] px-5 py-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E10600]/15 border border-[#E10600]/40 text-[#E10600]">
+                  <CheckCircle2 className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#E10600]">
+                    Black Horse · Membresía Activada
+                  </div>
+                  <h2 className="text-base sm:text-lg font-black text-white truncate">
+                    ¡Cobro Confirmado y Socio Listo!
+                  </h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmedMembershipModal(null)}
+                aria-label="Cerrar modal de cobro confirmado"
+                className="rounded-lg border border-[#27272A] bg-[#18181B] p-1.5 text-zinc-400 hover:text-white hover:border-zinc-500 transition cursor-pointer shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      {confirmedMembershipModal.isNewMember ? 'Socio Nuevo' : 'Socio'}
+                    </div>
+                    <div className="text-lg font-black text-white truncate">
+                      {confirmedMembershipModal.memberName}
+                    </div>
+                    <div className="text-xs font-semibold text-zinc-300 mt-0.5">
+                      Plan: <span className="text-white font-bold">{confirmedMembershipModal.planLabel}</span>
+                      {' · '}
+                      Método: <span className="text-zinc-200">{confirmedMembershipModal.method}</span>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      Monto cobrado
+                    </div>
+                    <div className="font-mono text-xl font-black text-[#E10600]">
+                      {formatMXN(confirmedMembershipModal.amount)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-[#27272A]">
+                  <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      PIN Portal (4 dígitos)
+                    </span>
+                    <span className="font-mono text-lg font-black tracking-widest text-white">
+                      {confirmedMembershipModal.pin}
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 min-w-0">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      Enlace Portal (/mi-gym)
+                    </span>
+                    <span className="block font-mono text-xs font-bold text-zinc-200 truncate mt-1">
+                      {confirmedMembershipModal.portalUrl}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Vista previa del mensaje de bienvenida
+                </div>
+                <pre className="whitespace-pre-wrap rounded-xl border border-[#27272A] bg-[#111114] p-3 text-xs font-sans text-zinc-200 leading-relaxed max-h-40 overflow-y-auto">
+                  {confirmedMembershipModal.plainText}
+                </pre>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <a
+                  href={confirmedMembershipModal.waLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white shadow-sm hover:bg-emerald-500 transition"
+                >
+                  <MessageCircle className="h-4 w-4 shrink-0" />
+                  <span>Enviar por WhatsApp</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-85" />
+                </a>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                          await navigator.clipboard.writeText(confirmedMembershipModal.plainText);
+                        }
+                        setCopiedWelcomeMsg(true);
+                        showToast('Mensaje de bienvenida copiado.');
+                        setTimeout(() => setCopiedWelcomeMsg(false), 2500);
+                      } catch {
+                        showToast('No se pudo copiar automáticamente.');
+                      }
+                    }}
+                    className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-bold text-zinc-200 hover:border-zinc-500 hover:text-white transition cursor-pointer"
+                  >
+                    {copiedWelcomeMsg ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>{copiedWelcomeMsg ? 'Mensaje copiado ✓' : 'Copiar Mensaje'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmedMembershipModal(null);
+                      handleSelectTab('membresias');
+                    }}
+                    className="min-h-[42px] inline-flex items-center justify-center rounded-xl bg-[#E10600] px-3 py-2 text-xs font-black text-white hover:bg-red-700 transition cursor-pointer"
+                  >
+                    Cerrar / Volver a Recepción
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
