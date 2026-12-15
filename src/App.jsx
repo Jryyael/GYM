@@ -32,7 +32,6 @@ import { triggerTurnstileOpen } from './services/accessHardwareService';
 import fingerprintService from './services/fingerprintService';
 import { saveHardwareConfig } from './services/hardwareConfigStore';
 import {
-  activateNativeCheckinCooldown,
   broadcastJsoCheckinDisplay,
   deleteNativeMemberFingerprint,
   getBridgeStatus,
@@ -43,7 +42,6 @@ import {
   openBridgeTurnstile,
   subscribeBridgeEvents,
   syncBridgeTemplates,
-  syncNativeMembersCache,
   syncNativeMemberTemplate,
   verifyBridgeFingerprint,
 } from './services/hardwareBridge';
@@ -1432,12 +1430,6 @@ export default function App() {
     return () => window.removeEventListener('jso:enrollment-active', onEnrollEvt);
   }, []);
 
-  // Synchronize member templates directly into native WebView2 C# cache (C:\JSO-Recepcion\data\members_cache.json)
-  useEffect(() => {
-    if (!isNativeWebView2() || monitorMode || portalMode || coachMode || jriCommandMode) return;
-    syncNativeMembersCache(activeGymId, scopedMembers);
-  }, [activeGymId, scopedMembers, monitorMode, portalMode, coachMode, jriCommandMode]);
-
   // Poll local hardware bridge status (or subscribe to native WebView2 HARDWARE_STATUS heartbeat)
   useEffect(() => {
     if (!canUseHardwareBridge || monitorMode || portalMode || coachMode || jriCommandMode) {
@@ -1705,7 +1697,7 @@ export default function App() {
 
       const sig = `${scan.id || ''}:${String(scan.sample).slice(0, 32)}`;
       const now = Date.now();
-      if (now - lastScanSignatureRef.current.at < 1500) {
+      if (lastScanSignatureRef.current.sig === sig && now - lastScanSignatureRef.current.at < 1500) {
         return;
       }
       if (verifying) return;
@@ -1764,7 +1756,6 @@ export default function App() {
           });
 
           if (accessResult?.allowed) {
-            activateNativeCheckinCooldown();
             const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'COM5';
             openBridgeGate({
               port,
@@ -1941,7 +1932,6 @@ export default function App() {
             direction: 'auto',
           });
           if (accessResult?.allowed) {
-            activateNativeCheckinCooldown();
             let gateRes = { ok: Boolean(evt.gateOpened) };
             if (!evt.gateOpened) {
               const port = gymStateRef.current?.gymConfig?.turnstileUsb?.puerto || 'AUTO';
@@ -2356,18 +2346,8 @@ export default function App() {
         graceDaysLimit: Number(gymStateRef.current?.graceDaysLimit) || 1,
       });
       await mirrorMembersAndFingerprintsToIndexedDB(activeGymId, currentMembers, currentExtras);
-      const count = Array.isArray(indexed)
-        ? indexed.length
-        : fingerprintService.getState().ramTemplatesCount;
-      if (!isSilent) {
-        showToast(
-          `Huellas sincronizadas: ${count} plantilla${count === 1 ? '' : 's'} activa${count === 1 ? '' : 's'}.`
-        );
-      }
-    } catch (err) {
-      if (!isSilent) {
-        showToast(err instanceof Error ? err.message : 'Error sincronizando huellas desde Supabase.');
-      }
+    } catch {
+      // Sincronización silenciosa en memoria del lector sin notificaciones emergentes
     } finally {
       setIsSyncingTemplates(false);
     }
@@ -4115,7 +4095,6 @@ export default function App() {
         updated_at: nowUpdatedAt,
       };
 
-      syncNativeMembersCache(activeGymId, syncedMembersList);
       if (mergedTemplate && targetMemberId) {
         syncNativeMemberTemplate({
           memberId: targetMemberId,
@@ -4155,7 +4134,6 @@ export default function App() {
               );
               scopedMembersRef.current = revertedScoped;
               fingerprintService.reloadTemplates({ gymId: activeGymId, members: revertedScoped });
-              syncNativeMembersCache(activeGymId, prevStateSnapshot?.members || []);
               const errMsg = cloudRes?.message || 'Supabase rechazó la actualización del socio.';
               setCloudSyncBanner({ ok: false, message: `Error Supabase: ${errMsg}` });
               showToast({
@@ -4194,7 +4172,6 @@ export default function App() {
                 graceRuleEnabled: Boolean(ok.graceRuleEnabled),
                 graceDaysLimit: Number(ok.graceDaysLimit) || 1,
               });
-              syncNativeMembersCache(activeGymId, reconciledMembers);
             }
             syncBridgeTemplates().catch(() => {});
             setCloudSyncBanner({
@@ -5606,7 +5583,6 @@ export default function App() {
                 activeGymId
               );
               scopedMembersRef.current = nextScopedMembers;
-              syncNativeMembersCache(activeGymId, nextState.members || []);
               fingerprintService.reloadTemplates({
                 gymId: activeGymId,
                 members: nextScopedMembers,

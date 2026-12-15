@@ -6,7 +6,6 @@ import {
   setBridgeListenerMode,
   subscribeBridgeEvents,
   syncBridgeTemplates,
-  syncNativeMembersCache,
   waitForBridgeNextScan,
 } from './hardwareBridge';
 import { enrichMember, getMexicoDateString } from '../utils/memberEnrich';
@@ -70,7 +69,6 @@ export interface FingerprintEventHandlers {
 }
 
 const BACKOFF_RECONNECT_MS = 3000;
-const CAPTURE_COOLDOWN_MS = 1500;
 
 export function isHardwareWindowAllowed(): boolean {
   if (typeof window === 'undefined') return false;
@@ -154,7 +152,6 @@ class FingerprintSingletonService {
   private sseDeliveredOrConnected = false;
   private startPromise: Promise<FingerprintReaderState> | null = null;
   private autoBootReleaseAttempted = false;
-  private lastVerifyCaptureAt = 0;
   private isEnrolling = false;
   private onReaderConnectedSyncHandler: (() => Promise<void> | void) | null = null;
 
@@ -223,15 +220,6 @@ class FingerprintSingletonService {
 
   setTemplateSyncHandler(handler: (() => Promise<void> | void) | null): void {
     this.onReaderConnectedSyncHandler = handler;
-  }
-
-  private isInVerifyCooldown(): boolean {
-    const now = Date.now();
-    if (now - this.lastVerifyCaptureAt < CAPTURE_COOLDOWN_MS) {
-      return true;
-    }
-    this.lastVerifyCaptureAt = now;
-    return false;
   }
 
   private clearReconnectTimer() {
@@ -439,7 +427,7 @@ class FingerprintSingletonService {
             this.applyBridgeStatusSnapshot(nativeSt);
           },
           onFingerprintMatch: (evt) => {
-            if (this.isEnrolling || this.isInVerifyCooldown()) {
+            if (this.isEnrolling) {
               return;
             }
             this.sseDeliveredOrConnected = true;
@@ -454,9 +442,6 @@ class FingerprintSingletonService {
           },
           onScan: (evt) => {
             if (this.isEnrolling && evt?.mode !== 'enroll') {
-              return;
-            }
-            if (evt?.mode !== 'enroll' && this.isInVerifyCooldown()) {
               return;
             }
             if (!isAcceptableCaptureQuality(evt)) {
@@ -718,7 +703,6 @@ class FingerprintSingletonService {
     const nextIndex: IndexedRamFingerprint[] = [];
     const seenTemplatePerMember = new Set<string>();
     const nextMembersMap = new Map<string, Record<string, any>>();
-    const membersForNative: Record<string, any>[] = [];
 
     const todayMexicoISO = getMexicoDateString();
 
@@ -747,10 +731,6 @@ class FingerprintSingletonService {
       ];
 
       nextMembersMap.set(memberId, rawMember);
-      membersForNative.push({
-        ...rawMember,
-        memberFingerprints: memberExtras,
-      });
 
       const pushEntry = (tpl: string, fingerLabel: string, customId = '') => {
         const cleanTpl = String(tpl || '').trim();
@@ -794,10 +774,6 @@ class FingerprintSingletonService {
 
     this.ramTemplates = nextIndex;
     this.ramMembersById = nextMembersMap;
-
-    if (isNativeWebView2() && isHardwareWindowAllowed()) {
-      syncNativeMembersCache(gymId, membersForNative);
-    }
 
     this.emitState({
       ramTemplatesCount: nextIndex.length,

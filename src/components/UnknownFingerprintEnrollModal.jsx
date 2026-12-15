@@ -51,11 +51,11 @@ export default function UnknownFingerprintEnrollModal({
         : '';
       setCapturedTemplate(validInit);
       setCapturedId(pendingScan?.huellaId || `FP-${Date.now().toString().slice(-6)}`);
-      setEnrollStep(validInit ? 3 : 0);
+      setEnrollStep(validInit ? 4 : 0);
       setEnrollPrompt(
         validInit
-          ? 'Plantilla DPFP válida (3/3 toques) lista para vincular.'
-          : 'Presiona "Capturar Huella (3 toques)" y coloca el dedo 3 veces en el lector U.are.U 4500.'
+          ? 'Plantilla DPFP válida (4/4 toques) lista para vincular.'
+          : 'Presiona "Capturar Huella (4 toques)" y coloca el dedo 4 veces en el lector U.are.U 4500.'
       );
       setSelectedMemberId('');
       setSearch('');
@@ -71,22 +71,29 @@ export default function UnknownFingerprintEnrollModal({
     const unsub = fingerprintService.subscribeEvents({
       onScan: (evt) => {
         if (!evt || evt.mode !== 'enroll') return;
+        const hasFn = evt.featuresNeeded !== undefined && evt.featuresNeeded !== null;
+        const rawNeeded = hasFn ? Math.max(0, Math.min(4, Number(evt.featuresNeeded))) : null;
+        const resolvedStep =
+          rawNeeded !== null
+            ? 4 - rawNeeded
+            : Math.min(4, Math.max(0, Number(evt.step ?? evt.progress) || 0));
+
         if (evt.type === 'retry') {
-          setEnrollStep((prev) => {
-            const rawStep = evt.step ?? evt.progress;
-            return Number.isFinite(Number(rawStep))
-              ? Math.max(0, Math.min(2, Number(rawStep)))
-              : prev;
-          });
+          setEnrollStep(resolvedStep);
           setEnrollPrompt(
             evt.message || 'Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo'
           );
           return;
         }
-        const prog = Math.min(3, Math.max(0, Number(evt.step ?? evt.progress) || 0));
-        setEnrollStep(prog);
+        setEnrollStep(resolvedStep);
         if (evt.message) {
           setEnrollPrompt(evt.message);
+        } else if (resolvedStep > 0) {
+          setEnrollPrompt(
+            resolvedStep >= 4
+              ? 'Plantilla DPFP de 4 toques generada correctamente ✓'
+              : `Lectura ${resolvedStep} de 4 capturada ✓ Coloca el dedo nuevamente...`
+          );
         }
       },
     });
@@ -129,7 +136,7 @@ export default function UnknownFingerprintEnrollModal({
     setIsCapturingReader(true);
     setErrorMsg('');
     setEnrollStep(0);
-    setEnrollPrompt('Coloca el dedo en el lector U.are.U 4500 (1 de 3)...');
+    setEnrollPrompt('Coloca el dedo en el lector U.are.U 4500 (1 de 4)...');
     dispatchEnrollmentPause(true);
 
     try {
@@ -150,14 +157,14 @@ export default function UnknownFingerprintEnrollModal({
         const nextId = cap.huellaId || `FP-${Date.now().toString().slice(-6)}`;
         setCapturedTemplate(nextTpl);
         setCapturedId(nextId);
-        setEnrollStep(3);
-        setEnrollPrompt('Plantilla DPFP de 3 toques generada correctamente ✓');
+        setEnrollStep(4);
+        setEnrollPrompt('Plantilla DPFP de 4 toques generada correctamente ✓');
         return { ok: true, template: nextTpl, huellaId: nextId };
       }
       const msg =
         cap?.error ||
         cap?.message ||
-        'No se completaron los 3 toques en el lector U.are.U 4500.';
+        'No se completaron los 4 toques en el lector U.are.U 4500.';
       setErrorMsg(msg);
       return { ok: false, error: msg };
     } finally {
@@ -182,7 +189,7 @@ export default function UnknownFingerprintEnrollModal({
         if (!capRes?.aborted) {
           setErrorMsg(
             capRes?.error ||
-              'Captura los 3 toques del dedo en U.are.U 4500 para generar un DPFP.Template válido.'
+              'Captura los 4 toques del dedo en U.are.U 4500 para generar un DPFP.Template válido.'
           );
         }
         return;
@@ -276,7 +283,7 @@ export default function UnknownFingerprintEnrollModal({
                 <div className="font-bold text-neutral-950">
                   {hasValidTemplate
                     ? `Plantilla DPFP lista ✓ (${capturedTemplate.length} chars Base64)`
-                    : 'Requiere enrolamiento de 3 toques (DPFP.Template)'}
+                    : 'Requiere enrolamiento de 4 toques (DPFP.Template)'}
                 </div>
                 <div className="text-[11px] text-neutral-700 mt-0.5">{enrollPrompt}</div>
               </div>
@@ -288,15 +295,15 @@ export default function UnknownFingerprintEnrollModal({
               >
                 <Fingerprint className={`h-3.5 w-3.5 ${isCapturingReader ? 'animate-pulse' : ''}`} />
                 {isCapturingReader
-                  ? `Leyendo (${enrollStep}/3)...`
+                  ? `Leyendo (${enrollStep}/4)...`
                   : hasValidTemplate
-                  ? 'Re-capturar 3 toques'
-                  : 'Capturar Huella (3 toques)'}
+                  ? 'Re-capturar 4 toques'
+                  : 'Capturar Huella (4 toques)'}
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5">
-              {[1, 2, 3].map((n) => (
+            <div className="grid grid-cols-4 gap-1.5">
+              {[1, 2, 3, 4].map((n) => (
                 <div
                   key={n}
                   className={`h-2 rounded-full transition-colors ${

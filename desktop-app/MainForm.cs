@@ -20,6 +20,7 @@ namespace JsoRecepcion
         private readonly FingerprintService fingerprint;
         private readonly AppConfig config;
         private readonly System.Windows.Forms.Timer cloudSyncTimer;
+        private readonly System.Windows.Forms.Timer realtimeSyncDebounceTimer;
         private readonly System.Windows.Forms.Timer offlineFlushTimer;
         private readonly System.Windows.Forms.Timer hardwareStatusTimer;
         private readonly SemaphoreSlim cloudSyncSemaphore = new SemaphoreSlim(1, 1);
@@ -29,7 +30,6 @@ namespace JsoRecepcion
         private bool hidBarcodeActivityDetected;
         private bool turnstilePortBusy;
         private string turnstileBusyMessage = "";
-        private bool bootAutoReleaseAttempted;
 
         public MainForm()
         {
@@ -59,6 +59,17 @@ namespace JsoRecepcion
                 Interval = 60000
             };
             cloudSyncTimer.Tick += (_, _) => _ = Task.Run(() => RunBackgroundSyncAsync());
+
+            // Debounce de 10 segundos para eventos Realtime de public.members (evita descargas masivas en cada check-in)
+            realtimeSyncDebounceTimer = new System.Windows.Forms.Timer
+            {
+                Interval = 10000
+            };
+            realtimeSyncDebounceTimer.Tick += (_, _) =>
+            {
+                realtimeSyncDebounceTimer.Stop();
+                _ = Task.Run(() => RunBackgroundSyncAsync());
+            };
 
             // Reintentar subida en segundo plano de check-ins pendientes guardados offline
             offlineFlushTimer = new System.Windows.Forms.Timer
@@ -112,7 +123,8 @@ namespace JsoRecepcion
 
             FormClosing += (_, _) =>
             {
-                try { cloudSyncTimer.Stop(); } catch { }
+                try { cloudSyncTimer.Stop(); cloudSyncTimer.Dispose(); } catch { }
+                try { realtimeSyncDebounceTimer.Stop(); realtimeSyncDebounceTimer.Dispose(); } catch { }
                 try { offlineFlushTimer.Stop(); } catch { }
                 try { hardwareStatusTimer.Stop(); } catch { }
                 try
@@ -132,7 +144,7 @@ namespace JsoRecepcion
 
             syncService.MembersRealtimeChanged += (_, _) =>
             {
-                _ = Task.Run(() => RunBackgroundSyncAsync());
+                ScheduleDebouncedRealtimeSync();
             };
 
             fingerprint.FingerprintVerified += (_, e) =>
@@ -166,16 +178,7 @@ namespace JsoRecepcion
             // 1) Carga síncrona inmediata desde disco (huellas/*.fpt y data/members_cache.json) en RAM antes de capturar
             fingerprint.LoadAllBinaryTemplatesFromDisk();
             fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
-            bool captureStarted = fingerprint.StartContinuousCapture();
-            if (!captureStarted && fingerprint.IsReaderBusyConflict && !bootAutoReleaseAttempted)
-            {
-                bootAutoReleaseAttempted = true;
-                _ = Task.Run(() =>
-                {
-                    fingerprint.ReleaseConflictingProcessesAndRestartService();
-                    PostHardwareStatus();
-                });
-            }
+            fingerprint.StartContinuousCapture();
             _ = Task.Run(() =>
             {
                 SerialPulseResult probe = TurnstileSerialService.ProbePortAvailability(config.comPort);
@@ -254,6 +257,29 @@ namespace JsoRecepcion
             catch { }
         }
 
+        private void ScheduleDebouncedRealtimeSync()
+        {
+            if (IsDisposed) return;
+            void ResetTimer()
+            {
+                if (IsDisposed) return;
+                try
+                {
+                    realtimeSyncDebounceTimer.Stop();
+                    realtimeSyncDebounceTimer.Start();
+                }
+                catch { }
+            }
+            if (InvokeRequired)
+            {
+                try { BeginInvoke((Action)ResetTimer); } catch { }
+            }
+            else
+            {
+                ResetTimer();
+            }
+        }
+
         private async Task RunBackgroundSyncAsync()
         {
             if (!await cloudSyncSemaphore.WaitAsync(0))
@@ -315,9 +341,12 @@ namespace JsoRecepcion
                         fingerprint.CancelEnrollment();
                         break;
 
+                    case "MEMBERS_REALTIME_CHANGED":
+                        ScheduleDebouncedRealtimeSync();
+                        break;
+
                     case "SYNC_TEMPLATES":
                     case "RELOAD_TEMPLATES":
-                    case "MEMBERS_REALTIME_CHANGED":
                         _ = Task.Run(async () =>
                         {
                             await RunBackgroundSyncAsync();
@@ -362,7 +391,6 @@ namespace JsoRecepcion
                                 }
                                 syncService.UpdateLocalFingerprint(memberId, tplB64, memberName, status, gymId, isAlt, fpId);
                                 fingerprint.SetMembersPool(syncService.GetCachedMembersSnapshot());
-                                fingerprint.ActivateCooldown(2.5);
                                 PostHardwareStatus(reqId);
                             }
                         }
@@ -385,7 +413,6 @@ namespace JsoRecepcion
                         break;
 
                     case "ACTIVATE_CHECKIN_COOLDOWN":
-                        fingerprint.ActivateCooldown(2.5);
                         break;
 
                     case "SYNC_MEMBERS_CACHE":

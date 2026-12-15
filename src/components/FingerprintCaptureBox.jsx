@@ -10,7 +10,8 @@ import {
   subscribeBridgeEvents,
 } from '../services/hardwareBridge';
 
-const DEFAULT_MESSAGE = 'Presiona "Capturar huella" para iniciar lectura física en U.are.U 4500 (3 toques).';
+const TOTAL_ENROLL_STEPS = 4;
+const DEFAULT_MESSAGE = 'Presiona "Capturar huella" para iniciar lectura física en U.are.U 4500 (4 toques).';
 
 function resolveBiometricReaderName(rawPort = '') {
   const clean = String(rawPort || '').trim();
@@ -45,7 +46,8 @@ export default function FingerprintCaptureBox({
   const [bridgeLectorLabel, setBridgeLectorLabel] = useState('DigitalPersona U.are.U 4500');
   const usbConnected = bridgeLectorConnected || isNativeWebView2() || Boolean(usbReader?.conectado);
 
-  const [step, setStep] = useState(value ? 3 : 0);
+  const [step, setStep] = useState(value ? TOTAL_ENROLL_STEPS : 0);
+  const [featuresNeeded, setFeaturesNeeded] = useState(value ? 0 : TOTAL_ENROLL_STEPS);
   const [isReading, setIsReading] = useState(false);
   const [statusMessage, setStatusMessage] = useState(
     value ? 'Huella registrada correctamente ✓' : DEFAULT_MESSAGE
@@ -76,10 +78,12 @@ export default function FingerprintCaptureBox({
   useEffect(() => {
     if (!isReading) {
       if (value) {
-        setStep(3);
+        setStep(TOTAL_ENROLL_STEPS);
+        setFeaturesNeeded(0);
         setStatusMessage('Huella vinculada ✓ (100%)');
-      } else if (step >= 3) {
+      } else if (step >= TOTAL_ENROLL_STEPS) {
         setStep(0);
+        setFeaturesNeeded(TOTAL_ENROLL_STEPS);
         setStatusMessage(DEFAULT_MESSAGE);
       }
     }
@@ -92,7 +96,8 @@ export default function FingerprintCaptureBox({
     }
     if (!silent && mountedRef.current) {
       setIsReading(false);
-      setStep(value ? 3 : 0);
+      setStep(value ? TOTAL_ENROLL_STEPS : 0);
+      setFeaturesNeeded(value ? 0 : TOTAL_ENROLL_STEPS);
       setStatusMessage(value ? 'Huella registrada correctamente ✓' : 'Lectura cancelada.');
     }
   };
@@ -101,10 +106,11 @@ export default function FingerprintCaptureBox({
     abortCapture(true);
     if (memberId) deleteNativeMemberFingerprint(memberId);
     setStep(0);
+    setFeaturesNeeded(TOTAL_ENROLL_STEPS);
     setIsReading(false);
     setErrorMsg('');
     setHardwareNote('');
-    setStatusMessage('Huella reiniciada. Presiona "Capturar huella" para leer 3 toques.');
+    setStatusMessage('Huella reiniciada. Presiona "Capturar huella" para leer 4 toques.');
     onChange?.('', activePort, null);
   };
 
@@ -143,42 +149,52 @@ export default function FingerprintCaptureBox({
     abortRef.current = controller;
 
     setStep(0);
+    setFeaturesNeeded(TOTAL_ENROLL_STEPS);
     setIsReading(true);
     setErrorMsg('');
     setHardwareNote('');
-    setStatusMessage('Coloca el dedo en el lector U.are.U 4500 (toque 1 de 3)...');
+    setStatusMessage('Coloca el dedo en el lector U.are.U 4500 (toque 1 de 4)...');
     notifyEnrollmentActive(true);
     setBridgeListenerMode('enroll').catch(() => {});
 
     const unsubEvents = subscribeBridgeEvents({
       onScan: (evt) => {
         if (!mountedRef.current || controller.signal.aborted || evt?.mode !== 'enroll') return;
+        const hasFn = evt.featuresNeeded !== undefined && evt.featuresNeeded !== null;
+        const rawNeeded = hasFn
+          ? Math.max(0, Math.min(TOTAL_ENROLL_STEPS, Number(evt.featuresNeeded)))
+          : null;
+        const resolvedStep =
+          rawNeeded !== null
+            ? TOTAL_ENROLL_STEPS - rawNeeded
+            : Math.min(TOTAL_ENROLL_STEPS, Math.max(0, Number(evt.step ?? evt.progress) || 0));
+
         if (evt.type === 'retry') {
-          setStep((prev) => {
-            const rawEvtStep = evt.step ?? evt.progress;
-            return Number.isFinite(Number(rawEvtStep))
-              ? Math.max(0, Math.min(2, Number(rawEvtStep)))
-              : prev;
-          });
+          setStep(resolvedStep);
+          setFeaturesNeeded(rawNeeded !== null ? rawNeeded : TOTAL_ENROLL_STEPS - resolvedStep);
           setStatusMessage(
             evt.message || 'Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo'
           );
           return;
         }
-        const prog = Math.min(3, Math.max(0, Number(evt.step ?? evt.progress) || 0));
-        if (prog > 0) {
-          setStep(prog);
+        setStep(resolvedStep);
+        setFeaturesNeeded(rawNeeded !== null ? rawNeeded : TOTAL_ENROLL_STEPS - resolvedStep);
+        if (resolvedStep > 0) {
           setStatusMessage(
-            prog >= 3
+            resolvedStep >= TOTAL_ENROLL_STEPS
               ? 'Huella vinculada ✓ (100%)'
-              : `Lectura ${prog} de 3 capturada ✓ Coloca el dedo nuevamente...`
+              : evt.message || `Lectura ${resolvedStep} de ${TOTAL_ENROLL_STEPS} capturada ✓ Coloca el dedo nuevamente...`
           );
-          setHardwareNote(`Enrolamiento biométrico ${prog}/3 (DPFP Template)`);
+          setHardwareNote(
+            `Enrolamiento biométrico ${resolvedStep}/${TOTAL_ENROLL_STEPS} (DPFP Template)`
+          );
+        } else if (evt.message) {
+          setStatusMessage(evt.message);
         }
       },
     });
 
-    // 1) Captura nativa 3 toques (DPFP.Template) en J$O Recepción
+    // 1) Captura nativa de 4 toques reales (DPFP.Template) en J$O Recepción
     let bridgeCap;
     try {
       bridgeCap = await captureBridgeFingerprint({
@@ -203,7 +219,8 @@ export default function FingerprintCaptureBox({
       setBridgeLectorConnected(true);
       const nextHuellaId =
         memberId || bridgeCap.huellaId || `FP-${Date.now().toString().slice(-6)}`;
-      setStep(3);
+      setStep(TOTAL_ENROLL_STEPS);
+      setFeaturesNeeded(0);
       setStatusMessage('Huella vinculada ✓ (100%)');
       setHardwareNote(`Plantilla binaria DPFP (.fpt) vinculada a ${nextHuellaId}.`);
       onChange?.(nextHuellaId, bridgeLectorLabel || activePort, {
@@ -220,12 +237,14 @@ export default function FingerprintCaptureBox({
       abortRef.current = null;
       setIsReading(false);
       setStep(0);
+      setFeaturesNeeded(TOTAL_ENROLL_STEPS);
       setErrorMsg(bridgeCap?.error || 'No se completó la captura en U.are.U 4500.');
       setStatusMessage('Captura interrumpida.');
       return;
     }
 
     setStep(0);
+    setFeaturesNeeded(TOTAL_ENROLL_STEPS);
     setStatusMessage('Conector PC no detectado; intentando puente heredado...');
 
     const finalRes = await backendSync.captureFingerprintStream({
@@ -244,13 +263,14 @@ export default function FingerprintCaptureBox({
           setErrorMsg(typeof msg === 'string' ? msg : 'No se pudo conectar con el lector DigitalPersona.');
           setStatusMessage('Captura interrumpida: error en el lector físico.');
           setStep(0);
+          setFeaturesNeeded(TOTAL_ENROLL_STEPS);
           return;
         }
 
         if (evt.type === 'ready') {
-          setStatusMessage(evt.mensaje || 'Lector encendido. Coloca el dedo (1 de 3)...');
+          setStatusMessage(evt.mensaje || 'Lector encendido. Coloca el dedo (1 de 4)...');
           setHardwareNote(
-            `${evt.puerto || activePort} (${evt.priority || 'Cooperative'} · ${evt.sdkKind || 'DPFP'})`
+            `${evt.puerto || activePort} (${evt.priority || 'Low'} · ${evt.sdkKind || 'DPFP'})`
           );
           return;
         }
@@ -263,23 +283,26 @@ export default function FingerprintCaptureBox({
         }
 
         if (evt.type === 'step' && evt.step) {
-          setStep(Number(evt.step));
+          const s = Math.min(TOTAL_ENROLL_STEPS, Math.max(0, Number(evt.step)));
+          setStep(s);
+          setFeaturesNeeded(TOTAL_ENROLL_STEPS - s);
           setStatusMessage(
-            evt.mensaje || `Lectura ${evt.step} de 3 capturada ✓ Coloca el dedo nuevamente...`
+            evt.mensaje || `Lectura ${s} de ${TOTAL_ENROLL_STEPS} capturada ✓ Coloca el dedo nuevamente...`
           );
           setHardwareNote(
-            `Lectura física ${evt.step}/3 (${evt.puerto || activePort} · ${evt.quality || 'Good'})`
+            `Lectura física ${s}/${TOTAL_ENROLL_STEPS} (${evt.puerto || activePort} · ${evt.quality || 'Good'})`
           );
           return;
         }
 
         if (evt.type === 'complete' || evt.completado) {
-          setStep(3);
+          setStep(TOTAL_ENROLL_STEPS);
+          setFeaturesNeeded(0);
           setStatusMessage(evt.mensaje || 'Huella registrada correctamente ✓');
           setHardwareNote(
             evt.savedToDb
               ? `Plantilla consolidada y guardada en base de datos (${evt.huellaId}).`
-              : `Lectura 3/3 consolidada (${evt.huellaId}).`
+              : `Lectura ${TOTAL_ENROLL_STEPS}/${TOTAL_ENROLL_STEPS} consolidada (${evt.huellaId}).`
           );
         }
       },
@@ -301,12 +324,14 @@ export default function FingerprintCaptureBox({
         finalRes?.mensaje ||
         'No se pudo conectar con el lector DigitalPersona (servidor local o sensor sin respuesta).';
       setStep(0);
+      setFeaturesNeeded(TOTAL_ENROLL_STEPS);
       setErrorMsg(realErr);
       setStatusMessage('Captura interrumpida: error en el lector físico.');
       return;
     }
 
-    setStep(3);
+    setStep(TOTAL_ENROLL_STEPS);
+    setFeaturesNeeded(0);
     onChange?.(memberId || finalRes.huellaId, finalRes.puerto || activePort, {
       huellaTemplate: legacyTpl,
       huellaFpHash: finalRes.fpHash || '',
@@ -315,8 +340,8 @@ export default function FingerprintCaptureBox({
     });
   };
 
-  const progressPercent = step >= 3 ? 100 : step === 2 ? 67 : step === 1 ? 33 : 0;
-  const isCompleted = step >= 3 && Boolean(value);
+  const progressPercent = Math.min(100, Math.round((step / TOTAL_ENROLL_STEPS) * 100));
+  const isCompleted = step >= TOTAL_ENROLL_STEPS && Boolean(value);
 
   return (
     <div
@@ -378,7 +403,10 @@ export default function FingerprintCaptureBox({
           </div>
 
           <div className="flex items-center justify-between text-[11px] text-neutral-600 font-mono">
-            <span>Lectura {step}/3</span>
+            <span>
+              Lectura {step}/{TOTAL_ENROLL_STEPS}
+              {isReading && featuresNeeded > 0 ? ` · Faltan ${featuresNeeded}` : ''}
+            </span>
             <span>{value ? `ID: ${value}` : 'Sin huella'}</span>
           </div>
         </div>

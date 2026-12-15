@@ -462,7 +462,7 @@ export default function MemberFormModal({
             </div>
           </div>
 
-          {/* Huella Digital (Opcional) con barra de progreso real 0% -> 33% -> 67% -> 100% */}
+          {/* Huella Digital (Opcional) con barra de progreso real 0% -> 25% -> 50% -> 75% -> 100% */}
           <FingerprintCaptureBox
             compact
             memberId={effectiveMemberId}

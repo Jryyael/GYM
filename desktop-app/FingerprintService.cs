@@ -49,7 +49,8 @@ namespace JsoRecepcion
     {
         // PROBABILITY_ONE / 10000 (0x7FFFFFFF / 10000 ≈ 0.01% FAR): umbral equilibrado para gimnasio
         private const int TargetFarRequested = 214748;
-        private const int PerMemberCooldownSeconds = 15;
+        private const int PerMemberCooldownSeconds = 5;
+        private const int EnrollmentRequiredTouches = 4;
 
         private sealed class IndexedTemplateEntry
         {
@@ -69,19 +70,19 @@ namespace JsoRecepcion
         private readonly object lockObj = new object();
         private Capture capturer;
         private Enrollment enroller;
-        private readonly List<byte[]> validEnrollFeatures = new List<byte[]>(3);
+        private int _enrolledTouchCount = 0;
         private bool _isCapturing = false;
         private bool isEnrolling;
         private int _enrollmentPausedFlag = 0;
+        private int _isProcessingFlag = 0;
         private string enrollingMemberId = "";
-        private string activeReaderSerial = "";
-        private DateTime verificationCooldownUntilUtc = DateTime.MinValue;
-        private DateTime enrollmentTouchDebounceUntilUtc = DateTime.MinValue;
         private readonly ConcurrentDictionary<string, DateTime> _memberCooldownUntil =
             new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private List<MemberCacheEntry> membersPool = new List<MemberCacheEntry>();
         private readonly ConcurrentDictionary<string, Template> binaryTemplates =
             new ConcurrentDictionary<string, Template>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, string> _cachedTemplateB64ByKey =
+            new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private List<IndexedTemplateEntry> _ramTemplatesPool = new List<IndexedTemplateEntry>();
 
         public bool IsEnrollmentPaused => Interlocked.CompareExchange(ref _enrollmentPausedFlag, 0, 0) == 1;
@@ -238,7 +239,8 @@ namespace JsoRecepcion
             List<IndexedTemplateEntry> nextIndex = new List<IndexedTemplateEntry>();
             HashSet<string> seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // 1) Deserializar plantillas de cada socio en RAM con try/catch individual por socio
+            // 1) Deserialización incremental de plantillas en RAM con try/catch individual por socio
+            // Solo decodifica y guarda en disco los archivos .fpt nuevos o modificados
             foreach (MemberCacheEntry m in snapshot)
             {
                 try
@@ -249,7 +251,7 @@ namespace JsoRecepcion
 
                     if (!string.IsNullOrWhiteSpace(m.fingerprint_template) && !seenKeys.Contains(memberId))
                     {
-                        Template tpl = HydrateTemplateBase64(m.fingerprint_template);
+                        Template tpl = ResolveOrDecodeIncrementalTemplate(memberId, m.fingerprint_template);
                         if (tpl == null)
                         {
                             binaryTemplates.TryGetValue(memberId, out tpl);
@@ -257,8 +259,6 @@ namespace JsoRecepcion
                         if (tpl != null)
                         {
                             seenKeys.Add(memberId);
-                            binaryTemplates[memberId] = tpl;
-                            SaveBinaryTemplateToDisk(memberId, tpl, skipRebuild: true);
                             nextIndex.Add(BuildEntry(m, memberId, fpId, tpl));
                         }
                     }
@@ -266,7 +266,7 @@ namespace JsoRecepcion
                     string altKey = memberId + "__alt";
                     if (!string.IsNullOrWhiteSpace(m.fingerprint_template_alt) && !seenKeys.Contains(altKey))
                     {
-                        Template altTpl = HydrateTemplateBase64(m.fingerprint_template_alt);
+                        Template altTpl = ResolveOrDecodeIncrementalTemplate(altKey, m.fingerprint_template_alt);
                         if (altTpl == null)
                         {
                             binaryTemplates.TryGetValue(altKey, out altTpl);
@@ -274,8 +274,6 @@ namespace JsoRecepcion
                         if (altTpl != null)
                         {
                             seenKeys.Add(altKey);
-                            binaryTemplates[altKey] = altTpl;
-                            SaveBinaryTemplateToDisk(altKey, altTpl, skipRebuild: true);
                             nextIndex.Add(BuildEntry(m, altKey, fpId, altTpl));
                         }
                     }
@@ -292,11 +290,10 @@ namespace JsoRecepcion
                                 : ("fp" + extraIdx);
                             string extraKey = memberId + "__" + (string.IsNullOrWhiteSpace(suffix) ? ("fp" + extraIdx) : suffix);
                             if (seenKeys.Contains(extraKey)) continue;
-                            Template extraTpl = HydrateTemplateBase64(extra.fingerprint_template);
+                            Template extraTpl = ResolveOrDecodeIncrementalTemplate(extraKey, extra.fingerprint_template);
                             if (extraTpl != null)
                             {
                                 seenKeys.Add(extraKey);
-                                binaryTemplates[extraKey] = extraTpl;
                                 string entryFpId = !string.IsNullOrWhiteSpace(extra.fingerprint_id) ? extra.fingerprint_id : fpId;
                                 nextIndex.Add(BuildEntry(m, extraKey, entryFpId, extraTpl));
                             }
@@ -338,6 +335,29 @@ namespace JsoRecepcion
             Interlocked.Exchange(ref _ramTemplatesPool, nextIndex);
         }
 
+        private Template ResolveOrDecodeIncrementalTemplate(string cacheKey, string templateBase64)
+        {
+            if (string.IsNullOrWhiteSpace(cacheKey) || string.IsNullOrWhiteSpace(templateBase64)) return null;
+            string cleanKey = cacheKey.Trim();
+            string cleanB64 = templateBase64.Trim();
+
+            if (_cachedTemplateB64ByKey.TryGetValue(cleanKey, out string existingB64) &&
+                string.Equals(existingB64, cleanB64, StringComparison.Ordinal) &&
+                binaryTemplates.TryGetValue(cleanKey, out Template existingTpl) &&
+                existingTpl != null)
+            {
+                return existingTpl;
+            }
+
+            Template decoded = HydrateTemplateBase64(cleanB64);
+            if (decoded == null) return null;
+
+            binaryTemplates[cleanKey] = decoded;
+            _cachedTemplateB64ByKey[cleanKey] = cleanB64;
+            SaveBinaryTemplateToDisk(cleanKey, decoded, skipRebuild: true);
+            return decoded;
+        }
+
         public int LoadAllBinaryTemplatesFromDisk()
         {
             int loaded = 0;
@@ -345,15 +365,18 @@ namespace JsoRecepcion
             {
                 Directory.CreateDirectory(HuellasFolder);
                 binaryTemplates.Clear();
+                _cachedTemplateB64ByKey.Clear();
                 foreach (string file in Directory.GetFiles(HuellasFolder, "*.fpt"))
                 {
                     try
                     {
                         string cacheKey = Path.GetFileNameWithoutExtension(file);
                         if (string.IsNullOrWhiteSpace(cacheKey)) continue;
-                        using FileStream fs = File.OpenRead(file);
-                        Template tpl = new Template(fs);
+                        byte[] rawBytes = File.ReadAllBytes(file);
+                        using MemoryStream ms = new MemoryStream(rawBytes);
+                        Template tpl = new Template(ms);
                         binaryTemplates[cacheKey] = tpl;
+                        _cachedTemplateB64ByKey[cacheKey] = Convert.ToBase64String(rawBytes);
                         loaded++;
                     }
                     catch
@@ -376,12 +399,26 @@ namespace JsoRecepcion
                 string cleanKey = cacheKey.Trim();
                 string filePath = GetTemplateFilePath(cleanKey);
                 if (string.IsNullOrWhiteSpace(filePath)) return false;
+                byte[] bytes = tpl.Bytes;
+                string newB64 = bytes != null ? Convert.ToBase64String(bytes) : "";
+                if (File.Exists(filePath) &&
+                    _cachedTemplateB64ByKey.TryGetValue(cleanKey, out string existingB64) &&
+                    string.Equals(existingB64, newB64, StringComparison.Ordinal))
+                {
+                    binaryTemplates[cleanKey] = tpl;
+                    if (!skipRebuild) RebuildIndexedRamPool();
+                    return true;
+                }
                 using (FileStream fs = File.Create(filePath))
                 {
                     tpl.Serialize(fs);
                     fs.Flush();
                 }
                 binaryTemplates[cleanKey] = tpl;
+                if (!string.IsNullOrWhiteSpace(newB64))
+                {
+                    _cachedTemplateB64ByKey[cleanKey] = newB64;
+                }
                 if (!skipRebuild) RebuildIndexedRamPool();
                 return true;
             }
@@ -424,6 +461,7 @@ namespace JsoRecepcion
                 if (string.Equals(ExtractMemberIdFromKey(key), cleanId, StringComparison.OrdinalIgnoreCase))
                 {
                     binaryTemplates.TryRemove(key, out _);
+                    _cachedTemplateB64ByKey.TryRemove(key, out _);
                     try
                     {
                         string filePath = GetTemplateFilePath(key);
@@ -444,18 +482,6 @@ namespace JsoRecepcion
         public event EventHandler<string> ReaderStatusChanged;
         public event EventHandler<string> HardwareError;
 
-        public void ActivateCooldown(double seconds = 2.5)
-        {
-            lock (lockObj)
-            {
-                DateTime next = DateTime.UtcNow.AddSeconds(Math.Max(0.5, seconds));
-                if (next > verificationCooldownUntilUtc)
-                {
-                    verificationCooldownUntilUtc = next;
-                }
-            }
-        }
-
         public void SetMembersPool(List<MemberCacheEntry> members)
         {
             lock (lockObj)
@@ -474,40 +500,31 @@ namespace JsoRecepcion
                 bool hasReader = readers != null && readers.Count > 0;
                 if (hasReader)
                 {
-                    bool needsStart;
-                    lock (lockObj)
+                    foreach (ReaderDescription rd in readers.Values)
                     {
-                        needsStart = !_isCapturing || capturer == null;
+                        if (!string.IsNullOrEmpty(rd.ProductName))
+                        {
+                            ReaderProductName = rd.ProductName;
+                        }
+                        break;
                     }
-                    if (needsStart)
+                    if (!IsReaderConnected && IsCapturing)
                     {
-                        StartContinuousCapture(false);
-                    }
-                }
-                else
-                {
-                    bool wasActive;
-                    lock (lockObj)
-                    {
-                        wasActive = IsReaderConnected || _isCapturing || capturer != null;
-                    }
-                    if (wasActive)
-                    {
-                        StopCapture();
-                        IsReaderConnected = false;
-                        LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado (USB).";
+                        IsReaderConnected = true;
+                        LastStatusMessage = "Lector conectado (" + ReaderProductName + ")";
                         ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                     }
+                }
+                else if (IsReaderConnected)
+                {
+                    IsReaderConnected = false;
+                    LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado (USB).";
+                    ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                 }
             }
             catch
             {
-                StopCapture();
-                if (IsReaderConnected)
-                {
-                    IsReaderConnected = false;
-                    ReaderStatusChanged?.Invoke(this, "Lector DigitalPersona desconectado.");
-                }
+                // No reiniciar capturer ni servicios de Windows por consultas periódicas de presencia
             }
         }
 
@@ -522,63 +539,39 @@ namespace JsoRecepcion
                 }
             }
 
-            StopCapture();
+            if (forceRestart)
+            {
+                StopCapture();
+            }
 
             try
             {
                 ReadersCollection readers = new ReadersCollection();
                 if (readers.Count <= 0)
                 {
-                    lock (lockObj)
-                    {
-                        _isCapturing = false;
-                        activeReaderSerial = "";
-                    }
                     IsReaderConnected = false;
                     LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado.";
                     ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                     return false;
                 }
 
-                string pickedSerial = "";
                 foreach (ReaderDescription rd in readers.Values)
                 {
                     if (!string.IsNullOrEmpty(rd.ProductName))
                     {
                         ReaderProductName = rd.ProductName;
                     }
-                    if (!string.IsNullOrWhiteSpace(rd.SerialNumber))
-                    {
-                        pickedSerial = rd.SerialNumber.Trim();
-                    }
                     break;
                 }
 
-                Capture created = null;
-                try
-                {
-                    created = !string.IsNullOrWhiteSpace(pickedSerial)
-                        ? new Capture(pickedSerial, Priority.High)
-                        : new Capture(Priority.High);
-                    created.EventHandler = this;
-                    created.StartCapture();
-                }
-                catch
-                {
-                    // Reintentar con Priority.Normal después de liberar si Priority.High falló al crear adquisición
-                    try { created?.StopCapture(); } catch { }
-                    try { created?.Dispose(); } catch { }
-                    created = !string.IsNullOrWhiteSpace(pickedSerial)
-                        ? new Capture(pickedSerial, Priority.Normal)
-                        : new Capture(Priority.Normal);
-                    created.EventHandler = this;
-                    created.StartCapture();
-                }
+                // Abrir el lector DigitalPersona UNA sola vez con Priority.Low y sin número de serie fijo
+                Capture created = new Capture(Priority.Low);
+                created.EventHandler = this;
+                created.StartCapture();
 
                 lock (lockObj)
                 {
                     capturer = created;
-                    activeReaderSerial = pickedSerial;
                     _isCapturing = true;
                 }
                 IsReaderConnected = true;
@@ -590,7 +583,6 @@ namespace JsoRecepcion
             }
             catch (Exception ex)
             {
-                StopCapture();
                 IsReaderConnected = false;
                 bool isBusy = IsAcquisitionBusyMessage(ex.Message);
                 IsReaderBusyConflict = isBusy;
@@ -722,21 +714,21 @@ namespace JsoRecepcion
                     capturer = null;
                 }
                 _isCapturing = false;
-                activeReaderSerial = "";
             }
         }
 
         public void BeginEnrollment(string memberId = "")
         {
             Interlocked.Exchange(ref _enrollmentPausedFlag, 1);
+            int initialNeeded = EnrollmentRequiredTouches;
             bool needsStart;
             lock (lockObj)
             {
                 enrollingMemberId = memberId ?? "";
                 enroller = new Enrollment();
-                validEnrollFeatures.Clear();
+                _enrolledTouchCount = 0;
                 isEnrolling = true;
-                enrollmentTouchDebounceUntilUtc = DateTime.MinValue;
+                initialNeeded = Math.Max(1, (int)enroller.FeaturesNeeded);
                 needsStart = !_isCapturing || capturer == null;
             }
             if (needsStart)
@@ -746,9 +738,9 @@ namespace JsoRecepcion
             EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
             {
                 Step = 0,
-                FeaturesNeeded = 3,
+                FeaturesNeeded = initialNeeded,
                 MemberId = memberId ?? "",
-                Message = "Verificación en pausa · Coloca el dedo en el lector U.are.U 4500 (1 de 3)..."
+                Message = $"Verificación en pausa · Coloca el dedo en el lector U.are.U 4500 (1 de {initialNeeded})..."
             });
         }
 
@@ -758,52 +750,42 @@ namespace JsoRecepcion
             {
                 isEnrolling = false;
                 enroller = null;
-                validEnrollFeatures.Clear();
+                _enrolledTouchCount = 0;
                 enrollingMemberId = "";
-                verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(2.0);
             }
             Interlocked.Exchange(ref _enrollmentPausedFlag, 0);
         }
 
         public void OnComplete(object CaptureObj, string ReaderSerialNumber, Sample Sample)
         {
+            if (Interlocked.CompareExchange(ref _isProcessingFlag, 1, 0) != 0)
+            {
+                return;
+            }
+
             try
             {
                 bool enrollNow;
-                bool inEnrollDebounce;
-                bool inVerifyCooldown;
                 lock (lockObj)
                 {
                     enrollNow = isEnrolling || IsEnrollmentPaused;
-                    inEnrollDebounce = DateTime.UtcNow < enrollmentTouchDebounceUntilUtc;
-                    inVerifyCooldown = DateTime.UtcNow < verificationCooldownUntilUtc;
                 }
 
                 if (enrollNow)
                 {
-                    if (inEnrollDebounce)
-                    {
-                        return;
-                    }
-                    lock (lockObj)
-                    {
-                        enrollmentTouchDebounceUntilUtc = DateTime.UtcNow.AddSeconds(0.5);
-                    }
                     HandleEnrollmentTouch(Sample);
                     return;
                 }
 
-                if (inVerifyCooldown || IsEnrollmentPaused)
-                {
-                    return;
-                }
-
-                ActivateCooldown(1.2);
                 HandleVerificationTouch(Sample);
             }
             catch (Exception ex)
             {
                 HardwareError?.Invoke(this, "Error procesando lectura biométrica: " + ex.Message);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _isProcessingFlag, 0);
             }
         }
 
@@ -814,29 +796,15 @@ namespace JsoRecepcion
                 FeatureSet fs = ExtractFeatureSet(sample, DataPurpose.Enrollment);
                 if (fs == null)
                 {
-                    int currentStep;
-                    string mid;
-                    lock (lockObj)
-                    {
-                        currentStep = validEnrollFeatures.Count;
-                        mid = enrollingMemberId;
-                    }
-                    EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
-                    {
-                        Step = currentStep,
-                        FeaturesNeeded = Math.Max(0, 3 - currentStep),
-                        Failed = true,
-                        MemberId = mid,
-                        Message = "Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo"
-                    });
+                    // Descartar lecturas borrosas/no-Good en silencio sin errores ni tiempos muertos
                     return;
                 }
 
                 lock (lockObj)
                 {
-                    if (!isEnrolling) return;
+                    if (!isEnrolling || enroller == null) return;
                     string mid = enrollingMemberId;
-                    if (validEnrollFeatures.Count == 0 && !string.IsNullOrWhiteSpace(mid))
+                    if (_enrolledTouchCount == 0 && !string.IsNullOrWhiteSpace(mid))
                     {
                         FeatureSet dupCheckFs = ExtractFeatureSet(sample, DataPurpose.Verification);
                         if (dupCheckFs != null)
@@ -855,15 +823,14 @@ namespace JsoRecepcion
                                     {
                                         isEnrolling = false;
                                         enroller = null;
-                                        validEnrollFeatures.Clear();
+                                        _enrolledTouchCount = 0;
                                         enrollingMemberId = "";
-                                        verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(2.5);
                                         Interlocked.Exchange(ref _enrollmentPausedFlag, 0);
 
                                         EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                                         {
                                             Step = 0,
-                                            FeaturesNeeded = 3,
+                                            FeaturesNeeded = EnrollmentRequiredTouches,
                                             Failed = true,
                                             MemberId = existingEntry.MemberId,
                                             Message = "Esta huella ya pertenece al socio " + existingEntry.MemberName + " (" + existingEntry.MemberId + ")."
@@ -876,53 +843,53 @@ namespace JsoRecepcion
                         }
                     }
 
-                    validEnrollFeatures.Add(fs.Bytes);
-                    string midAfter = enrollingMemberId;
-                    if (validEnrollFeatures.Count < 3)
+                    try
                     {
-                        int step = validEnrollFeatures.Count;
-                        int rem = 3 - step;
+                        enroller.AddFeatures(fs);
+                        _enrolledTouchCount++;
+                    }
+                    catch
+                    {
+                        // Si el SDK rechaza la muestra, descartar en silencio esperando el siguiente toque óptimo
+                        return;
+                    }
+
+                    string midAfter = enrollingMemberId;
+                    if (enroller.TemplateStatus == Enrollment.Status.Failed)
+                    {
+                        enroller = new Enrollment();
+                        _enrolledTouchCount = 0;
+                        int resetNeeded = Math.Max(1, (int)enroller.FeaturesNeeded);
                         EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                         {
-                            Step = step,
-                            FeaturesNeeded = rem,
+                            Step = 0,
+                            FeaturesNeeded = resetNeeded,
+                            Failed = false,
                             MemberId = midAfter,
-                            Message = "Lectura " + step + " de 3 capturada ✓ Coloca el mismo dedo nuevamente..."
+                            Message = $"No se logró consolidar la plantilla. Reiniciando (1 de {resetNeeded})..."
                         });
                         return;
                     }
 
-                    enroller = new Enrollment();
-                    for (int k = 0; k < 3; k++)
-                    {
-                        enroller.AddFeatures(new FeatureSet(new MemoryStream(validEnrollFeatures[k])));
-                    }
-                    if (enroller.FeaturesNeeded > 0 && enroller.TemplateStatus != Enrollment.Status.Ready)
-                    {
-                        enroller.AddFeatures(new FeatureSet(new MemoryStream(validEnrollFeatures[2])));
-                    }
-                    if (enroller.FeaturesNeeded > 0 && enroller.TemplateStatus != Enrollment.Status.Ready)
-                    {
-                        enroller.AddFeatures(new FeatureSet(new MemoryStream(validEnrollFeatures[1])));
-                    }
+                    int needed = Math.Max(0, (int)enroller.FeaturesNeeded);
+                    int stepNow = Math.Max(1, EnrollmentRequiredTouches - needed);
 
-                    if (enroller.TemplateStatus == Enrollment.Status.Ready && enroller.Template != null)
+                    if (enroller.TemplateStatus == Enrollment.Status.Ready && needed == 0 && enroller.Template != null)
                     {
                         Template enrolledTemplate = enroller.Template;
                         byte[] bytes = enrolledTemplate.Bytes;
                         string tplB64 = Convert.ToBase64String(bytes);
                         if (string.IsNullOrWhiteSpace(tplB64) || tplB64.Trim().Length <= 20)
                         {
-                            validEnrollFeatures.RemoveAt(validEnrollFeatures.Count - 1);
-                            int preserved = validEnrollFeatures.Count;
                             enroller = new Enrollment();
+                            _enrolledTouchCount = 0;
                             EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                             {
-                                Step = preserved,
-                                FeaturesNeeded = Math.Max(0, 3 - preserved),
+                                Step = 0,
+                                FeaturesNeeded = EnrollmentRequiredTouches,
                                 Failed = true,
                                 MemberId = midAfter,
-                                Message = "Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo"
+                                Message = "La plantilla generada está incompleta, vuelve a capturar los 4 toques."
                             });
                             return;
                         }
@@ -939,38 +906,30 @@ namespace JsoRecepcion
 
                         isEnrolling = false;
                         enroller = null;
-                        validEnrollFeatures.Clear();
+                        _enrolledTouchCount = 0;
                         enrollingMemberId = "";
-                        verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(2.5);
                         Interlocked.Exchange(ref _enrollmentPausedFlag, 0);
 
                         EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                         {
-                            Step = 3,
+                            Step = EnrollmentRequiredTouches,
                             FeaturesNeeded = 0,
                             Completed = true,
                             MemberId = midAfter,
                             TemplateBase64 = tplB64,
                             FpHash = fpHash,
                             HuellaId = huellaId,
-                            Message = "Huella guardada en binario local (.fpt) ✓ (3/3 toques)"
+                            Message = "Huella guardada en binario local (.fpt) ✓ (4/4 toques)"
                         });
                         return;
                     }
 
-                    if (validEnrollFeatures.Count >= 3)
-                    {
-                        validEnrollFeatures.RemoveAt(validEnrollFeatures.Count - 1);
-                    }
-                    int keepStep = validEnrollFeatures.Count;
-                    enroller = new Enrollment();
                     EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                     {
-                        Step = keepStep,
-                        FeaturesNeeded = Math.Max(0, 3 - keepStep),
-                        Failed = true,
+                        Step = Math.Min(EnrollmentRequiredTouches - 1, stepNow),
+                        FeaturesNeeded = needed,
                         MemberId = midAfter,
-                        Message = "Toma movida, vuelve a apoyar el mismo dedo sin deslizarlo"
+                        Message = $"Lectura {Math.Min(EnrollmentRequiredTouches - 1, stepNow)} de {EnrollmentRequiredTouches} capturada ✓ Coloca el mismo dedo nuevamente (faltan {needed})..."
                     });
                 }
             }
@@ -982,15 +941,14 @@ namespace JsoRecepcion
                     mid = enrollingMemberId;
                     isEnrolling = false;
                     enroller = null;
-                    validEnrollFeatures.Clear();
+                    _enrolledTouchCount = 0;
                     enrollingMemberId = "";
-                    verificationCooldownUntilUtc = DateTime.UtcNow.AddSeconds(2.5);
                 }
                 Interlocked.Exchange(ref _enrollmentPausedFlag, 0);
                 EnrollmentStep?.Invoke(this, new EnrollmentStepEventArgs
                 {
                     Step = 0,
-                    FeaturesNeeded = 3,
+                    FeaturesNeeded = EnrollmentRequiredTouches,
                     Failed = true,
                     MemberId = mid,
                     Message = "Error de enrolamiento: " + ex.Message
@@ -1006,7 +964,7 @@ namespace JsoRecepcion
             FeatureSet fs = ExtractFeatureSet(sample, DataPurpose.Verification);
             if (fs == null)
             {
-                ReaderStatusChanged?.Invoke(this, "Lectura vacía o muy tenue. Coloca el dedo en el lector.");
+                // Descartar lecturas borrosas/no-Good en silencio sin disparar errores ni tiempos muertos
                 return;
             }
 
@@ -1053,14 +1011,9 @@ namespace JsoRecepcion
                 string matchedMemberId = bestMatch.MemberId.Trim();
                 DateTime nowLocal = DateTime.Now;
 
-                // Cooldown estricto de 15 segundos por socio para evitar lecturas dobles
+                // Cooldown estricto de 5 segundos por member_id individual para evitar dobles registros del mismo socio
                 if (_memberCooldownUntil.TryGetValue(matchedMemberId, out DateTime cooldownUntil) && nowLocal < cooldownUntil)
                 {
-                    int waitSecs = Math.Max(1, (int)Math.Ceiling((cooldownUntil - nowLocal).TotalSeconds));
-                    ReaderStatusChanged?.Invoke(
-                        this,
-                        $"Lectura repetida ignorada ({bestMatch.MemberName} · espera {waitSecs}s)."
-                    );
                     return;
                 }
 
@@ -1098,7 +1051,6 @@ namespace JsoRecepcion
                 return;
             }
 
-            ActivateCooldown(1.5);
             sw.Stop();
             FingerprintVerified?.Invoke(this, new FingerprintMatchEventArgs
             {
@@ -1122,16 +1074,8 @@ namespace JsoRecepcion
                 FeatureSet fs = new FeatureSet();
                 fx.CreateFeatureSet(sample, purpose, ref feedback, ref fs);
 
-                // Descartar únicamente lecturas vacías o corruptas (NoFinger, TooLight, TooDark, None)
-                if (feedback == CaptureFeedback.None ||
-                    feedback == CaptureFeedback.NoFinger ||
-                    feedback == CaptureFeedback.TooLight ||
-                    feedback == CaptureFeedback.TooDark)
-                {
-                    return null;
-                }
-
-                if (purpose == DataPurpose.Enrollment && feedback == CaptureFeedback.NotEnoughFeatures)
+                // Aceptar únicamente capturas con calidad óptima (CaptureFeedback.Good)
+                if (feedback != CaptureFeedback.Good)
                 {
                     return null;
                 }
@@ -1166,17 +1110,6 @@ namespace JsoRecepcion
 
         public void OnReaderConnect(object CaptureObj, string ReaderSerialNumber)
         {
-            bool shouldRehook;
-            lock (lockObj)
-            {
-                bool sameLiveCapturer = _isCapturing && capturer != null && ReferenceEquals(CaptureObj, capturer);
-                bool sameSerial =
-                    string.IsNullOrWhiteSpace(activeReaderSerial) ||
-                    string.IsNullOrWhiteSpace(ReaderSerialNumber) ||
-                    string.Equals(activeReaderSerial, ReaderSerialNumber, StringComparison.OrdinalIgnoreCase);
-                shouldRehook = !sameLiveCapturer || !sameSerial;
-            }
-
             try
             {
                 ReadersCollection readers = new ReadersCollection();
@@ -1191,21 +1124,6 @@ namespace JsoRecepcion
             }
             catch { }
 
-            if (shouldRehook)
-            {
-                // Si el lector se conectó o cambió de puerto USB, liberar primero StopCapture/Dispose y re-enganchar el primer lector disponible
-                System.Threading.Tasks.Task.Run(() =>
-                {
-                    try
-                    {
-                        StopCapture();
-                        StartContinuousCapture(false);
-                    }
-                    catch { }
-                });
-                return;
-            }
-
             IsReaderConnected = true;
             LastStatusMessage = "Lector conectado (" + ReaderProductName + ")";
             ReaderStatusChanged?.Invoke(this, LastStatusMessage);
@@ -1213,23 +1131,15 @@ namespace JsoRecepcion
 
         public void OnReaderDisconnect(object CaptureObj, string ReaderSerialNumber)
         {
-            StopCapture();
+            // No destruir ni reiniciar automáticamente el capturer por eventos USB
             IsReaderConnected = false;
             LastStatusMessage = "Lector DigitalPersona desconectado (USB).";
             ReaderStatusChanged?.Invoke(this, LastStatusMessage);
-            HardwareError?.Invoke(this, LastStatusMessage);
         }
 
         public void OnSampleQuality(object CaptureObj, string ReaderSerialNumber, CaptureFeedback CaptureFeedback)
         {
-            if (CaptureFeedback == CaptureFeedback.None ||
-                CaptureFeedback == CaptureFeedback.NoFinger ||
-                CaptureFeedback == CaptureFeedback.TooLight ||
-                CaptureFeedback == CaptureFeedback.TooDark ||
-                CaptureFeedback == CaptureFeedback.NotEnoughFeatures)
-            {
-                ReaderStatusChanged?.Invoke(this, "Ajusta el dedo en el centro del sensor.");
-            }
+            // Descartar lecturas borrosas en silencio sin disparar errores ni tiempos muertos
         }
 
         public void Dispose()
