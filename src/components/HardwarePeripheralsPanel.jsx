@@ -157,40 +157,40 @@ export default function HardwarePeripheralsPanel({
   };
 
   return (
-    <section className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 sm:p-6 space-y-5">
+    <section className="rounded-2xl border border-zinc-200 bg-white text-zinc-900 shadow-sm p-5 sm:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-extrabold text-white">
+          <h2 className="text-base font-extrabold text-zinc-900">
             Hardware y Periféricos
           </h2>
-          <p className="text-xs text-zinc-400">
+          <p className="text-xs text-zinc-600">
             Configura lector de código de barras HID, impresora térmica 58mm/80mm y adaptador universal de torniquete y huella.
           </p>
         </div>
-        <span className="inline-flex items-center gap-1 rounded-full border border-[#27272A] bg-[#09090B] px-3 py-1 text-[11px] font-bold text-zinc-300">
+        <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-slate-50 px-3 py-1 text-[11px] font-bold text-zinc-700">
           <Cpu className="h-3.5 w-3.5 text-[#E10600]" /> Guardado automático local
         </span>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Tarjeta 1: Lector de Código de Barras */}
-        <article className="rounded-2xl border border-[#27272A] bg-[#09090B] p-4 space-y-3.5 flex flex-col justify-between">
+        <article className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-3.5 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <div className="rounded-xl bg-[#E10600] p-2 text-white">
                 <Barcode className="h-4 w-4" />
               </div>
               <div>
-                <h3 className="text-sm font-extrabold text-white">
+                <h3 className="text-sm font-extrabold text-zinc-900">
                   Lector de Código de Barras
                 </h3>
-                <p className="text-[11px] text-zinc-400">
+                <p className="text-[11px] text-zinc-600">
                   Pistola USB / Bluetooth HID (&lt;50ms + Enter)
                 </p>
               </div>
             </div>
 
-            <label className="flex items-center justify-between gap-2 rounded-xl border border-[#27272A] bg-[#111114] p-2.5 text-xs font-semibold text-zinc-200 cursor-pointer">
+            <label className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white p-2.5 text-xs font-semibold text-zinc-800 cursor-pointer">
               <span>Check-in instantáneo con QR/ID de socio</span>
               <input
                 type="checkbox"
@@ -202,7 +202,7 @@ export default function HardwarePeripheralsPanel({
               />
             </label>
 
-            <label className="flex items-center justify-between gap-2 rounded-xl border border-[#27272A] bg-[#111114] p-2.5 text-xs font-semibold text-zinc-200 cursor-pointer">
+            <label className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white p-2.5 text-xs font-semibold text-zinc-800 cursor-pointer">
               <span>Abrir ventana de cobro al escanear</span>
               <input
                 type="checkbox"
@@ -214,7 +214,7 @@ export default function HardwarePeripheralsPanel({
               />
             </label>
 
-            <label className="flex items-center justify-between gap-2 rounded-xl border border-[#27272A] bg-[#111114] p-2.5 text-xs font-semibold text-zinc-200 cursor-pointer">
+            <label className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white p-2.5 text-xs font-semibold text-zinc-800 cursor-pointer">
               <span>Sonido beep al escanear</span>
               <input
                 type="checkbox"
@@ -227,14 +227,14 @@ export default function HardwarePeripheralsPanel({
             </label>
 
             <div>
-              <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+              <label className="block text-[11px] font-bold text-zinc-600 mb-1">
                 Código para prueba simulada
               </label>
               <input
                 type="text"
                 value={testBarcodeValue}
                 onChange={(e) => setTestBarcodeValue(e.target.value)}
-                className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-3 py-1.5 text-xs font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
               />
             </div>
           </div>
@@ -250,30 +250,30 @@ export default function HardwarePeripheralsPanel({
         </article>
 
         {/* Tarjeta 2: Impresora de Tickets */}
-        <article className="rounded-2xl border border-[#27272A] bg-[#09090B] p-4 space-y-3.5 flex flex-col justify-between">
+        <article className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-3.5 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <div className="rounded-xl bg-[#E10600] p-2 text-white">
                 <Printer className="h-4 w-4" />
               </div>
               <div>
-                <h3 className="text-sm font-extrabold text-white">
+                <h3 className="text-sm font-extrabold text-zinc-900">
                   Impresora de Tickets
                 </h3>
-                <p className="text-[11px] text-zinc-400">
+                <p className="text-[11px] text-zinc-600">
                   ESC/POS Bluetooth o Driver USB Windows
                 </p>
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+              <label className="block text-[11px] font-bold text-zinc-600 mb-1">
                 Modo de conexión
               </label>
               <select
                 value={hwConfig.printer.mode}
                 onChange={(e) => updateAndPersist('printer', { mode: e.target.value })}
-                className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-semibold text-white focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 focus:border-[#E10600] focus:outline-none"
               >
                 <option value="system_usb">USB / Sistema (@media print)</option>
                 <option value="bluetooth_escpos">Bluetooth ESC/POS (Directo)</option>
@@ -282,7 +282,7 @@ export default function HardwarePeripheralsPanel({
 
             <div>
               <div className="flex items-center justify-between gap-2 mb-1">
-                <label className="text-[11px] font-bold text-zinc-400">
+                <label className="text-[11px] font-bold text-zinc-600">
                   Impresora Térmica Predeterminada
                 </label>
                 <button
@@ -302,7 +302,7 @@ export default function HardwarePeripheralsPanel({
                     usbConnected: Boolean(e.target.value),
                   })
                 }
-                className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-semibold text-white focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 focus:border-[#E10600] focus:outline-none"
               >
                 <option value="">
                   {detectedDevices.printers.length > 0
@@ -318,7 +318,7 @@ export default function HardwarePeripheralsPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+              <label className="block text-[11px] font-bold text-zinc-600 mb-1">
                 Ancho del rollo térmico
               </label>
               <div className="grid grid-cols-2 gap-2">
@@ -330,7 +330,7 @@ export default function HardwarePeripheralsPanel({
                     className={`rounded-xl border py-1.5 text-xs font-mono font-bold cursor-pointer ${
                       hwConfig.printer.paperWidth === width
                         ? 'border-[#E10600] bg-[#E10600] text-white'
-                        : 'border-[#27272A] bg-[#111114] text-zinc-300'
+                        : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
                     }`}
                   >
                     {width}
@@ -340,12 +340,12 @@ export default function HardwarePeripheralsPanel({
             </div>
 
             {hwConfig.printer.mode === 'bluetooth_escpos' && (
-              <div className="rounded-xl border border-[#27272A] bg-[#111114] p-2.5 space-y-2 text-xs">
+              <div className="rounded-xl border border-zinc-200 bg-white p-2.5 space-y-2 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-zinc-300">Estado BLE:</span>
+                  <span className="font-semibold text-zinc-700">Estado BLE:</span>
                   <span
                     className={`font-bold ${
-                      btStatus.connected ? 'text-emerald-400' : 'text-zinc-400'
+                      btStatus.connected ? 'text-emerald-700' : 'text-zinc-500'
                     }`}
                   >
                     {btStatus.connected ? btStatus.deviceName : 'Sin vincular'}
@@ -368,14 +368,14 @@ export default function HardwarePeripheralsPanel({
                         updateAndPersist('printer', { bluetoothConnected: false });
                         setPrinterFeedback('Impresora Bluetooth desconectada.');
                       }}
-                      className="rounded-lg border border-[#27272A] bg-[#09090B] px-2 py-1 text-[11px] font-semibold text-zinc-300 cursor-pointer"
+                      className="rounded-lg border border-zinc-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-zinc-700 cursor-pointer"
                     >
                       Soltar
                     </button>
                   )}
                 </div>
                 {!btSupported && (
-                  <p className="text-[10px] text-amber-300">
+                  <p className="text-[10px] text-amber-700">
                     Navegador sin Web Bluetooth. Usa Chrome/Edge o modo USB / Sistema.
                   </p>
                 )}
@@ -383,7 +383,7 @@ export default function HardwarePeripheralsPanel({
             )}
 
             {printerFeedback && (
-              <p className="text-[11px] font-semibold text-emerald-300 bg-emerald-950/30 border border-emerald-500/40 rounded-lg px-2.5 py-1.5">
+              <p className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
                 {printerFeedback}
               </p>
             )}
@@ -392,7 +392,7 @@ export default function HardwarePeripheralsPanel({
           <button
             type="button"
             onClick={handleTestTicketPrint}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#27272A] bg-[#111114] py-2 text-xs font-bold text-white hover:border-zinc-500 cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-white py-2 text-xs font-bold text-zinc-900 hover:border-zinc-400 cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5" />
             Imprimir Ticket de Prueba
@@ -400,7 +400,7 @@ export default function HardwarePeripheralsPanel({
         </article>
 
         {/* Tarjeta 3: Torniquete y Lector de Huella */}
-        <article className="rounded-2xl border border-[#27272A] bg-[#09090B] p-4 space-y-3.5 flex flex-col justify-between">
+        <article className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-3.5 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -408,21 +408,21 @@ export default function HardwarePeripheralsPanel({
                   <ShieldCheck className="h-4 w-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-extrabold text-white">
+                  <h3 className="text-sm font-extrabold text-zinc-900">
                     Torniquete y Lector de Huella
                   </h3>
-                  <p className="text-[11px] text-zinc-400">
+                  <p className="text-[11px] text-zinc-600">
                     Adaptador universal multi-modelo
                   </p>
                 </div>
               </div>
               {hwConfig.accessHardware.connected && (
-                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
               )}
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+              <label className="block text-[11px] font-bold text-zinc-600 mb-1">
                 Protocolo / Modelo
               </label>
               <select
@@ -433,7 +433,7 @@ export default function HardwarePeripheralsPanel({
                     connected: e.target.value === 'simulator',
                   })
                 }
-                className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-semibold text-white focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 focus:border-[#E10600] focus:outline-none"
               >
                 <option value="bridge_sdk">App Nativa Windows (Recepción + U.are.U 4500)</option>
                 <option value="usb_serial_relay">USB Serial / Arduino / Relé COM (COM1-COM20)</option>
@@ -445,7 +445,7 @@ export default function HardwarePeripheralsPanel({
             {hwConfig.accessHardware.protocol === 'ip_webhook' ? (
               <div className="space-y-2">
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                  <label className="block text-[11px] font-bold text-zinc-600 mb-1">
                     Webhook HTTP Local / IP
                   </label>
                   <input
@@ -455,11 +455,11 @@ export default function HardwarePeripheralsPanel({
                       updateAndPersist('accessHardware', { ipWebhookUrl: e.target.value })
                     }
                     placeholder="http://192.168.1.200/open-turnstile"
-                    className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-3 py-1.5 text-xs font-mono text-white placeholder-zinc-500"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-mono text-zinc-900 placeholder-zinc-400"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                  <label className="block text-[11px] font-bold text-zinc-600 mb-1">
                     Comando serial / payload
                   </label>
                   <input
@@ -469,14 +469,14 @@ export default function HardwarePeripheralsPanel({
                       updateAndPersist('accessHardware', { serialCommand: e.target.value })
                     }
                     placeholder="OPEN / 1"
-                    className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-3 py-1.5 text-xs font-mono text-white"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-mono text-zinc-900"
                   />
                 </div>
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                  <label className="block text-[11px] font-bold text-zinc-600 mb-1">
                     Puerto COM del Torniquete
                   </label>
                   <select
@@ -485,7 +485,7 @@ export default function HardwarePeripheralsPanel({
                     onChange={(e) =>
                       updateAndPersist('accessHardware', { portOrEndpoint: e.target.value })
                     }
-                    className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-xs font-mono text-white"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-mono text-zinc-900"
                   >
                     <option value="AUTO">AUTO</option>
                     {detectedDevices.comPorts.map((cp) => (
@@ -503,7 +503,7 @@ export default function HardwarePeripheralsPanel({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                  <label className="block text-[11px] font-bold text-zinc-600 mb-1">
                     Baudios
                   </label>
                   <select
@@ -511,14 +511,14 @@ export default function HardwarePeripheralsPanel({
                     onChange={(e) =>
                       updateAndPersist('accessHardware', { baudRate: Number(e.target.value) || 9600 })
                     }
-                    className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-xs font-mono text-white"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-mono text-zinc-900"
                   >
                     <option value={9600}>9600</option>
                     <option value={115200}>115200</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                  <label className="block text-[11px] font-bold text-zinc-600 mb-1">
                     Comando serial
                   </label>
                   <input
@@ -528,11 +528,11 @@ export default function HardwarePeripheralsPanel({
                       updateAndPersist('accessHardware', { serialCommand: e.target.value })
                     }
                     placeholder="OPEN / 1"
-                    className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-xs font-mono text-white"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-mono text-zinc-900"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                  <label className="block text-[11px] font-bold text-zinc-600 mb-1">
                     Pulso (ms)
                   </label>
                   <input
@@ -545,14 +545,14 @@ export default function HardwarePeripheralsPanel({
                         pulseMs: Math.max(200, Number(e.target.value) || 600),
                       })
                     }
-                    className="w-full rounded-xl border border-[#27272A] bg-[#111114] px-2.5 py-1.5 text-xs font-mono text-white"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-mono text-zinc-900"
                   />
                 </div>
               </div>
             )}
 
             {accessFeedback && (
-              <p className="text-[11px] font-semibold text-zinc-200 bg-[#111114] border border-[#27272A] rounded-lg px-2.5 py-1.5">
+              <p className="text-[11px] font-semibold text-zinc-800 bg-white border border-zinc-200 rounded-lg px-2.5 py-1.5">
                 {accessFeedback}
               </p>
             )}
@@ -563,7 +563,7 @@ export default function HardwarePeripheralsPanel({
               type="button"
               disabled={isBusy}
               onClick={handleConnectAccessDevice}
-              className="w-full rounded-xl border border-[#27272A] bg-[#111114] py-1.5 text-xs font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer"
+              className="w-full rounded-xl border border-zinc-200 bg-white py-1.5 text-xs font-bold text-zinc-800 hover:border-zinc-400 cursor-pointer"
             >
               Conectar / Verificar Dispositivo
             </button>
@@ -604,7 +604,7 @@ export default function HardwarePeripheralsPanel({
                 type="button"
                 disabled={isBusy}
                 onClick={onSimulateFingerprint}
-                className="w-full rounded-xl border border-[#27272A] bg-[#111114] py-1.5 text-xs font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer"
+                className="w-full rounded-xl border border-zinc-200 bg-white py-1.5 text-xs font-bold text-zinc-800 hover:border-zinc-400 cursor-pointer"
               >
                 Simular / Probar lectura de huella
               </button>

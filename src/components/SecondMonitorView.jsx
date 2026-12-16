@@ -18,6 +18,7 @@ import { DEFAULT_MONITOR2_CONFIG } from '../utils/theme.js';
 import { backendSync, subscribeAccessStream } from '../services/apiClient.js';
 import {
   getSupabaseClient,
+  resolveCanonicalGymId,
   subscribeRealtimeStreakRoulettes,
 } from '../services/syncEngine';
 import StreakRouletteWidget from './StreakRouletteWidget';
@@ -445,7 +446,7 @@ export default function SecondMonitorView({
     let supabaseCheckinsChannel = null;
     try {
       const supaClient = getSupabaseClient();
-      const targetGymId = state?.gymConfig?.gym_id || 'default';
+      const targetGymId = resolveCanonicalGymId(state?.gymConfig?.gym_id || 'default');
       if (supaClient) {
         supabaseCheckinsChannel = supaClient
           .channel(`jso-second-monitor-checkins-${targetGymId}`)

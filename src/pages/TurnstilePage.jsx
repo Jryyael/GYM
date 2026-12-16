@@ -511,29 +511,29 @@ export default function TurnstilePage({
   };
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-4 text-white">
+    <div className="w-full max-w-full overflow-x-hidden space-y-4 text-zinc-900">
       {/* Cabecera Operativa Diaria de Accesos */}
-      <section className="rounded-2xl border border-[#27272A] bg-[#111114] p-4 sm:p-5 space-y-4">
+      <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-[#E10600]">
               <span className="h-2 w-2 rounded-full bg-[#E10600]" />
               <span>Operación Diaria de Puerta</span>
             </div>
-            <h1 className="text-xl sm:text-2xl font-black text-white">
+            <h1 className="text-xl sm:text-2xl font-black text-zinc-900">
               Accesos y Control de Aforo
             </h1>
-            <p className="text-xs text-zinc-400 capitalize">
-              {dateNow} · <span className="font-mono text-zinc-300">{clockNow}</span>
+            <p className="text-xs text-zinc-600 capitalize">
+              {dateNow} · <span className="font-mono text-zinc-800">{clockNow}</span>
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2 text-center">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+            <div className="rounded-xl border border-zinc-200 bg-slate-50 px-4 py-2 text-center">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-600">
                 Aforo actual
               </div>
-              <div className="font-mono text-xl font-black text-white leading-tight">
+              <div className="font-mono text-xl font-black text-zinc-900 leading-tight">
                 {liveOccupancy} <span className="text-xs text-zinc-500">/ {gymConfig?.capacidadMaxima || 120}</span>
               </div>
             </div>
@@ -541,7 +541,7 @@ export default function TurnstilePage({
             <button
               type="button"
               onClick={handleManualOpen}
-              className="min-h-[48px] whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-[#E10600] px-5 py-2.5 text-sm font-black text-white shadow-lg shadow-[#E10600]/20 hover:bg-red-700 transition cursor-pointer"
+              className="min-h-[48px] whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-[#E10600] px-5 py-2.5 text-sm font-black text-white shadow-sm hover:bg-red-700 transition cursor-pointer"
             >
               <DoorOpen className="h-4 w-4 shrink-0" />
               <span>Abrir Torniquete</span>
@@ -553,7 +553,7 @@ export default function TurnstilePage({
                 onSimulateExit?.({ modeOverride: 'boton', method: 'Botón Torniquete' });
                 setTurnstileMessage('Salida anónima registrada (-1 aforo).');
               }}
-              className="min-h-[48px] whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:border-[#E10600] transition cursor-pointer"
+              className="min-h-[48px] whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-950 px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-zinc-800 transition cursor-pointer"
             >
               <LogOut className="h-4 w-4 text-[#E10600] shrink-0" />
               <span>Registrar Salida Manual (-1)</span>
@@ -563,7 +563,7 @@ export default function TurnstilePage({
               <button
                 type="button"
                 onClick={onOpenSecondMonitor}
-                className="min-h-[48px] whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-xs font-bold text-zinc-300 hover:border-zinc-500 hover:text-white transition cursor-pointer"
+                className="min-h-[48px] whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-xs font-bold text-zinc-800 hover:border-zinc-950 transition cursor-pointer"
               >
                 <Monitor className="h-4 w-4 shrink-0" />
                 <span>2do Monitor</span>
@@ -573,9 +573,9 @@ export default function TurnstilePage({
         </div>
 
         {/* Estado de Puerta + Auto Check-in Huella + Búsqueda Rápida */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-3 border-t border-[#27272A] items-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-3 border-t border-zinc-200 items-center">
           <div className="lg:col-span-5 flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-slate-50 px-3 py-2 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={autoCheckinEnabled}
@@ -593,25 +593,25 @@ export default function TurnstilePage({
                 }}
                 className="h-4 w-4 accent-[#E10600] cursor-pointer"
               />
-              <span className="text-xs font-extrabold text-white">Auto Check-in (Huella)</span>
+              <span className="text-xs font-extrabold text-zinc-900">Auto Check-in (Huella)</span>
             </label>
 
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold border ${
                 autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
                   : autoCheckinEnabled && hasOpenModal
-                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                  : 'border-[#27272A] bg-[#09090B] text-zinc-400'
+                  ? 'border-amber-300 bg-amber-50 text-amber-800'
+                  : 'border-zinc-300 bg-slate-50 text-zinc-600'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
-                    ? 'bg-emerald-400 animate-pulse'
+                    ? 'bg-emerald-500 animate-pulse'
                     : autoCheckinEnabled && bridgeLectorOnline
-                    ? 'bg-amber-400'
-                    : 'bg-zinc-500'
+                    ? 'bg-amber-500'
+                    : 'bg-zinc-400'
                 }`}
               />
               {autoListeningActive || (autoCheckinEnabled && isNativeAppActive && !hasOpenModal)
@@ -627,7 +627,7 @@ export default function TurnstilePage({
               type="button"
               disabled={isScanning}
               onClick={triggerBiometricAccessVerify}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs font-bold text-white hover:border-[#E10600] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 disabled:opacity-50 cursor-pointer"
             >
               <Fingerprint className="h-3.5 w-3.5 text-[#E10600]" />
               <span>{isScanning ? 'Leyendo...' : 'Validar Huella'}</span>
@@ -636,25 +636,25 @@ export default function TurnstilePage({
 
           {/* Buscador para check-in manual rápido */}
           <div className="lg:col-span-4 relative">
-            <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="h-4 w-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Check-in rápido por nombre o teléfono..."
-              className="w-full rounded-xl border border-[#27272A] bg-[#09090B] pl-9 pr-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
+              className="w-full rounded-xl border border-zinc-300 bg-white pl-9 pr-3 py-2 text-xs font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
             />
             {searchMatches.length > 0 && (
-              <div className="absolute left-0 right-0 top-full mt-1 z-30 rounded-xl border border-[#27272A] bg-[#111114] divide-y divide-[#27272A] shadow-2xl overflow-hidden">
+              <div className="absolute left-0 right-0 top-full mt-1 z-30 rounded-xl border border-zinc-200 bg-white divide-y divide-zinc-200 shadow-2xl overflow-hidden">
                 {searchMatches.map((m) => (
                   <button
                     key={`qm-${m.id}`}
                     type="button"
                     onClick={() => triggerCheckInForMember(m.id, 'Check-in Manual Recepción')}
-                    className="w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-[#18181B] cursor-pointer"
+                    className="w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-slate-50 cursor-pointer"
                   >
-                    <span className="font-bold text-white truncate">{m.nombre}</span>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400 shrink-0">
+                    <span className="font-bold text-zinc-900 truncate">{m.nombre}</span>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 shrink-0">
                       <UserCheck className="h-3 w-3" /> Check-in
                     </span>
                   </button>
@@ -664,7 +664,7 @@ export default function TurnstilePage({
           </div>
 
           <div className="lg:col-span-3 flex flex-wrap items-center justify-end gap-3 text-xs">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer text-zinc-300 font-semibold">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-zinc-700 font-semibold">
               <input
                 type="checkbox"
                 checked={gymConfig.mostrarPantallazo !== false}
@@ -673,7 +673,7 @@ export default function TurnstilePage({
               />
               <span>Pantallazo</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer text-zinc-300 font-semibold">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-zinc-700 font-semibold">
               <input
                 type="checkbox"
                 checked={graceRuleEnabled}
@@ -689,14 +689,14 @@ export default function TurnstilePage({
         <div
           className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
             countdown > 0
-              ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
               : /Acceso Denegado|ocupado|no encontrado|Error|sin conexión/i.test(turnstileState)
-              ? 'border-[#E10600]/60 bg-[#E10600]/15 text-red-200'
-              : 'border-[#27272A] bg-[#09090B] text-zinc-300'
+              ? 'border-red-300 bg-red-50 text-red-900'
+              : 'border-zinc-200 bg-slate-50 text-zinc-700'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <span className="font-black uppercase tracking-wider text-white shrink-0">
+            <span className="font-black uppercase tracking-wider text-zinc-900 shrink-0">
               {turnstileState}:
             </span>
             <span className="truncate">{turnstileMessage}</span>
@@ -715,7 +715,7 @@ export default function TurnstilePage({
         {(autoUnrecognizedAlert || debouncedPhysicalScanError) && (
           <div
             role="alert"
-            className="rounded-xl border border-[#E10600]/50 bg-[#E10600]/15 px-3.5 py-2 text-xs font-bold text-red-200 flex items-center gap-2"
+            className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-800 flex items-center gap-2"
           >
             <AlertCircle className="h-4 w-4 shrink-0 text-[#E10600]" />
             <span>{autoUnrecognizedAlert || debouncedPhysicalScanError}</span>
@@ -726,25 +726,25 @@ export default function TurnstilePage({
       {/* 2 Columnas Operativas: Bitácora en Vivo | Socios en Piso */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Izquierda: Bitácora en Vivo de Accesos */}
-        <section className="lg:col-span-7 rounded-2xl border border-[#27272A] bg-[#111114] p-4 sm:p-5 space-y-3 min-w-0">
-          <div className="flex items-center justify-between gap-2 border-b border-[#27272A] pb-3">
+        <section className="lg:col-span-7 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-3 min-w-0">
+          <div className="flex items-center justify-between gap-2 border-b border-zinc-200 pb-3">
             <div>
-              <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
+              <h2 className="text-sm sm:text-base font-black text-zinc-900 flex items-center gap-2">
                 <Activity className="h-4 w-4 text-[#E10600]" />
                 <span>Bitácora en Vivo de Accesos ({(accessLogs || []).length})</span>
               </h2>
-              <p className="text-[11px] text-zinc-400 mt-0.5">
+              <p className="text-[11px] text-zinc-600 mt-0.5">
                 Entradas, salidas y validaciones biométricas recientes.
               </p>
             </div>
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
               En vivo
             </span>
           </div>
 
           {!Array.isArray(accessLogs) || accessLogs.length === 0 ? (
-            <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-8 text-center text-xs text-zinc-500">
+            <div className="rounded-xl border border-zinc-200 bg-slate-50 px-4 py-8 text-center text-xs text-zinc-500">
               Aún no hay movimientos registrados en puerta.
             </div>
           ) : (
@@ -761,16 +761,16 @@ export default function TurnstilePage({
                 return (
                   <div
                     key={log?.id || `acc-log-${idx}`}
-                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-2.5 text-xs"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[11px] font-bold text-zinc-400 shrink-0">
+                        <span className="font-mono text-[11px] font-bold text-zinc-600 shrink-0">
                           {timeStr || '--:--'}
                         </span>
-                        <span className="font-black text-white truncate">{who}</span>
+                        <span className="font-black text-zinc-900 truncate">{who}</span>
                       </div>
-                      <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                      <div className="text-[11px] text-zinc-600 truncate mt-0.5">
                         {methodStr}
                         {detailStr ? ` · ${detailStr}` : ''}
                       </div>
@@ -780,8 +780,8 @@ export default function TurnstilePage({
                       <span
                         className={`rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
                           isAllowed
-                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                            : 'border-[#E10600]/45 bg-[#E10600]/15 text-red-300'
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                            : 'border-red-300 bg-red-50 text-red-700'
                         }`}
                       >
                         {isAllowed ? 'Permitido' : 'Denegado'}
@@ -804,28 +804,28 @@ export default function TurnstilePage({
         </section>
 
         {/* Derecha: Socios en Piso + Modo de Salida */}
-        <section className="lg:col-span-5 rounded-2xl border border-[#27272A] bg-[#111114] p-4 sm:p-5 space-y-3.5 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#27272A] pb-3">
+        <section className="lg:col-span-5 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-3.5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-zinc-200 pb-3">
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
+              <h2 className="text-sm sm:text-base font-black text-zinc-900 flex items-center gap-2">
                 <Users className="h-4 w-4 text-[#E10600] shrink-0" />
                 <span>Socios en Piso Ahora ({membersOnFloor.length})</span>
               </h2>
-              <p className="text-[11px] text-zinc-400 mt-0.5">
+              <p className="text-[11px] text-zinc-600 mt-0.5">
                 {exitMode === 'huella'
                   ? 'Salida validada con huella.'
                   : 'Salida libre con botón o 1 clic.'}
               </p>
             </div>
 
-            <div className="inline-flex rounded-xl border border-[#27272A] bg-[#09090B] p-1 shrink-0">
+            <div className="inline-flex rounded-xl border border-zinc-200 bg-slate-50 p-1 shrink-0">
               <button
                 type="button"
                 onClick={() => onChangeExitMode?.('huella')}
                 className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                   exitMode === 'huella'
                     ? 'bg-[#E10600] text-white'
-                    : 'text-zinc-400 hover:text-white'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 Con Huella
@@ -836,7 +836,7 @@ export default function TurnstilePage({
                 className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                   exitMode === 'boton'
                     ? 'bg-[#E10600] text-white'
-                    : 'text-zinc-400 hover:text-white'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 Botón Libre
@@ -845,7 +845,7 @@ export default function TurnstilePage({
           </div>
 
           {membersOnFloor.length === 0 ? (
-            <p className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-8 text-center text-xs text-zinc-500">
+            <p className="rounded-xl border border-zinc-200 bg-slate-50 px-4 py-8 text-center text-xs text-zinc-500">
               Ningún socio marcado dentro del gimnasio en este momento.
             </p>
           ) : (
@@ -853,17 +853,17 @@ export default function TurnstilePage({
               {membersOnFloor.map((m) => (
                 <div
                   key={`floor-${m.id}`}
-                  className="flex items-center justify-between gap-2.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2.5"
+                  className="flex items-center justify-between gap-2.5 rounded-xl border border-zinc-200 bg-slate-50 px-3 py-2.5"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <SafeImage
                       src={m.fotoUrl}
                       fallbackLabel={m.nombre}
-                      className="h-9 w-9 rounded-lg shrink-0 border border-[#27272A]"
+                      className="h-9 w-9 rounded-lg shrink-0 border border-zinc-200"
                     />
                     <div className="min-w-0">
-                      <div className="text-xs font-bold text-white truncate">{m.nombre}</div>
-                      <div className="text-[11px] text-zinc-400 truncate">
+                      <div className="text-xs font-bold text-zinc-900 truncate">{m.nombre}</div>
+                      <div className="text-[11px] text-zinc-600 truncate">
                         {m.ultimaVisita || 'En piso'}
                       </div>
                     </div>
@@ -877,7 +877,7 @@ export default function TurnstilePage({
                         method: 'Salida manual recepción',
                       })
                     }
-                    className="shrink-0 rounded-xl border border-[#27272A] bg-[#18181B] px-3 py-1.5 text-xs font-bold text-white hover:border-[#E10600] hover:bg-[#E10600] transition cursor-pointer"
+                    className="shrink-0 rounded-xl bg-zinc-950 px-3 py-1.5 text-xs font-bold text-white hover:bg-[#E10600] transition cursor-pointer"
                   >
                     Marcar salida
                   </button>

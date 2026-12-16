@@ -58,7 +58,7 @@ function GearAlertIcon({ className = 'h-10 w-10' }) {
         fill="currentColor"
         fillOpacity="0.14"
       />
-      <circle cx="24.5" cy="22.3" r="5" fill="#111114" stroke="currentColor" strokeWidth="2.4" />
+      <circle cx="24.5" cy="22.3" r="5" fill="#FFFFFF" stroke="currentColor" strokeWidth="2.4" />
       <path
         d="M37 29l7 12H30l7-12z"
         fill="#ef4444"
@@ -202,16 +202,16 @@ export default function MachinesPage({
   };
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-4">
-      <section className="rounded-2xl border border-[#27272A] bg-[#111114] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+    <div className="w-full max-w-full overflow-x-hidden space-y-4 text-zinc-900">
+      <section className="rounded-2xl border border-zinc-200 bg-white px-4 py-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
             <Wrench className="h-5 w-5 text-[#E10600]" />
-            <h1 className="text-lg font-extrabold text-white">
+            <h1 className="text-lg font-extrabold text-zinc-900">
               Inventario de Máquinas y Equipo
             </h1>
           </div>
-          <p className="text-xs text-zinc-400 mt-0.5">
+          <p className="text-xs text-zinc-600 mt-0.5">
             Catálogo real del gimnasio ordenado y agrupado por categoría.
           </p>
         </div>
@@ -230,14 +230,14 @@ export default function MachinesPage({
       </section>
 
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 flex flex-col items-center justify-center text-center gap-2">
-          <div className="h-12 w-12 rounded-2xl bg-[#09090B] border border-[#27272A] text-white flex items-center justify-center">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm flex flex-col items-center justify-center text-center gap-2">
+          <div className="h-12 w-12 rounded-2xl bg-slate-50 border border-zinc-200 text-zinc-900 flex items-center justify-center">
             <Dumbbell className="h-7 w-7 text-[#E10600]" />
           </div>
-          <div className="font-mono text-4xl sm:text-5xl font-black text-white leading-none">
+          <div className="font-mono text-4xl sm:text-5xl font-black text-zinc-900 leading-none">
             {stats.totalUnits}
           </div>
-          <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-300">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-700">
             Total de Máquinas
           </div>
           <div className="text-[11px] font-mono text-zinc-500">
@@ -245,47 +245,47 @@ export default function MachinesPage({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-emerald-500/30 bg-[#111114] p-5 flex flex-col items-center justify-center text-center gap-2">
-          <div className="h-12 w-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center">
+        <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm flex flex-col items-center justify-center text-center gap-2">
+          <div className="h-12 w-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
             <LifterTrainingIcon className="h-9 w-9" />
           </div>
-          <div className="font-mono text-4xl sm:text-5xl font-black text-emerald-400 leading-none">
+          <div className="font-mono text-4xl sm:text-5xl font-black text-emerald-700 leading-none">
             {stats.activeCount}
           </div>
-          <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
             Operando / En Uso
           </div>
-          <div className="text-[11px] font-mono text-emerald-400/80">
+          <div className="text-[11px] font-mono text-emerald-700">
             {stats.availableUnits} unidades disponibles
           </div>
         </div>
 
-        <div className="rounded-2xl border border-amber-500/30 bg-[#111114] p-5 flex flex-col items-center justify-center text-center gap-2">
-          <div className="h-12 w-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center">
+        <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm flex flex-col items-center justify-center text-center gap-2">
+          <div className="h-12 w-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center">
             <GearAlertIcon className="h-9 w-9" />
           </div>
-          <div className="font-mono text-4xl sm:text-5xl font-black text-amber-400 leading-none">
+          <div className="font-mono text-4xl sm:text-5xl font-black text-amber-700 leading-none">
             {stats.maintenanceCount}
           </div>
-          <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-amber-800">
             Mantenimiento / Falla
           </div>
-          <div className="text-[11px] font-mono text-amber-400/80">
+          <div className="text-[11px] font-mono text-amber-700">
             {stats.maintenanceCount === 0 ? 'Todo operando al 100%' : 'Requieren atención'}
           </div>
         </div>
       </section>
 
-      <section className="rounded-2xl border border-[#27272A] bg-[#111114] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+      <section className="rounded-2xl border border-zinc-200 bg-white px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
           <div className="relative flex-1 min-w-[180px] max-w-sm">
-            <Search className="h-4 w-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar máquina, categoría o nota..."
-              className="w-full rounded-xl border border-[#27272A] bg-[#09090B] pl-9 pr-3 py-1.5 text-xs sm:text-sm text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
+              className="w-full rounded-xl border border-zinc-300 bg-white pl-9 pr-3 py-1.5 text-xs sm:text-sm text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
             />
           </div>
 
@@ -293,7 +293,7 @@ export default function MachinesPage({
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
             aria-label="Filtrar por categoría"
-            className="rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-1.5 text-xs font-bold text-zinc-200 focus:border-[#E10600] focus:outline-none"
+            className="rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
           >
             {categoryOptions.map((cat) => (
               <option key={cat} value={cat}>
@@ -314,7 +314,7 @@ export default function MachinesPage({
                 className={`whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   active
                     ? 'border-[#E10600] bg-[#E10600] text-white'
-                    : 'border-[#27272A] bg-[#09090B] text-zinc-300 hover:border-zinc-500'
+                    : 'border-zinc-200 bg-white text-zinc-700 hover:bg-slate-50 hover:border-zinc-400'
                 }`}
               >
                 {f.label}
@@ -325,12 +325,12 @@ export default function MachinesPage({
       </section>
 
       {groupedSections.length === 0 ? (
-        <section className="rounded-2xl border border-[#27272A] bg-[#111114] p-8 text-center space-y-2">
-          <Dumbbell className="h-7 w-7 text-zinc-500 mx-auto" />
-          <p className="text-sm font-bold text-white">
+        <section className="rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm text-center space-y-2">
+          <Dumbbell className="h-7 w-7 text-zinc-400 mx-auto" />
+          <p className="text-sm font-bold text-zinc-900">
             No hay máquinas registradas aún en el inventario.
           </p>
-          <p className="text-xs text-zinc-400">
+          <p className="text-xs text-zinc-600">
             Usa "Nueva máquina / equipo" para agregar el inventario real de tu gimnasio.
           </p>
         </section>
@@ -338,11 +338,11 @@ export default function MachinesPage({
         <div className="space-y-5">
           {groupedSections.map((section) => (
             <section key={section.category} className="space-y-3">
-              <div className="flex items-center justify-between border-b border-[#27272A] pb-2 px-1">
-                <h2 className="text-sm sm:text-base font-extrabold text-white">
+              <div className="flex items-center justify-between border-b border-zinc-200 pb-2 px-1">
+                <h2 className="text-sm sm:text-base font-extrabold text-zinc-900">
                   {section.category}
                 </h2>
-                <span className="rounded-full bg-[#111114] border border-[#27272A] px-2.5 py-0.5 font-mono text-[11px] font-bold text-zinc-300">
+                <span className="rounded-full bg-white border border-zinc-200 px-2.5 py-0.5 font-mono text-[11px] font-bold text-zinc-700 shadow-sm">
                   {section.machines.length}
                 </span>
               </div>
@@ -361,15 +361,15 @@ export default function MachinesPage({
                   return (
                     <article
                       key={m.id}
-                      className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${
+                      className={`rounded-2xl border p-4 shadow-sm flex flex-col justify-between gap-3 transition ${
                         isOperational
-                          ? 'border-[#27272A] bg-[#111114] hover:border-zinc-500'
-                          : 'border-amber-500/40 bg-amber-950/20 hover:border-amber-400'
+                          ? 'border-zinc-200 bg-white hover:border-zinc-400'
+                          : 'border-amber-300 bg-amber-50/70 hover:border-amber-400'
                       }`}
                     >
                       <div className="space-y-2">
                         <div className="flex items-start justify-between gap-2">
-                          <span className="inline-flex rounded-md bg-[#09090B] border border-[#27272A] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-zinc-300 truncate max-w-[160px]">
+                          <span className="inline-flex rounded-md bg-slate-100 border border-zinc-200 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-zinc-700 truncate max-w-[160px]">
                             {m.category || section.category}
                           </span>
 
@@ -381,27 +381,27 @@ export default function MachinesPage({
                             onClick={() => handleToggleActiveSwitch(m)}
                             className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold transition cursor-pointer ${
                               isOperational
-                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
-                                : 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                : 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200'
                             }`}
                           >
                             {isOperational ? 'Disponible' : 'En mantenimiento'}
                           </button>
                         </div>
 
-                        <h3 className="text-sm sm:text-base font-extrabold text-white leading-snug line-clamp-2">
+                        <h3 className="text-sm sm:text-base font-extrabold text-zinc-900 leading-snug line-clamp-2">
                           {m.name || m.nombre}
                         </h3>
 
                         {notesText ? (
-                          <p className="text-xs text-zinc-400 line-clamp-2">{notesText}</p>
+                          <p className="text-xs text-zinc-600 line-clamp-2">{notesText}</p>
                         ) : (
                           <p className="text-[11px] text-zinc-500 italic">Sin notas adicionales</p>
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between pt-2 border-t border-[#27272A] text-xs">
-                        <span className="font-semibold text-zinc-400">Cantidad:</span>
+                      <div className="flex items-center justify-between pt-2 border-t border-zinc-200 text-xs">
+                        <span className="font-semibold text-zinc-600">Cantidad:</span>
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
@@ -417,11 +417,11 @@ export default function MachinesPage({
                               )
                             }
                             aria-label={`Restar cantidad a ${m.name || m.nombre}`}
-                            className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-[#27272A] bg-[#09090B] text-white hover:border-zinc-500 disabled:opacity-35 cursor-pointer"
+                            className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-zinc-200 bg-slate-50 text-zinc-900 hover:border-zinc-400 disabled:opacity-35 cursor-pointer"
                           >
                             <Minus className="h-3 w-3" />
                           </button>
-                          <span className="font-mono font-extrabold text-white min-w-[32px] text-center">
+                          <span className="font-mono font-extrabold text-zinc-900 min-w-[32px] text-center">
                             {qty}
                           </span>
                           <button
@@ -440,7 +440,7 @@ export default function MachinesPage({
                               })
                             }
                             aria-label={`Sumar cantidad a ${m.name || m.nombre}`}
-                            className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-[#27272A] bg-[#09090B] text-white hover:border-zinc-500 disabled:opacity-35 cursor-pointer"
+                            className="h-6 w-6 inline-flex items-center justify-center rounded-md border border-zinc-200 bg-slate-50 text-zinc-900 hover:border-zinc-400 disabled:opacity-35 cursor-pointer"
                           >
                             <Plus className="h-3 w-3" />
                           </button>
@@ -454,8 +454,8 @@ export default function MachinesPage({
                           onClick={() => handleToggleActiveSwitch(m)}
                           className={`flex-1 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-bold transition cursor-pointer ${
                             isOperational
-                              ? 'border-amber-500/40 bg-amber-500/15 text-amber-300 hover:border-amber-400'
-                              : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:border-emerald-400'
+                              ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                              : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                           }`}
                         >
                           {isOperational ? (
@@ -475,7 +475,7 @@ export default function MachinesPage({
                             setEditingMachine(m);
                             setShowModal(true);
                           }}
-                          className="h-8 w-8 inline-flex items-center justify-center rounded-xl border border-[#27272A] bg-[#09090B] text-zinc-300 hover:border-zinc-500 hover:text-white cursor-pointer shrink-0"
+                          className="h-8 w-8 inline-flex items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:text-zinc-900 cursor-pointer shrink-0"
                           title="Editar equipo"
                           aria-label={`Editar ${m.name || m.nombre}`}
                         >
@@ -485,7 +485,7 @@ export default function MachinesPage({
                         <button
                           type="button"
                           onClick={() => setDetailMachineId(m.id)}
-                          className="h-8 w-8 inline-flex items-center justify-center rounded-xl border border-[#27272A] bg-[#09090B] text-zinc-300 hover:border-zinc-500 hover:text-white cursor-pointer shrink-0"
+                          className="h-8 w-8 inline-flex items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:text-zinc-900 cursor-pointer shrink-0"
                           title="Ver detalle / historial"
                           aria-label={`Ver detalles de ${m.name || m.nombre}`}
                         >
@@ -504,52 +504,52 @@ export default function MachinesPage({
       {detailMachine && (
         <div
           onClick={() => setDetailMachineId(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-[2px] p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white text-zinc-900 p-5 space-y-4 shadow-2xl"
           >
-            <div className="flex items-start justify-between gap-2 border-b border-[#27272A] pb-3">
+            <div className="flex items-start justify-between gap-2 border-b border-zinc-200 pb-3">
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
                   {detailMachine.category || 'Equipo'} · #{detailMachine.id}
                 </div>
-                <h3 className="text-lg font-extrabold text-white">
+                <h3 className="text-lg font-extrabold text-zinc-900">
                   {detailMachine.name || detailMachine.nombre}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setDetailMachineId(null)}
-                className="rounded-lg p-1.5 text-zinc-400 hover:bg-[#1E1E24] hover:text-white cursor-pointer"
+                className="rounded-lg p-1.5 text-zinc-500 hover:bg-slate-100 hover:text-zinc-900 cursor-pointer"
                 aria-label="Cerrar detalle"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 space-y-2 text-xs">
+            <div className="rounded-xl border border-zinc-200 bg-slate-50 p-3.5 space-y-2 text-xs">
               <div className="flex justify-between">
-                <span className="text-zinc-400 font-semibold">Estado</span>
-                <span className="font-bold text-white">
+                <span className="text-zinc-600 font-semibold">Estado</span>
+                <span className="font-bold text-zinc-900">
                   {detailMachine.is_active !== false ? 'Disponible' : 'En mantenimiento'}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-zinc-400 font-semibold">Cantidad</span>
-                <span className="font-mono font-bold text-white">
+                <span className="text-zinc-600 font-semibold">Cantidad</span>
+                <span className="font-mono font-bold text-zinc-900">
                   {detailMachine.quantity ?? detailMachine.unidadesTotales ?? 1}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-zinc-400 font-semibold">Orden de visualización</span>
-                <span className="font-mono font-bold text-white">
+                <span className="text-zinc-600 font-semibold">Orden de visualización</span>
+                <span className="font-mono font-bold text-zinc-900">
                   {detailMachine.sort_order ?? 0}
                 </span>
               </div>
-              <div className="pt-1.5 border-t border-[#27272A] text-zinc-300">
-                <span className="font-semibold text-white block mb-0.5">Notas:</span>
+              <div className="pt-1.5 border-t border-zinc-200 text-zinc-700">
+                <span className="font-semibold text-zinc-900 block mb-0.5">Notas:</span>
                 {detailMachine.notes || detailMachine.notas || 'Sin notas registradas.'}
               </div>
             </div>
@@ -562,7 +562,7 @@ export default function MachinesPage({
                   setDetailMachineId(null);
                   setShowModal(true);
                 }}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs font-bold text-white hover:border-zinc-500 cursor-pointer"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-400 hover:bg-slate-50 cursor-pointer"
               >
                 <Pencil className="h-3.5 w-3.5" /> Editar equipo
               </button>
@@ -572,7 +572,7 @@ export default function MachinesPage({
                   handleToggleActiveSwitch(detailMachine);
                   setDetailMachineId(null);
                 }}
-                className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-300 hover:border-amber-400 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
               >
                 {detailMachine.is_active !== false ? 'Poner en mantenimiento' : 'Marcar Disponible'}
               </button>

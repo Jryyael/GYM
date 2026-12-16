@@ -309,7 +309,7 @@ export default function JriCommandPage({
       setDuenoNombre('');
       setTelefono('');
       setEmail('');
-      setFeedback(res?.message || 'Gimnasio creado en public.gyms y listo para operar.');
+      setFeedback(res?.message || 'Gimnasio creado y listo para operar.');
     } catch (err) {
       setErrorMsg(err?.message || 'No se pudo dar de alta el gimnasio.');
     }
@@ -660,7 +660,7 @@ export default function JriCommandPage({
                   Alta Rápida de Nuevo Gimnasio (1 Clic)
                 </h2>
                 <p className="text-xs text-neutral-500">
-                  Crea el gimnasio en <span className="font-mono">public.gyms</span> con `slug` único y genera al instante sus 2 enlaces listos para WhatsApp.
+                  Crea el gimnasio con identificador único y genera al instante sus 2 enlaces listos para WhatsApp.
                 </p>
               </div>
 
@@ -985,7 +985,7 @@ export default function JriCommandPage({
                   Bandeja de Reportes y Sugerencias ({filteredTickets.length})
                 </h2>
                 <p className="text-xs text-neutral-500">
-                  Tickets enviados en tiempo real desde cualquier gimnasio a <span className="font-mono">public.support_tickets</span>.
+                  Tickets enviados en tiempo real desde cualquier gimnasio.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">

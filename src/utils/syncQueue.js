@@ -136,6 +136,71 @@ export async function loadMembersAndFingerprintsFromIndexedDB(gymId = 'default')
   }
 }
 
+export async function removeMemberFromIndexedDB(gymId = 'default', memberId = '') {
+  const targetId = String(memberId || '').trim();
+  if (!targetId) return false;
+  try {
+    const db = await openIdb();
+    if (!db) return false;
+    const stores = ['members', 'member_fingerprints'].filter((s) =>
+      db.objectStoreNames.contains(s)
+    );
+    if (stores.length === 0) {
+      db.close();
+      return false;
+    }
+    const tx = db.transaction(stores, 'readwrite');
+    if (db.objectStoreNames.contains('members')) {
+      tx.objectStore('members').delete(targetId);
+    }
+    if (db.objectStoreNames.contains('member_fingerprints')) {
+      const fpsStore = tx.objectStore('member_fingerprints');
+      const allFps = await readAllFromStore(fpsStore);
+      for (const fp of allFps) {
+        if (fp && String(fp.member_id || '').trim() === targetId) {
+          fpsStore.delete(fp.id);
+        }
+      }
+    }
+    await new Promise((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+    db.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function purgeAllIndexedDBData() {
+  try {
+    const db = await openIdb();
+    if (!db) return false;
+    const stores = ['syncQueue', 'sync_queue', 'members', 'member_fingerprints', 'snapshots'].filter(
+      (s) => db.objectStoreNames.contains(s)
+    );
+    if (stores.length === 0) {
+      db.close();
+      return true;
+    }
+    const tx = db.transaction(stores, 'readwrite');
+    for (const storeName of stores) {
+      tx.objectStore(storeName).clear();
+    }
+    await new Promise((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+    db.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function loadSyncQueueFromIndexedDB() {
   try {
     const db = await openIdb();

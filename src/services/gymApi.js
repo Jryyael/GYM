@@ -32,12 +32,18 @@ import {
   formatTimeNow,
   generateRandomPortalPin,
   isValidEmail,
+  loadStaffSession,
   normalizeEmail,
   normalizeLoadedState,
   normalizeMachineRecord,
   normalizarTelefono,
   resolveMemberPortalPin,
 } from '../utils/storage.js';
+import {
+  getCachedSessionPublicIp,
+  getClientDeviceSummary,
+  persistAuditEventBackup,
+} from '../utils/auditClient.js';
 
 const FEE_DAYS = {
   Mensualidad: 30,
@@ -162,15 +168,41 @@ function assertCoachOrAdmin(state, actionDescription) {
   }
 }
 
-function appendAudit(auditTrail = [], { actor = 'Recepción', accion, detalle }) {
+function generateAuditUuid() {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // fallback below
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function appendAudit(auditTrail = [], { actor = 'Recepción', role = '', accion, detalle, gymId = '', shift = '' }) {
+  const sess = loadStaffSession();
+  const resolvedRole = String(role || sess?.rol || '').trim() || 'Recepción';
+  const resolvedGymId = String(gymId || sess?.gym_id || DEFAULT_GYM_ID).trim() || DEFAULT_GYM_ID;
+  const createdAt = new Date().toISOString();
   const entry = {
-    id: `AUD-${Date.now().toString().slice(-5)}`,
+    id: generateAuditUuid(),
     hora: formatShortTimeNow(),
-    actor,
-    accion,
-    detalle,
+    actor: String(actor || sess?.nombre || 'Recepción').trim(),
+    role: resolvedRole,
+    accion: String(accion || 'MOVIMIENTO').trim(),
+    detalle: String(detalle || '').trim(),
+    device: getClientDeviceSummary(),
+    ip: getCachedSessionPublicIp(),
+    gym_id: resolvedGymId,
+    shift: String(shift || '').trim(),
+    created_at: createdAt,
   };
-  return [entry, ...(auditTrail || [])].slice(0, 50);
+  persistAuditEventBackup(entry);
+  return [entry, ...(auditTrail || [])].slice(0, 80);
 }
 
 function appendInventoryMovements(existing = [], entries = [], gymId = DEFAULT_GYM_ID) {

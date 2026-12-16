@@ -14,10 +14,12 @@ import {
   createDefaultShiftHistory,
   createDefaultTransactions,
 } from '../data/mockData.js';
-import { mirrorStateToIndexedDB } from './syncQueue.js';
+import { mirrorStateToIndexedDB, purgeAllIndexedDBData } from './syncQueue.js';
+import { clearLocalAuditBackup } from './auditClient.js';
 import { getLocalDateString } from './memberEnrich.js';
 
 const STORAGE_KEY = 'gymflow_os_unified_v3';
+const RESET_EPOCH_STORAGE_KEY = 'jso_reset_epoch_map_v1';
 export const BLACKHORSE_CACHE_VERSION = 'v3-cloud-only';
 export const MOBILE_CACHE_VERSION_KEY = 'blackhorse_mobile_cache_version';
 export const JSO_MASTER_GYMS_KEY = 'jso_master_gyms_v1';
@@ -1571,6 +1573,92 @@ export function resetSystemToZero(currentState = null) {
     console.warn('GymFlow OS: error al reiniciar sistema en ceros.', err);
   }
   return zeroState;
+}
+
+function normalizeResetEpochKey(gymId = 'default') {
+  const clean = String(gymId || '').trim();
+  if (!clean || clean === DEFAULT_GYM_ID || clean === 'default') return 'default';
+  return clean;
+}
+
+export function getLocalResetEpoch(gymId = 'default') {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 0;
+    const raw = window.localStorage.getItem(RESET_EPOCH_STORAGE_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    const key = normalizeResetEpochKey(gymId);
+    return Number(parsed?.[key]) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setLocalResetEpoch(gymId = 'default', epoch = 0) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 0;
+    const raw = window.localStorage.getItem(RESET_EPOCH_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    const map = parsed && typeof parsed === 'object' ? parsed : {};
+    const key = normalizeResetEpochKey(gymId);
+    const val = Math.max(0, Number(epoch) || 0);
+    map[key] = val;
+    window.localStorage.setItem(RESET_EPOCH_STORAGE_KEY, JSON.stringify(map));
+    return val;
+  } catch {
+    return 0;
+  }
+}
+
+/** Purga por completo caché local (STORAGE_KEY, llaves jso_${gymId}_*, syncQueue e IndexedDB). */
+export async function clearAllLocalBrowserCache(gymId = 'default', options = {}) {
+  const preserveResetEpoch = options?.preserveResetEpoch !== false;
+  const savedEpochsRaw =
+    preserveResetEpoch && typeof window !== 'undefined' && window.localStorage
+      ? window.localStorage.getItem(RESET_EPOCH_STORAGE_KEY)
+      : null;
+
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const scopes = Array.from(
+        new Set([
+          String(gymId || '').trim(),
+          normalizeResetEpochKey(gymId),
+          DEFAULT_GYM_ID,
+          'default',
+          'black-horse',
+        ].filter(Boolean))
+      );
+      const domains = [
+        'gymSettings',
+        'members',
+        'staff',
+        'inventory',
+        'movements',
+        'shifts',
+        'machines',
+        'access_logs',
+      ];
+      window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(POS_CART_STORAGE_KEY);
+      window.localStorage.removeItem('jso_sync_queue');
+      window.localStorage.removeItem('jso_offline_queue');
+      window.localStorage.removeItem('gymflow_sync_queue_v1');
+      clearLocalAuditBackup();
+      for (const sc of scopes) {
+        for (const dom of domains) {
+          window.localStorage.removeItem(`jso_${sc}_${dom}`);
+        }
+      }
+      if (savedEpochsRaw) {
+        window.localStorage.setItem(RESET_EPOCH_STORAGE_KEY, savedEpochsRaw);
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  await purgeAllIndexedDBData();
 }
 
 export function formatMXN(amount) {

@@ -448,7 +448,7 @@ export default function Navbar({
               }
             : undefined
         }
-        className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition cursor-pointer ${
+        className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1 rounded-lg border px-2 xl:px-2.5 text-[11px] xl:text-xs font-bold transition cursor-pointer ${
           isActive
             ? 'shadow-xs shadow-[#E10600]/25'
             : 'border-transparent text-zinc-300 hover:bg-[#18181B] hover:border-[#27272A] hover:text-white'
@@ -473,11 +473,11 @@ export default function Navbar({
     <>
     <header
       style={{ backgroundColor: '#09090B', color: '#FFFFFF' }}
-      className="sticky top-0 z-40 w-full max-w-full bg-[#09090B] border-b border-[#27272A] shadow-xs"
+      className="sticky top-0 z-40 w-full max-w-full bg-[#09090B] text-white border-b border-zinc-800 shadow-xs"
     >
-      <div className="mx-auto w-full max-w-[1600px] px-3 sm:px-5">
-        {/* Single-Line Minimalist Matte Black Bar */}
-        <div className="flex items-center justify-between gap-2.5 min-h-[54px] py-1.5">
+      <div className="mx-auto w-full max-w-[1720px] px-3 sm:px-5">
+        {/* Taller Matte Black Top Bar with 4 Peripherals + Full Nav Tabs */}
+        <div className="flex items-center justify-between gap-2 min-h-[68px] py-3">
           {/* Left: BLACK HORSE Logo */}
           <button
             type="button"
@@ -496,35 +496,76 @@ export default function Navbar({
             />
           </button>
 
-          {/* Center: Main Navigation (Single Line) */}
+          {/* Center: Main Navigation (No clipping, hidden scrollbar) */}
           <nav
             aria-label="Navegación principal"
-            className="hidden md:flex items-center gap-1 min-w-0 flex-1 justify-center overflow-x-auto px-1"
+            style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+            className="hidden md:flex items-center gap-1 min-w-0 flex-1 justify-start xl:justify-center overflow-x-auto [&::-webkit-scrollbar]:hidden px-1"
           >
             {visibleNavItems.map(renderNavButton)}
           </nav>
 
-          {/* Right: Discrete Reader Status + Active Shift/Operator + Cerrar Caja */}
+          {/* Right: 4 Peripherals Capsule + Active Shift/Operator Pill */}
           <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
-            {/* Discrete Reader Status Pill (opens hardware/sync modal when clicked) */}
+            {/* Compact Dark Capsule showing all 4 hardware peripherals (opens diagnostic modal) */}
             <div className="relative" ref={systemMenuRef}>
               <button
                 type="button"
                 aria-expanded={showSystemMenu}
+                aria-label="Periféricos de recepción y diagnóstico"
                 onClick={() => {
                   setShowUserMenu(false);
                   setShowSystemMenu((prev) => !prev);
                 }}
-                title={`${usbLabel} · ${syncStatusLabel} (Clic para diagnóstico)`}
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border px-2.5 h-8 text-[11px] font-bold transition cursor-pointer ${
+                title={`${peripheralItems
+                  .map((hw) => `${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`)
+                  .join(' · ')} · ${syncStatusLabel} (Clic para diagnóstico)`}
+                className={`whitespace-nowrap inline-flex items-center gap-2 rounded-xl border px-2.5 h-9 text-[11px] font-bold transition cursor-pointer ${
                   debouncedFpOccupied
-                    ? 'border-[#E10600]/60 bg-[#E10600]/15 text-red-200 hover:bg-[#E10600]/25'
-                    : 'border-[#27272A] bg-[#141417] text-zinc-200 hover:bg-[#18181B] hover:border-zinc-600'
+                    ? 'border-[#E10600]/70 bg-[#E10600]/15 text-red-200 hover:bg-[#E10600]/25'
+                    : 'border-zinc-800 bg-[#141417] text-zinc-200 hover:bg-[#18181B] hover:border-zinc-600'
                 }`}
               >
-                <span className={`h-2 w-2 rounded-full shrink-0 ${readerPillDotClass}`} />
-                <span className="hidden sm:inline">{readerPillLabel}</span>
-                <span className="sm:hidden">{usbConnected ? 'Lector' : 'USB'}</span>
+                <span className="inline-flex items-center gap-2">
+                  {peripheralItems.map((hw) => {
+                    const HwIcon = hw.icon;
+                    const shortLabel =
+                      hw.id === 'fingerprint'
+                        ? 'Huella'
+                        : hw.id === 'turnstile'
+                        ? 'Puerta'
+                        : hw.id === 'scanner'
+                        ? 'Escáner'
+                        : 'Ticket';
+                    const isOcc = hw.id === 'fingerprint' && debouncedFpOccupied;
+                    const dotColor = isOcc
+                      ? 'bg-[#E10600] animate-pulse'
+                      : hw.connected
+                      ? 'bg-emerald-400'
+                      : 'bg-zinc-500';
+                    return (
+                      <span
+                        key={`top-hw-${hw.id}`}
+                        className="inline-flex items-center gap-1"
+                        title={`${hw.label}: ${isOcc ? 'Ocupado' : hw.connected ? 'Conectado' : 'Desconectado'}`}
+                      >
+                        <HwIcon
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            isOcc
+                              ? 'text-[#E10600]'
+                              : hw.connected
+                              ? 'text-zinc-100'
+                              : 'text-zinc-500'
+                          }`}
+                        />
+                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${dotColor}`} />
+                        <span className="hidden 2xl:inline text-[10px] font-bold text-zinc-300">
+                          {shortLabel}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </span>
               </button>
 
               {showSystemMenu &&

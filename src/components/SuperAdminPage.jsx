@@ -413,7 +413,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         setErrorMsg(res.message || 'No se pudo actualizar la rutina.');
         return;
       }
-      setFeedback(res.message || 'Rutina actualizada en public.member_routines ✓');
+      setFeedback(res.message || 'Rutina actualizada en la nube ✓');
       setSelectedRoutine(null);
       setRoutineDraft(null);
       await loadDashboard();
@@ -739,7 +739,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-black uppercase tracking-wider text-white">
-                Gimnasios y Sucursales (public.gyms)
+                Gimnasios y Sucursales
               </h2>
               <button
                 type="button"
@@ -1189,7 +1189,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-black uppercase tracking-wider text-white">
-                    Usuarios y NIPs (public.members & public.gym_coaches)
+                    Usuarios y NIPs (Socios y Staff)
                   </h2>
                   <p className="text-[11px] text-zinc-400">
                     Mostrando {combinedUsers.length} registro(s) ·{' '}
@@ -1307,7 +1307,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         {activeTab === 'revenue' && (
           <section className="space-y-3">
             <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Ingresos Globales en Tiempo Real (public.gym_transactions)
+              Ingresos Globales en Tiempo Real
             </h2>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-2xl border border-emerald-500/30 bg-[#141417] p-3.5">
@@ -1328,7 +1328,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
 
             {revenueStats.branches.length === 0 ? (
               <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-6 text-center text-xs text-zinc-400">
-                Aún no hay transacciones en <span className="font-mono">public.gym_transactions</span>.
+                Aún no hay transacciones registradas.
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1449,7 +1449,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
             <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-1.5">
-                  <LifeBuoy className="h-4 w-4 text-[#DC2626]" /> Tickets de Soporte (public.support_tickets)
+                  <LifeBuoy className="h-4 w-4 text-[#DC2626]" /> Tickets de Soporte
                 </h2>
                 <div className="flex flex-wrap gap-1">
                   {['Todos', 'Abierto', 'En proceso', 'Resuelto'].map((st) => (
@@ -1531,7 +1531,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                   })}
                 {tickets.length === 0 && (
                   <p className="text-xs text-zinc-500 py-3 text-center">
-                    Sin tickets en public.support_tickets.
+                    Sin tickets de soporte pendientes.
                   </p>
                 )}
               </div>
@@ -1583,7 +1583,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
             <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
               <h3 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
                 <Dumbbell className="h-4 w-4 text-[#DC2626]" /> Catálogo Global de Ejercicios (
-                {exercises.length} en public.gym_exercises)
+                {exercises.length} ejercicios)
               </h3>
               <form onSubmit={handleSaveNewExercise} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                 <input
@@ -1686,7 +1686,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         {activeTab === 'seasons' && (
           <section className="space-y-3">
             <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Temporadas y Premios (public.streak_roulettes)
+              Temporadas y Premios
             </h2>
             <form
               onSubmit={handleSaveSeason}
@@ -1822,7 +1822,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         {activeTab === 'vip' && (
           <section className="space-y-3">
             <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Skins VIP y Múltiples Rutinas (public.members)
+              Skins VIP y Múltiples Rutinas
             </h2>
 
             <div className="relative">

@@ -85,16 +85,16 @@ export default function UsbReaderPanel({
 
   return (
     <section
-      className={`rounded-2xl border border-[#27272A] bg-[#111114] ${
+      className={`rounded-2xl border border-zinc-200 bg-white text-zinc-900 shadow-sm ${
         compact ? 'p-4 sm:p-5' : 'p-5 sm:p-6'
       } space-y-4`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="text-base font-bold text-white flex items-center gap-2">
+          <h3 className="text-base font-bold text-zinc-900 flex items-center gap-2">
             <Usb className="h-5 w-5 text-[#E10600]" /> Lector DigitalPersona U.are.U 4500 (USB HID)
           </h3>
-          <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
+          <p className="text-xs sm:text-sm text-zinc-600 mt-0.5">
             El lector U.are.U 4500 opera de forma nativa por USB HID / DPFP SDK (sin puerto COM; el puerto COM es únicamente para el torniquete).
           </p>
         </div>
@@ -102,13 +102,13 @@ export default function UsbReaderPanel({
         <span
           className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
             isConnected
-              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-              : 'border-[#27272A] bg-[#09090B] text-zinc-300'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : 'border-zinc-200 bg-slate-50 text-zinc-700'
           }`}
         >
           {isConnected ? (
             <>
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />{' '}
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />{' '}
               {nativeWindowsActive ? 'Conectado (Nativo U.are.U 4500)' : `Conectado (${lastResult?.puerto || savedPort})`}
             </>
           ) : (
@@ -121,7 +121,7 @@ export default function UsbReaderPanel({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+          <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
             Selector rápido de puerto
           </label>
           <select
@@ -131,7 +131,7 @@ export default function UsbReaderPanel({
                 setPortInput(e.target.value);
               }
             }}
-            className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2.5 text-sm font-semibold text-white focus:border-[#E10600] focus:outline-none"
+            className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm font-semibold text-zinc-900 focus:border-[#E10600] focus:outline-none"
           >
             <option value="AUTO">AUTO (Recomendado)</option>
             <option value="COM1">COM1</option>
@@ -146,7 +146,7 @@ export default function UsbReaderPanel({
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+          <label className="block text-xs font-semibold text-zinc-700 mb-1.5">
             Puerto USB / COM (manual o detectado)
           </label>
           <input
@@ -154,14 +154,14 @@ export default function UsbReaderPanel({
             value={portInput}
             onChange={(e) => setPortInput(e.target.value)}
             placeholder="Ej. COM3, COM7 o /dev/ttyUSB0"
-            className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
+            className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
           />
         </div>
       </div>
 
       {/* Detected ports quick chips */}
       <div className="space-y-1.5">
-        <div className="text-xs font-semibold text-zinc-400">Puertos disponibles:</div>
+        <div className="text-xs font-semibold text-zinc-600">Puertos disponibles:</div>
         <div className="flex flex-wrap gap-1.5">
           {detectedPorts.map((item) => {
             const p = item.port || item;
@@ -175,8 +175,8 @@ export default function UsbReaderPanel({
                   selected
                     ? 'border-[#E10600] bg-[#E10600] text-white'
                     : item.hardwareDetected
-                    ? 'border-zinc-500 bg-[#09090B] text-white hover:border-[#E10600]'
-                    : 'border-[#27272A] bg-[#09090B] text-zinc-400 hover:border-zinc-500'
+                    ? 'border-zinc-400 bg-white text-zinc-900 hover:border-[#E10600]'
+                    : 'border-zinc-200 bg-slate-50 text-zinc-600 hover:border-zinc-400'
                 }`}
               >
                 {p}
@@ -192,7 +192,7 @@ export default function UsbReaderPanel({
           type="button"
           disabled={isDetecting}
           onClick={handleDetect}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-zinc-200 hover:border-zinc-500 disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-zinc-800 hover:border-zinc-400 disabled:opacity-50 cursor-pointer"
         >
           <RefreshCw className={`h-4 w-4 ${isDetecting ? 'animate-spin' : ''}`} />
           {isDetecting ? 'Detectando...' : 'Detectar puertos disponibles'}
@@ -202,7 +202,7 @@ export default function UsbReaderPanel({
           type="button"
           disabled={isSaving}
           onClick={handleSave}
-          className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:border-zinc-500 disabled:opacity-50 transition cursor-pointer"
+          className="rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-bold text-zinc-900 hover:border-zinc-400 disabled:opacity-50 transition cursor-pointer"
         >
           {isSaving ? 'Guardando...' : 'Guardar puerto'}
         </button>
@@ -221,8 +221,8 @@ export default function UsbReaderPanel({
         <div
           className={`rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm font-medium ${
             isConnected
-              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
-              : 'border-[#27272A] border-dashed bg-[#09090B] text-zinc-200'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-zinc-300 border-dashed bg-slate-50 text-zinc-700'
           }`}
         >
           <strong>{isConnected ? 'Estado: Conectado — ' : 'Estado: Sin respuesta — '}</strong>

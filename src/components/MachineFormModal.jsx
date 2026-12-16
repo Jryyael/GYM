@@ -84,12 +84,12 @@ export default function MachineFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-[2px] p-4">
-      <div className="w-full max-w-xl rounded-2xl border border-[#27272A] bg-[#111114] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
-        <div className="flex items-center justify-between border-b border-[#27272A] px-6 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-xl rounded-2xl border border-zinc-200 bg-white text-zinc-900 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+        <div className="flex items-center justify-between border-b border-zinc-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
             <Dumbbell className="h-5 w-5 text-[#E10600]" />
-            <h3 className="text-base font-bold text-white">
+            <h3 className="text-base font-bold text-zinc-900">
               {isEditing
                 ? `Editar ${machine.name || machine.nombre}`
                 : 'Agregar Máquina / Equipo'}
@@ -98,7 +98,7 @@ export default function MachineFormModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-[#1E1E24] hover:text-white cursor-pointer"
+            className="rounded-lg p-1.5 text-zinc-500 hover:bg-slate-100 hover:text-zinc-900 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -106,13 +106,13 @@ export default function MachineFormModal({
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           {error && (
-            <div className="rounded-xl border border-red-500/40 bg-red-950/30 px-4 py-2.5 text-sm font-medium text-red-200">
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-medium text-red-700">
               {error}
             </div>
           )}
 
           <div>
-            <label className="block text-sm font-semibold text-zinc-200 mb-1.5">
+            <label className="block text-sm font-semibold text-zinc-700 mb-1.5">
               Nombre del equipo o estación *
             </label>
             <input
@@ -120,19 +120,19 @@ export default function MachineFormModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Ej. Caminadora Pro, Rack de Sentadilla, Prensa 45°"
-              className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-base text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
+              className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-base text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div className="sm:col-span-2">
-              <label className="block text-sm font-semibold text-zinc-200 mb-1.5">
+              <label className="block text-sm font-semibold text-zinc-700 mb-1.5">
                 Categoría *
               </label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm font-semibold text-white focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-zinc-900 focus:border-[#E10600] focus:outline-none"
               >
                 {GYM_MACHINE_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -143,7 +143,7 @@ export default function MachineFormModal({
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-zinc-200 mb-1.5">
+              <label className="block text-sm font-semibold text-zinc-700 mb-1.5">
                 Cantidad *
               </label>
               <input
@@ -152,20 +152,20 @@ export default function MachineFormModal({
                 max={99}
                 value={quantity}
                 onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
-                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div className="sm:col-span-2">
-              <label className="block text-sm font-semibold text-zinc-200 mb-1.5">
+              <label className="block text-sm font-semibold text-zinc-700 mb-1.5">
                 Estado del equipo
               </label>
               <select
                 value={isActive ? 'activa' : 'mantenimiento'}
                 onChange={(e) => setIsActive(e.target.value === 'activa')}
-                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm font-semibold text-white focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-zinc-900 focus:border-[#E10600] focus:outline-none"
               >
                 <option value="activa">Disponible</option>
                 <option value="mantenimiento">En mantenimiento</option>
@@ -173,7 +173,7 @@ export default function MachineFormModal({
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-zinc-200 mb-1.5">
+              <label className="block text-sm font-semibold text-zinc-700 mb-1.5">
                 Orden de visualización
               </label>
               <input
@@ -182,13 +182,13 @@ export default function MachineFormModal({
                 max={9999}
                 value={sortOrder}
                 onChange={(e) => setSortOrder(Math.max(0, Number(e.target.value) || 0))}
-                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm font-mono text-white focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm font-mono text-zinc-900 focus:border-[#E10600] focus:outline-none"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-sm font-semibold text-zinc-200 mb-1.5">
+            <label className="block text-sm font-semibold text-zinc-700 mb-1.5">
               Notas técnicas o descripción (opcional)
             </label>
             <textarea
@@ -196,15 +196,15 @@ export default function MachineFormModal({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Ej. Capacidad 150 kg, cable revisado en enero, incluye agarre neutro..."
-              className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
+              className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#27272A]">
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-zinc-200">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2.5 text-sm font-semibold text-zinc-300 hover:border-zinc-500 hover:text-white cursor-pointer"
+              className="rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-700 hover:border-zinc-400 hover:text-zinc-900 cursor-pointer"
             >
               Cancelar
             </button>

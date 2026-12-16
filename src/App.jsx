@@ -130,9 +130,11 @@ import {
 import {
   DEFAULT_GYM_ID,
   buildPortalAccessWhatsApp,
+  clearAllLocalBrowserCache,
   clearStaffSession,
   createEmptyMobilePortalState,
   formatMXN,
+  getLocalResetEpoch,
   loadGymState,
   loadOperatorLock,
   loadPortalSession,
@@ -148,7 +150,9 @@ import {
   savePosCart,
   saveScopedGymDatabase,
   saveStaffSession,
+  setLocalResetEpoch,
 } from './utils/storage';
+import { initSessionPublicIp, setAuditCloudPublisher } from './utils/auditClient';
 import { resolveTenantRoute } from './utils/tenantRouting';
 import {
   bulkUpsertMembersToCloud,
@@ -156,11 +160,13 @@ import {
   closeShiftResetCloudOccupancyAndRoutines,
   createCoachRequestInCloud,
   deleteGymExpenseInCloud,
+  deleteMemberFromCloud,
   deleteOrDeactivateProductInCloud,
   deleteStreakRouletteInCloud,
   ensureValidUuid,
   fetchCoachesFromCloud,
   fetchGymBrandingFromCloud,
+  fetchGymResetEpochFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
   fetchStreakRoulettesFromCloud,
@@ -173,8 +179,10 @@ import {
   markRoulettePrizeDeliveredInCloud,
   pullGymDataFromCloud,
   pushOperationToSupabase,
+  resetDatabaseZeroCloudAndLocal,
   resetSeasonStreaksInCloud,
   resolveBrandingGymId,
+  resolveCanonicalGymId,
   resolveCoachRequestInCloud,
   resolveGymBySlugOrIdFromCloud,
   saveCachedGymBranding,
@@ -186,6 +194,7 @@ import {
   syncGymStateToCloud,
   updateMemberPhoneInCloud,
   updateMemberProfileInCloud,
+  upsertAuditEventToCloud,
   upsertCoachInCloud,
   upsertGymExpenseInCloud,
   upsertGymExpensesBatchInCloud,
@@ -199,12 +208,15 @@ import {
 } from './services/syncEngine';
 import {
   cleanupOfflineQueueOnBoot,
+  clearSyncQueue,
   enqueueSyncOperation,
   loadConnectivityMode,
   loadMembersAndFingerprintsFromIndexedDB,
   loadSyncQueue,
   loadSyncQueueFromIndexedDB,
   mirrorMembersAndFingerprintsToIndexedDB,
+  purgeAllIndexedDBData,
+  removeMemberFromIndexedDB,
   removeSyncedOperations,
   saveConnectivityMode,
   saveSyncQueue,
@@ -402,7 +414,15 @@ export default function App() {
   const showSplashRef = React.useRef(true);
   showSplashRef.current = gymState.gymConfig?.mostrarPantallazo !== false;
 
-  const activeGymId = gymState.gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const activeGymId = resolveCanonicalGymId(
+    gymState.gymConfig?.gym_id || staffSession?.gym_id || DEFAULT_GYM_ID
+  );
+  const [bootEpochChecked, setBootEpochChecked] = useState(
+    () =>
+      initialRoute.mode === 'portal' ||
+      initialRoute.mode === 'superadmin' ||
+      !isSupabaseConfigured()
+  );
   const endpointConfig = getApiEndpointsConfig();
   const cloudConfigured = Boolean(endpointConfig.cloudApiOrigin || endpointConfig.supabaseConfigured);
   const isOfflineEffective =
@@ -413,6 +433,16 @@ export default function App() {
 
   useEffect(() => {
     setApiGymId(activeGymId);
+  }, [activeGymId]);
+
+  // Registrar publicador no bloqueante de auditoría en public.movements y capturar IP pública 1 vez por sesión
+  useEffect(() => {
+    initSessionPublicIp().catch(() => {});
+    setAuditCloudPublisher((entry) => {
+      if (!isSupabaseConfigured()) return Promise.resolve({ ok: false });
+      return upsertAuditEventToCloud(entry, entry?.gym_id || activeGymId);
+    });
+    return () => setAuditCloudPublisher(null);
   }, [activeGymId]);
 
   useEffect(() => {
@@ -1043,21 +1073,40 @@ export default function App() {
 
   const mergeCloudDataIntoState = useCallback((cloudData) => {
     if (!cloudData?.ok) return;
+    const pendingQueue = loadSyncQueue();
+    const pendingMemberIds = new Set();
+    for (const op of pendingQueue) {
+      if (!op) continue;
+      const isMemberOp =
+        op.table === 'members' ||
+        ['CREATE_MEMBER', 'UPDATE_MEMBER', 'UPDATE_FINGERPRINT', 'RENEW_MEMBER', 'LOG_MEMBER_WEIGHT', 'LOG_EXERCISE'].includes(op.type);
+      if (!isMemberOp) continue;
+      const candidateId =
+        op.payload?.id ||
+        op.payload?.memberId ||
+        op.payload?.member?.id ||
+        op.payload?.memberSnapshot?.id;
+      if (candidateId) pendingMemberIds.add(String(candidateId));
+    }
+
     commitGymState((prev) => {
-      const nextMembers =
-        Array.isArray(cloudData.members) && cloudData.members.length > 0
-          ? (() => {
-              const merged = new Map(cloudData.members.map((m) => [m.id, m]));
-              for (const lm of prev.members || []) {
-                if (!lm?.id) continue;
-                const cm = merged.get(lm.id);
-                if (!cm || (lm.updated_at && (!cm.updated_at || lm.updated_at > cm.updated_at))) {
-                  merged.set(lm.id, lm);
-                }
+      const nextMembers = Array.isArray(cloudData.members)
+        ? (() => {
+            const merged = new Map(cloudData.members.map((m) => [m.id, m]));
+            for (const lm of prev.members || []) {
+              if (!lm?.id) continue;
+              const lmId = String(lm.id);
+              const cm = merged.get(lm.id);
+              // Reemplazo seguro: solo conservar miembros locales ausentes en la nube si aún están pendientes en syncQueue
+              if (!cm && pendingMemberIds.has(lmId)) {
+                merged.set(lm.id, lm);
+              } else if (cm && pendingMemberIds.has(lmId) && lm.updated_at && (!cm.updated_at || lm.updated_at > cm.updated_at)) {
+                merged.set(lm.id, lm);
               }
-              return Array.from(merged.values());
-            })()
-          : prev.members;
+            }
+            return Array.from(merged.values());
+          })()
+        : prev.members;
       const nextLogs =
         Array.isArray(cloudData.accessLogs) && cloudData.accessLogs.length > 0
           ? (() => {
@@ -1239,9 +1288,55 @@ export default function App() {
   }, [activeGymId, connectivityMode, mergeCloudDataIntoState]);
   runCloudQueueWorkerRef.current = runCloudQueueWorker;
 
-  // Flush queued items immediately when online or every 15 seconds until queue empties
+  // Paso 1 estricto al arrancar: verificar reset_epoch en public.gyms.hardware_config ANTES de vaciar syncQueue o hidratar IndexedDB
+  useEffect(() => {
+    if (portalMode || jriCommandMode || !tenantLookupDone || tenantNotFound) {
+      return undefined;
+    }
+    if (isOfflineEffective || !isSupabaseConfigured() || !navigatorOnline) {
+      setBootEpochChecked(true);
+      return undefined;
+    }
+    let active = true;
+    fetchGymResetEpochFromCloud(activeGymId)
+      .then(async (res) => {
+        if (!active) return;
+        const remoteEpoch = Number(res?.resetEpoch) || 0;
+        const localEpoch = getLocalResetEpoch(activeGymId);
+        if (remoteEpoch > localEpoch) {
+          clearSyncQueue();
+          await clearAllLocalBrowserCache(activeGymId, { preserveResetEpoch: true });
+          setLocalResetEpoch(activeGymId, remoteEpoch);
+          setPendingSyncCount(0);
+          commitGymState((prev) => {
+            const freshZero = resetSystemToZero({
+              ...prev,
+              gymConfig: { ...(prev?.gymConfig || {}), gym_id: activeGymId },
+            });
+            return {
+              ...freshZero,
+              gymConfig: { ...(freshZero.gymConfig || {}), gym_id: activeGymId },
+            };
+          });
+          setCloudSyncBanner({
+            ok: true,
+            message: '🔄 Base reiniciada en la nube: caché local y cola anterior purgadas.',
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setBootEpochChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [portalMode, jriCommandMode, tenantLookupDone, tenantNotFound, activeGymId, isOfflineEffective, navigatorOnline, commitGymState]);
+
+  // Flush queued items immediately when online (solo DESPUÉS de validar reset_epoch)
   useEffect(() => {
     if (
+      !bootEpochChecked ||
       connectivityMode === 'offline' ||
       !navigatorOnline ||
       !isSupabaseConfigured() ||
@@ -1254,11 +1349,11 @@ export default function App() {
       runCloudQueueWorker({ reason: 'interval_15s' });
     }, 15000);
     return () => clearInterval(timer);
-  }, [connectivityMode, navigatorOnline, pendingSyncCount, runCloudQueueWorker]);
+  }, [bootEpochChecked, connectivityMode, navigatorOnline, pendingSyncCount, runCloudQueueWorker]);
 
   // Real-time cloud pull on boot + Supabase Realtime subscription (PC recepción/admin; /mi-gym usa su propio canal 100% cloud)
   useEffect(() => {
-    if (portalMode || jriCommandMode || isOfflineEffective || !isSupabaseConfigured() || !tenantLookupDone || tenantNotFound) {
+    if (!bootEpochChecked || portalMode || jriCommandMode || isOfflineEffective || !isSupabaseConfigured() || !tenantLookupDone || tenantNotFound) {
       return undefined;
     }
     let active = true;
@@ -1339,7 +1434,19 @@ export default function App() {
       if (!remoteSnapshot || typeof remoteSnapshot !== 'object') return;
       if (remoteSnapshot.__tableChange) {
         const { table, newRow } = remoteSnapshot;
-        if (table === 'members' && newRow?.id) {
+        if (table === 'members' && remoteSnapshot.eventType === 'DELETE') {
+          const deletedId = String(remoteSnapshot.oldRow?.id || newRow?.id || '').trim();
+          if (deletedId) {
+            commitGymState((prev) => ({
+              ...prev,
+              members: (prev.members || []).filter((m) => String(m.id) !== deletedId),
+              memberFingerprints: (prev.memberFingerprints || []).filter(
+                (fp) => String(fp.member_id || '') !== deletedId
+              ),
+            }));
+            removeMemberFromIndexedDB(activeGymId, deletedId);
+          }
+        } else if (table === 'members' && newRow?.id) {
           const hydrated = hydrateMemberFromSupabaseRow(newRow);
           commitGymState((prev) => {
             const exists = (prev.members || []).some((m) => m.id === hydrated.id);
@@ -1564,9 +1671,9 @@ export default function App() {
     };
   }, []);
 
-  // Local-First boot hydration from IndexedDB (`members`, `member_fingerprints`, `sync_queue`) — solo PC recepción/admin
+  // Local-First boot hydration from IndexedDB (`members`, `member_fingerprints`, `sync_queue`) — solo después de verificar reset_epoch
   useEffect(() => {
-    if (portalMode) return undefined;
+    if (portalMode || !bootEpochChecked) return undefined;
     let active = true;
     loadMembersAndFingerprintsFromIndexedDB(activeGymId).then(({ members, memberFingerprints }) => {
       if (!active) return;
@@ -1624,7 +1731,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [portalMode, activeGymId, commitGymState]);
+  }, [portalMode, bootEpochChecked, activeGymId, commitGymState]);
 
   // Preload & sync indexed biometric templates into RAM & IndexedDB (isolated strictly to Reception/Admin window)
   useEffect(() => {
@@ -2149,6 +2256,55 @@ export default function App() {
     commitGymState(fresh);
     setSplashDisplay(null);
     showToast('Sistema reiniciado en ceros (Modo Producción Real).');
+  };
+
+  const handleClearLocalBrowserCache = async () => {
+    clearSyncQueue();
+    await clearAllLocalBrowserCache(activeGymId, { preserveResetEpoch: true });
+    setPendingSyncCount(0);
+    const fresh = resetSystemToZero(gymStateRef.current);
+    commitGymState({
+      ...fresh,
+      gymConfig: { ...(fresh.gymConfig || {}), gym_id: activeGymId },
+    });
+    if (!isOfflineEffective && isSupabaseConfigured()) {
+      const refreshed = await pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug });
+      if (refreshed?.ok) {
+        mergeCloudDataIntoState(refreshed);
+        showToast('Caché local limpiada y datos recargados limpiamente desde Supabase ✓');
+        return { ok: true, message: 'Caché local limpiada y sincronizada desde la nube ✓' };
+      }
+    }
+    showToast('Caché local de este navegador limpiada ✓');
+    return { ok: true, message: 'Caché local de este navegador limpiada ✓' };
+  };
+
+  const handleResetDatabaseCloudAndLocal = async () => {
+    if (!isAdmin) {
+      return { ok: false, message: 'Solo Administrador puede reiniciar la base de datos en cero.' };
+    }
+    const res = await resetDatabaseZeroCloudAndLocal(activeGymId);
+    if (!res?.ok) {
+      showToast({
+        message: res?.message || 'Error al reiniciar base de datos en Supabase.',
+        variant: 'error',
+        durationMs: 6000,
+      });
+      return res;
+    }
+    setPendingSyncCount(0);
+    const fresh = resetSystemToZero({
+      ...gymStateRef.current,
+      gymConfig: { ...(gymStateRef.current?.gymConfig || {}), gym_id: activeGymId },
+    });
+    commitGymState({
+      ...fresh,
+      gymConfig: { ...(fresh.gymConfig || {}), gym_id: activeGymId },
+    });
+    setSplashDisplay(null);
+    setCloudSyncBanner({ ok: true, message: res.message });
+    showToast(res.message);
+    return res;
   };
 
   const syncOrQueueOperation = async (type, payload, remoteCallFn) => {
@@ -4871,7 +5027,7 @@ export default function App() {
   return (
     <div
       style={theme?.cssVars}
-      className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-[#09090B] text-white"
+      className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-slate-50 text-zinc-900"
     >
       {superAdminImpersonate && (
         <div className="bg-[#09090B] text-white border-b border-[#DC2626] px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -5054,7 +5210,7 @@ export default function App() {
             activeUser={activeUser}
             liveOccupancy={liveOccupancy}
             liveCapacity={GYM_CAPACITY}
-            currentShift={detectShiftFromDate()}
+            currentShift={resolvedHeaderShift}
             cashShiftSession={gymState.cashShiftSession}
             onOpenCashShift={handleOpenCashShift}
             isAdmin={isAdmin}
@@ -5223,8 +5379,30 @@ export default function App() {
               }
             }}
             onProbeUsb={handleTestUsbReader}
-            onDeleteMember={(memberId) => {
+            onDeleteMember={async (memberId) => {
+              if (!memberId) return;
+              if (!isOfflineEffective && isSupabaseConfigured()) {
+                const cloudRes = await deleteMemberFromCloud(memberId);
+                if (!cloudRes?.ok) {
+                  setCloudSyncBanner({
+                    ok: false,
+                    code: cloudRes?.errorCode || 'DELETE_RLS',
+                    message:
+                      cloudRes?.message ||
+                      'No se pudo eliminar el socio en Supabase (verifica políticas RLS).',
+                  });
+                  showToast({
+                    message:
+                      cloudRes?.message ||
+                      'Error/RLS al borrar en Supabase: el socio no fue eliminado de la nube.',
+                    variant: 'error',
+                    durationMs: 6000,
+                  });
+                  return;
+                }
+              }
               deleteNativeMemberFingerprint(memberId);
+              await removeMemberFromIndexedDB(activeGymId, memberId);
               const ok = applyServiceTransition(deleteGymMember, memberId);
               if (ok && backendOnline) backendSync.deleteMember(memberId);
             }}
@@ -5288,7 +5466,7 @@ export default function App() {
             onPosCartChange={setPosCart}
             theme={theme}
             activeUser={activeUser}
-            currentShift={detectShiftFromDate()}
+            currentShift={resolvedHeaderShift}
             cashShiftSession={gymState.cashShiftSession}
             isAdmin={isAdmin}
             canViewCharts={canViewCharts}
@@ -5516,10 +5694,12 @@ export default function App() {
             expenses={gymState.expenses}
             gymExpenses={scopedGymExpenses}
             shiftHistory={gymState.shiftHistory}
+            auditTrail={gymState.auditTrail}
             renewals={scopedRenewals}
             accessLogs={scopedAccessLogs}
             members={scopedMembers}
             theme={theme}
+            activeUser={activeUser}
             isAdmin={isAdmin}
             isCashOpen={isHeaderCashOpen}
             onImportMembersBulk={handleImportMembersBulk}
@@ -5655,6 +5835,8 @@ export default function App() {
             onTestTurnstileUsb={handleTestTurnstileUsb}
             onImportMembersBulk={handleImportMembersBulk}
             onResetSystemToZero={handleResetSystemToZero}
+            onClearLocalCache={handleClearLocalBrowserCache}
+            onResetDatabaseCloudAndLocal={handleResetDatabaseCloudAndLocal}
           />
         )}
       </main>

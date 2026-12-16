@@ -185,16 +185,16 @@ export default function CoachWarmupBanner({
   return (
     <div
       role="note"
-      className="rounded-2xl border border-amber-500/30 bg-[#111114] px-4 py-3 text-xs text-zinc-200 flex items-start gap-2.5"
+      className="rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-zinc-800 flex items-start gap-2.5 shadow-sm"
     >
-      <span className="h-7 w-7 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0 mt-0.5">
+      <span className="h-7 w-7 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0 mt-0.5">
         <Flame className="h-4 w-4 text-[#E10600]" />
       </span>
       <div className="min-w-0 leading-relaxed">
-        <div className="text-[10px] font-black uppercase tracking-widest text-amber-400 mb-0.5">
+        <div className="text-[10px] font-black uppercase tracking-widest text-amber-800 mb-0.5">
           Aviso del Coach Osvaldo Sánchez · Calentamiento y Seguridad
         </div>
-        <p className="text-zinc-300 font-medium">{warmupText}</p>
+        <p className="text-zinc-700 font-medium">{warmupText}</p>
       </div>
     </div>
   );

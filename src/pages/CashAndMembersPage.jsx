@@ -157,7 +157,8 @@ export default function CashAndMembersPage({
     [activeMembershipPlans, gymConfig?.preciosPlanes]
   );
   const autoShiftInfo = resolveAutoShiftInfo({ cashShiftSession, currentShift });
-  const resolvedShift = autoShiftInfo.detectedShift;
+  const resolvedShift =
+    autoShiftInfo.previousOpenShift || currentShift || autoShiftInfo.detectedShift;
   const previousOpenShift = autoShiftInfo.previousOpenShift;
   const isCashOpen = cashShiftSession ? cashShiftSession.isOpen !== false : true;
   const horario = gymConfig?.horarioOperacion || { apertura: '06:00', cierre: '22:00' };
@@ -860,19 +861,19 @@ export default function CashAndMembersPage({
         pendingPaymentNotices.map((notice) => (
           <div
             key={notice.id}
-            className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 space-y-2.5"
+            className="rounded-xl border border-zinc-200 bg-slate-50 p-3.5 space-y-2.5"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-sm font-bold text-white truncate">
+                <div className="text-sm font-bold text-zinc-900 truncate">
                   {notice.memberNombre}
                 </div>
-                <div className="text-xs text-zinc-400">
-                  {notice.tarifa} · {notice.metodoPago} · Pasa: <strong className="text-zinc-200">{notice.cuandoPaga}</strong>{' '}
+                <div className="text-xs text-zinc-600">
+                  {notice.tarifa} · {notice.metodoPago} · Pasa: <strong className="text-zinc-900">{notice.cuandoPaga}</strong>{' '}
                   ({notice.horaLlegada})
                 </div>
               </div>
-              <span className="font-mono text-sm font-black text-white shrink-0">
+              <span className="font-mono text-sm font-black text-zinc-900 shrink-0">
                 {formatMXN(notice.montoMXN)}
               </span>
             </div>
@@ -910,7 +911,7 @@ export default function CashAndMembersPage({
               <button
                 type="button"
                 onClick={() => onCancelPaymentNotice?.(notice.id)}
-                className="whitespace-nowrap rounded-lg border border-[#27272A] bg-[#18181B] px-2.5 py-1.5 text-xs font-semibold text-zinc-300 hover:border-zinc-500 hover:text-white cursor-pointer"
+                className="whitespace-nowrap rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 hover:border-zinc-950 hover:text-zinc-950 cursor-pointer"
               >
                 Rechazar
               </button>
@@ -950,22 +951,22 @@ export default function CashAndMembersPage({
           return (
             <div
               key={req.id}
-              className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 space-y-2.5"
+              className="rounded-xl border border-zinc-200 bg-slate-50 p-3.5 space-y-2.5"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-sm font-extrabold text-white truncate">
+                  <div className="text-sm font-extrabold text-zinc-900 truncate">
                     {memberDisplayName}
                   </div>
-                  <div className="text-xs font-semibold text-zinc-400">
-                    <span className="font-mono font-bold text-zinc-200">{reqTypeLabel}</span>
+                  <div className="text-xs font-semibold text-zinc-600">
+                    <span className="font-mono font-bold text-zinc-900">{reqTypeLabel}</span>
                     {reqPhoneDigits ? ` · Tel. ${reqPhoneDigits}` : ''}
                   </div>
                   {reqNotes && (
-                    <div className="text-xs text-zinc-400 mt-0.5 italic">"{reqNotes}"</div>
+                    <div className="text-xs text-zinc-600 mt-0.5 italic">"{reqNotes}"</div>
                   )}
                 </div>
-                <span className="rounded-full border border-[#E10600]/40 bg-[#E10600]/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-red-300 shrink-0">
+                <span className="rounded-full border border-red-300 bg-red-50 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-red-700 shrink-0">
                   Pendiente
                 </span>
               </div>
@@ -974,7 +975,7 @@ export default function CashAndMembersPage({
                   href={waHref}
                   target="_blank"
                   rel="noreferrer"
-                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-600/30"
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   Abrir WhatsApp
@@ -992,7 +993,7 @@ export default function CashAndMembersPage({
                 <button
                   type="button"
                   onClick={() => onResolveFrequencyRequest?.(req.id, 'atendida')}
-                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#18181B] px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-zinc-500 hover:text-white cursor-pointer"
+                  className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:border-zinc-950 cursor-pointer"
                 >
                   <Check className="h-3.5 w-3.5" />
                   Marcar como Atendida
@@ -1006,17 +1007,17 @@ export default function CashAndMembersPage({
   );
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-4">
-      {/* Cabecera Limpia de Mostrador (Etapa 2: 3 Botones Grandes de Acción Inmediata) */}
+    <div className="w-full max-w-full overflow-x-hidden space-y-4 text-zinc-900">
+      {/* Cabecera Limpia de Mostrador (3 Botones Grandes de Acción Inmediata) */}
       {sectionView === 'membresias' && (
-        <section className="rounded-2xl border border-[#27272A] bg-[#111114] p-4 sm:p-5 space-y-4">
+        <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="inline-flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-[#E10600]">
                 <span className="h-2 w-2 rounded-full bg-[#E10600]" />
                 <span>Mostrador de Recepción · Turno {resolvedShift}</span>
               </div>
-              <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight mt-0.5">
+              <h1 className="text-xl sm:text-2xl font-black text-zinc-900 tracking-tight mt-0.5">
                 Recepción y Control de Socios
               </h1>
             </div>
@@ -1024,7 +1025,7 @@ export default function CashAndMembersPage({
             <button
               type="button"
               onClick={() => setShowGymQrModal(true)}
-              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs font-bold text-zinc-300 hover:border-zinc-500 hover:text-white transition cursor-pointer"
+              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 transition cursor-pointer"
             >
               <QrCode className="h-3.5 w-3.5 text-[#E10600] shrink-0" />
               <span>QR Portal (/mi-gym)</span>
@@ -1038,7 +1039,7 @@ export default function CashAndMembersPage({
                 setEditingMember(null);
                 setShowMemberModal(true);
               }}
-              className="min-h-[58px] w-full flex items-center justify-center gap-2.5 rounded-xl bg-[#E10600] px-5 py-3.5 text-sm sm:text-base font-black text-white shadow-lg shadow-[#E10600]/20 hover:bg-red-700 active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[58px] w-full flex items-center justify-center gap-2.5 rounded-xl bg-[#E10600] px-5 py-3.5 text-sm sm:text-base font-black text-white shadow-sm hover:bg-red-700 active:scale-[0.99] transition cursor-pointer"
             >
               <UserPlus className="h-5 w-5 shrink-0" />
               <span>+ Nuevo Socio (Alta Rápida)</span>
@@ -1047,7 +1048,7 @@ export default function CashAndMembersPage({
             <button
               type="button"
               onClick={() => onGoToCash?.()}
-              className="min-h-[58px] w-full flex items-center justify-center gap-2.5 rounded-xl border border-[#27272A] bg-[#09090B] px-5 py-3.5 text-sm sm:text-base font-black text-white hover:border-[#E10600] hover:bg-[#18181B] active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[58px] w-full flex items-center justify-center gap-2.5 rounded-xl bg-zinc-950 px-5 py-3.5 text-sm sm:text-base font-black text-white hover:bg-zinc-800 active:scale-[0.99] transition cursor-pointer"
             >
               <DollarSign className="h-5 w-5 text-[#E10600] shrink-0" />
               <span>$ Cobrar Membresía / Producto</span>
@@ -1056,7 +1057,7 @@ export default function CashAndMembersPage({
             <button
               type="button"
               onClick={() => onQuickOpenDoor?.()}
-              className="min-h-[58px] w-full flex items-center justify-center gap-2.5 rounded-xl border border-[#27272A] bg-[#09090B] px-5 py-3.5 text-sm sm:text-base font-black text-white hover:border-[#E10600] hover:bg-[#18181B] active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[58px] w-full flex items-center justify-center gap-2.5 rounded-xl border border-zinc-300 bg-white px-5 py-3.5 text-sm sm:text-base font-black text-zinc-900 hover:border-zinc-950 hover:bg-slate-50 active:scale-[0.99] transition cursor-pointer"
             >
               <DoorOpen className="h-5 w-5 text-[#E10600] shrink-0" />
               <span>Abrir Torniquete (Paso Manual)</span>
@@ -1303,17 +1304,17 @@ export default function CashAndMembersPage({
       {/* FILA 2 — En Membresías: Izq Padrón de Socios | Der Atención del Turno */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Columna Izquierda: SOCIOS Y MENSUALIDADES */}
-        <section className="lg:col-span-7 rounded-2xl border border-[#27272A] bg-[#111114] p-4 sm:p-5 space-y-4 min-w-0">
+        <section className="lg:col-span-7 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4 min-w-0">
           {/* Switch: Padrón de Socios vs Avisos de pago vs Solicitudes al Coach */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#27272A] pb-3">
-            <div className="inline-flex flex-wrap rounded-xl border border-[#27272A] bg-[#09090B] p-1 gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3">
+            <div className="inline-flex flex-wrap rounded-xl border border-zinc-200 bg-slate-50 p-1 gap-1">
               <button
                 type="button"
                 onClick={() => setMainLeftTab('socios')}
                 className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   mainLeftTab === 'socios'
                     ? 'bg-[#E10600] text-white shadow-xs'
-                    : 'text-zinc-400 hover:text-white'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 Socios ({counts.todos})
@@ -1324,7 +1325,7 @@ export default function CashAndMembersPage({
                 className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   mainLeftTab === 'avisos'
                     ? 'bg-[#E10600] text-white shadow-xs'
-                    : 'text-zinc-400 hover:text-white'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 <BellRing className="h-3.5 w-3.5" />
@@ -1336,7 +1337,7 @@ export default function CashAndMembersPage({
                 className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   mainLeftTab === 'coach_requests'
                     ? 'bg-[#E10600] text-white shadow-xs'
-                    : 'text-zinc-400 hover:text-white'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 <Dumbbell className="h-3.5 w-3.5" />
@@ -1359,7 +1360,7 @@ export default function CashAndMembersPage({
           ) : (
             <>
               <div className="relative">
-                <Search className="h-4 w-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="h-4 w-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={search}
@@ -1370,13 +1371,13 @@ export default function CashAndMembersPage({
                     }
                   }}
                   placeholder="Buscar socio por nombre, ID, teléfono o huella..."
-                  className="w-full rounded-xl border border-[#27272A] bg-[#09090B] pl-10 pr-9 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
+                  className="w-full rounded-xl border border-zinc-300 bg-white pl-10 pr-9 py-2.5 text-sm text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
                 />
                 {search && (
                   <button
                     type="button"
                     onClick={() => setSearch('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-900 cursor-pointer"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -1384,9 +1385,9 @@ export default function CashAndMembersPage({
               </div>
 
               {lastMembershipTicket && (
-                <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-200">
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
                   <span className="font-semibold">
-                    Recibo listo: <strong className="text-white">{lastMembershipTicket.socioNombre}</strong> ·{' '}
+                    Recibo listo: <strong className="text-zinc-900">{lastMembershipTicket.socioNombre}</strong> ·{' '}
                     {formatMXN(lastMembershipTicket.totalMXN)} (Vence {lastMembershipTicket.fechaVencimiento})
                   </span>
                   <button
@@ -1394,7 +1395,7 @@ export default function CashAndMembersPage({
                     onClick={() =>
                       printThermalTicket(lastMembershipTicket, gymConfig?.hardwareConfig?.printer)
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-[#09090B] px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-950 cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer shrink-0"
                   >
                     <Printer className="h-3 w-3" /> Imprimir Ticket
                   </button>
@@ -1411,7 +1412,7 @@ export default function CashAndMembersPage({
                       className={`whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-bold transition cursor-pointer ${
                         listFilter === f.id
                           ? 'border-[#E10600] bg-[#E10600] text-white'
-                          : 'border-[#27272A] bg-[#09090B] text-zinc-300 hover:border-zinc-500 hover:text-white'
+                          : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-500 hover:text-zinc-900'
                       }`}
                     >
                       {f.label} ({counts[f.id]})
@@ -1421,11 +1422,11 @@ export default function CashAndMembersPage({
               )}
 
               {filteredMembers.length === 0 ? (
-                <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-6 text-center text-sm text-zinc-500">
+                <div className="rounded-xl border border-zinc-200 bg-slate-50 p-6 text-center text-sm text-zinc-500">
                   No se encontraron socios con ese criterio.
                 </div>
               ) : (
-                <div className="divide-y divide-[#27272A] border border-[#27272A] rounded-2xl overflow-hidden max-h-[620px] overflow-y-auto bg-[#09090B]">
+                <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-2xl overflow-hidden max-h-[620px] overflow-y-auto bg-white">
                   {filteredMembers.map((m) => {
                     const isChargingThis = chargingMemberId === m.id;
                     const planName = m.plan || m.tarifaHabitual || m.tipoPlan || 'Mensualidad';
@@ -1444,7 +1445,7 @@ export default function CashAndMembersPage({
                               ? `Vencido · hace ${Math.abs(cardStatus.daysLeft)}d`
                               : 'Vencido',
                             pillClass:
-                              'border-[#E10600]/45 bg-[#E10600]/15 text-red-300',
+                              'border-red-300 bg-red-50 text-red-700',
                             dotClass: 'bg-[#E10600]',
                           }
                         : cardStatus.tier === 'por_vencer'
@@ -1454,18 +1455,18 @@ export default function CashAndMembersPage({
                                 ? 'Por vencer · Hoy'
                                 : `Por vencer · ${cardStatus.daysLeft}d`,
                             pillClass:
-                              'border-amber-500/45 bg-amber-500/15 text-amber-300',
-                            dotClass: 'bg-amber-400',
+                              'border-amber-300 bg-amber-50 text-amber-800',
+                            dotClass: 'bg-amber-500',
                           }
                         : {
                             label: `Activo · ${cardStatus.daysLeft}d`,
                             pillClass:
-                              'border-emerald-500/45 bg-emerald-500/15 text-emerald-300',
-                            dotClass: 'bg-emerald-400',
+                              'border-emerald-300 bg-emerald-50 text-emerald-800',
+                            dotClass: 'bg-emerald-500',
                           };
 
                     return (
-                      <div key={m.id} className="bg-[#111114]">
+                      <div key={m.id} className="bg-white">
                         <div
                           onClick={() => setDetailMemberId(m.id)}
                           role="button"
@@ -1476,17 +1477,17 @@ export default function CashAndMembersPage({
                               setDetailMemberId(m.id);
                             }
                           }}
-                          className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 hover:bg-[#18181B] transition cursor-pointer"
+                          className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 hover:bg-slate-50 transition cursor-pointer"
                         >
                           <div className="flex items-center gap-3.5 min-w-0 flex-1">
                             <SafeImage
                               src={m.fotoUrl}
                               fallbackLabel={m.nombre}
-                              className="h-11 w-11 rounded-xl shrink-0 border border-[#27272A]"
+                              className="h-11 w-11 rounded-xl shrink-0 border border-zinc-200"
                             />
                             <div className="min-w-0 flex-1 space-y-1">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-base font-black text-white truncate">
+                                <span className="text-base font-black text-zinc-900 truncate">
                                   {m.nombre}
                                 </span>
                                 <span
@@ -1496,12 +1497,12 @@ export default function CashAndMembersPage({
                                   {semaphoreState.label}
                                 </span>
                               </div>
-                              <div className="text-xs text-zinc-400 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-semibold">
-                                <span className="text-zinc-200 font-bold">{planName}</span>
-                                <span className="text-zinc-600">·</span>
+                              <div className="text-xs text-zinc-600 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-semibold">
+                                <span className="text-zinc-900 font-bold">{planName}</span>
+                                <span className="text-zinc-400">·</span>
                                 <span>
                                   Vence:{' '}
-                                  <strong className="font-mono text-zinc-200">
+                                  <strong className="font-mono text-zinc-900">
                                     {cardStatus.expiryISO || m.fechaVencimiento || 'Sin fecha'}
                                   </strong>
                                 </span>
@@ -1518,9 +1519,9 @@ export default function CashAndMembersPage({
                                   onQuickCheckIn(m.id);
                                 }}
                                 title="Registrar entrada / Check-in rápido"
-                                className="flex-1 sm:flex-initial min-h-[40px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2 text-xs font-bold text-white hover:border-zinc-500 cursor-pointer"
+                                className="flex-1 sm:flex-initial min-h-[40px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 cursor-pointer"
                               >
-                                <UserCheck className="h-3.5 w-3.5 text-zinc-300" />
+                                <UserCheck className="h-3.5 w-3.5 text-zinc-700" />
                                 <span>Check-in</span>
                               </button>
                             )}
@@ -1533,7 +1534,7 @@ export default function CashAndMembersPage({
                               }}
                               className={`flex-1 sm:flex-initial min-h-[40px] whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black transition cursor-pointer disabled:opacity-40 ${
                                 isChargingThis
-                                  ? 'border border-zinc-500 bg-zinc-800 text-white'
+                                  ? 'bg-zinc-950 text-white'
                                   : 'bg-[#E10600] text-white hover:bg-red-700'
                               }`}
                             >
@@ -1544,7 +1545,7 @@ export default function CashAndMembersPage({
                         </div>
 
                         {isChargingThis && isCashOpen && (
-                          <div className="border-t border-[#27272A] bg-[#09090B] px-4 py-3 space-y-2.5">
+                          <div className="border-t border-zinc-200 bg-slate-50 px-4 py-3 space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap gap-1.5">
                                 {activeMembershipPlans.map((plan) => (
@@ -1558,7 +1559,7 @@ export default function CashAndMembersPage({
                                     className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
                                       feeType === plan.name
                                         ? 'border-[#E10600] bg-[#E10600] text-white'
-                                        : 'border-[#27272A] bg-[#111114] text-zinc-300 hover:text-white'
+                                        : 'border-zinc-300 bg-white text-zinc-700 hover:text-zinc-900'
                                     }`}
                                   >
                                     {plan.name} · {plan.duration_days}d ({formatMXN(plan.price)})
@@ -1567,14 +1568,14 @@ export default function CashAndMembersPage({
                               </div>
 
                               <div className="flex items-center gap-1.5">
-                                <span className="text-xs text-zinc-400">Monto:</span>
+                                <span className="text-xs text-zinc-600">Monto:</span>
                                 <input
                                   type="number"
                                   min={10}
                                   disabled={!isAdmin}
                                   value={amount}
                                   onChange={(e) => setAmount(e.target.value)}
-                                  className="w-20 rounded-lg border border-[#27272A] bg-[#111114] px-2 py-1 text-xs font-mono font-bold text-white disabled:opacity-60"
+                                  className="w-20 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-xs font-mono font-bold text-zinc-900 disabled:opacity-60"
                                 />
                               </div>
                             </div>
@@ -1588,8 +1589,8 @@ export default function CashAndMembersPage({
                                     onClick={() => setPayMethod(pm)}
                                     className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
                                       payMethod === pm
-                                        ? 'border-white bg-white text-[#09090B]'
-                                        : 'border-[#27272A] bg-[#111114] text-zinc-400 hover:text-white'
+                                        ? 'border-zinc-950 bg-zinc-950 text-white'
+                                        : 'border-zinc-300 bg-white text-zinc-700 hover:text-zinc-900'
                                     }`}
                                   >
                                     {pm}
@@ -1598,7 +1599,7 @@ export default function CashAndMembersPage({
                               </div>
 
                               <div className="flex flex-wrap items-center gap-2">
-                                <label className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#111114] px-2.5 py-1 text-[11px] font-semibold text-zinc-300 cursor-pointer">
+                                <label className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-700 cursor-pointer">
                                   <input
                                     type="checkbox"
                                     checked={autoPrintMembership}
@@ -1620,7 +1621,7 @@ export default function CashAndMembersPage({
                                     setLastMembershipTicket(previewTicket);
                                     printThermalTicket(previewTicket, gymConfig?.hardwareConfig?.printer);
                                   }}
-                                  className="whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-[#27272A] bg-[#111114] px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer"
+                                  className="whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:border-zinc-950 cursor-pointer"
                                 >
                                   <Printer className="h-3.5 w-3.5" />
                                   Imprimir
@@ -1659,21 +1660,21 @@ export default function CashAndMembersPage({
 
         {/* Columna Derecha: ATENCIÓN DEL TURNO (Vencen Hoy / Mañana + Últimos Accesos en Puerta en vivo) */}
         {sectionView === 'membresias' ? (
-          <aside className="lg:col-span-5 rounded-2xl border border-[#27272A] bg-[#111114] p-4 sm:p-5 space-y-4 min-w-0">
-            <div className="flex items-center justify-between gap-2 border-b border-[#27272A] pb-3">
+          <aside className="lg:col-span-5 rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4 min-w-0">
+            <div className="flex items-center justify-between gap-2 border-b border-zinc-200 pb-3">
               <div>
                 <div className="text-[10px] font-black uppercase tracking-widest text-[#E10600]">
                   Atención del Turno
                 </div>
-                <h2 className="text-base font-black text-white mt-0.5">
+                <h2 className="text-base font-black text-zinc-900 mt-0.5">
                   Vencimientos y Puerta en Vivo
                 </h2>
               </div>
-              <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-1.5 text-right shrink-0">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              <div className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-1.5 text-right shrink-0">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-600">
                   Aforo actual
                 </div>
-                <div className="font-mono text-sm font-black text-white">
+                <div className="font-mono text-sm font-black text-zinc-900">
                   {liveOccupancy ?? 0} <span className="text-zinc-500 font-bold">/ {liveCapacity}</span>
                 </div>
               </div>
@@ -1682,18 +1683,18 @@ export default function CashAndMembersPage({
             {/* Bloque 1: Vencen Hoy / Mañana con botón directo de WhatsApp */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-300">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-700">
                   Vencen Hoy / Mañana ({expiringSoon1Day.length})
                 </span>
                 {expiringSoon1Day.length > 0 && (
-                  <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-300">
+                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
                     Recordatorio rápido
                   </span>
                 )}
               </div>
 
               {expiringSoon1Day.length === 0 ? (
-                <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-4 text-center text-xs text-zinc-500">
+                <div className="rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-4 text-center text-xs text-zinc-500">
                   Ningún socio vence hoy ni mañana.
                 </div>
               ) : (
@@ -1714,13 +1715,13 @@ export default function CashAndMembersPage({
                     return (
                       <div
                         key={`soon-${m.id}`}
-                        className="flex items-center justify-between gap-2.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5"
+                        className="flex items-center justify-between gap-2.5 rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-2.5"
                       >
                         <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-black text-white truncate">
+                          <div className="text-xs sm:text-sm font-black text-zinc-900 truncate">
                             {m.nombre}
                           </div>
-                          <div className="text-[11px] font-semibold text-amber-300">
+                          <div className="text-[11px] font-semibold text-amber-700">
                             {urgencyLabel(m)} · {m.fechaVencimiento}
                           </div>
                         </div>
@@ -1743,7 +1744,7 @@ export default function CashAndMembersPage({
                               setSearch(m.nombre);
                               openInlineCharge(m);
                             }}
-                            className="whitespace-nowrap rounded-lg border border-[#27272A] bg-[#18181B] px-2.5 py-1.5 text-[11px] font-bold text-white hover:border-[#E10600] disabled:opacity-40 cursor-pointer"
+                            className="whitespace-nowrap rounded-lg bg-zinc-950 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
                           >
                             Cobrar
                           </button>
@@ -1756,20 +1757,20 @@ export default function CashAndMembersPage({
             </div>
 
             {/* Bloque 2: Últimos Accesos en Puerta (en vivo) */}
-            <div className="space-y-2 pt-3 border-t border-[#27272A]">
+            <div className="space-y-2 pt-3 border-t border-zinc-200">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-zinc-300">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-zinc-700">
                   <Activity className="h-3.5 w-3.5 text-[#E10600]" />
                   <span>Últimos Accesos en Puerta (en vivo)</span>
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-400">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-700">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   En vivo
                 </span>
               </div>
 
               {!Array.isArray(accessLogs) || accessLogs.length === 0 ? (
-                <div className="rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-5 text-center text-xs text-zinc-500">
+                <div className="rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-5 text-center text-xs text-zinc-500">
                   Aún no hay lecturas recientes en puerta en esta sesión.
                 </div>
               ) : (
@@ -1785,11 +1786,11 @@ export default function CashAndMembersPage({
                     return (
                       <div
                         key={log?.id || `live-acc-${idx}`}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-slate-50 px-3 py-2 text-xs"
                       >
                         <div className="min-w-0">
-                          <div className="font-bold text-white truncate">{who}</div>
-                          <div className="text-[11px] text-zinc-400 truncate">
+                          <div className="font-bold text-zinc-900 truncate">{who}</div>
+                          <div className="text-[11px] text-zinc-600 truncate">
                             {timeStr ? `${timeStr} · ` : ''}
                             {methodStr}
                           </div>
@@ -1797,8 +1798,8 @@ export default function CashAndMembersPage({
                         <span
                           className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-extrabold shrink-0 ${
                             isAllowed
-                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                              : 'border-[#E10600]/45 bg-[#E10600]/15 text-red-300'
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                              : 'border-red-300 bg-red-50 text-red-700'
                           }`}
                         >
                           {isAllowed ? 'Permitido' : 'Denegado'}

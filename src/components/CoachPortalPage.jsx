@@ -1535,7 +1535,7 @@ export default function CoachPortalPage({
                       <CreditCard className="h-4 w-4 text-[#E10600]" /> Cobrar Membresía / Visita
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      Actualiza vigencia en <span className="font-mono">public.members</span> y registra el ingreso en <span className="font-mono">gym_transactions</span>.
+                      Actualiza la vigencia del socio y registra el ingreso automáticamente en caja.
                     </p>
                   </div>
                 </div>
@@ -1627,7 +1627,7 @@ export default function CoachPortalPage({
                   <ShoppingCart className="h-4 w-4 text-[#E10600]" /> Punto de Venta Rápido (POS)
                 </h2>
                 {effectiveProducts.length === 0 ? (
-                  <p className="text-xs text-slate-500">No hay productos activos en public.gym_products.</p>
+                  <p className="text-xs text-slate-500">No hay productos activos disponibles.</p>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {effectiveProducts.map((p) => (

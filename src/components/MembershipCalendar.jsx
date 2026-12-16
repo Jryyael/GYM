@@ -145,34 +145,34 @@ export default function MembershipCalendar({
   }, [selectedDate]);
 
   return (
-    <section className="w-full rounded-2xl border border-[#27272A] bg-[#111114] p-4 sm:p-6 space-y-4">
+    <section className="w-full rounded-2xl border border-zinc-200 bg-white text-zinc-900 p-4 sm:p-6 shadow-sm space-y-4">
       {/* Header & Legend */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#27272A] pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <CalendarDays className="h-5 w-5 text-[#E10600] shrink-0" />
           <div>
-            <h2 className="text-base sm:text-lg font-extrabold text-white leading-tight">
+            <h2 className="text-base sm:text-lg font-extrabold text-zinc-900 leading-tight">
               Calendario
             </h2>
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-400 mt-0.5">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-600 mt-0.5">
               <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-emerald-400" /> Cobros del día
+                <span className="h-2 w-2 rounded-full bg-emerald-500" /> Cobros del día
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-amber-400" /> Por vencer
+                <span className="h-2 w-2 rounded-full bg-amber-500" /> Por vencer
               </span>
               <span className="inline-flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-[#E10600]" /> Vencidos
               </span>
               <span className="inline-flex items-center gap-1">
-                <Sparkles className="h-3 w-3 text-violet-400" /> Festivos / Especiales
+                <Sparkles className="h-3 w-3 text-violet-600" /> Festivos / Especiales
               </span>
             </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-[#27272A] bg-[#09090B] p-0.5">
+          <div className="inline-flex rounded-xl border border-zinc-200 bg-slate-50 p-0.5">
             {[
               { id: 'dia', label: 'Día' },
               { id: 'semana', label: 'Semana' },
@@ -185,7 +185,7 @@ export default function MembershipCalendar({
                 className={`rounded-lg px-3 py-1 text-xs font-bold transition cursor-pointer ${
                   viewMode === v.id
                     ? 'bg-[#E10600] text-white'
-                    : 'text-zinc-400 hover:text-white'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 {v.label}
@@ -197,7 +197,7 @@ export default function MembershipCalendar({
             <button
               type="button"
               onClick={() => setCursorDate(new Date(year, monthIndex - 1, 1))}
-              className="rounded-lg border border-[#27272A] bg-[#09090B] p-1.5 text-zinc-300 hover:border-zinc-500 cursor-pointer"
+              className="rounded-lg border border-zinc-200 bg-white p-1.5 text-zinc-700 hover:border-zinc-400 cursor-pointer"
               title="Mes anterior"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -209,14 +209,14 @@ export default function MembershipCalendar({
                 setCursorDate(new Date(now.getFullYear(), now.getMonth(), 1));
                 setSelectedDate(todayStr);
               }}
-              className="whitespace-nowrap rounded-lg border border-[#27272A] bg-[#09090B] px-3 py-1.5 text-xs font-bold text-white hover:border-zinc-500 cursor-pointer"
+              className="whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-bold text-zinc-900 hover:border-zinc-400 cursor-pointer"
             >
               {MONTH_NAMES[monthIndex]} {year}
             </button>
             <button
               type="button"
               onClick={() => setCursorDate(new Date(year, monthIndex + 1, 1))}
-              className="rounded-lg border border-[#27272A] bg-[#09090B] p-1.5 text-zinc-300 hover:border-zinc-500 cursor-pointer"
+              className="rounded-lg border border-zinc-200 bg-white p-1.5 text-zinc-700 hover:border-zinc-400 cursor-pointer"
               title="Mes siguiente"
             >
               <ChevronRight className="h-4 w-4" />
@@ -232,7 +232,7 @@ export default function MembershipCalendar({
             {WEEKDAYS.map((wd) => (
               <div
                 key={wd}
-                className="text-center text-xs font-bold uppercase tracking-wider text-zinc-400 py-1.5 bg-[#09090B] rounded-lg border border-[#27272A]"
+                className="text-center text-xs font-bold uppercase tracking-wider text-zinc-600 py-1.5 bg-slate-50 rounded-lg border border-zinc-200"
               >
                 {wd}
               </div>
@@ -245,7 +245,7 @@ export default function MembershipCalendar({
                 return (
                   <div
                     key={`empty-${idx}`}
-                    className="min-h-[82px] sm:min-h-[104px] rounded-xl bg-[#09090B]/50 border border-[#27272A]/60"
+                    className="min-h-[82px] sm:min-h-[104px] rounded-xl bg-slate-50/70 border border-zinc-200/70"
                   />
                 );
               }
@@ -270,8 +270,8 @@ export default function MembershipCalendar({
                     isSelected
                       ? 'border-[#E10600] bg-[#E10600] text-white shadow-sm'
                       : isToday
-                      ? 'border-zinc-500 bg-[#18181D] text-white ring-1 ring-[#E10600]/40'
-                      : 'border-[#27272A] bg-[#09090B] text-zinc-200 hover:border-zinc-500'
+                      ? 'border-zinc-400 bg-red-50/40 text-zinc-900 ring-1 ring-[#E10600]/40'
+                      : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-1 w-full">
@@ -302,9 +302,9 @@ export default function MembershipCalendar({
                           isSelected
                             ? 'bg-white/20 text-white'
                             : hasOverdue
-                            ? 'bg-red-950/60 text-red-300 border border-red-500/40'
+                            ? 'bg-red-50 text-red-700 border border-red-200'
                             : hasUpcoming
-                            ? 'bg-amber-950/60 text-amber-300 border border-amber-500/40'
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
                             : ''
                         }`}
                       >
@@ -317,7 +317,7 @@ export default function MembershipCalendar({
                         className={`truncate rounded-md px-1.5 py-0.5 text-[10px] font-mono font-bold ${
                           isSelected
                             ? 'bg-white/20 text-white'
-                            : 'bg-emerald-950/60 text-emerald-300 border border-emerald-500/40'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         }`}
                       >
                         {isAdmin && dayTotal > 0 ? `+${formatMXN(dayTotal)}` : `${renCount} cobro(s)`}

@@ -24,10 +24,9 @@ import {
 } from 'lucide-react';
 import { PAYMENT_METHODS } from '../data/mockData';
 import { computeCashSummary } from '../services/gymApi';
-import { fetchGymTransactionsFromCloud } from '../services/syncEngine';
 import { printThermalTicket } from '../services/thermalPrinterService';
 import { exportCashRegisterToCSV } from '../utils/exportData';
-import { addDaysISO, getMexicoDateString, toISODate } from '../utils/memberEnrich';
+import { addDaysISO, toISODate } from '../utils/memberEnrich';
 import { PNL_EXPENSE_CATEGORY_ITEMS, PNL_PAYMENT_METHODS } from '../utils/pnlUtils';
 import { formatMXN } from '../utils/storage';
 import ProductCategoryBadge, {
@@ -84,7 +83,8 @@ export default function CajaPage({
   const monthStartISO = `${todayISO.slice(0, 7)}-01`;
 
   const autoShiftInfo = resolveAutoShiftInfo({ cashShiftSession, currentShift });
-  const resolvedShift = autoShiftInfo.detectedShift;
+  const resolvedShift =
+    autoShiftInfo.previousOpenShift || currentShift || autoShiftInfo.detectedShift;
   const previousOpenShift = autoShiftInfo.previousOpenShift;
   const isCashOpen = cashShiftSession ? cashShiftSession.isOpen !== false : true;
   const fondoInicialMXN = Math.max(0, Number(cashShiftSession?.fondoInicialMXN) || 0);
@@ -103,18 +103,6 @@ export default function CajaPage({
       posCart.some((it) => Boolean(it?.isMembership || it?.type === 'membership' || it?.pendingMembership)),
     [posCart]
   );
-  const hasPendingPosCharge = useMemo(
-    () => hasPendingMembershipInCart || (Array.isArray(posCart) && posCart.length > 0),
-    [hasPendingMembershipInCart, posCart]
-  );
-
-  const normalizedInitialCajaTab =
-    initialCajaTab === 'mensualidades'
-      ? 'movimientos'
-      : initialPosTab === 'conteo'
-      ? 'corte'
-      : initialCajaTab;
-
   const [activeCajaTab, setActiveCajaTab] = useState(
     hasPendingMembershipInCart
       ? 'inventario'
@@ -122,7 +110,6 @@ export default function CajaPage({
       ? normalizedInitialCajaTab
       : 'inventario'
   );
-  const prioritizeCheckoutTop = Boolean(hasPendingPosCharge && activeCajaTab === 'inventario');
   const [actionError, setActionError] = useState('');
   const [actionFeedback, setActionFeedback] = useState('');
 
@@ -200,20 +187,13 @@ export default function CajaPage({
   const [memDateStart, setMemDateStart] = useState(todayISO);
   const [memDateEnd, setMemDateEnd] = useState(todayISO);
 
-  const isWorkerOnly = !canViewCharts && !isAdmin;
   const visibleTransactions = useMemo(
-    () =>
-      isWorkerOnly
-        ? (transactions || []).filter((t) => (t.turno || resolvedShift) === resolvedShift)
-        : transactions || [],
-    [transactions, isWorkerOnly, resolvedShift]
+    () => (transactions || []).filter((t) => (t.turno || resolvedShift) === resolvedShift),
+    [transactions, resolvedShift]
   );
   const visibleExpenses = useMemo(
-    () =>
-      isWorkerOnly
-        ? (expenses || []).filter((e) => (e.turno || resolvedShift) === resolvedShift)
-        : expenses || [],
-    [expenses, isWorkerOnly, resolvedShift]
+    () => (expenses || []).filter((e) => (e.turno || resolvedShift) === resolvedShift),
+    [expenses, resolvedShift]
   );
 
   const cashSummary = useMemo(
@@ -664,434 +644,248 @@ export default function CajaPage({
     [filteredMembershipEntries]
   );
 
-  // Corte del Día (Efectivo vs. Transferencia) desde public.gym_transactions + caja local (solo Dueño / Admin)
-  const mexicoTodayISO = useMemo(() => getMexicoDateString(), []);
-  const [cloudTodayTransactions, setCloudTodayTransactions] = useState([]);
-
-  useEffect(() => {
-    if (!isOwnerAdmin) return undefined;
-    let active = true;
-    const loadCloudTx = () => {
-      fetchGymTransactionsFromCloud(gymId).then((res) => {
-        if (active && res?.ok && Array.isArray(res.transactions)) {
-          setCloudTodayTransactions(res.transactions);
-        }
-      });
-    };
-    loadCloudTx();
-    const timer = setInterval(loadCloudTx, 25000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [gymId, isOwnerAdmin, transactions]);
-
-  const dailyCutSummary = useMemo(() => {
-    const byId = new Map();
-    const todayRows = [];
-    (cloudTodayTransactions || []).forEach((tx) => {
-      if (!tx?.id) return;
-      const dateStr = tx.created_at ? getMexicoDateString(tx.created_at) : mexicoTodayISO;
-      if (dateStr !== mexicoTodayISO) return;
-      byId.set(String(tx.id), {
-        id: String(tx.id),
-        type: String(tx.type || 'membership'),
-        concept: tx.concept || 'Cobro',
-        amount: Number(tx.amount) || 0,
-        payment_method: tx.payment_method || 'Efectivo',
-        collected_by_name: tx.collected_by_name || '',
-        collected_by_role: tx.collected_by_role || '',
-      });
-    });
-    (visibleTransactions || []).forEach((t) => {
-      if (!t?.id || t.anulada) return;
-      const dateStr = t.fecha || (t.updated_at ? getMexicoDateString(t.updated_at) : mexicoTodayISO);
-      if (dateStr !== mexicoTodayISO) return;
-      const key = String(t.id);
-      if (!byId.has(key)) {
-        byId.set(key, {
-          id: key,
-          type: t.origen === 'Mostrador' ? 'pos' : 'membership',
-          concept: t.concepto || 'Cobro',
-          amount: Number(t.montoMXN) || 0,
-          payment_method: t.metodo || 'Efectivo',
-          collected_by_name: t.trabajadorNombre || activeUser?.nombre || '',
-          collected_by_role: t.trabajadorRol || activeUser?.rol || '',
-        });
-      }
-    });
-    byId.forEach((v) => todayRows.push(v));
-
-    let cashTotal = 0;
-    let transferTotal = 0;
-    let cardTotal = 0;
-    let membershipTotal = 0;
-    let posTotal = 0;
-    todayRows.forEach((r) => {
-      const m = String(r.payment_method || '').toLowerCase();
-      if (m.includes('transfer')) transferTotal += r.amount;
-      else if (m.includes('tarj') || m.includes('card')) cardTotal += r.amount;
-      else cashTotal += r.amount;
-      if (r.type === 'pos') posTotal += r.amount;
-      else membershipTotal += r.amount;
-    });
-
-    const cashExpensesToday = (visibleExpenses || [])
-      .filter((e) => {
-        const d = e.fecha || (e.created_at ? getMexicoDateString(e.created_at) : mexicoTodayISO);
-        return (
-          d === mexicoTodayISO &&
-          (e.payment_method ? e.payment_method === 'efectivo_caja' : (e.metodo || 'Efectivo') === 'Efectivo')
-        );
-      })
-      .reduce((s, e) => s + (Number(e.montoMXN) || 0), 0);
-
-    return {
-      total: cashTotal + transferTotal + cardTotal,
-      cashTotal,
-      cashNetDrawer: Math.max(0, cashTotal - cashExpensesToday),
-      cashExpensesToday,
-      transferTotal,
-      cardTotal,
-      membershipTotal,
-      posTotal,
-      count: todayRows.length,
-      recentCollectors: todayRows.slice(0, 4),
-    };
-  }, [cloudTodayTransactions, visibleTransactions, visibleExpenses, mexicoTodayISO, activeUser?.nombre, activeUser?.rol]);
-
-  const financialOverviewSection = (
-    <>
-      {/* 0. Resumen Ejecutivo Corte del Día (Efectivo vs. Transferencia — Solo Admin) */}
-      {isOwnerAdmin && (
-        <section className="w-full rounded-2xl border border-[#27272A] bg-[#111114] p-3.5 sm:p-4 shadow-xs space-y-3 text-white">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-[10px] font-black uppercase tracking-wider text-[#E10600]">
-                Resumen Global Admin · {mexicoTodayISO}
-              </div>
-              <h2 className="text-sm sm:text-base font-black text-white">
-                Corte del Día · Efectivo vs. Transferencia
-              </h2>
-            </div>
-            <span className="rounded-full border border-[#27272A] bg-[#09090B] px-3 py-1 font-mono text-xs font-extrabold text-zinc-200">
-              {dailyCutSummary.count} cobro{dailyCutSummary.count === 1 ? '' : 's'} hoy · Total {formatMXN(dailyCutSummary.total)}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="rounded-xl border border-emerald-500/35 bg-[#09090B] p-3">
-              <div className="text-[10px] font-extrabold uppercase text-emerald-400">Efectivo Hoy</div>
-              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
-                {formatMXN(dailyCutSummary.cashTotal)}
-              </div>
-              <div className="text-[10px] text-emerald-400 font-mono">
-                Neto caja: {formatMXN(dailyCutSummary.cashNetDrawer)}
-              </div>
-            </div>
-            <div className="rounded-xl border border-sky-500/35 bg-[#09090B] p-3">
-              <div className="text-[10px] font-extrabold uppercase text-sky-400">Transferencia Hoy</div>
-              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
-                {formatMXN(dailyCutSummary.transferTotal)}
-              </div>
-              <div className="text-[10px] text-zinc-400 font-mono">
-                Banco / SPEI directo
-              </div>
-            </div>
-            <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-3">
-              <div className="text-[10px] font-extrabold uppercase text-zinc-400">Membresías</div>
-              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
-                {formatMXN(dailyCutSummary.membershipTotal)}
-              </div>
-              <div className="text-[10px] text-zinc-400 font-mono">
-                Tarjeta: {formatMXN(dailyCutSummary.cardTotal)}
-              </div>
-            </div>
-            <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-3">
-              <div className="text-[10px] font-extrabold uppercase text-zinc-400">POS / Tienda</div>
-              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
-                {formatMXN(dailyCutSummary.posTotal)}
-              </div>
-              <div className="text-[10px] text-zinc-400 font-mono">
-                Gastos efec.: -{formatMXN(dailyCutSummary.cashExpensesToday)}
-              </div>
-            </div>
-          </div>
-
-          {dailyCutSummary.recentCollectors.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
-              <span className="font-bold text-zinc-300">Últimos cobros:</span>
-              {dailyCutSummary.recentCollectors.map((r) => (
-                <span
-                  key={`cut-rec-${r.id}`}
-                  className="rounded-lg border border-[#27272A] bg-[#09090B] px-2 py-0.5 font-mono text-zinc-300"
-                >
-                  {r.concept.slice(0, 26)} ({formatMXN(r.amount)} · {r.payment_method}
-                  {r.collected_by_name ? ` · ${r.collected_by_name}` : ''})
-                </span>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 1. Resumen del Turno Activo (Total, Efectivo, Transferencia, Tarjeta) */}
-      <section className="w-full rounded-2xl border border-[#27272A] bg-[#111114] p-3.5 sm:p-4 flex flex-col gap-3 shadow-xs text-white">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                isCashOpen
-                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
-                  : 'bg-red-500/15 text-red-300 border border-red-500/35'
-              }`}
-            >
-              {isCashOpen ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
-              {isCashOpen ? `Caja abierta · Turno ${resolvedShift}` : 'Caja cerrada'}
-            </span>
-            {activeUser?.nombre && (
-              <span className="hidden sm:inline-flex items-center gap-1 text-xs text-zinc-300">
-                <RoleBadge
-                  nombre={activeUser.nombre}
-                  rol={activeUser.rol}
-                  className="text-white"
-                />
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setQuickExpError('');
-                setQuickExpOpen(true);
-              }}
-              className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-[#E10600]/60 bg-[#E10600]/15 px-2.5 py-1 text-[11px] font-extrabold text-red-200 hover:bg-[#E10600] hover:text-white transition cursor-pointer"
-            >
-              <MinusCircle className="h-3 w-3" />
-              <span>- Registrar Gasto</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowTotalTurnoDetails((v) => !v)}
-              className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-[#E10600] cursor-pointer"
-            >
-              <Eye className="h-3 w-3" />
-              <span>Movimientos ({activeShiftMovements.length})</span>
-              {showTotalTurnoDetails ? (
-                <ChevronUp className="h-3 w-3" />
-              ) : (
-                <ChevronDown className="h-3 w-3" />
-              )}
-            </button>
-            {canViewCharts && (
-              <button
-                type="button"
-                onClick={() =>
-                  exportCashRegisterToCSV({
-                    transactions,
-                    expenses,
-                    shiftHistory,
-                    cashSummary,
-                  })
-                }
-                className="w-auto whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-[#E10600] cursor-pointer"
-              >
-                Exportar CSV
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* 4 Tarjetas KPI Altas y Proporcionadas */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {/* TOTAL — Protagonista con acento rojo #E10600 */}
-          <div
-            style={{ borderColor: 'var(--brand-primary, #E10600)' }}
-            className="rounded-2xl border bg-gradient-to-br from-[#23090b] via-[#151215] to-[#121215] p-4 min-h-[112px] flex flex-col justify-between gap-2 shadow-sm"
+  // Resumen del Turno Activo (exclusivo de 3. Corte del Turno)
+  const activeShiftOverviewSection = (
+    <section className="w-full rounded-2xl border border-zinc-200 bg-white p-3.5 sm:p-4 flex flex-col gap-3 shadow-sm text-zinc-900">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
+              isCashOpen
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-red-50 text-red-700 border-red-200'
+            }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-red-200">
-                Total Turno
-              </span>
-              <span
-                style={{ backgroundColor: 'var(--brand-primary, #E10600)' }}
-                className="h-8 w-8 rounded-xl text-white inline-flex items-center justify-center shrink-0 shadow-xs"
-              >
-                <Wallet className="h-4 w-4" />
-              </span>
-            </div>
-            <div className="font-mono text-2xl sm:text-3xl font-black text-white tracking-tight leading-none">
-              {formatMXN(cashSummary.netTotal)}
-            </div>
-          </div>
+            {isCashOpen ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+            {isCashOpen ? `Caja abierta · Turno ${resolvedShift}` : 'Caja cerrada'}
+          </span>
+          {activeUser?.nombre && (
+            <span className="hidden sm:inline-flex items-center gap-1 text-xs text-zinc-700">
+              <RoleBadge
+                nombre={activeUser.nombre}
+                rol={activeUser.rol}
+                className="text-zinc-900"
+              />
+            </span>
+          )}
+        </div>
 
-          {/* EFECTIVO */}
-          <div className="rounded-2xl border border-zinc-800 bg-[#16161b] p-4 min-h-[112px] flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
-                Efectivo
-              </span>
-              <span className="h-8 w-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 inline-flex items-center justify-center shrink-0">
-                <Banknote className="h-4 w-4" />
-              </span>
-            </div>
-            <div className="font-mono text-2xl sm:text-3xl font-bold text-white tracking-tight leading-none">
-              {formatMXN(cashSummary.byMethod?.Efectivo || 0)}
-            </div>
-          </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setQuickExpError('');
+              setQuickExpOpen(true);
+            }}
+            className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-extrabold text-red-700 hover:bg-[#E10600] hover:text-white hover:border-[#E10600] transition cursor-pointer"
+          >
+            <MinusCircle className="h-3 w-3" />
+            <span>- Registrar Gasto</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowTotalTurnoDetails((v) => !v)}
+            className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-bold text-zinc-800 hover:border-zinc-950 cursor-pointer"
+          >
+            <Eye className="h-3 w-3" />
+            <span>Movimientos ({activeShiftMovements.length})</span>
+            {showTotalTurnoDetails ? (
+              <ChevronUp className="h-3 w-3" />
+            ) : (
+              <ChevronDown className="h-3 w-3" />
+            )}
+          </button>
+          {canViewCharts && (
+            <button
+              type="button"
+              onClick={() =>
+                exportCashRegisterToCSV({
+                  transactions: visibleTransactions,
+                  expenses: visibleExpenses,
+                  shiftHistory,
+                  cashSummary,
+                })
+              }
+              className="w-auto whitespace-nowrap rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-bold text-zinc-800 hover:border-zinc-950 cursor-pointer"
+            >
+              Exportar CSV
+            </button>
+          )}
+        </div>
+      </div>
 
-          {/* TRANSFERENCIA */}
-          <div className="rounded-2xl border border-zinc-800 bg-[#16161b] p-4 min-h-[112px] flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
-                Transferencia
-              </span>
-              <span className="h-8 w-8 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400 inline-flex items-center justify-center shrink-0">
-                <Landmark className="h-4 w-4" />
-              </span>
-            </div>
-            <div className="font-mono text-2xl sm:text-3xl font-bold text-white tracking-tight leading-none">
-              {formatMXN(cashSummary.byMethod?.Transferencia || 0)}
-            </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="rounded-2xl border border-[#E10600]/40 bg-red-50/70 p-4 min-h-[104px] flex flex-col justify-between gap-2 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-red-800">
+              Total Turno ({resolvedShift})
+            </span>
+            <span className="h-8 w-8 rounded-xl bg-[#E10600] text-white inline-flex items-center justify-center shrink-0">
+              <Wallet className="h-4 w-4" />
+            </span>
           </div>
-
-          {/* TARJETA */}
-          <div className="rounded-2xl border border-zinc-800 bg-[#16161b] p-4 min-h-[112px] flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
-                Tarjeta
-              </span>
-              <span className="h-8 w-8 rounded-xl bg-violet-500/15 border border-violet-500/30 text-violet-400 inline-flex items-center justify-center shrink-0">
-                <CreditCard className="h-4 w-4" />
-              </span>
-            </div>
-            <div className="font-mono text-2xl sm:text-3xl font-bold text-white tracking-tight leading-none">
-              {formatMXN(cashSummary.byMethod?.Tarjeta || 0)}
-            </div>
+          <div className="font-mono text-2xl sm:text-3xl font-black text-zinc-900 tracking-tight leading-none">
+            {formatMXN(cashSummary.netTotal)}
           </div>
         </div>
 
-        {showTotalTurnoDetails && (
-          <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-3 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-zinc-200">
-                Detalle de Movimientos del Turno Activo ({activeShiftMovements.length})
-              </h3>
-              <span className="text-[11px] text-zinc-400">
-                Actualización en tiempo real
-              </span>
-            </div>
-            {activeShiftMovements.length === 0 ? (
-              <p className="text-xs text-zinc-500 py-3 text-center">
-                Sin movimientos registrados en el turno activo todavía.
-              </p>
-            ) : (
-              <>
-                {/* Tarjetas móviles para movimientos del turno */}
-                <div className="sm:hidden space-y-2.5 max-h-64 overflow-y-auto">
-                  {activeShiftMovements.map((mov) => (
-                    <div
-                      key={`live-mob-${mov.id}`}
-                      className={`rounded-xl border border-[#27272A] bg-[#111114] p-3.5 space-y-1.5 ${
-                        mov.anulada ? 'opacity-50' : ''
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className={mov.anulada ? 'line-through text-xs text-zinc-500' : 'text-xs font-bold text-white'}>
-                            {mov.concepto}
-                          </div>
-                          <div className="text-[11px] text-zinc-400">
-                            {mov.hora} · {mov.origen} · {mov.metodo}
-                          </div>
+        <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 min-h-[104px] flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
+              Efectivo
+            </span>
+            <span className="h-8 w-8 rounded-xl bg-emerald-100 border border-emerald-200 text-emerald-700 inline-flex items-center justify-center shrink-0">
+              <Banknote className="h-4 w-4" />
+            </span>
+          </div>
+          <div className="font-mono text-2xl sm:text-3xl font-bold text-zinc-900 tracking-tight leading-none">
+            {formatMXN(cashSummary.byMethod?.Efectivo || 0)}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 min-h-[104px] flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
+              Transferencia
+            </span>
+            <span className="h-8 w-8 rounded-xl bg-blue-100 border border-blue-200 text-blue-700 inline-flex items-center justify-center shrink-0">
+              <Landmark className="h-4 w-4" />
+            </span>
+          </div>
+          <div className="font-mono text-2xl sm:text-3xl font-bold text-zinc-900 tracking-tight leading-none">
+            {formatMXN(cashSummary.byMethod?.Transferencia || 0)}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 min-h-[104px] flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
+              Tarjeta
+            </span>
+            <span className="h-8 w-8 rounded-xl bg-violet-100 border border-violet-200 text-violet-700 inline-flex items-center justify-center shrink-0">
+              <CreditCard className="h-4 w-4" />
+            </span>
+          </div>
+          <div className="font-mono text-2xl sm:text-3xl font-bold text-zinc-900 tracking-tight leading-none">
+            {formatMXN(cashSummary.byMethod?.Tarjeta || 0)}
+          </div>
+        </div>
+      </div>
+
+      {showTotalTurnoDetails && (
+        <div className="rounded-xl border border-zinc-200 bg-slate-50 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-zinc-800">
+              Detalle de Movimientos del Turno Activo ({activeShiftMovements.length})
+            </h3>
+            <span className="text-[11px] text-zinc-600">
+              Actualización en tiempo real
+            </span>
+          </div>
+          {activeShiftMovements.length === 0 ? (
+            <p className="text-xs text-zinc-500 py-3 text-center">
+              Sin movimientos registrados en el turno activo todavía.
+            </p>
+          ) : (
+            <>
+              <div className="sm:hidden space-y-2.5 max-h-64 overflow-y-auto">
+                {activeShiftMovements.map((mov) => (
+                  <div
+                    key={`live-mob-${mov.id}`}
+                    className={`rounded-xl border border-zinc-200 bg-white p-3.5 space-y-1.5 ${
+                      mov.anulada ? 'opacity-50' : ''
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className={mov.anulada ? 'line-through text-xs text-zinc-500' : 'text-xs font-bold text-zinc-900'}>
+                          {mov.concepto}
                         </div>
-                        <span
-                          className={`font-mono text-xs font-extrabold whitespace-nowrap ${
+                        <div className="text-[11px] text-zinc-600">
+                          {mov.hora} · {mov.origen} · {mov.metodo}
+                        </div>
+                      </div>
+                      <span
+                        className={`font-mono text-xs font-extrabold whitespace-nowrap ${
+                          mov.anulada
+                            ? 'line-through text-zinc-500'
+                            : mov.kind === 'entrada'
+                            ? 'text-emerald-700'
+                            : 'text-red-700'
+                        }`}
+                      >
+                        {mov.kind === 'entrada' ? '+' : '-'}
+                        {formatMXN(mov.montoMXN)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-zinc-600">
+                      <RoleBadge nombre={mov.operador} rol={mov.operadorRol} showRoleText={false} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden sm:block w-full overflow-x-auto rounded-lg border border-zinc-200 bg-white max-h-56 overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-zinc-200 bg-slate-100 text-[10px] font-bold uppercase text-zinc-600">
+                      <th className="py-1.5 px-2.5">Hora</th>
+                      <th className="py-1.5 px-2.5">Concepto</th>
+                      <th className="py-1.5 px-2.5">Método</th>
+                      <th className="py-1.5 px-2.5">Operador</th>
+                      <th className="py-1.5 px-2.5 text-right">Monto</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200">
+                    {activeShiftMovements.map((mov) => (
+                      <tr key={`live-${mov.id}`} className={mov.anulada ? 'opacity-50' : ''}>
+                        <td className="py-1.5 px-2.5 font-mono text-[11px] text-zinc-600 whitespace-nowrap">
+                          {mov.hora}
+                        </td>
+                        <td className="py-1.5 px-2.5">
+                          <span className={mov.anulada ? 'line-through text-zinc-500' : 'font-semibold text-zinc-900'}>
+                            {mov.concepto}
+                          </span>
+                          <span className="ml-1.5 text-[10px] text-zinc-500">· {mov.origen}</span>
+                        </td>
+                        <td className="py-1.5 px-2.5 text-zinc-700">{mov.metodo}</td>
+                        <td className="py-1.5 px-2.5 text-zinc-700">
+                          <RoleBadge nombre={mov.operador} rol={mov.operadorRol} showRoleText={false} />
+                        </td>
+                        <td
+                          className={`py-1.5 px-2.5 text-right font-mono font-bold whitespace-nowrap ${
                             mov.anulada
                               ? 'line-through text-zinc-500'
                               : mov.kind === 'entrada'
-                              ? 'text-emerald-400'
-                              : 'text-red-400'
+                              ? 'text-emerald-700'
+                              : 'text-red-700'
                           }`}
                         >
                           {mov.kind === 'entrada' ? '+' : '-'}
                           {formatMXN(mov.montoMXN)}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-zinc-300">
-                        <RoleBadge nombre={mov.operador} rol={mov.operadorRol} showRoleText={false} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Tabla escritorio */}
-                <div className="hidden sm:block w-full overflow-x-auto rounded-lg border border-[#27272A] bg-[#111114] max-h-56 overflow-y-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-[#27272A] bg-[#09090B] text-[10px] font-bold uppercase text-zinc-400">
-                        <th className="py-1.5 px-2.5">Hora</th>
-                        <th className="py-1.5 px-2.5">Concepto</th>
-                        <th className="py-1.5 px-2.5">Método</th>
-                        <th className="py-1.5 px-2.5">Operador</th>
-                        <th className="py-1.5 px-2.5 text-right">Monto</th>
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#27272A]">
-                      {activeShiftMovements.map((mov) => (
-                        <tr key={`live-${mov.id}`} className={mov.anulada ? 'opacity-50' : ''}>
-                          <td className="py-1.5 px-2.5 font-mono text-[11px] text-zinc-400 whitespace-nowrap">
-                            {mov.hora}
-                          </td>
-                          <td className="py-1.5 px-2.5">
-                            <span className={mov.anulada ? 'line-through text-zinc-500' : 'font-semibold text-white'}>
-                              {mov.concepto}
-                            </span>
-                            <span className="ml-1.5 text-[10px] text-zinc-400">· {mov.origen}</span>
-                          </td>
-                          <td className="py-1.5 px-2.5 text-zinc-300">{mov.metodo}</td>
-                          <td className="py-1.5 px-2.5 text-zinc-300">
-                            <RoleBadge nombre={mov.operador} rol={mov.operadorRol} showRoleText={false} />
-                          </td>
-                          <td
-                            className={`py-1.5 px-2.5 text-right font-mono font-bold whitespace-nowrap ${
-                              mov.anulada
-                                ? 'line-through text-zinc-500'
-                                : mov.kind === 'entrada'
-                                ? 'text-emerald-400'
-                                : 'text-red-400'
-                            }`}
-                          >
-                            {mov.kind === 'entrada' ? '+' : '-'}
-                            {formatMXN(mov.montoMXN)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </section>
-    </>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </section>
   );
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-3 text-white">
-      {!prioritizeCheckoutTop && financialOverviewSection}
-
+    <div className="w-full max-w-full overflow-x-hidden space-y-3 text-zinc-900">
       {/* Closed Cash Blocker if Caja is Closed */}
       {!isCashOpen && (
-        <section className="rounded-2xl border border-[#E10600]/50 bg-[#111114] p-4 sm:p-5 space-y-3 text-white">
+        <section className="rounded-2xl border border-red-300 bg-red-50 p-4 sm:p-5 space-y-3 text-zinc-900">
           <div>
-            <h2 className="text-sm sm:text-base font-extrabold text-red-300 flex items-center gap-2">
+            <h2 className="text-sm sm:text-base font-extrabold text-red-800 flex items-center gap-2">
               <Lock className="h-4 w-4 text-[#E10600]" /> Caja Cerrada · Abre un turno para cobrar o registrar compras
             </h2>
-            <p className="text-xs text-zinc-400 mt-0.5">
+            <p className="text-xs text-red-700 mt-0.5">
               Puedes consultar historial, cortes anteriores, inventario y productos en modo solo lectura.
             </p>
           </div>
@@ -1126,7 +920,7 @@ export default function CajaPage({
               />
             </div>
             <div className="sm:col-span-4">
-              <label className="block text-[11px] font-semibold text-zinc-300 mb-1">
+              <label className="block text-[11px] font-semibold text-zinc-700 mb-1">
                 Fondo inicial ($ MXN)
               </label>
               <input
@@ -1134,7 +928,7 @@ export default function CajaPage({
                 min={0}
                 value={openingFloatDraft}
                 onChange={(e) => setOpeningFloatDraft(e.target.value)}
-                className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-sm font-mono font-bold text-white"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-mono font-bold text-zinc-900"
               />
             </div>
             <div className="sm:col-span-4">
@@ -1162,7 +956,7 @@ export default function CajaPage({
       {actionError && (
         <div
           role="alert"
-          className="rounded-xl border border-[#E10600]/50 bg-[#E10600]/15 px-4 py-2.5 text-xs font-semibold text-red-200 flex items-center gap-2"
+          className="rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-800 flex items-center gap-2"
         >
           <AlertCircle className="h-4 w-4 shrink-0 text-[#E10600]" />
           <span>{actionError}</span>
@@ -1170,17 +964,17 @@ export default function CajaPage({
       )}
 
       {actionFeedback && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-xs font-semibold text-emerald-200 flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+        <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800 flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
           <span>{actionFeedback}</span>
         </div>
       )}
 
-      {/* 2. Barra Única de 3 Pestañas Claras en Caja (sin doble barra de 8 subpestañas) */}
+      {/* Barra Única de 3 Pestañas Claras en Caja */}
       <div className="space-y-2.5">
         <nav
           aria-label="Submenús de Caja"
-          className="rounded-xl border border-[#27272A] bg-[#111114] px-2.5 py-2"
+          className="rounded-xl border border-zinc-200 bg-white px-2.5 py-2 shadow-sm"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1198,8 +992,8 @@ export default function CajaPage({
                     }}
                     className={`w-auto whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs sm:text-sm font-black transition cursor-pointer ${
                       isActive
-                        ? 'border-[#E10600] bg-[#E10600] text-white shadow-xs shadow-[#E10600]/30'
-                        : 'border-[#27272A] bg-[#09090B] text-zinc-300 hover:border-zinc-500 hover:text-white'
+                        ? 'border-[#E10600] bg-[#E10600] text-white shadow-xs shadow-[#E10600]/25'
+                        : 'border-zinc-200 bg-slate-50 text-zinc-700 hover:border-zinc-400 hover:text-zinc-900'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -1207,7 +1001,7 @@ export default function CajaPage({
                     {item.id === 'inventario' && lowStockProducts.length > 0 && (
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono font-extrabold ${
-                          isActive ? 'bg-white text-[#E10600]' : 'bg-amber-500/20 text-amber-300'
+                          isActive ? 'bg-white text-[#E10600]' : 'bg-amber-100 text-amber-800'
                         }`}
                       >
                         {lowStockProducts.length}
@@ -1224,7 +1018,7 @@ export default function CajaPage({
                 setQuickExpError('');
                 setQuickExpOpen(true);
               }}
-              className="w-auto whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-[#E10600]/50 bg-[#E10600]/15 px-3 py-1.5 text-xs font-extrabold text-red-200 hover:bg-[#E10600] hover:text-white transition cursor-pointer"
+              className="w-auto whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-red-700 hover:bg-[#E10600] hover:text-white hover:border-[#E10600] transition cursor-pointer"
             >
               <MinusCircle className="h-3.5 w-3.5" />
               <span>- Registrar Gasto</span>
@@ -1232,14 +1026,15 @@ export default function CajaPage({
           </div>
         </nav>
 
-        <section className="rounded-2xl border border-[#27272A] bg-[#111114] p-3.5 sm:p-4 space-y-3 min-w-0 w-full text-white transition-all">
-          {/* PANEL 3: CORTE DEL TURNO */}
+        <section className="rounded-2xl border border-zinc-200 bg-white p-3.5 sm:p-4 space-y-4 min-w-0 w-full text-zinc-900 shadow-sm transition-all">
+          {/* PANEL 3: CORTE DEL TURNO (únicamente turno activo actual) */}
           {activeCajaTab === 'corte' && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#27272A] pb-4">
+              {activeShiftOverviewSection}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-4">
                 <div>
-                  <h1 className="text-lg font-black text-white">Corte del Turno</h1>
-                  <p className="text-xs text-zinc-400">
+                  <h1 className="text-lg font-black text-zinc-900">Corte del Turno</h1>
+                  <p className="text-xs text-zinc-600">
                     Arqueo del turno activo ({resolvedShift}) · Fondo inicial {formatMXN(effectiveFondoInicialMXN)}.
                   </p>
                 </div>
@@ -1289,7 +1084,7 @@ export default function CajaPage({
                         if (res?.message) showTempMessage(res.message);
                       })
                     }
-                    className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs font-bold text-white hover:border-zinc-500 cursor-pointer"
+                    className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 cursor-pointer"
                   >
                     <Printer className="h-3.5 w-3.5" /> Imprimir Corte
                   </button>
@@ -1305,7 +1100,7 @@ export default function CajaPage({
                           cashSummary,
                         })
                       }
-                      className="whitespace-nowrap rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer"
+                      className="whitespace-nowrap rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 cursor-pointer"
                     >
                       Exportar CSV
                     </button>
@@ -1315,19 +1110,19 @@ export default function CajaPage({
 
               {/* Desglose Contable Exacto de 8 Conceptos */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                <div className="lg:col-span-7 rounded-2xl border border-[#27272A] bg-[#09090B] p-4 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between border-b border-[#27272A] pb-2">
-                    <span className="font-extrabold uppercase tracking-wider text-zinc-300">
+                <div className="lg:col-span-7 rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between border-b border-zinc-200 pb-2">
+                    <span className="font-extrabold uppercase tracking-wider text-zinc-800">
                       Desglose de Efectivo en Cajón
                     </span>
-                    <span className="font-mono font-bold text-zinc-400">
+                    <span className="font-mono font-bold text-zinc-600">
                       Turno {resolvedShift}
                     </span>
                   </div>
 
                   {/* 1. + Fondo Inicial */}
                   <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="corte-fondo-inicial" className="font-semibold text-zinc-300">
+                    <label htmlFor="corte-fondo-inicial" className="font-semibold text-zinc-700">
                       1. + Fondo inicial en caja
                     </label>
                     <input
@@ -1340,42 +1135,42 @@ export default function CajaPage({
                           : initialFloatOverrideInput
                       }
                       onChange={(e) => setInitialFloatOverrideInput(e.target.value)}
-                      className="w-32 rounded-lg border border-[#27272A] bg-[#111114] px-2.5 py-1 text-right font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
+                      className="w-32 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-right font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
                     />
                   </div>
 
                   {/* 2. + Ingresos en Efectivo (Membresías + Productos) */}
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-semibold text-zinc-300">
+                      <div className="font-semibold text-zinc-700">
                         2. + Ingresos en Efectivo (Membresías + Productos)
                       </div>
-                      <div className="text-[11px] text-zinc-500">
+                      <div className="text-[11px] text-zinc-600">
                         Membresías {formatMXN(cashSummary.efectivoMembershipsMXN || 0)} · Productos{' '}
                         {formatMXN(cashSummary.efectivoCounterMXN || 0)}
                       </div>
                     </div>
-                    <span className="font-mono text-sm font-extrabold text-emerald-400 shrink-0">
+                    <span className="font-mono text-sm font-extrabold text-emerald-700 shrink-0">
                       +{formatMXN(efectivoIngresosTotal)}
                     </span>
                   </div>
 
                   {/* 3. - Egresos en Efectivo */}
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-zinc-300">
+                    <span className="font-semibold text-zinc-700">
                       3. - Egresos / Salidas en Efectivo
                     </span>
-                    <span className="font-mono text-sm font-extrabold text-red-400 shrink-0">
+                    <span className="font-mono text-sm font-extrabold text-red-700 shrink-0">
                       -{formatMXN(cashExpensesEfectivo)}
                     </span>
                   </div>
 
                   {/* 4. = Efectivo Total Esperado en Cajón */}
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E10600]/50 bg-[#18181B] text-white px-3.5 py-2.5">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-950 bg-zinc-950 text-white px-3.5 py-2.5">
                     <span className="text-xs font-extrabold uppercase tracking-wider">
                       4. = Efectivo Total Esperado en Cajón
                     </span>
-                    <span className="font-mono text-base font-black text-[#E10600]">
+                    <span className="font-mono text-base font-black text-white">
                       {formatMXN(expectedCashInDrawer)}
                     </span>
                   </div>
@@ -1384,12 +1179,12 @@ export default function CajaPage({
                 {/* Bloque derecho: Fondo siguiente turno, Retiro y Pagos Digitales */}
                 <div className="lg:col-span-5 grid grid-cols-1 gap-3">
                   {/* 7. Fondo siguiente turno vs Efectivo a retirar */}
-                  <div className="rounded-2xl border border-[#27272A] bg-[#09090B] p-4 space-y-2.5 text-xs">
-                    <div className="font-extrabold uppercase tracking-wider text-zinc-300 border-b border-[#27272A] pb-2">
+                  <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-2.5 text-xs">
+                    <div className="font-extrabold uppercase tracking-wider text-zinc-800 border-b border-zinc-200 pb-2">
                       7. Fondo Siguiente Turno vs Retiro
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="corte-fondo-siguiente" className="font-semibold text-zinc-300">
+                      <label htmlFor="corte-fondo-siguiente" className="font-semibold text-zinc-700">
                         Fondo dejado en caja
                       </label>
                       <input
@@ -1402,34 +1197,34 @@ export default function CajaPage({
                             : nextShiftFloatInput
                         }
                         onChange={(e) => setNextShiftFloatInput(e.target.value)}
-                        className="w-32 rounded-lg border border-[#27272A] bg-[#111114] px-2.5 py-1 text-right font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
+                        className="w-32 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-right font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
                       />
                     </div>
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2">
-                      <span className="font-extrabold text-emerald-300">Efectivo a Retirar</span>
-                      <span className="font-mono text-base font-extrabold text-emerald-300">
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2">
+                      <span className="font-extrabold text-emerald-800">Efectivo a Retirar</span>
+                      <span className="font-mono text-base font-extrabold text-emerald-800">
                         {formatMXN(cashToWithdrawMXN)}
                       </span>
                     </div>
                   </div>
 
                   {/* 8. Digitales (Transferencia y Tarjeta) */}
-                  <div className="rounded-2xl border border-[#27272A] bg-[#09090B] p-4 space-y-2 text-xs">
-                    <div className="flex items-center justify-between border-b border-[#27272A] pb-1.5">
-                      <span className="font-extrabold uppercase tracking-wider text-zinc-300">
+                  <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-2 text-xs">
+                    <div className="flex items-center justify-between border-b border-zinc-200 pb-1.5">
+                      <span className="font-extrabold uppercase tracking-wider text-zinc-800">
                         8. Pagos Digitales (No suman a caja física)
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
-                      <div className="rounded-xl bg-[#111114] border border-[#27272A] px-3 py-2">
-                        <div className="text-[11px] font-semibold text-zinc-400">Transferencia</div>
-                        <div className="font-mono text-sm font-extrabold text-sky-400">
+                      <div className="rounded-xl bg-white border border-zinc-200 px-3 py-2">
+                        <div className="text-[11px] font-semibold text-zinc-600">Transferencia</div>
+                        <div className="font-mono text-sm font-extrabold text-blue-700">
                           {formatMXN(cashSummary.byMethod?.Transferencia || 0)}
                         </div>
                       </div>
-                      <div className="rounded-xl bg-[#111114] border border-[#27272A] px-3 py-2">
-                        <div className="text-[11px] font-semibold text-zinc-400">Tarjeta</div>
-                        <div className="font-mono text-sm font-extrabold text-violet-400">
+                      <div className="rounded-xl bg-white border border-zinc-200 px-3 py-2">
+                        <div className="text-[11px] font-semibold text-zinc-600">Tarjeta</div>
+                        <div className="font-mono text-sm font-extrabold text-violet-700">
                           {formatMXN(cashSummary.byMethod?.Tarjeta || 0)}
                         </div>
                       </div>
@@ -1439,10 +1234,10 @@ export default function CajaPage({
               </div>
 
               {/* Arqueo: 5. Efectivo Físico Contado, 6. Diferencia y Aguas */}
-              <div className="rounded-2xl border border-[#27272A] bg-[#09090B] p-4 space-y-3">
+              <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-3">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-zinc-200">
+                    <label className="block text-xs font-bold text-zinc-800">
                       5. Efectivo físico contado en cajón ($ MXN) *
                     </label>
                     <div className="flex flex-wrap items-center gap-3">
@@ -1452,16 +1247,16 @@ export default function CajaPage({
                         value={physicalCashInput}
                         onChange={(e) => setPhysicalCashInput(e.target.value)}
                         placeholder={String(expectedCashInDrawer)}
-                        className="w-44 rounded-xl border border-[#27272A] bg-[#111114] px-3.5 py-2 text-sm font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
+                        className="w-44 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-sm font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
                       />
                       {cashDifference !== null && (
                         <span
                           className={`rounded-xl px-3 py-1.5 text-xs font-mono font-extrabold ${
                             cashDifference === 0
-                              ? 'bg-emerald-500/20 text-emerald-300'
+                              ? 'bg-emerald-100 text-emerald-800'
                               : cashDifference > 0
-                              ? 'bg-amber-500/20 text-amber-300'
-                              : 'bg-[#E10600]/20 text-red-300'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-red-100 text-red-800'
                           }`}
                         >
                           6. Diferencia:{' '}
@@ -1476,7 +1271,7 @@ export default function CajaPage({
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-zinc-200">
+                    <label className="block text-xs font-bold text-zinc-800">
                       Conteo físico de aguas restantes (Sistema: {expectedWaterStock}) *
                     </label>
                     <div className="flex flex-wrap items-center gap-3">
@@ -1486,16 +1281,16 @@ export default function CajaPage({
                         value={waterCountInput}
                         onChange={(e) => setWaterCountInput(e.target.value)}
                         placeholder={String(expectedWaterStock)}
-                        className="w-40 rounded-xl border border-[#27272A] bg-[#111114] px-3.5 py-2 text-sm font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
+                        className="w-40 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-sm font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
                       />
                       {waterDifference !== null && (
                         <span
                           className={`rounded-xl px-3 py-1.5 text-xs font-mono font-extrabold ${
                             waterDifference === 0
-                              ? 'bg-emerald-500/20 text-emerald-300'
+                              ? 'bg-emerald-100 text-emerald-800'
                               : waterDifference > 0
-                              ? 'bg-amber-500/20 text-amber-300'
-                              : 'bg-[#E10600]/20 text-red-300'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-red-100 text-red-800'
                           }`}
                         >
                           {waterDifference === 0
@@ -1509,10 +1304,10 @@ export default function CajaPage({
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-[#27272A] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="pt-2 border-t border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-1">
                     {isAdmin ? (
-                      <label className="inline-flex items-center gap-2 text-xs font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-1.5 cursor-pointer select-none">
+                      <label className="inline-flex items-center gap-2 text-xs font-bold text-amber-900 bg-amber-100 border border-amber-300 rounded-xl px-3 py-1.5 cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={adminCloseWithoutCount}
@@ -1522,7 +1317,7 @@ export default function CajaPage({
                         <span>Cerrar turno sin conteo final (Excepción Admin)</span>
                       </label>
                     ) : (
-                      <p className="text-[11px] font-semibold text-zinc-400">
+                      <p className="text-[11px] font-semibold text-zinc-600">
                         {hasClosingCounts
                           ? 'Conteos listos para cierre.'
                           : 'Captura efectivo contado y aguas restantes para habilitar el corte.'}
@@ -1558,11 +1353,11 @@ export default function CajaPage({
 
               {/* Historial de Cortes Anteriores */}
               <div className="space-y-2.5">
-                <h2 className="text-sm font-extrabold text-white">
+                <h2 className="text-sm font-extrabold text-zinc-900">
                   Historial de Cortes Anteriores ({shiftHistory.length})
                 </h2>
                 {shiftHistory.length === 0 ? (
-                  <p className="text-xs text-zinc-500 py-4 text-center border border-[#27272A] rounded-xl">
+                  <p className="text-xs text-zinc-500 py-4 text-center border border-zinc-200 rounded-xl">
                     Aún no hay cortes cerrados en el historial.
                   </p>
                 ) : (
@@ -1584,26 +1379,26 @@ export default function CajaPage({
                       return (
                         <div
                           key={cut.id}
-                          className="rounded-xl border border-[#27272A] bg-[#09090B] p-3.5 text-xs space-y-2"
+                          className="rounded-xl border border-zinc-200 bg-slate-50 p-3.5 text-xs space-y-2"
                         >
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="text-base sm:text-lg font-black text-white capitalize leading-tight">
+                                <h3 className="text-base sm:text-lg font-black text-zinc-900 capitalize leading-tight">
                                   {cutDateTitle}
                                 </h3>
                                 {cut.cierreSinConteoFinal && (
-                                  <span className="rounded-md bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[10px] font-extrabold text-amber-300">
+                                  <span className="rounded-md bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
                                     Sin conteo final
                                   </span>
                                 )}
                               </div>
                               {cutMetaLabel && (
-                                <div className="text-[11px] font-semibold text-zinc-400 mt-0.5">
+                                <div className="text-[11px] font-semibold text-zinc-600 mt-0.5">
                                   {cutMetaLabel}
                                 </div>
                               )}
-                              <div className="text-[11px] text-zinc-400 mt-1">
+                              <div className="text-[11px] text-zinc-600 mt-1">
                                 Fondo {formatMXN(cut.fondoInicialMXN || 0)} · Memb. {formatMXN(cut.membresiasMXN)} · Prod. {formatMXN(cut.mostradorMXN)} · Egresos {formatMXN(cut.gastosMXN)}
                                 {cut.efectivoRetirarMXN !== undefined
                                   ? ` · Retiro ${formatMXN(cut.efectivoRetirarMXN)}`
@@ -1611,7 +1406,7 @@ export default function CajaPage({
                               </div>
                             </div>
                             <div className="flex items-center gap-2">
-                              <span className="font-mono text-base font-black text-white">
+                              <span className="font-mono text-base font-black text-zinc-900">
                                 {formatMXN(cut.netoMXN)}
                               </span>
                               {canDeleteHistory && onUpdateClosedCut && (
@@ -1626,7 +1421,7 @@ export default function CajaPage({
                                       setCutNoteDraft(cut.notaAjuste || '');
                                     }
                                   }}
-                                  className="rounded-lg border border-[#27272A] bg-[#18181B] px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer"
+                                  className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-bold text-zinc-800 hover:border-zinc-950 cursor-pointer"
                                 >
                                   {isEditingCut ? 'Cancelar' : 'Ajustar'}
                                 </button>
@@ -1635,19 +1430,19 @@ export default function CajaPage({
                           </div>
 
                           {isEditingCut && (
-                            <div className="pt-2 border-t border-[#27272A] flex flex-wrap items-center gap-2">
+                            <div className="pt-2 border-t border-zinc-200 flex flex-wrap items-center gap-2">
                               <input
                                 type="number"
                                 value={cutNetoDraft}
                                 onChange={(e) => setCutNetoDraft(e.target.value)}
-                                className="w-28 rounded-lg border border-[#27272A] bg-[#111114] px-2 py-1 text-xs font-mono font-bold text-white"
+                                className="w-28 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-xs font-mono font-bold text-zinc-900"
                               />
                               <input
                                 type="text"
                                 value={cutNoteDraft}
                                 onChange={(e) => setCutNoteDraft(e.target.value)}
                                 placeholder="Motivo del ajuste..."
-                                className="flex-1 min-w-[140px] rounded-lg border border-[#27272A] bg-[#111114] px-2 py-1 text-xs text-white"
+                                className="flex-1 min-w-[140px] rounded-lg border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900"
                               />
                               <button
                                 type="button"
@@ -1678,7 +1473,7 @@ export default function CajaPage({
               </div>
 
               {/* Conteo Final de Aguas al Cierre */}
-              <div className="rounded-2xl border border-[#27272A] bg-[#09090B] p-4 space-y-3">
+              <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
                     <ProductCategoryBadge
@@ -1689,12 +1484,12 @@ export default function CajaPage({
                       iconClassName="h-8 w-8"
                     />
                     <div>
-                      <h2 className="text-sm font-extrabold text-white">
+                      <h2 className="text-sm font-extrabold text-zinc-900">
                         Conteo físico final de aguas
                       </h2>
-                      <p className="text-xs text-zinc-400">
+                      <p className="text-xs text-zinc-600">
                         Stock esperado en sistema:{' '}
-                        <strong className="font-mono text-white">
+                        <strong className="font-mono text-zinc-900">
                           {expectedWaterStock} botella(s)
                         </strong>
                         {waterProducts.length > 0 && (
@@ -1711,21 +1506,17 @@ export default function CajaPage({
                     <span
                       className={`rounded-xl px-3 py-1.5 text-xs font-mono font-extrabold ${
                         waterDifference === 0
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : waterDifference < 0
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'bg-sky-500/20 text-sky-300'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : waterDifference > 0
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-red-100 text-red-800'
                       }`}
                     >
                       {waterDifference === 0
-                        ? 'Diferencia: 0 (Cuadra exacto ✓)'
-                        : waterDifference < 0
-                        ? `Diferencia: ${Math.abs(waterDifference)} botella(s) consumidas / sin registrar${
-                            waterUnitRefPrice > 0
-                              ? ` (~${formatMXN(Math.abs(waterDifference) * waterUnitRefPrice)} ref.)`
-                              : ''
-                          }`
-                        : `Diferencia: +${waterDifference} botella(s) excedente vs sistema`}
+                        ? 'Inventario de aguas exacto ✓'
+                        : waterDifference > 0
+                        ? `+${waterDifference} sobrante(s)`
+                        : `${waterDifference} faltante(s)`}
                     </span>
                   )}
                 </div>
@@ -1734,7 +1525,7 @@ export default function CajaPage({
                   <div className="flex-1 space-y-1">
                     <label
                       htmlFor="caja-water-closing-count"
-                      className="block text-xs font-bold text-zinc-200"
+                      className="block text-xs font-bold text-zinc-800"
                     >
                       Aguas restantes al cierre (conteo físico)
                     </label>
@@ -1745,10 +1536,10 @@ export default function CajaPage({
                       value={waterCountInput}
                       onChange={(e) => setWaterCountInput(e.target.value)}
                       placeholder={String(expectedWaterStock)}
-                      className="w-full sm:w-56 rounded-xl border border-[#27272A] bg-[#111114] px-3.5 py-2 text-sm font-mono font-bold text-white focus:border-[#E10600] focus:outline-none"
+                      className="w-full sm:w-56 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-sm font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
                     />
                   </div>
-                  <div className="text-[11px] text-zinc-400 max-w-md">
+                  <div className="text-[11px] text-zinc-600 max-w-md">
                     Anota cuántas aguas quedaron físicamente en refrigerador para detectar botellas
                     vendidas sin cobro o por cuadrar al final del turno.
                   </div>
@@ -1762,9 +1553,9 @@ export default function CajaPage({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h1 className="text-lg font-black text-white">Movimientos y Gastos de Caja</h1>
-                  <p className="text-xs text-zinc-400">
-                    Consulta entradas y salidas del día actual o registra un gasto operativo.
+                  <h1 className="text-lg font-black text-zinc-900">Movimientos y Gastos de Caja</h1>
+                  <p className="text-xs text-zinc-600">
+                    Consulta entradas y salidas del turno actual ({resolvedShift}) o registra un gasto operativo.
                   </p>
                 </div>
 
@@ -1775,7 +1566,7 @@ export default function CajaPage({
                     className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
                       movDateFilter === todayISO
                         ? 'border-[#E10600] bg-[#E10600] text-white'
-                        : 'border-[#27272A] bg-[#09090B] text-zinc-300 hover:text-white'
+                        : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-950'
                     }`}
                   >
                     Hoy
@@ -1786,7 +1577,7 @@ export default function CajaPage({
                     className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
                       movDateFilter === yesterdayISO
                         ? 'border-[#E10600] bg-[#E10600] text-white'
-                        : 'border-[#27272A] bg-[#09090B] text-zinc-300 hover:text-white'
+                        : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-950'
                     }`}
                   >
                     Ayer
@@ -1797,7 +1588,7 @@ export default function CajaPage({
                     className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
                       movDateFilter === 'all'
                         ? 'border-[#E10600] bg-[#E10600] text-white'
-                        : 'border-[#27272A] bg-[#09090B] text-zinc-300 hover:text-white'
+                        : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-950'
                     }`}
                   >
                     Todos
@@ -1806,12 +1597,12 @@ export default function CajaPage({
                     type="date"
                     value={movDateFilter === 'all' ? '' : movDateFilter}
                     onChange={(e) => setMovDateFilter(e.target.value || 'all')}
-                    className="rounded-lg border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-xs font-mono text-white"
+                    className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs font-mono text-zinc-900"
                   />
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-2.5 text-xs">
                 <div className="flex gap-1.5">
                   {[
                     { id: 'todos', label: 'Todos' },
@@ -1825,7 +1616,7 @@ export default function CajaPage({
                       className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
                         movTypeFilter === ft.id
                           ? 'border-[#E10600] bg-[#E10600] text-white'
-                          : 'border-transparent text-zinc-400 hover:text-white'
+                          : 'border-transparent text-zinc-600 hover:text-zinc-900'
                       }`}
                     >
                       {ft.label}
@@ -1833,33 +1624,32 @@ export default function CajaPage({
                   ))}
                 </div>
                 <div className="flex items-center gap-3 font-mono font-bold">
-                  <span className="text-emerald-400">+{formatMXN(movementTotals.inflows)}</span>
-                  <span className="text-red-400">-{formatMXN(movementTotals.outflows)}</span>
-                  <span className="text-white">Neto: {formatMXN(movementTotals.net)}</span>
+                  <span className="text-emerald-700">+{formatMXN(movementTotals.inflows)}</span>
+                  <span className="text-red-700">-{formatMXN(movementTotals.outflows)}</span>
+                  <span className="text-zinc-900">Neto: {formatMXN(movementTotals.net)}</span>
                 </div>
               </div>
 
               {combinedMovements.length === 0 ? (
-                <p className="text-xs text-zinc-500 py-8 text-center border border-[#27272A] rounded-xl bg-[#09090B]">
+                <p className="text-xs text-zinc-500 py-8 text-center border border-zinc-200 rounded-xl bg-slate-50">
                   No hay movimientos registrados para esta fecha.
                 </p>
               ) : (
                 <>
-                  {/* Tarjetas Móvil Movimientos */}
                   <div className="md:hidden space-y-3 max-h-[460px] overflow-y-auto">
                     {combinedMovements.map((m) => (
                       <div
                         key={`mob-${m.id}`}
-                        className={`rounded-xl border border-[#27272A] p-4 space-y-2 bg-[#09090B] ${
+                        className={`rounded-xl border border-zinc-200 p-4 space-y-2 bg-slate-50 ${
                           m.anulada ? 'opacity-50' : ''
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${
                               m.kind === 'entrada'
-                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
-                                : 'bg-[#E10600]/15 text-red-300 border border-[#E10600]/35'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-red-50 text-red-700 border-red-200'
                             }`}
                           >
                             {m.kind === 'entrada' ? 'Entrada' : 'Salida'} · {m.origen}
@@ -1869,18 +1659,18 @@ export default function CajaPage({
                               m.anulada
                                 ? 'line-through text-zinc-500'
                                 : m.kind === 'entrada'
-                                ? 'text-emerald-400'
-                                : 'text-red-400'
+                                ? 'text-emerald-700'
+                                : 'text-red-700'
                             }`}
                           >
                             {m.kind === 'entrada' ? '+' : '-'}
                             {formatMXN(m.montoMXN)}
                           </span>
                         </div>
-                        <div className={m.anulada ? 'line-through text-xs text-zinc-500' : 'text-xs font-bold text-white'}>
+                        <div className={m.anulada ? 'line-through text-xs text-zinc-500' : 'text-xs font-bold text-zinc-900'}>
                           {m.concepto}
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400 pt-1 border-t border-[#27272A]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600 pt-1 border-t border-zinc-200">
                           <span>{m.fecha} · {m.hora} · {m.metodo}</span>
                           <RoleBadge nombre={m.operador} rol={m.operadorRol} showRoleText={false} />
                         </div>
@@ -1905,7 +1695,7 @@ export default function CajaPage({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmVoidId(m.id)}
-                                  className="w-full min-h-[44px] rounded-xl border border-[#27272A] bg-[#111114] px-3 py-2 text-xs font-bold text-zinc-300 cursor-pointer"
+                                  className="w-full min-h-[44px] rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-700 cursor-pointer"
                                 >
                                   Anular venta
                                 </button>
@@ -1916,11 +1706,10 @@ export default function CajaPage({
                     ))}
                   </div>
 
-                  {/* Tabla Escritorio Movimientos */}
-                  <div className="hidden md:block w-full overflow-x-auto rounded-xl border border-[#27272A] bg-[#09090B] max-h-[420px] overflow-y-auto">
+                  <div className="hidden md:block w-full overflow-x-auto rounded-xl border border-zinc-200 bg-white max-h-[420px] overflow-y-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-[#27272A] bg-[#111114] text-[11px] font-bold uppercase text-zinc-400">
+                        <tr className="border-b border-zinc-200 bg-slate-100 text-[11px] font-bold uppercase text-zinc-600">
                           <th className="py-2 px-3">Fecha / Hora</th>
                           <th className="py-2 px-3">Tipo</th>
                           <th className="py-2 px-3">Concepto</th>
@@ -1928,30 +1717,30 @@ export default function CajaPage({
                           <th className="py-2 px-3 text-right">Monto</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#27272A]">
+                      <tbody className="divide-y divide-zinc-200">
                         {combinedMovements.map((m) => (
                           <tr key={m.id} className={m.anulada ? 'opacity-50' : ''}>
-                            <td className="py-2 px-3 font-mono text-zinc-400 whitespace-nowrap">
+                            <td className="py-2 px-3 font-mono text-zinc-600 whitespace-nowrap">
                               {m.fecha} · {m.hora}
                             </td>
                             <td className="py-2 px-3">
                               <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${
                                   m.kind === 'entrada'
-                                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
-                                    : 'bg-[#E10600]/15 text-red-300 border border-[#E10600]/35'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : 'bg-red-50 text-red-700 border-red-200'
                                 }`}
                               >
                                 {m.kind === 'entrada' ? 'Entrada' : 'Salida'} · {m.origen}
                               </span>
                             </td>
                             <td className="py-2 px-3">
-                              <div className={m.anulada ? 'line-through text-zinc-500' : 'font-semibold text-white'}>
+                              <div className={m.anulada ? 'line-through text-zinc-500' : 'font-semibold text-zinc-900'}>
                                 {m.concepto}
                               </div>
-                              <div className="text-[11px] text-zinc-400">{m.metodo}</div>
+                              <div className="text-[11px] text-zinc-600">{m.metodo}</div>
                             </td>
-                            <td className="py-2 px-3 text-zinc-300">
+                            <td className="py-2 px-3 text-zinc-700">
                               <RoleBadge
                                 nombre={m.operador}
                                 rol={m.operadorRol}
@@ -1965,8 +1754,8 @@ export default function CajaPage({
                                     m.anulada
                                       ? 'line-through text-zinc-500'
                                       : m.kind === 'entrada'
-                                      ? 'text-emerald-400'
-                                      : 'text-red-400'
+                                      ? 'text-emerald-700'
+                                      : 'text-red-700'
                                   }
                                 >
                                   {m.kind === 'entrada' ? '+' : '-'}
@@ -1994,7 +1783,7 @@ export default function CajaPage({
                                       <button
                                         type="button"
                                         onClick={() => setConfirmVoidId(m.id)}
-                                        className="text-[10px] font-semibold text-zinc-400 underline hover:text-white cursor-pointer"
+                                        className="text-[10px] font-semibold text-zinc-600 underline hover:text-zinc-900 cursor-pointer"
                                       >
                                         Anular
                                       </button>
@@ -2016,7 +1805,7 @@ export default function CajaPage({
           {activeCajaTab === 'inventario' && (
             <>
               {hasPendingMembershipInCart && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E10600]/45 bg-[#E10600]/15 px-3.5 py-2 text-xs font-bold text-red-200">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-800">
                   <span className="flex items-center gap-2">
                     <span className="h-2 w-2 rounded-full bg-[#E10600] animate-pulse shrink-0" />
                     Cobro pendiente listo en Ticket de Venta. Verifica el método de pago y pulsa Confirmar Cobro.
@@ -2266,12 +2055,12 @@ export default function CajaPage({
           <form
             onSubmit={handleQuickExpenseSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-[#27272A] bg-[#111114] text-white p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white text-zinc-900 p-5 shadow-2xl space-y-4"
           >
-            <div className="flex items-center justify-between border-b border-[#27272A] pb-3">
+            <div className="flex items-center justify-between border-b border-zinc-200 pb-3">
               <div>
-                <h3 className="text-base font-black text-white">Registrar Gasto</h3>
-                <p className="text-[11px] text-zinc-400">
+                <h3 className="text-base font-black text-zinc-900">Registrar Gasto</h3>
+                <p className="text-[11px] text-zinc-600">
                   Se refleja en el Corte del Turno (si es efectivo) y en Estado de Resultados
                 </p>
               </div>
@@ -2279,33 +2068,33 @@ export default function CajaPage({
                 type="button"
                 disabled={isSavingQuickExp}
                 onClick={() => setQuickExpOpen(false)}
-                className="rounded-lg p-1.5 text-zinc-400 hover:bg-[#18181B] hover:text-white cursor-pointer"
+                className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {quickExpError && (
-              <div className="rounded-xl border border-[#E10600]/45 bg-[#E10600]/15 px-3 py-2 text-xs font-bold text-red-200">
+              <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-bold text-red-800">
                 {quickExpError}
               </div>
             )}
 
             <div className="space-y-3">
               <div>
-                <label className="block text-xs font-bold text-zinc-300 mb-1">Concepto</label>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">Concepto</label>
                 <input
                   type="text"
                   required
                   value={quickExpConcept}
                   onChange={(e) => setQuickExpConcept(e.target.value)}
                   placeholder="Ej. Jabón y cloro, Recibo de luz CFE, Garrafones"
-                  className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-zinc-300 mb-1">
+                <label className="block text-xs font-bold text-zinc-700 mb-1">
                   Monto ($ MXN)
                 </label>
                 <input
@@ -2316,16 +2105,16 @@ export default function CajaPage({
                   value={quickExpAmount}
                   onChange={(e) => setQuickExpAmount(e.target.value)}
                   placeholder="0.00"
-                  className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-sm font-mono font-bold text-white placeholder-zinc-500 focus:border-[#E10600] focus:outline-none"
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-mono font-bold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-zinc-300 mb-1">Categoría</label>
+                <label className="block text-xs font-bold text-zinc-700 mb-1">Categoría</label>
                 <select
                   value={quickExpCategory}
                   onChange={(e) => setQuickExpCategory(e.target.value)}
-                  className="w-full rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-2 text-xs font-bold text-white focus:border-[#E10600] focus:outline-none"
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
                 >
                   {PNL_EXPENSE_CATEGORY_ITEMS.map((cat) => (
                     <option key={cat.id} value={cat.id}>
@@ -2336,7 +2125,7 @@ export default function CajaPage({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-zinc-300 mb-1">
+                <label className="block text-xs font-bold text-zinc-700 mb-1">
                   Método / Origen
                 </label>
                 <div className="grid grid-cols-2 gap-2">
@@ -2350,7 +2139,7 @@ export default function CajaPage({
                         className={`rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
                           active
                             ? 'border-[#E10600] bg-[#E10600] text-white shadow-xs'
-                            : 'border-[#27272A] bg-[#09090B] text-zinc-300 hover:border-zinc-500'
+                            : 'border-zinc-300 bg-slate-50 text-zinc-700 hover:border-zinc-500'
                         }`}
                       >
                         {pm.label}
@@ -2361,12 +2150,12 @@ export default function CajaPage({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#27272A]">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-200">
               <button
                 type="button"
                 disabled={isSavingQuickExp}
                 onClick={() => setQuickExpOpen(false)}
-                className="rounded-xl border border-[#27272A] bg-[#09090B] px-4 py-2 text-xs font-bold text-zinc-300 hover:text-white cursor-pointer"
+                className="rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs font-bold text-zinc-700 hover:bg-zinc-100 cursor-pointer"
               >
                 Cancelar
               </button>
@@ -2381,8 +2170,6 @@ export default function CajaPage({
           </form>
         </div>
       )}
-
-      {prioritizeCheckoutTop && financialOverviewSection}
     </div>
   );
 }

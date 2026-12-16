@@ -1,12 +1,14 @@
-import React, { useMemo, useState } from 'react';
-import { Award, BarChart3, Clock, FileDown, TrendingUp, UserCheck, Users, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Award, BarChart3, Clock, FileDown, Laptop, ShieldCheck, Smartphone, TrendingUp, UserCheck, Users, X } from 'lucide-react';
 import MembershipCalendar from '../components/MembershipCalendar';
 import DataMigrationWizard from '../components/DataMigrationWizard';
 import ProfitAndLossSection from '../components/ProfitAndLossSection';
 import RevenueMembersChart from '../components/RevenueMembersChart';
 import { computeCashSummary } from '../services/gymApi';
+import { fetchAuditMovementsFromCloud, fetchGymTransactionsFromCloud } from '../services/syncEngine';
+import { loadLocalAuditBackup } from '../utils/auditClient';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
-import { addDaysISO, enrichMember, toISODate } from '../utils/memberEnrich';
+import { addDaysISO, enrichMember, getMexicoDateString, toISODate } from '../utils/memberEnrich';
 import { formatMXN } from '../utils/storage';
 
 function formatLargeCutDate(fechaISO) {
@@ -79,11 +81,13 @@ export default function ReportsAndCutsPage({
   expenses = [],
   gymExpenses = [],
   shiftHistory = [],
+  auditTrail = [],
   renewals = [],
   accessLogs = [],
   members = [],
   gymConfig = {},
   theme,
+  activeUser = null,
   isAdmin = true,
   isCashOpen = true,
   onQuickChargeMember,
@@ -97,6 +101,155 @@ export default function ReportsAndCutsPage({
   const [dateFilter, setDateFilter] = useState('');
   const [workerFilter, setWorkerFilter] = useState('Todos');
   const [expandedCorteId, setExpandedCorteId] = useState(null);
+
+  const mexicoTodayISO = useMemo(() => getMexicoDateString(), []);
+  const [cloudTodayTransactions, setCloudTodayTransactions] = useState([]);
+  const [cloudAuditEvents, setCloudAuditEvents] = useState([]);
+  const [loadingAudit, setLoadingAudit] = useState(false);
+
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let active = true;
+    const loadCloudData = () => {
+      fetchGymTransactionsFromCloud(gymId).then((res) => {
+        if (active && res?.ok && Array.isArray(res.transactions)) {
+          setCloudTodayTransactions(res.transactions);
+        }
+      });
+      setLoadingAudit(true);
+      fetchAuditMovementsFromCloud(gymId)
+        .then((res) => {
+          if (active && res?.ok && Array.isArray(res.events)) {
+            setCloudAuditEvents(res.events);
+          }
+        })
+        .finally(() => {
+          if (active) setLoadingAudit(false);
+        });
+    };
+    loadCloudData();
+    const timer = setInterval(loadCloudData, 25000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [gymId, isAdmin, transactions]);
+
+  const dailyCutSummary = useMemo(() => {
+    const byId = new Map();
+    const todayRows = [];
+    (cloudTodayTransactions || []).forEach((tx) => {
+      if (!tx?.id) return;
+      const dateStr = tx.created_at ? getMexicoDateString(tx.created_at) : mexicoTodayISO;
+      if (dateStr !== mexicoTodayISO) return;
+      byId.set(String(tx.id), {
+        id: String(tx.id),
+        type: String(tx.type || 'membership'),
+        concept: tx.concept || 'Cobro',
+        amount: Number(tx.amount) || 0,
+        payment_method: tx.payment_method || 'Efectivo',
+        collected_by_name: tx.collected_by_name || '',
+        collected_by_role: tx.collected_by_role || '',
+      });
+    });
+
+    const appendLocalTx = (t) => {
+      if (!t?.id || t.anulada) return;
+      const dateStr = t.fecha || (t.updated_at ? getMexicoDateString(t.updated_at) : mexicoTodayISO);
+      if (dateStr !== mexicoTodayISO) return;
+      const key = String(t.id);
+      if (!byId.has(key)) {
+        byId.set(key, {
+          id: key,
+          type: t.origen === 'Mostrador' ? 'pos' : 'membership',
+          concept: t.concepto || 'Cobro',
+          amount: Number(t.montoMXN) || 0,
+          payment_method: t.metodo || 'Efectivo',
+          collected_by_name: t.trabajadorNombre || activeUser?.nombre || '',
+          collected_by_role: t.trabajadorRol || activeUser?.rol || '',
+        });
+      }
+    };
+
+    (transactions || []).forEach(appendLocalTx);
+    (shiftHistory || []).forEach((cut) => {
+      const cutDate = cut.fechaISO || String(cut.fecha || '').match(/(\d{4}-\d{2}-\d{2})/)?.[1] || '';
+      if (cutDate !== mexicoTodayISO) return;
+      if (Array.isArray(cut.detalles) && cut.detalles.length > 0) {
+        cut.detalles.forEach((d) => {
+          if (d?.tipo !== 'gasto') appendLocalTx(d);
+        });
+      }
+    });
+
+    byId.forEach((v) => todayRows.push(v));
+
+    let cashTotal = 0;
+    let transferTotal = 0;
+    let cardTotal = 0;
+    let membershipTotal = 0;
+    let posTotal = 0;
+    todayRows.forEach((r) => {
+      const m = String(r.payment_method || '').toLowerCase();
+      if (m.includes('transfer')) transferTotal += r.amount;
+      else if (m.includes('tarj') || m.includes('card')) cardTotal += r.amount;
+      else cashTotal += r.amount;
+      if (r.type === 'pos') posTotal += r.amount;
+      else membershipTotal += r.amount;
+    });
+
+    const cashExpensesToday = [...(expenses || []), ...(gymExpenses || [])]
+      .filter((e) => {
+        const d = e.fecha || e.expense_date || (e.created_at ? getMexicoDateString(e.created_at) : mexicoTodayISO);
+        return (
+          d === mexicoTodayISO &&
+          (e.payment_method ? e.payment_method === 'efectivo_caja' : (e.metodo || 'Efectivo') === 'Efectivo')
+        );
+      })
+      .reduce((s, e) => s + (Number(e.montoMXN ?? e.amount) || 0), 0);
+
+    return {
+      total: cashTotal + transferTotal + cardTotal,
+      cashTotal,
+      cashNetDrawer: Math.max(0, cashTotal - cashExpensesToday),
+      cashExpensesToday,
+      transferTotal,
+      cardTotal,
+      membershipTotal,
+      posTotal,
+      count: todayRows.length,
+      recentCollectors: todayRows.slice(0, 5),
+    };
+  }, [cloudTodayTransactions, transactions, shiftHistory, expenses, gymExpenses, mexicoTodayISO, activeUser?.nombre, activeUser?.rol]);
+
+  const mergedAuditEvents = useMemo(() => {
+    const byKey = new Map();
+    const localBackup = loadLocalAuditBackup(gymId);
+    const pushItem = (ev) => {
+      if (!ev) return;
+      const key = String(ev.id || `${ev.created_at || ev.hora}-${ev.accion}-${ev.actor}`);
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          id: key,
+          actor: ev.actor || 'Recepción',
+          role: ev.role || 'Staff',
+          accion: ev.accion || 'MOVIMIENTO',
+          detalle: ev.detalle || '',
+          device: ev.device || 'PC',
+          ip: ev.ip || 'Offline / Local',
+          hora: ev.hora || (ev.created_at ? String(ev.created_at).slice(11, 16) : ''),
+          fecha: ev.fecha || (ev.created_at ? String(ev.created_at).slice(0, 10) : ''),
+          created_at: ev.created_at || '',
+        });
+      }
+    };
+    (cloudAuditEvents || []).forEach(pushItem);
+    (auditTrail || []).forEach(pushItem);
+    (localBackup || []).forEach(pushItem);
+    return Array.from(byKey.values())
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .slice(0, 80);
+  }, [cloudAuditEvents, auditTrail, gymId]);
 
   const now = new Date();
   const today = toISODate(now);
@@ -401,15 +554,15 @@ export default function ReportsAndCutsPage({
   ]);
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-5">
+    <div className="w-full max-w-full overflow-x-hidden space-y-5 text-zinc-900">
       {/* Header */}
-      <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-lg sm:text-xl font-black text-white">
+          <h1 className="text-lg sm:text-xl font-black text-zinc-900">
             Gráficas Analíticas y Cortes de Caja
           </h1>
-          <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
-            Ingresos por mensualidades vs. tienda, horas pico de huella, retención e historial ordenado de cortes.
+          <p className="text-xs sm:text-sm text-zinc-600 mt-0.5">
+            Corte global del día, estado de resultados, historial de cortes y auditoría de movimientos.
           </p>
         </div>
 
@@ -417,7 +570,7 @@ export default function ReportsAndCutsPage({
           <button
             type="button"
             onClick={() => exportMembersToCSV(retentionStats.enriched)}
-            className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2 text-xs font-bold text-zinc-200 hover:border-zinc-500 transition cursor-pointer"
+            className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 transition cursor-pointer"
           >
             <Users className="h-3.5 w-3.5" /> Exportar Socios + Biometría (CSV)
           </button>
@@ -439,64 +592,137 @@ export default function ReportsAndCutsPage({
         </div>
       </div>
 
+      {/* Resumen Global del Día (Todos los Turnos de Hoy — Exclusivo Admin) */}
+      {isAdmin && (
+        <section className="w-full rounded-2xl border border-amber-500/40 bg-[#09090B] p-4 sm:p-5 shadow-sm space-y-3 text-white">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">
+                Resumen Global del Día (Todos los turnos de hoy · {mexicoTodayISO})
+              </div>
+              <h2 className="text-sm sm:text-base font-black text-white">
+                Corte Global del Día · Efectivo vs. Transferencia
+              </h2>
+            </div>
+            <span className="rounded-full border border-amber-500/40 bg-[#141417] px-3 py-1 font-mono text-xs font-extrabold text-amber-300">
+              {dailyCutSummary.count} cobro{dailyCutSummary.count === 1 ? '' : 's'} hoy · Total {formatMXN(dailyCutSummary.total)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-xl border border-emerald-500/35 bg-[#121215] p-3">
+              <div className="text-[10px] font-extrabold uppercase text-emerald-400">Efectivo Hoy</div>
+              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
+                {formatMXN(dailyCutSummary.cashTotal)}
+              </div>
+              <div className="text-[10px] text-emerald-400 font-mono">
+                Neto caja: {formatMXN(dailyCutSummary.cashNetDrawer)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-sky-500/35 bg-[#121215] p-3">
+              <div className="text-[10px] font-extrabold uppercase text-sky-400">Transferencia Hoy</div>
+              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
+                {formatMXN(dailyCutSummary.transferTotal)}
+              </div>
+              <div className="text-[10px] text-zinc-400 font-mono">
+                Banco / SPEI directo
+              </div>
+            </div>
+            <div className="rounded-xl border border-zinc-800 bg-[#121215] p-3">
+              <div className="text-[10px] font-extrabold uppercase text-zinc-400">Membresías</div>
+              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
+                {formatMXN(dailyCutSummary.membershipTotal)}
+              </div>
+              <div className="text-[10px] text-zinc-400 font-mono">
+                Tarjeta: {formatMXN(dailyCutSummary.cardTotal)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-zinc-800 bg-[#121215] p-3">
+              <div className="text-[10px] font-extrabold uppercase text-zinc-400">POS / Tienda</div>
+              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
+                {formatMXN(dailyCutSummary.posTotal)}
+              </div>
+              <div className="text-[10px] text-zinc-400 font-mono">
+                Gastos efec.: -{formatMXN(dailyCutSummary.cashExpensesToday)}
+              </div>
+            </div>
+          </div>
+
+          {dailyCutSummary.recentCollectors.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
+              <span className="font-bold text-amber-300">Últimos cobros de hoy:</span>
+              {dailyCutSummary.recentCollectors.map((r) => (
+                <span
+                  key={`cut-rec-${r.id}`}
+                  className="rounded-lg border border-zinc-800 bg-[#141417] px-2 py-0.5 font-mono text-zinc-200"
+                >
+                  {r.concept.slice(0, 26)} ({formatMXN(r.amount)} · {r.payment_method}
+                  {r.collected_by_name ? ` · ${r.collected_by_name}` : ''})
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* 4 Protagonist Top KPI Cards */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-400">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
+          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
             <span>Ingresos del mes</span>
-            <TrendingUp className="h-4 w-4 text-emerald-400 shrink-0" />
+            <TrendingUp className="h-4 w-4 text-emerald-600 shrink-0" />
           </div>
-          <div className="font-mono text-2xl sm:text-3xl font-black text-white tracking-tight leading-none">
-            {formatMXN(monthlyRevenueMXN)} <span className="text-xs font-bold text-zinc-400">MXN</span>
+          <div className="font-mono text-2xl sm:text-3xl font-black text-zinc-900 tracking-tight leading-none">
+            {formatMXN(monthlyRevenueMXN)} <span className="text-xs font-bold text-zinc-500">MXN</span>
           </div>
-          <div className="inline-flex items-center rounded-md bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+          <div className="inline-flex items-center rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
             Día {currentDayOfMonth} de {totalDaysInMonth} · Faltan {remainingDaysInMonth} días
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-400">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
+          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
             <span>Socios activos</span>
-            <Users className="h-4 w-4 text-sky-400 shrink-0" />
+            <Users className="h-4 w-4 text-sky-600 shrink-0" />
           </div>
           <div className="flex items-baseline gap-2 leading-none">
-            <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-400">
+            <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-700">
               {retentionStats.active}
             </span>
-            <span className="text-xs font-bold text-zinc-400">
+            <span className="text-xs font-bold text-zinc-600">
               de {retentionStats.total} ({retentionStats.rate}%)
             </span>
           </div>
-          <div className="text-xs font-semibold text-zinc-400">
+          <div className="text-xs font-semibold text-zinc-600">
             {retentionStats.expired} con membresía vencida
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-400">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
+          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
             <span>Producto más vendido</span>
-            <Award className="h-4 w-4 text-amber-400 shrink-0" />
+            <Award className="h-4 w-4 text-amber-600 shrink-0" />
           </div>
           <div
-            className="text-xl sm:text-2xl font-black text-white truncate leading-tight"
+            className="text-xl sm:text-2xl font-black text-zinc-900 truncate leading-tight"
             title={topProductStats.name}
           >
             {topProductStats.name}
           </div>
-          <div className="text-xs font-semibold text-zinc-400">
+          <div className="text-xs font-semibold text-zinc-600">
             {topProductStats.qty > 0 ? `${topProductStats.qty} unidades vendidas` : 'Sin ventas aún'}
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-400">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
+          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
             <span>Asistencia registrada</span>
-            <UserCheck className="h-4 w-4 text-violet-400 shrink-0" />
+            <UserCheck className="h-4 w-4 text-violet-600 shrink-0" />
           </div>
-          <div className="font-mono text-2xl sm:text-3xl font-black text-white tracking-tight leading-none">
+          <div className="font-mono text-2xl sm:text-3xl font-black text-zinc-900 tracking-tight leading-none">
             {periodAttendancesCount}
           </div>
-          <div className="text-xs font-semibold text-zinc-400">
+          <div className="text-xs font-semibold text-zinc-600">
             {periodFilter === 'este_mes'
               ? 'Entradas en este mes'
               : periodFilter === 'mes_pasado'
@@ -522,13 +748,13 @@ export default function ReportsAndCutsPage({
       />
 
       {/* Comparativo de Ingresos por Turno y Método de Pago */}
-      <section className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#27272A] pb-3">
+      <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3">
           <div>
-            <h2 className="text-sm font-black uppercase tracking-wider text-white">
+            <h2 className="text-sm font-black uppercase tracking-wider text-zinc-900">
               Desglose por Turno y Método de Pago
             </h2>
-            <p className="text-xs text-zinc-400 mt-0.5">
+            <p className="text-xs text-zinc-600 mt-0.5">
               Consulta el comportamiento en pesos ($ MXN) según turno laboral y forma de cobro.
             </p>
           </div>
@@ -536,7 +762,7 @@ export default function ReportsAndCutsPage({
             aria-label="Seleccionar mes para comparativo"
             value={comparisonMonth}
             onChange={(e) => setComparisonMonth(e.target.value)}
-            className="rounded-xl border border-[#27272A] bg-[#09090B] px-3 py-1.5 text-xs font-bold text-white cursor-pointer focus:border-[#E10600] focus:outline-none"
+            className="rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-900 cursor-pointer focus:border-[#E10600] focus:outline-none"
           >
             <option value="todos">
               Todos los meses
@@ -550,8 +776,8 @@ export default function ReportsAndCutsPage({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-4 space-y-3">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
+          <div className="rounded-xl border border-zinc-200 bg-slate-50 p-4 space-y-3">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
               Ingresos por turno ($ MXN)
             </div>
             {['Matutino', 'Vespertino', 'Nocturno'].map((sh) => {
@@ -559,11 +785,11 @@ export default function ReportsAndCutsPage({
               const pct = Math.round((val / comparisonStats.maxShift) * 100);
               return (
                 <div key={sh} className="space-y-1.5">
-                  <div className="flex justify-between text-xs font-semibold text-zinc-300">
+                  <div className="flex justify-between text-xs font-semibold text-zinc-700">
                     <span>Turno {sh}</span>
-                    <span className="font-mono font-bold text-white">{formatMXN(val)} MXN</span>
+                    <span className="font-mono font-bold text-zinc-900">{formatMXN(val)} MXN</span>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
+                  <div className="h-2 w-full rounded-full bg-zinc-200 overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all"
                       style={{ width: `${pct}%`, backgroundColor: '#E10600' }}
@@ -574,8 +800,8 @@ export default function ReportsAndCutsPage({
             })}
           </div>
 
-          <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-4 space-y-3">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
+          <div className="rounded-xl border border-zinc-200 bg-slate-50 p-4 space-y-3">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
               Ingresos por método de pago ($ MXN)
             </div>
             {[
@@ -587,13 +813,13 @@ export default function ReportsAndCutsPage({
               const pct = Math.round((val / comparisonStats.totalMethod) * 100);
               return (
                 <div key={key} className="space-y-1.5">
-                  <div className="flex justify-between text-xs font-semibold text-zinc-300">
+                  <div className="flex justify-between text-xs font-semibold text-zinc-700">
                     <span>{key}</span>
-                    <span className="font-mono font-bold text-white">
+                    <span className="font-mono font-bold text-zinc-900">
                       {formatMXN(val)} MXN ({pct}%)
                     </span>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
+                  <div className="h-2 w-full rounded-full bg-zinc-200 overflow-hidden">
                     <div className={`h-full ${barClass} rounded-full transition-all`} style={{ width: `${pct}%` }} />
                   </div>
                 </div>
@@ -606,9 +832,9 @@ export default function ReportsAndCutsPage({
       {/* 3 Analytical SaaS Cards */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Card 1: Ingresos por Categoría */}
-        <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-3.5">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3.5">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
               <BarChart3 className="h-4 w-4 text-[#E10600]" /> Ingresos por categoría
             </h2>
             <span className="font-mono text-[11px] font-bold text-zinc-500">$ MXN</span>
@@ -616,15 +842,15 @@ export default function ReportsAndCutsPage({
           <div className="space-y-3.5">
             <div>
               <div className="flex justify-between text-xs font-semibold mb-1.5">
-                <span className="inline-flex items-center gap-1.5 text-white">
+                <span className="inline-flex items-center gap-1.5 text-zinc-900">
                   <span className="h-2.5 w-2.5 rounded-sm bg-[#E10600]" />
                   Ingresos por mensualidades
                 </span>
-                <span className="font-mono font-bold text-white">
+                <span className="font-mono font-bold text-zinc-900">
                   {formatMXN(categoryStats.membTotal)} MXN · {categoryStats.membPct}%
                 </span>
               </div>
-              <div className="h-2.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+              <div className="h-2.5 w-full rounded-full bg-zinc-200 overflow-hidden">
                 <div
                   className="h-full rounded-full transition-all"
                   style={{ width: `${categoryStats.membPct}%`, backgroundColor: '#E10600' }}
@@ -633,15 +859,15 @@ export default function ReportsAndCutsPage({
             </div>
             <div>
               <div className="flex justify-between text-xs font-semibold mb-1.5">
-                <span className="inline-flex items-center gap-1.5 text-white">
+                <span className="inline-flex items-center gap-1.5 text-zinc-900">
                   <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" />
                   Productos de tienda / caja
                 </span>
-                <span className="font-mono font-bold text-white">
+                <span className="font-mono font-bold text-zinc-900">
                   {formatMXN(categoryStats.posTotal)} MXN · {categoryStats.posPct}%
                 </span>
               </div>
-              <div className="h-2.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+              <div className="h-2.5 w-full rounded-full bg-zinc-200 overflow-hidden">
                 <div
                   className="h-full bg-sky-500 rounded-full transition-all"
                   style={{ width: `${categoryStats.posPct}%` }}
@@ -652,9 +878,9 @@ export default function ReportsAndCutsPage({
         </div>
 
         {/* Card 2: Horas pico de asistencia por huella */}
-        <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-3.5">
-          <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-            <Clock className="h-4 w-4 text-sky-400" /> Horas pico (Huella)
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3.5">
+          <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
+            <Clock className="h-4 w-4 text-sky-600" /> Horas pico (Huella)
           </h2>
           {peakHours.items.length === 0 ? (
             <p className="text-xs text-zinc-500 py-3">Sin registros de entradas todavía.</p>
@@ -662,8 +888,8 @@ export default function ReportsAndCutsPage({
             <div className="space-y-2.5">
               {peakHours.items.map((item, idx) => (
                 <div key={item.label} className="flex items-center gap-2.5 text-xs">
-                  <span className="font-mono font-bold w-12 text-white">{item.label}</span>
-                  <div className="flex-1 h-2.5 rounded-full bg-zinc-800 overflow-hidden">
+                  <span className="font-mono font-bold w-12 text-zinc-900">{item.label}</span>
+                  <div className="flex-1 h-2.5 rounded-full bg-zinc-200 overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all"
                       style={{
@@ -672,7 +898,7 @@ export default function ReportsAndCutsPage({
                       }}
                     />
                   </div>
-                  <span className="font-mono text-[11px] font-bold text-zinc-300 w-14 text-right">
+                  <span className="font-mono text-[11px] font-bold text-zinc-700 w-14 text-right">
                     {item.count} ent.
                   </span>
                 </div>
@@ -682,20 +908,20 @@ export default function ReportsAndCutsPage({
         </div>
 
         {/* Card 3: Retención / Vencidos */}
-        <div className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 flex flex-col justify-between space-y-3">
-          <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-            <Users className="h-4 w-4 text-emerald-400" /> Tasa de retención
+        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm flex flex-col justify-between space-y-3">
+          <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
+            <Users className="h-4 w-4 text-emerald-600" /> Tasa de retención
           </h2>
           <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono text-3xl font-black text-white leading-none">
+            <span className="font-mono text-3xl font-black text-zinc-900 leading-none">
               {retentionStats.rate}%
             </span>
-            <span className="text-xs font-semibold text-zinc-400">
-              <strong className="text-emerald-400">{retentionStats.active}</strong> al día ·{' '}
+            <span className="text-xs font-semibold text-zinc-600">
+              <strong className="text-emerald-700">{retentionStats.active}</strong> al día ·{' '}
               <strong className="text-[#E10600]">{retentionStats.expired}</strong> vencidos
             </span>
           </div>
-          <div className="h-2.5 w-full rounded-full bg-red-950/50 overflow-hidden">
+          <div className="h-2.5 w-full rounded-full bg-red-100 overflow-hidden">
             <div
               className="h-full bg-emerald-500 rounded-full transition-all"
               style={{ width: `${retentionStats.rate}%` }}
@@ -712,13 +938,13 @@ export default function ReportsAndCutsPage({
       />
 
       {/* Filterable Cortes Grid */}
-      <section className="rounded-2xl border border-[#27272A] bg-[#111114] p-5 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#27272A] pb-4">
+      <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-4">
           <div>
-            <h2 className="text-base sm:text-lg font-black text-white">
+            <h2 className="text-base sm:text-lg font-black text-zinc-900">
               Historial Filtrable de Cortes de Caja
             </h2>
-            <p className="text-xs text-zinc-400 mt-0.5">
+            <p className="text-xs text-zinc-600 mt-0.5">
               Ordenado de la fecha más reciente a la más antigua. Filtra por fecha, operador o periodo.
             </p>
           </div>
@@ -728,12 +954,12 @@ export default function ReportsAndCutsPage({
               type="date"
               value={dateFilter}
               onChange={(e) => setDateFilter(e.target.value)}
-              className="rounded-xl border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 text-xs font-mono text-white focus:border-[#E10600] focus:outline-none"
+              className="rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-mono text-zinc-900 focus:border-[#E10600] focus:outline-none"
             />
             <select
               value={workerFilter}
               onChange={(e) => setWorkerFilter(e.target.value)}
-              className="rounded-xl border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 text-xs font-semibold text-white cursor-pointer focus:border-[#E10600] focus:outline-none"
+              className="rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-900 cursor-pointer focus:border-[#E10600] focus:outline-none"
             >
               {workerOptions.map((w) => (
                 <option key={w} value={w}>
@@ -741,7 +967,7 @@ export default function ReportsAndCutsPage({
                 </option>
               ))}
             </select>
-            <div className="inline-flex rounded-xl border border-[#27272A] bg-[#09090B] p-0.5">
+            <div className="inline-flex rounded-xl border border-zinc-300 bg-slate-50 p-0.5">
               {[
                 { id: 'todos', label: 'Todos' },
                 { id: 'este_mes', label: 'Este mes' },
@@ -754,7 +980,7 @@ export default function ReportsAndCutsPage({
                   className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
                     periodFilter === f.id
                       ? 'bg-[#E10600] text-white'
-                      : 'text-zinc-400 hover:text-white'
+                      : 'text-zinc-600 hover:text-zinc-900'
                   }`}
                 >
                   {f.label}
@@ -764,7 +990,7 @@ export default function ReportsAndCutsPage({
           </div>
         </div>
 
-        {/* Grid Uniforme de 3 Columnas con Altura Igualada, Ordenado del Más Reciente al Más Antiguo */}
+        {/* Grid Uniforme de 3 Columnas */}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
           {dailyRows.map((row) => {
             const isSelected = expandedCorteId === row.id;
@@ -774,30 +1000,30 @@ export default function ReportsAndCutsPage({
                 key={`cut-card-${row.id}`}
                 className={`h-full flex flex-col justify-between rounded-2xl border p-4 sm:p-5 gap-4 transition ${
                   isSelected
-                    ? 'border-[#E10600] bg-[#E10600]/10 ring-1 ring-[#E10600]/40'
+                    ? 'border-[#E10600] bg-red-50/60 ring-1 ring-[#E10600]/40'
                     : row.isOpen
-                    ? 'border-zinc-700 bg-[#09090B]'
-                    : 'border-[#27272A] bg-[#09090B]'
+                    ? 'border-zinc-300 bg-slate-50'
+                    : 'border-zinc-200 bg-slate-50'
                 }`}
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-xl font-black tracking-tight text-white capitalize leading-tight">
+                        <h3 className="text-xl font-black tracking-tight text-zinc-900 capitalize leading-tight">
                           {formatLargeCutDate(row.fechaISO)}
                         </h3>
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase shrink-0 ${
                             row.isOpen
                               ? 'bg-[#E10600] text-white'
-                              : 'bg-[#111114] text-zinc-300 border border-[#27272A]'
+                              : 'bg-white text-zinc-700 border border-zinc-300'
                           }`}
                         >
                           {row.dayBadge}
                         </span>
                       </div>
-                      <div className="text-xs font-semibold text-zinc-400 mt-1.5 truncate">
+                      <div className="text-xs font-semibold text-zinc-600 mt-1.5 truncate">
                         {row.turno} · {row.horaLabel} · {row.trabajadorNombre}
                       </div>
                     </div>
@@ -805,23 +1031,23 @@ export default function ReportsAndCutsPage({
                       <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
                         Neto MXN
                       </div>
-                      <span className="font-mono text-xl font-black text-white">
+                      <span className="font-mono text-xl font-black text-zinc-900">
                         {formatMXN(row.netoMXN)}
                       </span>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-center rounded-xl border border-[#27272A] bg-[#111114] p-3 text-xs">
+                  <div className="grid grid-cols-3 gap-2 text-center rounded-xl border border-zinc-200 bg-white p-3 text-xs">
                     <div>
-                      <div className="text-[10px] font-bold uppercase text-zinc-400">Membresías</div>
-                      <div className="font-mono font-extrabold text-white mt-0.5">{formatMXN(row.membresiasMXN)}</div>
+                      <div className="text-[10px] font-bold uppercase text-zinc-500">Membresías</div>
+                      <div className="font-mono font-extrabold text-zinc-900 mt-0.5">{formatMXN(row.membresiasMXN)}</div>
                     </div>
                     <div>
-                      <div className="text-[10px] font-bold uppercase text-zinc-400">Tienda / Caja</div>
-                      <div className="font-mono font-extrabold text-sky-400 mt-0.5">{formatMXN(row.mostradorMXN)}</div>
+                      <div className="text-[10px] font-bold uppercase text-zinc-500">Tienda / Caja</div>
+                      <div className="font-mono font-extrabold text-sky-700 mt-0.5">{formatMXN(row.mostradorMXN)}</div>
                     </div>
                     <div>
-                      <div className="text-[10px] font-bold uppercase text-zinc-400">Gastos</div>
+                      <div className="text-[10px] font-bold uppercase text-zinc-500">Gastos</div>
                       <div className="font-mono font-extrabold text-[#E10600] mt-0.5">-{formatMXN(row.gastosMXN)}</div>
                     </div>
                   </div>
@@ -837,7 +1063,7 @@ export default function ReportsAndCutsPage({
                   className={`mt-auto w-full rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
                     isSelected
                       ? 'border-[#E10600] bg-[#E10600] text-white'
-                      : 'border-[#27272A] bg-[#111114] text-white hover:border-zinc-500'
+                      : 'border-zinc-300 bg-white text-zinc-900 hover:border-zinc-950'
                   }`}
                 >
                   {isSelected ? 'Ocultar detalles' : `Ver detalles (${detailCount})`}
@@ -848,7 +1074,7 @@ export default function ReportsAndCutsPage({
         </div>
       </section>
 
-      {/* Modal Limpio de Detalles del Corte (evita saltos erráticos del grid y cierra el anterior) */}
+      {/* Modal Limpio de Detalles del Corte */}
       {(() => {
         const selectedCorte = dailyRows.find((r) => r.id === expandedCorteId);
         if (!selectedCorte) return null;
@@ -859,30 +1085,30 @@ export default function ReportsAndCutsPage({
             aria-modal="true"
             aria-label={`Detalles del corte ${formatLargeCutDate(selectedCorte.fechaISO)}`}
             onClick={() => setExpandedCorteId(null)}
-            className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/80 backdrop-blur-xs p-4"
+            className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-2xl rounded-2xl border border-[#27272A] bg-[#111114] text-white shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+              className="w-full max-w-2xl rounded-2xl border border-zinc-200 bg-white text-zinc-900 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
             >
-              <div className="flex items-start justify-between gap-3 border-b border-[#27272A] bg-[#09090B] px-5 py-4 text-white">
+              <div className="flex items-start justify-between gap-3 border-b border-zinc-200 bg-zinc-950 px-5 py-4 text-white">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-lg sm:text-xl font-black capitalize">
                       {formatLargeCutDate(selectedCorte.fechaISO)}
                     </h3>
-                    <span className="rounded-full bg-[#1E1E24] border border-[#27272A] px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-zinc-200">
+                    <span className="rounded-full bg-zinc-800 border border-zinc-700 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-zinc-200">
                       {selectedCorte.dayBadge}
                     </span>
                   </div>
-                  <p className="text-xs text-zinc-400 mt-0.5">
+                  <p className="text-xs text-zinc-300 mt-0.5">
                     {selectedCorte.turno} · {selectedCorte.horaLabel} · {selectedCorte.trabajadorNombre}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setExpandedCorteId(null)}
-                  className="rounded-lg bg-[#18181D] p-1.5 text-zinc-300 hover:bg-[#27272A] hover:text-white cursor-pointer"
+                  className="rounded-lg bg-zinc-800 p-1.5 text-zinc-200 hover:bg-zinc-700 hover:text-white cursor-pointer"
                   aria-label="Cerrar detalles del corte"
                 >
                   <X className="h-4 w-4" />
@@ -891,35 +1117,35 @@ export default function ReportsAndCutsPage({
 
               <div className="p-5 space-y-4 overflow-y-auto">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
-                  <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-2.5">
-                    <div className="text-[10px] font-bold uppercase text-zinc-400">Membresías</div>
-                    <div className="font-mono text-sm font-extrabold text-white mt-0.5">
+                  <div className="rounded-xl border border-zinc-200 bg-slate-50 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-zinc-600">Membresías</div>
+                    <div className="font-mono text-sm font-extrabold text-zinc-900 mt-0.5">
                       {formatMXN(selectedCorte.membresiasMXN)}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-[#27272A] bg-[#09090B] p-2.5">
-                    <div className="text-[10px] font-bold uppercase text-zinc-400">Mostrador</div>
-                    <div className="font-mono text-sm font-extrabold text-white mt-0.5">
+                  <div className="rounded-xl border border-zinc-200 bg-slate-50 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-zinc-600">Mostrador</div>
+                    <div className="font-mono text-sm font-extrabold text-zinc-900 mt-0.5">
                       {formatMXN(selectedCorte.mostradorMXN)}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-red-500/40 bg-red-950/30 p-2.5">
-                    <div className="text-[10px] font-bold uppercase text-red-300">Gastos</div>
-                    <div className="font-mono text-sm font-extrabold text-red-300 mt-0.5">
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-red-700">Gastos</div>
+                    <div className="font-mono text-sm font-extrabold text-red-700 mt-0.5">
                       -{formatMXN(selectedCorte.gastosMXN)}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-[#E10600]/50 bg-[#E10600]/15 p-2.5 text-white">
-                    <div className="text-[10px] font-bold uppercase text-red-200">Neto Total</div>
+                  <div className="rounded-xl border border-zinc-950 bg-zinc-950 p-2.5 text-white">
+                    <div className="text-[10px] font-bold uppercase text-zinc-300">Neto Total</div>
                     <div className="font-mono text-sm font-black text-white mt-0.5">
                       {formatMXN(selectedCorte.netoMXN)}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#27272A] bg-[#09090B] px-3.5 py-2 text-xs">
-                  <span className="font-bold text-zinc-400">Desglose por método:</span>
-                  <div className="flex flex-wrap items-center gap-3 font-mono font-bold text-white">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-2 text-xs">
+                  <span className="font-bold text-zinc-600">Desglose por método:</span>
+                  <div className="flex flex-wrap items-center gap-3 font-mono font-bold text-zinc-900">
                     <span>Efec: {formatMXN(mm.Efectivo || 0)}</span>
                     <span>Transf: {formatMXN(mm.Transferencia || 0)}</span>
                     <span>Tarj: {formatMXN(mm.Tarjeta || 0)}</span>
@@ -927,15 +1153,15 @@ export default function ReportsAndCutsPage({
                 </div>
 
                 <div className="space-y-2">
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-zinc-400">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
                     Movimientos registrados ({selectedCorte.detalles.length})
                   </h4>
                   {selectedCorte.detalles.length === 0 ? (
-                    <p className="rounded-xl border border-[#27272A] bg-[#09090B] py-6 text-center text-xs text-zinc-400">
+                    <p className="rounded-xl border border-zinc-200 bg-slate-50 py-6 text-center text-xs text-zinc-500">
                       Sin movimientos detallados para este corte.
                     </p>
                   ) : (
-                    <div className="divide-y divide-[#27272A] rounded-xl border border-[#27272A] bg-[#09090B] overflow-hidden">
+                    <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white overflow-hidden">
                       {selectedCorte.detalles.map((d, dIdx) => (
                         <div
                           key={`modal-det-${d.id || dIdx}`}
@@ -946,12 +1172,12 @@ export default function ReportsAndCutsPage({
                               className={
                                 d.anulada
                                   ? 'line-through text-zinc-500'
-                                  : 'font-semibold text-white truncate'
+                                  : 'font-semibold text-zinc-900 truncate'
                               }
                             >
                               {d.concepto}
                             </div>
-                            <div className="text-[11px] text-zinc-400">
+                            <div className="text-[11px] text-zinc-600">
                               {d.hora} · {d.origen} · {d.metodo}
                             </div>
                           </div>
@@ -960,14 +1186,14 @@ export default function ReportsAndCutsPage({
                               <button
                                 type="button"
                                 onClick={() => onCancelPosSale(d.id)}
-                                className="rounded border border-[#27272A] bg-[#111114] px-2 py-0.5 text-[10px] font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer"
+                                className="rounded border border-zinc-300 bg-white px-2 py-0.5 text-[10px] font-bold text-zinc-800 hover:border-zinc-950 cursor-pointer"
                               >
                                 Anular
                               </button>
                             )}
                             <span
                               className={`font-mono font-bold ${
-                                d.tipo === 'gasto' ? 'text-[#E10600]' : 'text-white'
+                                d.tipo === 'gasto' ? 'text-[#E10600]' : 'text-zinc-900'
                               }`}
                             >
                               {d.tipo === 'gasto' ? '-' : '+'}
@@ -981,7 +1207,7 @@ export default function ReportsAndCutsPage({
                 </div>
               </div>
 
-              <div className="border-t border-[#27272A] bg-[#09090B] px-5 py-3 flex justify-end">
+              <div className="border-t border-zinc-200 bg-slate-50 px-5 py-3 flex justify-end">
                 <button
                   type="button"
                   onClick={() => setExpandedCorteId(null)}
@@ -994,6 +1220,116 @@ export default function ReportsAndCutsPage({
           </div>
         );
       })()}
+
+      {/* Historial de Cambios y Dispositivos (Auditoría — Solo Admin) */}
+      {isAdmin && (
+        <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-[#E10600] shrink-0" />
+              <div>
+                <h2 className="text-base font-black text-zinc-900">
+                  Historial de Cambios y Dispositivos (Auditoría)
+                </h2>
+                <p className="text-xs text-zinc-600">
+                  Registro de acciones en recepción/admin con operador, rol, dispositivo e IP de sesión.
+                </p>
+              </div>
+            </div>
+            <span className="rounded-full border border-zinc-200 bg-slate-50 px-3 py-1 font-mono text-xs font-bold text-zinc-700">
+              {loadingAudit ? 'Actualizando...' : `${mergedAuditEvents.length} evento(s)`}
+            </span>
+          </div>
+
+          {mergedAuditEvents.length === 0 ? (
+            <p className="text-xs text-zinc-500 py-6 text-center rounded-xl border border-zinc-200 bg-slate-50">
+              Aún no hay eventos de auditoría registrados en esta sesión o sucursal.
+            </p>
+          ) : (
+            <>
+              <div className="md:hidden space-y-2.5 max-h-96 overflow-y-auto">
+                {mergedAuditEvents.map((ev) => {
+                  const isMob = /Móvil|Android|iOS/i.test(String(ev.device || ''));
+                  return (
+                    <div
+                      key={`aud-mob-${ev.id}`}
+                      className="rounded-xl border border-zinc-200 bg-slate-50 p-3.5 space-y-1.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded-md bg-zinc-950 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                          {ev.accion}
+                        </span>
+                        <span className="font-mono text-[11px] text-zinc-600">
+                          {ev.fecha ? `${ev.fecha} · ` : ''}{ev.hora}
+                        </span>
+                      </div>
+                      <div className="font-semibold text-zinc-900">{ev.detalle || '—'}</div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600 pt-1 border-t border-zinc-200">
+                        <span>
+                          <strong className="text-zinc-900">{ev.actor}</strong> ({ev.role})
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          {isMob ? <Smartphone className="h-3 w-3" /> : <Laptop className="h-3 w-3" />}
+                          {ev.device} · {ev.ip}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block w-full overflow-x-auto rounded-xl border border-zinc-200 max-h-96 overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-zinc-200 bg-slate-100 text-[11px] font-bold uppercase text-zinc-600">
+                      <th className="py-2 px-3">Fecha / Hora</th>
+                      <th className="py-2 px-3">Operador</th>
+                      <th className="py-2 px-3">Acción y Detalle</th>
+                      <th className="py-2 px-3">Dispositivo</th>
+                      <th className="py-2 px-3 text-right">IP Sesión</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 bg-white">
+                    {mergedAuditEvents.map((ev) => {
+                      const isMob = /Móvil|Android|iOS/i.test(String(ev.device || ''));
+                      return (
+                        <tr key={`aud-${ev.id}`} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 font-mono text-zinc-600 whitespace-nowrap">
+                            {ev.fecha ? `${ev.fecha} · ` : ''}{ev.hora}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <div className="font-bold text-zinc-900">{ev.actor}</div>
+                            <div className="text-[10px] font-semibold uppercase text-zinc-500">{ev.role}</div>
+                          </td>
+                          <td className="py-2 px-3">
+                            <span className="inline-block rounded bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white mr-1.5">
+                              {ev.accion}
+                            </span>
+                            <span className="text-zinc-800">{ev.detalle || '—'}</span>
+                          </td>
+                          <td className="py-2 px-3 text-zinc-700 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5">
+                              {isMob ? (
+                                <Smartphone className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+                              ) : (
+                                <Laptop className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+                              )}
+                              <span>{ev.device}</span>
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono text-zinc-600 whitespace-nowrap">
+                            {ev.ip}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </section>
+      )}
 
       {/* Calendario Mensual de Renovaciones e Ingresos (Solo Admin en Reportes) */}
       <div className="w-full pt-2">

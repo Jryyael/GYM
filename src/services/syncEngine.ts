@@ -10,6 +10,7 @@ import {
 } from '../utils/syncQueue.js';
 import {
   DEFAULT_GYM_ID,
+  clearAllLocalBrowserCache,
   loadCoachSession,
   loadGymState,
   normalizeMachineRecord,
@@ -17,6 +18,7 @@ import {
   resolveMemberPortalPin,
   saveCoachSession,
   saveGymState,
+  setLocalResetEpoch,
 } from '../utils/storage.js';
 import {
   getMexicoDateString,
@@ -390,10 +392,14 @@ export function ensureValidUuid(raw?: unknown): string {
   return UUID_V4_RE.test(s) ? s : generateUuidV4();
 }
 
-export function resolveCloudGymFilterId(gymId?: string | null): string {
+export function resolveCanonicalGymId(gymId?: string | null): string {
   const clean = String(gymId || '').trim();
   if (!clean || clean === DEFAULT_GYM_ID || clean === 'default') return 'default';
   return clean;
+}
+
+export function resolveCloudGymFilterId(gymId?: string | null): string {
+  return resolveCanonicalGymId(gymId);
 }
 
 export function resolveBlackHorseScopedGymId(gymId?: string | null): string {
@@ -4816,16 +4822,38 @@ export async function saveGymBrandConfigToCloud(
     },
   };
   try {
-    const { error } = await client
+    const { data: gymRow } = await client
+      .from('gyms')
+      .select('id, hardware_config')
+      .or(`id.eq.${effectiveGymId},slug.eq.${effectiveGymId}`)
+      .limit(1)
+      .maybeSingle();
+    const mergedHw = {
+      ...((gymRow?.hardware_config && typeof gymRow.hardware_config === 'object')
+        ? gymRow.hardware_config
+        : {}),
+      ...nextHardware,
+    };
+    let res = await client
       .from('gyms')
       .update({
-        nombre_gym: nextHardware.brandConfig.nombreGym,
-        hardware_config: nextHardware,
+        name: mergedHw.brandConfig.nombreGym,
+        hardware_config: mergedHw,
         updated_at: nowIso,
       })
-      .eq('gym_id', effectiveGymId);
-    if (error) {
-      return { ok: false, errorCode: error.code || 'BRAND_CONFIG_ERROR', message: error.message };
+      .eq('id', gymRow?.id || effectiveGymId);
+    if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204')) {
+      res = await client
+        .from('gyms')
+        .update({
+          nombre_gym: mergedHw.brandConfig.nombreGym,
+          hardware_config: mergedHw,
+          updated_at: nowIso,
+        })
+        .eq('gym_id', effectiveGymId);
+    }
+    if (res.error) {
+      return { ok: false, errorCode: res.error.code || 'BRAND_CONFIG_ERROR', message: res.error.message };
     }
     return { ok: true, message: 'Personalización de marca sincronizada con Supabase.' };
   } catch (err: any) {
@@ -4845,17 +4873,39 @@ export async function saveGymHardwareConfigToCloud(
   if (!client || !gymId) {
     return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
-  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const effectiveGymId = resolveCanonicalGymId(gymId);
+  const nowIso = new Date().toISOString();
   try {
-    const { error } = await client
+    const { data: gymRow } = await client
+      .from('gyms')
+      .select('id, hardware_config')
+      .or(`id.eq.${effectiveGymId},slug.eq.${effectiveGymId}`)
+      .limit(1)
+      .maybeSingle();
+    const mergedHw = {
+      ...((gymRow?.hardware_config && typeof gymRow.hardware_config === 'object')
+        ? gymRow.hardware_config
+        : {}),
+      ...(hardwareConfig || {}),
+    };
+    let res = await client
       .from('gyms')
       .update({
-        hardware_config: hardwareConfig || {},
-        updated_at: new Date().toISOString(),
+        hardware_config: mergedHw,
+        updated_at: nowIso,
       })
-      .eq('gym_id', effectiveGymId);
-    if (error) {
-      return { ok: false, errorCode: error.code || 'HW_CONFIG_ERROR', message: error.message };
+      .eq('id', gymRow?.id || effectiveGymId);
+    if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204')) {
+      res = await client
+        .from('gyms')
+        .update({
+          hardware_config: mergedHw,
+          updated_at: nowIso,
+        })
+        .eq('gym_id', effectiveGymId);
+    }
+    if (res.error) {
+      return { ok: false, errorCode: res.error.code || 'HW_CONFIG_ERROR', message: res.error.message };
     }
     return { ok: true, message: 'Configuración de hardware guardada en Supabase.' };
   } catch (err: any) {
@@ -4864,6 +4914,297 @@ export async function saveGymHardwareConfigToCloud(
       errorCode: err?.code || 'NETWORK_ERROR',
       message: err instanceof Error ? err.message : 'Error guardando hardware en la nube.',
     };
+  }
+}
+
+/**
+ * Consulta `reset_epoch` en `public.gyms.hardware_config` para evitar que una PC apagada
+ * resuba socios borrados desde `syncQueue` al encenderse.
+ */
+export async function fetchGymResetEpochFromCloud(
+  gymId = 'default'
+): Promise<{ ok: boolean; resetEpoch: number; hardwareConfig?: Record<string, any> | null }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, resetEpoch: 0, hardwareConfig: null };
+  const effectiveGymId = resolveCanonicalGymId(gymId);
+  const candidates =
+    effectiveGymId === 'default' ? ['default', 'jso-centro', DEFAULT_GYM_ID] : [effectiveGymId];
+  try {
+    const { data, error } = await client
+      .from('gyms')
+      .select('id, slug, hardware_config')
+      .or(candidates.map((c) => `id.eq.${c},slug.eq.${c}`).join(','))
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) {
+      return { ok: !error, resetEpoch: 0, hardwareConfig: null };
+    }
+    const hw = data.hardware_config && typeof data.hardware_config === 'object' ? data.hardware_config : {};
+    return {
+      ok: true,
+      resetEpoch: Math.max(0, Number(hw.reset_epoch) || 0),
+      hardwareConfig: hw,
+    };
+  } catch {
+    return { ok: false, resetEpoch: 0, hardwareConfig: null };
+  }
+}
+
+/**
+ * Borra un socio individual en `public.members` con verificación RLS (`count: 'exact'`).
+ */
+export async function deleteMemberFromCloud(
+  memberId: string
+): Promise<{ ok: boolean; count: number; rlsBlocked?: boolean; errorCode?: string; message: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(memberId || '').trim();
+  if (!client || !cleanId) {
+    return {
+      ok: false,
+      count: 0,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Supabase no configurado o ID de socio inválido.',
+    };
+  }
+  try {
+    const { error, count } = await client
+      .from('members')
+      .delete({ count: 'exact' })
+      .eq('id', cleanId);
+    if (error) {
+      return {
+        ok: false,
+        count: 0,
+        errorCode: error.code || 'MEMBER_DELETE_ERROR',
+        message: `Error eliminando socio en Supabase: ${error.message}`,
+      };
+    }
+    const deletedCount = Number(count) || 0;
+    if (deletedCount === 0) {
+      return {
+        ok: false,
+        count: 0,
+        rlsBlocked: true,
+        errorCode: 'RLS_ZERO_ROWS',
+        message: '⚠️ Supabase devolvió 0 filas eliminadas (posible bloqueo RLS o el socio no existía en la nube).',
+      };
+    }
+    try {
+      await client.from('member_fingerprints').delete().eq('member_id', cleanId);
+    } catch {
+      // Non-fatal
+    }
+    return { ok: true, count: deletedCount, message: 'Socio eliminado en Supabase y respaldo local ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      count: 0,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error de red eliminando socio en Supabase.',
+    };
+  }
+}
+
+/**
+ * Reinicia en cero la base operativa (Nube + Local) con verificación RLS en
+ * `members`, `checkins`, `gym_transactions` y `gym_expenses`, y avanza `reset_epoch` en `public.gyms.hardware_config`.
+ */
+export async function resetDatabaseZeroCloudAndLocal(
+  gymId = 'default'
+): Promise<{ ok: boolean; resetEpoch: number; details?: Record<string, number>; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, resetEpoch: 0, message: 'Supabase no configurado. No se pudo reiniciar la nube.' };
+  }
+  const effectiveGymId = resolveCanonicalGymId(gymId);
+  const targetGyms =
+    effectiveGymId === 'default' ? [effectiveGymId, DEFAULT_GYM_ID] : [effectiveGymId];
+  const tablesToClear = ['members', 'checkins', 'gym_transactions', 'gym_expenses'];
+  const details: Record<string, number> = {};
+
+  try {
+    for (const tbl of tablesToClear) {
+      let totalBefore = 0;
+      let totalDeleted = 0;
+      for (const gid of targetGyms) {
+        const pre = await client
+          .from(tbl)
+          .select('id', { count: 'exact', head: true })
+          .eq('gym_id', gid);
+        if (pre.error && pre.error.code !== '42P01' && pre.error.code !== 'PGRST205') {
+          return {
+            ok: false,
+            resetEpoch: 0,
+            message: `Error verificando ${tbl} en Supabase: ${pre.error.message}`,
+          };
+        }
+        const beforeCount = Number(pre.count) || 0;
+        totalBefore += beforeCount;
+
+        const delRes = await client
+          .from(tbl)
+          .delete({ count: 'exact' })
+          .eq('gym_id', gid);
+        if (delRes.error) {
+          if (delRes.error.code === '42P01' || delRes.error.code === 'PGRST205') continue;
+          return {
+            ok: false,
+            resetEpoch: 0,
+            message: `Error borrando ${tbl} (${delRes.error.code || 'RLS'}): ${delRes.error.message}`,
+          };
+        }
+        totalDeleted += Number(delRes.count) || 0;
+      }
+      if (totalBefore > 0 && totalDeleted === 0) {
+        return {
+          ok: false,
+          resetEpoch: 0,
+          message: `⚠️ Bloqueo RLS detectado en ${tbl}: había ${totalBefore} registros y Supabase borró 0 filas.`,
+        };
+      }
+      details[tbl] = totalDeleted;
+    }
+
+    const nextEpoch = Date.now();
+    const nowIso = new Date().toISOString();
+    const { data: gymRow } = await client
+      .from('gyms')
+      .select('id, hardware_config')
+      .or(
+        effectiveGymId === 'default'
+          ? `id.eq.default,slug.eq.default,id.eq.${DEFAULT_GYM_ID},slug.eq.jso-centro`
+          : `id.eq.${effectiveGymId},slug.eq.${effectiveGymId}`
+      )
+      .limit(1)
+      .maybeSingle();
+
+    const prevHw =
+      gymRow?.hardware_config && typeof gymRow.hardware_config === 'object'
+        ? gymRow.hardware_config
+        : {};
+    const nextHw = { ...prevHw, reset_epoch: nextEpoch };
+
+    if (gymRow?.id) {
+      const { error: updErr } = await client
+        .from('gyms')
+        .update({ hardware_config: nextHw, updated_at: nowIso })
+        .eq('id', gymRow.id);
+      if (updErr) {
+        return {
+          ok: false,
+          resetEpoch: 0,
+          message: `Datos borrados, pero RLS bloqueó reset_epoch en gyms: ${updErr.message}`,
+        };
+      }
+    } else {
+      await upsertGymMasterToCloud({
+        id: effectiveGymId,
+        slug: effectiveGymId,
+        name: 'BLACK HORSE',
+        hardwareConfig: nextHw,
+      });
+    }
+
+    setLocalResetEpoch(effectiveGymId, nextEpoch);
+    await clearAllLocalBrowserCache(effectiveGymId, { preserveResetEpoch: true });
+
+    return {
+      ok: true,
+      resetEpoch: nextEpoch,
+      details,
+      message: `Base de datos reiniciada en cero (${details.members ?? 0} socios, ${details.checkins ?? 0} accesos, ${details.gym_transactions ?? 0} cobros, ${details.gym_expenses ?? 0} gastos eliminados).`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      resetEpoch: 0,
+      message: err instanceof Error ? err.message : 'Error reiniciando base de datos en Supabase.',
+    };
+  }
+}
+
+/**
+ * Guarda cada evento de auditoría como fila independiente en `public.movements` (`tipo: 'audit'`).
+ */
+export async function upsertAuditEventToCloud(
+  entry: Record<string, any> = {},
+  gymId = 'default'
+): Promise<{ ok: boolean }> {
+  const client = getSupabaseClient();
+  if (!client || !entry) return { ok: false };
+  const effectiveGymId = resolveCanonicalGymId(entry.gym_id || gymId || 'default');
+  const createdAt = entry.created_at || new Date().toISOString();
+  const row = {
+    id: ensureValidUuid(entry.id),
+    gym_id: effectiveGymId,
+    tipo: 'audit',
+    origen: String(entry.device || 'PC').slice(0, 80),
+    concepto: String(entry.accion || 'AUDITORIA').slice(0, 120),
+    metodo: String(entry.role || 'Staff').slice(0, 60),
+    monto_mxn: 0,
+    turno: String(entry.shift || ''),
+    operador: String(entry.actor || 'Recepción').slice(0, 80),
+    fecha: createdAt.slice(0, 10),
+    hora: String(entry.hora || createdAt.slice(11, 16)),
+    anulada: false,
+    payload: {
+      actor: entry.actor || 'Recepción',
+      role: entry.role || 'Staff',
+      accion: entry.accion || 'AUDITORIA',
+      detalle: entry.detalle || '',
+      device: entry.device || 'PC',
+      ip: entry.ip || 'Offline / Local',
+      created_at: createdAt,
+    },
+    created_at: createdAt,
+  };
+  try {
+    const { error } = await client.from('movements').upsert(row, { onConflict: 'gym_id,id' });
+    if (error) {
+      return { ok: false };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function fetchAuditMovementsFromCloud(
+  gymId = 'default'
+): Promise<{ ok: boolean; events: Record<string, any>[] }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, events: [] };
+  const effectiveGymId = resolveCanonicalGymId(gymId);
+  try {
+    const { data, error } = await client
+      .from('movements')
+      .select('id, gym_id, tipo, origen, concepto, metodo, operador, fecha, hora, payload, created_at')
+      .eq('gym_id', effectiveGymId)
+      .eq('tipo', 'audit')
+      .order('created_at', { ascending: false })
+      .limit(150);
+    if (error || !Array.isArray(data)) {
+      return { ok: false, events: [] };
+    }
+    const events = data.map((r: any) => {
+      const p = r.payload && typeof r.payload === 'object' ? r.payload : {};
+      return {
+        id: r.id,
+        gym_id: r.gym_id || effectiveGymId,
+        actor: p.actor || r.operador || 'Recepción',
+        role: p.role || r.metodo || 'Staff',
+        accion: p.accion || r.concepto || 'MOVIMIENTO',
+        detalle: p.detalle || '',
+        device: p.device || r.origen || 'PC',
+        ip: p.ip || 'Offline / Local',
+        hora: r.hora || (r.created_at ? String(r.created_at).slice(11, 16) : ''),
+        fecha: r.fecha || (r.created_at ? String(r.created_at).slice(0, 10) : ''),
+        created_at: p.created_at || r.created_at || '',
+      };
+    });
+    return { ok: true, events };
+  } catch {
+    return { ok: false, events: [] };
   }
 }
 
