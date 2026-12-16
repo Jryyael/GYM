@@ -413,9 +413,10 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const showSplashRef = React.useRef(true);
   showSplashRef.current = gymState.gymConfig?.mostrarPantallazo !== false;
+  const cloudMembersAuthoritativeRef = React.useRef(false);
 
   const activeGymId = resolveCanonicalGymId(
-    gymState.gymConfig?.gym_id || staffSession?.gym_id || DEFAULT_GYM_ID
+    gymState.gymConfig?.gym_id || staffSession?.gym_id || 'default'
   );
   const [bootEpochChecked, setBootEpochChecked] = useState(
     () =>
@@ -435,7 +436,7 @@ export default function App() {
     setApiGymId(activeGymId);
   }, [activeGymId]);
 
-  // Registrar publicador no bloqueante de auditoría en public.movements y capturar IP pública 1 vez por sesión
+  // Registrar publicador no bloqueante de auditoría en public.gyms.hardware_config.audit_log y capturar IP pública 1 vez por sesión
   useEffect(() => {
     initSessionPublicIp().catch(() => {});
     setAuditCloudPublisher((entry) => {
@@ -813,30 +814,30 @@ export default function App() {
     return undefined;
   }, [portalMode, activeTenantSlug, gymState.gymConfig?.nombreGym]);
 
-  // Resolución Multi-Tenant por slug (/gym/:slug/admin y /gym/:slug/mi-gym)
+  // Resolución Multi-Tenant y alineación canónica con public.gyms ('default') al arrancar
   useEffect(() => {
     if (jriCommandMode) return undefined;
     const slugClean = String(activeTenantSlug || 'default').trim().toLowerCase() || 'default';
-    if (slugClean === 'default') {
-      setTenantLookupDone(true);
-      setTenantNotFound(false);
-      return undefined;
-    }
-
     let active = true;
+
     const applyResolvedGym = (gymObj) => {
       if (!gymObj || !active) return;
-      const targetId = gymObj.gym_id || gymObj.id || slugClean;
+      const rawId = gymObj.id || gymObj.gym_id || slugClean;
+      const targetId =
+        slugClean === 'default' || rawId === DEFAULT_GYM_ID ? 'default' : resolveCanonicalGymId(rawId);
       commitGymState((prev) => {
+        const currentCanonical = resolveCanonicalGymId(prev.gymConfig?.gym_id);
         const switched =
-          prev.gymConfig?.gym_id !== targetId
+          currentCanonical !== targetId
             ? switchActiveGymWorkspace(prev, targetId).state
             : prev;
         return {
           ...switched,
           gyms: [
-            gymObj,
-            ...(switched.gyms || []).filter((g) => g.gym_id !== targetId && g.slug !== slugClean),
+            { ...gymObj, id: targetId, gym_id: targetId },
+            ...(switched.gyms || []).filter(
+              (g) => g.gym_id !== targetId && g.gym_id !== rawId && g.slug !== slugClean
+            ),
           ],
           gymConfig: {
             ...switched.gymConfig,
@@ -861,12 +862,20 @@ export default function App() {
       setTenantLookupDone(true);
     };
 
+    if (slugClean === 'default') {
+      setTenantLookupDone(true);
+      setTenantNotFound(false);
+    }
+
     const localMatch = (gymStateRef.current?.gyms || []).find(
-      (g) => (g.slug || '').toLowerCase() === slugClean || g.gym_id === slugClean
+      (g) =>
+        (g.slug || '').toLowerCase() === slugClean ||
+        g.gym_id === slugClean ||
+        (slugClean === 'default' && (g.id === 'default' || g.gym_id === 'default'))
     );
     if (localMatch) {
       applyResolvedGym(localMatch);
-    } else {
+    } else if (slugClean !== 'default') {
       setTenantLookupDone(false);
     }
 
@@ -875,12 +884,12 @@ export default function App() {
         if (!active) return;
         if (res?.found && res.gym) {
           applyResolvedGym(res.gym);
-        } else if (!localMatch) {
+        } else if (slugClean !== 'default' && !localMatch) {
           setTenantNotFound(Boolean(res?.ok && !res.found));
           setTenantLookupDone(true);
         }
       });
-    } else if (!localMatch) {
+    } else if (slugClean !== 'default' && !localMatch) {
       setTenantNotFound(true);
       setTenantLookupDone(true);
     }
@@ -1089,6 +1098,10 @@ export default function App() {
       if (candidateId) pendingMemberIds.add(String(candidateId));
     }
 
+    if (Array.isArray(cloudData.members)) {
+      cloudMembersAuthoritativeRef.current = true;
+    }
+
     commitGymState((prev) => {
       const nextMembers = Array.isArray(cloudData.members)
         ? (() => {
@@ -1097,7 +1110,7 @@ export default function App() {
               if (!lm?.id) continue;
               const lmId = String(lm.id);
               const cm = merged.get(lm.id);
-              // Reemplazo seguro: solo conservar miembros locales ausentes en la nube si aún están pendientes en syncQueue
+              // Reemplazo autoritativo: purgar socios fantasma locales y conservar únicamente pendientes reales en syncQueue
               if (!cm && pendingMemberIds.has(lmId)) {
                 merged.set(lm.id, lm);
               } else if (cm && pendingMemberIds.has(lmId) && lm.updated_at && (!cm.updated_at || lm.updated_at > cm.updated_at)) {
@@ -1107,6 +1120,12 @@ export default function App() {
             return Array.from(merged.values());
           })()
         : prev.members;
+      if (Array.isArray(cloudData.members)) {
+        const nextFps = Array.isArray(cloudData.memberFingerprints)
+          ? cloudData.memberFingerprints
+          : prev.memberFingerprints || [];
+        mirrorMembersAndFingerprintsToIndexedDB(activeGymId, nextMembers, nextFps).catch(() => {});
+      }
       const nextLogs =
         Array.isArray(cloudData.accessLogs) && cloudData.accessLogs.length > 0
           ? (() => {
@@ -1677,6 +1696,26 @@ export default function App() {
     let active = true;
     loadMembersAndFingerprintsFromIndexedDB(activeGymId).then(({ members, memberFingerprints }) => {
       if (!active) return;
+      const pendingQ = loadSyncQueue();
+      const pendingMemberIds = new Set(
+        pendingQ
+          .filter(
+            (op) =>
+              op &&
+              (op.table === 'members' ||
+                ['CREATE_MEMBER', 'UPDATE_MEMBER', 'UPDATE_FINGERPRINT', 'RENEW_MEMBER', 'LOG_MEMBER_WEIGHT', 'LOG_EXERCISE'].includes(op.type))
+          )
+          .map((op) =>
+            String(
+              op.payload?.id ||
+                op.payload?.memberId ||
+                op.payload?.member?.id ||
+                op.payload?.memberSnapshot?.id ||
+                ''
+            ).trim()
+          )
+          .filter(Boolean)
+      );
       if (
         (Array.isArray(members) && members.length > 0) ||
         (Array.isArray(memberFingerprints) && memberFingerprints.length > 0)
@@ -1684,8 +1723,12 @@ export default function App() {
         commitGymState((prev) => {
           const prevMembers = Array.isArray(prev.members) ? prev.members : [];
           const memberMap = new Map(prevMembers.map((m) => [m.id, m]));
+          const cloudReady = cloudMembersAuthoritativeRef.current;
           for (const idbM of members || []) {
             if (!idbM?.id) continue;
+            const idStr = String(idbM.id).trim();
+            // Si Supabase ya entregó public.members, no reinyectar socios fantasma de IndexedDB salvo pendientes reales en syncQueue
+            if (cloudReady && !pendingMemberIds.has(idStr)) continue;
             const existing = memberMap.get(idbM.id);
             if (
               !existing ||

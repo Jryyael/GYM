@@ -103,6 +103,12 @@ export default function CajaPage({
       posCart.some((it) => Boolean(it?.isMembership || it?.type === 'membership' || it?.pendingMembership)),
     [posCart]
   );
+  const normalizedInitialCajaTab =
+    initialPosTab === 'conteo'
+      ? 'corte'
+      : initialCajaTab === 'mensualidades'
+      ? 'movimientos'
+      : initialCajaTab || 'inventario';
   const [activeCajaTab, setActiveCajaTab] = useState(
     hasPendingMembershipInCart
       ? 'inventario'

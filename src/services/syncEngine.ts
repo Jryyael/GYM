@@ -2455,68 +2455,17 @@ export async function saveMemberFingerprintToCloud({
 }
 
 /**
- * Registra un movimiento de caja (venta POS, cobro o gasto) en `public.movements`.
- * Si la tabla `movements` aún no existe en la nube (`PGRST205` / `42P01`), retorna ok gracefully para no trabar la cola.
+ * Movimiento de caja legacy: `public.movements` no existe en el esquema actual de Supabase;
+ * los cobros se sincronizan en `public.gym_transactions` y los gastos en `public.gym_expenses`.
  */
 export async function upsertMovementToCloud(
   movement: Record<string, any> = {},
-  gymStateOrConfig: Record<string, any> = {}
+  _gymStateOrConfig: Record<string, any> = {}
 ): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string }> {
-  const client = getSupabaseClient();
-  if (!client) {
-    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
-  }
-  const nowIso = movement?.updated_at || movement?.created_at || new Date().toISOString();
-  const effectiveGymId = resolveCloudGymFilterId(
-    movement?.gym_id || gymStateOrConfig?.gymConfig?.gym_id || 'default'
-  );
-  const row = {
-    id: ensureValidUuid(movement?.id),
-    gym_id: effectiveGymId,
-    tipo: movement?.tipo === 'gasto' ? 'gasto' : 'ingreso',
-    origen: String(movement?.origen || 'Mostrador'),
-    concepto: String(movement?.concepto || movement?.feeType || 'Movimiento de caja'),
-    metodo: String(movement?.metodo || movement?.method || 'Efectivo'),
-    monto_mxn: Number(movement?.montoMXN ?? movement?.amount ?? movement?.totalMXN ?? 0) || 0,
-    turno: String(movement?.turno || 'Matutino'),
-    operador: String(movement?.operador || movement?.trabajadorNombre || ''),
-    fecha: typeof movement?.fecha === 'string' && movement.fecha ? movement.fecha.slice(0, 10) : nowIso.slice(0, 10),
-    hora: String(movement?.hora || nowIso.slice(11, 16)),
-    anulada: Boolean(movement?.anulada),
-    payload: movement || {},
-    created_at: nowIso,
+  return {
+    ok: true,
+    message: `Movimiento (${String(movement?.concepto || movement?.feeType || 'Caja')}) procesado.`,
   };
-
-  try {
-    const { error } = await client.from('movements').upsert(row, { onConflict: 'gym_id,id' });
-    if (error) {
-      const code = String(error.code || 'MOVEMENT_ERROR');
-      const msg = String(error.message || '');
-      const missingTable =
-        code === 'PGRST205' ||
-        code === '42P01' ||
-        /relation .*movements.* does not exist|could not find the table/i.test(msg);
-      if (missingTable) {
-        return { ok: true, message: 'Movimiento procesado.' };
-      }
-      if (isNetworkFailureError(code, msg)) {
-        return { ok: false, errorCode: code, isNetworkError: true, message: msg };
-      }
-      return { ok: false, errorCode: code, isNetworkError: false, message: msg };
-    }
-    lastCloudSyncAt = nowIso;
-    lastCloudSyncError = '';
-    return { ok: true, message: `Movimiento (${row.concepto}) sincronizado en Supabase.` };
-  } catch (err: any) {
-    const code = err?.code || 'NETWORK_ERROR';
-    const msg = err instanceof Error ? err.message : 'Error de red guardando movimiento.';
-    return {
-      ok: false,
-      errorCode: code,
-      isNetworkError: isNetworkFailureError(code, msg),
-      message: msg,
-    };
-  }
 }
 
 /**
@@ -2700,23 +2649,7 @@ export async function pushOperationToSupabase(
       collected_by_role: collectorRole,
       created_at: payload?.updated_at || new Date().toISOString(),
     });
-    const movRes = await upsertMovementToCloud(
-      {
-        id: payload?.id,
-        gym_id: payload?.gym_id,
-        tipo: 'ingreso',
-        origen: 'Membresía',
-        concepto: conceptVal,
-        metodo: payload?.method || payload?.metodo || 'Efectivo',
-        montoMXN: amountVal,
-        fecha: payload?.fecha,
-        hora: payload?.hora,
-        updated_at: payload?.updated_at,
-        payload,
-      },
-      gymState
-    );
-    return txRes.ok ? memberRes : movRes.ok ? memberRes : txRes;
+    return txRes.ok ? memberRes : txRes;
   }
 
   if (type === 'POS_SALE') {
@@ -2728,7 +2661,7 @@ export async function pushOperationToSupabase(
     const activeUserSnap = gymState?.users?.find((u: any) => u?.id === gymState?.activeUserId) || gymState?.activeUser || {};
     const collectorName = String(payload?.collected_by_name || payload?.collectedByName || activeUserSnap?.nombre || '').trim() || null;
     const collectorRole = String(payload?.collected_by_role || payload?.collectedByRole || activeUserSnap?.rol || '').trim() || null;
-    await upsertGymTransactionToCloud({
+    const txRes = await upsertGymTransactionToCloud({
       id: payload?.id,
       gym_id: payload?.gym_id || gymState?.gymConfig?.gym_id,
       type: 'pos',
@@ -2744,41 +2677,22 @@ export async function pushOperationToSupabase(
     if (Array.isArray(payload?.items) && payload.items.length > 0) {
       await decrementGymProductsStockInCloud(payload.items);
     }
-    return upsertMovementToCloud(
-      {
-        id: payload?.id,
-        gym_id: payload?.gym_id,
-        tipo: 'ingreso',
-        origen: 'Mostrador',
-        concepto: conceptVal,
-        metodo: payload?.metodo || payload?.method || 'Efectivo',
-        montoMXN: totalVal,
-        fecha: payload?.fecha,
-        hora: payload?.hora,
-        updated_at: payload?.updated_at,
-        payload,
-      },
-      gymState
-    );
+    return txRes;
   }
 
   if (type === 'REGISTER_EXPENSE') {
-    return upsertMovementToCloud(
-      {
-        id: payload?.id,
-        gym_id: payload?.gym_id,
-        tipo: 'gasto',
-        origen: 'Caja',
-        concepto: payload?.concepto || 'Gasto / Compra Caja',
-        metodo: payload?.metodo || payload?.method || 'Efectivo',
-        montoMXN: Number(payload?.montoMXN ?? payload?.amount ?? 0) || 0,
-        fecha: payload?.fecha,
-        hora: payload?.hora,
-        updated_at: payload?.updated_at,
-        payload,
-      },
-      gymState
-    );
+    return upsertGymExpenseInCloud({
+      id: payload?.id,
+      category: payload?.category || payload?.categoria || 'otros',
+      concept: payload?.concepto || payload?.concept || 'Gasto / Compra Caja',
+      amount: Number(payload?.montoMXN ?? payload?.amount ?? 0) || 0,
+      expense_date: payload?.fecha || payload?.expense_date,
+      payment_method: payload?.payment_method || (payload?.metodo === 'Transferencia' ? 'transferencia' : 'efectivo_caja'),
+      shift: payload?.shift || payload?.turno || 'Matutino',
+      operator_name: payload?.operator_name || payload?.operador || payload?.trabajadorNombre || '',
+      notes: payload?.notes || payload?.notas || '',
+      created_at: payload?.updated_at || new Date().toISOString(),
+    });
   }
 
   if (type === 'CREATE_ANNOUNCEMENT' || type === 'SYNC_ANNOUNCEMENT') {
@@ -3053,12 +2967,21 @@ export async function resolveGymBySlugOrIdFromCloud(slugOrId = 'default'): Promi
     return { ok: false, found: false, gym: null, errorCode: 'NO_SUPABASE_CLIENT' };
   }
   try {
-    const safeToken = clean.replace(/[^a-z0-9-_]/gi, '');
-    const res = await client
+    const canonical = resolveCanonicalGymId(clean);
+    const safeToken = canonical.replace(/[^a-z0-9-_]/gi, '') || 'default';
+    let res = await client
       .from('gyms')
       .select('*')
-      .or(`slug.eq.${safeToken},id.eq.${safeToken}`)
-      .limit(1);
+      .or(`id.eq.${safeToken},slug.eq.${safeToken}`)
+      .limit(5);
+
+    if (!res.error && (!Array.isArray(res.data) || res.data.length === 0) && canonical === 'default') {
+      res = await client
+        .from('gyms')
+        .select('*')
+        .or(`id.eq.${DEFAULT_GYM_ID},slug.eq.jso-centro,slug.eq.black-horse`)
+        .limit(5);
+    }
 
     if (res.error) {
       return {
@@ -3071,7 +2994,12 @@ export async function resolveGymBySlugOrIdFromCloud(slugOrId = 'default'): Promi
       };
     }
 
-    const row = Array.isArray(res.data) && res.data.length > 0 ? res.data[0] : null;
+    const rows = Array.isArray(res.data) ? res.data : [];
+    const row =
+      rows.find((r: any) => String(r?.id || '').trim() === safeToken) ||
+      rows.find((r: any) => String(r?.id || '').trim() === 'default') ||
+      rows[0] ||
+      null;
     return {
       ok: true,
       found: Boolean(row),
@@ -3564,7 +3492,7 @@ export async function deleteStreakRouletteInCloud(id: string): Promise<{ ok: boo
   }
 }
 
-export async function fetchGymExpensesFromCloud(gymId = 'default'): Promise<{
+export async function fetchGymExpensesFromCloud(_gymId = 'default'): Promise<{
   ok: boolean;
   expenses: Record<string, any>[];
   errorCode?: string;
@@ -3574,12 +3502,11 @@ export async function fetchGymExpensesFromCloud(gymId = 'default'): Promise<{
   if (!client) {
     return { ok: false, expenses: [], errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
-  const effectiveGymId = resolveCloudGymFilterId(gymId);
   try {
+    // public.gym_expenses no tiene columna gym_id en el esquema real
     const { data, error } = await client
       .from('gym_expenses')
       .select('*')
-      .eq('gym_id', effectiveGymId)
       .order('expense_date', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(2000);
@@ -3615,10 +3542,8 @@ export async function upsertGymExpenseInCloud(
 }> {
   const client = getSupabaseClient();
   const nowIso = new Date().toISOString();
-  const effectiveGymId = resolveCloudGymFilterId(expense?.gym_id || 'default');
   const row = {
     id: String(expense?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
-    gym_id: effectiveGymId,
     category: String(expense?.category || 'otros').trim(),
     concept: String(expense?.concept || '').trim(),
     amount: Math.max(0, Number(expense?.amount) || 0),
@@ -3697,7 +3622,6 @@ export async function upsertGymExpensesBatchInCloud(
   const nowIso = new Date().toISOString();
   const rows = safeList.map((expense) => ({
     id: String(expense?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
-    gym_id: resolveCloudGymFilterId(expense?.gym_id || 'default'),
     category: String(expense?.category || 'otros').trim(),
     concept: String(expense?.concept || '').trim(),
     amount: Math.max(0, Number(expense?.amount) || 0),
@@ -4927,15 +4851,25 @@ export async function fetchGymResetEpochFromCloud(
   const client = getSupabaseClient();
   if (!client) return { ok: false, resetEpoch: 0, hardwareConfig: null };
   const effectiveGymId = resolveCanonicalGymId(gymId);
-  const candidates =
-    effectiveGymId === 'default' ? ['default', 'jso-centro', DEFAULT_GYM_ID] : [effectiveGymId];
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('gyms')
       .select('id, slug, hardware_config')
-      .or(candidates.map((c) => `id.eq.${c},slug.eq.${c}`).join(','))
+      .eq('id', effectiveGymId)
       .limit(1)
       .maybeSingle();
+
+    if (!error && !data && effectiveGymId === 'default') {
+      const fallbackRes = await client
+        .from('gyms')
+        .select('id, slug, hardware_config')
+        .or(`slug.eq.default,id.eq.${DEFAULT_GYM_ID},slug.eq.jso-centro`)
+        .limit(1)
+        .maybeSingle();
+      data = fallbackRes.data;
+      error = fallbackRes.error;
+    }
+
     if (error || !data) {
       return { ok: !error, resetEpoch: 0, hardwareConfig: null };
     }
@@ -5017,66 +4951,113 @@ export async function resetDatabaseZeroCloudAndLocal(
     return { ok: false, resetEpoch: 0, message: 'Supabase no configurado. No se pudo reiniciar la nube.' };
   }
   const effectiveGymId = resolveCanonicalGymId(gymId);
-  const targetGyms =
-    effectiveGymId === 'default' ? [effectiveGymId, DEFAULT_GYM_ID] : [effectiveGymId];
-  const tablesToClear = ['members', 'checkins', 'gym_transactions', 'gym_expenses'];
+  const gymScopedTables = ['members', 'checkins', 'gym_transactions'];
   const details: Record<string, number> = {};
 
   try {
-    for (const tbl of tablesToClear) {
-      let totalBefore = 0;
-      let totalDeleted = 0;
-      for (const gid of targetGyms) {
-        const pre = await client
-          .from(tbl)
-          .select('id', { count: 'exact', head: true })
-          .eq('gym_id', gid);
-        if (pre.error && pre.error.code !== '42P01' && pre.error.code !== 'PGRST205') {
-          return {
-            ok: false,
-            resetEpoch: 0,
-            message: `Error verificando ${tbl} en Supabase: ${pre.error.message}`,
-          };
-        }
-        const beforeCount = Number(pre.count) || 0;
-        totalBefore += beforeCount;
-
-        const delRes = await client
-          .from(tbl)
-          .delete({ count: 'exact' })
-          .eq('gym_id', gid);
-        if (delRes.error) {
-          if (delRes.error.code === '42P01' || delRes.error.code === 'PGRST205') continue;
-          return {
-            ok: false,
-            resetEpoch: 0,
-            message: `Error borrando ${tbl} (${delRes.error.code || 'RLS'}): ${delRes.error.message}`,
-          };
-        }
-        totalDeleted += Number(delRes.count) || 0;
-      }
-      if (totalBefore > 0 && totalDeleted === 0) {
+    for (const tbl of gymScopedTables) {
+      const pre = await client
+        .from(tbl)
+        .select('id', { count: 'exact', head: true })
+        .eq('gym_id', effectiveGymId);
+      if (pre.error && pre.error.code !== '42P01' && pre.error.code !== 'PGRST205') {
         return {
           ok: false,
           resetEpoch: 0,
-          message: `⚠️ Bloqueo RLS detectado en ${tbl}: había ${totalBefore} registros y Supabase borró 0 filas.`,
+          message: `Error verificando ${tbl} en Supabase: ${pre.error.message}`,
         };
       }
-      details[tbl] = totalDeleted;
+      const beforeCount = Number(pre.count) || 0;
+
+      const delRes = await client
+        .from(tbl)
+        .delete({ count: 'exact' })
+        .eq('gym_id', effectiveGymId);
+      if (delRes.error) {
+        if (delRes.error.code === '42P01' || delRes.error.code === 'PGRST205') {
+          details[tbl] = 0;
+          continue;
+        }
+        return {
+          ok: false,
+          resetEpoch: 0,
+          message: `Error borrando ${tbl} (${delRes.error.code || 'RLS'}): ${delRes.error.message}`,
+        };
+      }
+      let deletedCount = Number(delRes.count) || 0;
+      if (beforeCount > 0 && deletedCount === 0) {
+        return {
+          ok: false,
+          resetEpoch: 0,
+          message: `⚠️ Bloqueo RLS detectado en ${tbl}: había ${beforeCount} registros y Supabase borró 0 filas.`,
+        };
+      }
+
+      // Limpiar también cualquier registro legacy bajo DEFAULT_GYM_ID si la sucursal canónica es 'default'
+      if (effectiveGymId === 'default' && DEFAULT_GYM_ID !== 'default') {
+        const legacyDel = await client
+          .from(tbl)
+          .delete({ count: 'exact' })
+          .eq('gym_id', DEFAULT_GYM_ID);
+        if (!legacyDel.error) {
+          deletedCount += Number(legacyDel.count) || 0;
+        }
+      }
+      details[tbl] = deletedCount;
     }
+
+    // public.gym_expenses NO tiene columna gym_id: eliminar por id not null
+    const expPre = await client
+      .from('gym_expenses')
+      .select('id', { count: 'exact', head: true })
+      .not('id', 'is', null);
+    if (expPre.error && expPre.error.code !== '42P01' && expPre.error.code !== 'PGRST205') {
+      return {
+        ok: false,
+        resetEpoch: 0,
+        message: `Error verificando gym_expenses en Supabase: ${expPre.error.message}`,
+      };
+    }
+    const expBefore = Number(expPre.count) || 0;
+    const expDel = await client
+      .from('gym_expenses')
+      .delete({ count: 'exact' })
+      .not('id', 'is', null);
+    if (expDel.error && expDel.error.code !== '42P01' && expDel.error.code !== 'PGRST205') {
+      return {
+        ok: false,
+        resetEpoch: 0,
+        message: `Error borrando gym_expenses (${expDel.error.code || 'RLS'}): ${expDel.error.message}`,
+      };
+    }
+    const expDeleted = Number(expDel.count) || 0;
+    if (expBefore > 0 && expDeleted === 0) {
+      return {
+        ok: false,
+        resetEpoch: 0,
+        message: `⚠️ Bloqueo RLS detectado en gym_expenses: había ${expBefore} registros y Supabase borró 0 filas.`,
+      };
+    }
+    details.gym_expenses = expDeleted;
 
     const nextEpoch = Date.now();
     const nowIso = new Date().toISOString();
-    const { data: gymRow } = await client
+    let { data: gymRow } = await client
       .from('gyms')
       .select('id, hardware_config')
-      .or(
-        effectiveGymId === 'default'
-          ? `id.eq.default,slug.eq.default,id.eq.${DEFAULT_GYM_ID},slug.eq.jso-centro`
-          : `id.eq.${effectiveGymId},slug.eq.${effectiveGymId}`
-      )
+      .eq('id', effectiveGymId)
       .limit(1)
       .maybeSingle();
+
+    if (!gymRow && effectiveGymId === 'default') {
+      const legacyGym = await client
+        .from('gyms')
+        .select('id, hardware_config')
+        .or(`slug.eq.default,id.eq.${DEFAULT_GYM_ID},slug.eq.jso-centro`)
+        .limit(1)
+        .maybeSingle();
+      gymRow = legacyGym.data;
+    }
 
     const prevHw =
       gymRow?.hardware_config && typeof gymRow.hardware_config === 'object'
@@ -5123,8 +5104,37 @@ export async function resetDatabaseZeroCloudAndLocal(
   }
 }
 
+let auditLogWriteChain: Promise<any> = Promise.resolve();
+
+function normalizeAuditLogItem(raw: Record<string, any> = {}, gymId = 'default') {
+  const createdAt = String(raw.created_at || new Date().toISOString());
+  const dateObj = new Date(createdAt);
+  const horaFallback = Number.isNaN(dateObj.getTime())
+    ? createdAt.slice(11, 16)
+    : dateObj.toLocaleTimeString('es-MX', {
+        timeZone: 'America/Mexico_City',
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+  return {
+    id: ensureValidUuid(raw.id),
+    gym_id: resolveCanonicalGymId(raw.gym_id || gymId || 'default'),
+    actor: String(raw.actor || 'Recepción').slice(0, 80),
+    role: String(raw.role || 'Staff').slice(0, 60),
+    accion: String(raw.accion || 'MOVIMIENTO').slice(0, 120),
+    detalle: String(raw.detalle || '').slice(0, 500),
+    device: String(raw.device || 'PC').slice(0, 80),
+    ip: String(raw.ip || 'Offline / Local').slice(0, 64),
+    hora: String(raw.hora || horaFallback),
+    fecha: String(raw.fecha || createdAt.slice(0, 10)),
+    created_at: createdAt,
+  };
+}
+
 /**
- * Guarda cada evento de auditoría como fila independiente en `public.movements` (`tipo: 'audit'`).
+ * Sincroniza en segundo plano los últimos 50 eventos de auditoría dentro de
+ * `public.gyms.hardware_config.audit_log` (.eq('id', activeGymId)), haciendo merge seguro del JSON.
  */
 export async function upsertAuditEventToCloud(
   entry: Record<string, any> = {},
@@ -5133,40 +5143,53 @@ export async function upsertAuditEventToCloud(
   const client = getSupabaseClient();
   if (!client || !entry) return { ok: false };
   const effectiveGymId = resolveCanonicalGymId(entry.gym_id || gymId || 'default');
-  const createdAt = entry.created_at || new Date().toISOString();
-  const row = {
-    id: ensureValidUuid(entry.id),
-    gym_id: effectiveGymId,
-    tipo: 'audit',
-    origen: String(entry.device || 'PC').slice(0, 80),
-    concepto: String(entry.accion || 'AUDITORIA').slice(0, 120),
-    metodo: String(entry.role || 'Staff').slice(0, 60),
-    monto_mxn: 0,
-    turno: String(entry.shift || ''),
-    operador: String(entry.actor || 'Recepción').slice(0, 80),
-    fecha: createdAt.slice(0, 10),
-    hora: String(entry.hora || createdAt.slice(11, 16)),
-    anulada: false,
-    payload: {
-      actor: entry.actor || 'Recepción',
-      role: entry.role || 'Staff',
-      accion: entry.accion || 'AUDITORIA',
-      detalle: entry.detalle || '',
-      device: entry.device || 'PC',
-      ip: entry.ip || 'Offline / Local',
-      created_at: createdAt,
-    },
-    created_at: createdAt,
-  };
-  try {
-    const { error } = await client.from('movements').upsert(row, { onConflict: 'gym_id,id' });
-    if (error) {
+  const normalized = normalizeAuditLogItem(entry, effectiveGymId);
+
+  const task = auditLogWriteChain.then(async () => {
+    try {
+      const { data: gymRow, error: readErr } = await client
+        .from('gyms')
+        .select('id, hardware_config')
+        .eq('id', effectiveGymId)
+        .limit(1)
+        .maybeSingle();
+
+      if (readErr || !gymRow?.id) {
+        return { ok: false };
+      }
+
+      const prevHw =
+        gymRow.hardware_config && typeof gymRow.hardware_config === 'object'
+          ? gymRow.hardware_config
+          : {};
+      const existingLog = Array.isArray(prevHw.audit_log) ? prevHw.audit_log : [];
+      const deduped = [
+        normalized,
+        ...existingLog.filter((item: any) => item && String(item.id || '') !== normalized.id),
+      ]
+        .sort((a: any, b: any) => String(b?.created_at || '').localeCompare(String(a?.created_at || '')))
+        .slice(0, 50);
+
+      const nextHw = {
+        ...prevHw,
+        audit_log: deduped,
+      };
+      const { error: updErr } = await client
+        .from('gyms')
+        .update({
+          hardware_config: nextHw,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', effectiveGymId);
+
+      return { ok: !updErr };
+    } catch {
       return { ok: false };
     }
-    return { ok: true };
-  } catch {
-    return { ok: false };
-  }
+  });
+
+  auditLogWriteChain = task.catch(() => ({ ok: false }));
+  return task;
 }
 
 export async function fetchAuditMovementsFromCloud(
@@ -5177,36 +5200,28 @@ export async function fetchAuditMovementsFromCloud(
   const effectiveGymId = resolveCanonicalGymId(gymId);
   try {
     const { data, error } = await client
-      .from('movements')
-      .select('id, gym_id, tipo, origen, concepto, metodo, operador, fecha, hora, payload, created_at')
-      .eq('gym_id', effectiveGymId)
-      .eq('tipo', 'audit')
-      .order('created_at', { ascending: false })
-      .limit(150);
-    if (error || !Array.isArray(data)) {
+      .from('gyms')
+      .select('id, hardware_config')
+      .eq('id', effectiveGymId)
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) {
       return { ok: false, events: [] };
     }
-    const events = data.map((r: any) => {
-      const p = r.payload && typeof r.payload === 'object' ? r.payload : {};
-      return {
-        id: r.id,
-        gym_id: r.gym_id || effectiveGymId,
-        actor: p.actor || r.operador || 'Recepción',
-        role: p.role || r.metodo || 'Staff',
-        accion: p.accion || r.concepto || 'MOVIMIENTO',
-        detalle: p.detalle || '',
-        device: p.device || r.origen || 'PC',
-        ip: p.ip || 'Offline / Local',
-        hora: r.hora || (r.created_at ? String(r.created_at).slice(11, 16) : ''),
-        fecha: r.fecha || (r.created_at ? String(r.created_at).slice(0, 10) : ''),
-        created_at: p.created_at || r.created_at || '',
-      };
-    });
+    const hw =
+      data.hardware_config && typeof data.hardware_config === 'object' ? data.hardware_config : {};
+    const rawLog = Array.isArray(hw.audit_log) ? hw.audit_log : [];
+    const events = rawLog
+      .map((item: any) => normalizeAuditLogItem(item, effectiveGymId))
+      .sort((a: any, b: any) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .slice(0, 50);
     return { ok: true, events };
   } catch {
     return { ok: false, events: [] };
   }
 }
+
+export const fetchAuditLogFromCloud = fetchAuditMovementsFromCloud;
 
 /**
  * Envía un reporte de falla o sugerencia directo a `public.support_tickets`.

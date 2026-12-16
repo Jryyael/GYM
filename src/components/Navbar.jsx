@@ -224,6 +224,39 @@ export default function Navbar({
       ? 'routines'
       : activeTab;
 
+  const GESTION_SUB_IDS = ['machines', 'coaches', 'roulette'];
+  const [showGestionMenu, setShowGestionMenu] = useState(false);
+  const [gestionAnchorRect, setGestionAnchorRect] = useState(null);
+  const gestionBtnRef = useRef(null);
+  const gestionPortalRef = useRef(null);
+
+  const primaryDesktopNavItems = isAdmin
+    ? visibleNavItems.filter((item) => !GESTION_SUB_IDS.includes(item.id))
+    : visibleNavItems;
+  const gestionSubItems = isAdmin
+    ? visibleNavItems.filter((item) => GESTION_SUB_IDS.includes(item.id))
+    : [];
+  const isGestionTabActive = GESTION_SUB_IDS.includes(normalizedActiveTab);
+
+  useEffect(() => {
+    if (!showGestionMenu) return undefined;
+    const handleOutside = (event) => {
+      const target = event.target;
+      if (gestionBtnRef.current?.contains(target)) return;
+      if (gestionPortalRef.current?.contains(target)) return;
+      setShowGestionMenu(false);
+    };
+    const handleEsc = (event) => {
+      if (event.key === 'Escape') setShowGestionMenu(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [showGestionMenu]);
+
   const hasWebViewBridge = isNativeWebView2() || Boolean(liveNativeHw?.nativeApp);
   const hasHardwareBridgeActive = hasWebViewBridge || (canUseHardwareBridge && localBridgeOnline);
 
@@ -502,7 +535,94 @@ export default function Navbar({
             style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
             className="hidden md:flex items-center gap-1 min-w-0 flex-1 justify-start xl:justify-center overflow-x-auto [&::-webkit-scrollbar]:hidden px-1"
           >
-            {visibleNavItems.map(renderNavButton)}
+            {primaryDesktopNavItems.slice(0, 4).map(renderNavButton)}
+            {gestionSubItems.length > 0 && (
+              <div className="relative shrink-0">
+                <button
+                  ref={gestionBtnRef}
+                  type="button"
+                  onClick={() => {
+                    if (gestionBtnRef.current) {
+                      setGestionAnchorRect(gestionBtnRef.current.getBoundingClientRect());
+                    }
+                    setShowGestionMenu((prev) => !prev);
+                  }}
+                  aria-expanded={showGestionMenu}
+                  aria-haspopup="menu"
+                  style={
+                    isGestionTabActive
+                      ? {
+                          backgroundColor: 'var(--brand-primary, #E10600)',
+                          color: '#FFFFFF',
+                          borderColor: 'var(--brand-primary, #E10600)',
+                        }
+                      : undefined
+                  }
+                  className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1 rounded-lg border px-2 xl:px-2.5 text-[11px] xl:text-xs font-bold transition cursor-pointer ${
+                    isGestionTabActive
+                      ? 'shadow-xs shadow-[#E10600]/25'
+                      : 'border-transparent text-zinc-300 hover:bg-[#18181B] hover:border-[#27272A] hover:text-white'
+                  }`}
+                >
+                  <Wrench className="h-3.5 w-3.5 shrink-0" />
+                  <span>Gestión</span>
+                  <ChevronDown
+                    className={`h-3 w-3 shrink-0 transition-transform ${
+                      showGestionMenu ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {showGestionMenu &&
+                  typeof document !== 'undefined' &&
+                  createPortal(
+                    <div
+                      ref={gestionPortalRef}
+                      role="menu"
+                      style={{
+                        position: 'fixed',
+                        top: (gestionAnchorRect?.bottom ?? 64) + 6,
+                        left: Math.max(
+                          8,
+                          Math.min(
+                            (gestionAnchorRect?.left ?? 16),
+                            (typeof window !== 'undefined' ? window.innerWidth : 1366) - 230
+                          )
+                        ),
+                      }}
+                      className="z-[9999] w-56 rounded-xl border border-zinc-800 bg-[#09090B] p-1.5 text-white shadow-2xl"
+                    >
+                      <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        Gestión del gimnasio
+                      </div>
+                      {gestionSubItems.map((sub) => {
+                        const SubIcon = sub.icon;
+                        const activeSub = normalizedActiveTab === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              onSelectTab?.(sub.id);
+                              setShowGestionMenu(false);
+                            }}
+                            className={`mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold transition cursor-pointer ${
+                              activeSub
+                                ? 'bg-[#E10600] text-white'
+                                : 'text-zinc-200 hover:bg-zinc-900 hover:text-white'
+                            }`}
+                          >
+                            <SubIcon className="h-3.5 w-3.5 shrink-0" />
+                            <span>{sub.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>,
+                    document.body
+                  )}
+              </div>
+            )}
+            {primaryDesktopNavItems.slice(4).map(renderNavButton)}
           </nav>
 
           {/* Right: 4 Peripherals Capsule + Active Shift/Operator Pill */}

@@ -5,7 +5,7 @@ import DataMigrationWizard from '../components/DataMigrationWizard';
 import ProfitAndLossSection from '../components/ProfitAndLossSection';
 import RevenueMembersChart from '../components/RevenueMembersChart';
 import { computeCashSummary } from '../services/gymApi';
-import { fetchAuditMovementsFromCloud, fetchGymTransactionsFromCloud } from '../services/syncEngine';
+import { fetchAuditLogFromCloud, fetchGymTransactionsFromCloud } from '../services/syncEngine';
 import { loadLocalAuditBackup } from '../utils/auditClient';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
 import { addDaysISO, enrichMember, getMexicoDateString, toISODate } from '../utils/memberEnrich';
@@ -117,7 +117,7 @@ export default function ReportsAndCutsPage({
         }
       });
       setLoadingAudit(true);
-      fetchAuditMovementsFromCloud(gymId)
+      fetchAuditLogFromCloud(gymId)
         .then((res) => {
           if (active && res?.ok && Array.isArray(res.events)) {
             setCloudAuditEvents(res.events);

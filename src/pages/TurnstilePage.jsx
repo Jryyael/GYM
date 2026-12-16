@@ -422,7 +422,6 @@ export default function TurnstilePage({
       const msg = `${
         nativeSt?.readerLabel || 'DigitalPersona U.are.U 4500'
       } conectado en Windows ✓ (USB HID, sin puerto COM). Lectura continua activa.`;
-      setHardwareNote(msg);
       setTurnstileMessage(msg);
     } else {
       const err = 'Conecta el lector DigitalPersona U.are.U 4500 por USB o abre J$O Recepción en Windows.';
