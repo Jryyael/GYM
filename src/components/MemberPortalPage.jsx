@@ -4097,6 +4097,500 @@ export default function MemberPortalPage({
     );
   }, [portalTheme, cloudBranding?.bg_color]);
 
+  // Sesión diaria activa y hooks del Radar en Vivo / Modal Cambiar Ejercicio (estrictamente arriba de cualquier return temprano)
+  const realTodayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
+  const activeDayPlan =
+    monthlyDays.find((d) => d.dayKey === selectedDayKey) ||
+    monthlyDays.find((d) => d.dayKey === sequentialDefaultDayKey) ||
+    monthlyDays.find((d) => Array.isArray(d.matchedWeekdays) && d.matchedWeekdays.includes(realTodayKey)) ||
+    monthlyDays[0] ||
+    null;
+  const isViewingToday = Boolean(activeDayPlan);
+  const isTodayRoutineCompleted =
+    localRoutineCompletedToday ||
+    member?.routine?.completedDays?.[todayISO]?.status === 'completed';
+  const baseActiveExercises = activeDayPlan?.exercises ?? [];
+  const activeExercises =
+    activeDayPlan?.dayKey && Array.isArray(swappedDayExercises[activeDayPlan.dayKey])
+      ? swappedDayExercises[activeDayPlan.dayKey]
+      : baseActiveExercises;
+  const doneCount = activeExercises.filter(
+    (ex, idx) => getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho'
+  ).length;
+
+  // Capa 1 (Rama fallback 5): Generación automática diaria desde RPC (`rpc_generate_daily_routine`)
+  useEffect(() => {
+    if (!hasCloudPortal || !member?.id || isLoadingPortalData || !cloudRoutinesLoaded) {
+      return undefined;
+    }
+    const hasCustomMemberWeek = Boolean(
+      Array.isArray(rawMember?.rutinaSemanal?.[todayKey]?.ejercicios) &&
+        rawMember.rutinaSemanal[todayKey].ejercicios.length > 0
+    );
+    const hasManualFallback = Boolean(
+      Array.isArray(rawMember?.rutinaManual?.bloques) && rawMember.rutinaManual.bloques.length > 0
+    );
+    if (effectiveMemberRoutine || hasCustomMemberWeek || hasManualFallback) {
+      return undefined;
+    }
+    const reqKey = `${member.id}:${todayISO}`;
+    if (rpcAutoRequestedRef.current === reqKey) return undefined;
+    rpcAutoRequestedRef.current = reqKey;
+
+    let active = true;
+    generateDailyRoutineRpc({
+      gymId,
+      memberId: member.id,
+    })
+      .then(({ data, error }) => {
+        if (!active || error || !data) return;
+        const rawSlots = Array.isArray(data?.slots)
+          ? data.slots
+          : Array.isArray(data)
+          ? data
+          : [];
+        if (rawSlots.length === 0) return;
+        const mappedSlots = rawSlots.map((slot, sIdx) => {
+          const slotName = String(slot?.name || slot?.ejercicio || `Ejercicio ${sIdx + 1}`).trim();
+          const slotMuscle = String(slot?.muscle_group || 'Entrenamiento').trim();
+          const slotEquip = String(slot?.equipment_type || 'Máquina').trim();
+          const slotMachineName = String(slot?.machine_name || '').trim();
+          const slotOcc = slot?.ocupacionActual ?? slot?.saturation_pct ?? 0;
+          const slotKey = String(slot?.slot_key || `slot_${sIdx + 1}`);
+          return {
+            uid: slotKey,
+            slotKey,
+            id: slot?.exercise_id,
+            ejercicio: slotName,
+            name: slotName,
+            muscle_group: slotMuscle,
+            movement_pattern: slot?.movement_pattern || null,
+            equipment_type: slotEquip,
+            machine_name: slotMachineName,
+            series: slot?.series ?? 4,
+            reps: slot?.reps || '8–12 reps',
+            descansoSeg: Number(slot?.rest_seconds ?? slot?.descansoSeg) || 75,
+            rest_seconds: Number(slot?.rest_seconds ?? slot?.descansoSeg) || 75,
+            ocupacionActual: slotOcc,
+            machine: {
+              id: slot?.machine_key || slotKey,
+              nombre: slotMachineName || slotName,
+              zonaMuscular: slotMuscle,
+              grupoMuscular: slotMuscle,
+              zona: slotEquip,
+              estado: 'activa',
+              is_active: true,
+              ocupacionActual: slotOcc,
+            },
+          };
+        });
+        setRpcAutoRoutineState({
+          memberId: member.id,
+          dateISO: todayISO,
+          splitDayName: String(data?.split_day_name || data?.focus_label || '').trim(),
+          slots: mappedSlots,
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [
+    hasCloudPortal,
+    member?.id,
+    gymId,
+    todayISO,
+    todayKey,
+    isLoadingPortalData,
+    cloudRoutinesLoaded,
+    effectiveMemberRoutine,
+    rawMember?.rutinaSemanal,
+    rawMember?.rutinaManual,
+  ]);
+
+  // Capa 2: Sincronización silenciosa de rutinas de Coach y Plantillas hacia el Radar en Vivo (`rpc_sync_member_active_slots`)
+  useEffect(() => {
+    if (
+      !hasCloudPortal ||
+      !member?.id ||
+      isLoadingPortalData ||
+      !cloudRoutinesLoaded ||
+      !activeDayPlan?.dayKey ||
+      baseActiveExercises.length === 0
+    ) {
+      return undefined;
+    }
+    const isCoachRoutine = Boolean(routineOriginBadge?.isPersonalized);
+    const isGeneralTemplate = Boolean(effectiveMemberRoutine?.is_general);
+    if (!isCoachRoutine && !isGeneralTemplate) {
+      return undefined;
+    }
+    const syncSource = isCoachRoutine ? 'coach' : 'template';
+    const syncSignature = `${member.id}:${todayISO}:${syncSource}:${activeDayPlan.dayKey}`;
+    if (rpcSyncedSlotsSignatureRef.current.has(syncSignature)) {
+      return undefined;
+    }
+    rpcSyncedSlotsSignatureRef.current.add(syncSignature);
+
+    const exerciseIdByNormName = new Map();
+    (Array.isArray(remoteExercises) ? remoteExercises : []).forEach((re) => {
+      if (!re?.id || !re?.name) return;
+      exerciseIdByNormName.set(normalizeText(re.name), re.id);
+    });
+
+    const slotsPayload = [];
+    let orderCounter = 1;
+    baseActiveExercises.forEach((ex, idx) => {
+      const baseSlotKey = String(ex?.slotKey || ex?.uid || `slot_${idx + 1}`);
+      const rawName = String(ex?.ejercicio || ex?.name || ex?.machine?.nombre || '').trim();
+      const parsed = parseExerciseBiserieParts(rawName, ex?.reps || '12');
+      const baseMuscle = String(
+        ex?.muscle_group || ex?.category || ex?.grupoMuscular || ex?.machine?.zonaMuscular || ''
+      ).trim();
+
+      if (parsed.isBiserie || parsed.parts.length > 1) {
+        parsed.parts.forEach((part, pIdx) => {
+          const partName = String(part?.name || rawName).trim();
+          const matchedId = exerciseIdByNormName.get(normalizeText(partName)) || ex?.id || null;
+          slotsPayload.push({
+            slot_key: `${baseSlotKey}_part${pIdx + 1}`,
+            slot_order: orderCounter++,
+            exercise_id: matchedId,
+            name: partName,
+            muscle_group: baseMuscle,
+            movement_pattern: ex?.movement_pattern || null,
+            equipment_type: ex?.equipment_type || ex?.machine?.zona || 'Máquina',
+            machine_name: ex?.machine_name || '',
+            machine_key: ex?.machine?.id || ex?.machineId || null,
+            series: Number(ex?.series ?? ex?.sets) || 4,
+            reps: String(part?.reps || ex?.reps || '12'),
+            status: getExerciseStatus(ex, activeDayPlan.dayKey, idx),
+          });
+        });
+      } else {
+        const matchedId = ex?.id || exerciseIdByNormName.get(normalizeText(rawName)) || null;
+        slotsPayload.push({
+          slot_key: baseSlotKey,
+          slot_order: orderCounter++,
+          exercise_id: matchedId,
+          name: rawName || `Ejercicio ${idx + 1}`,
+          muscle_group: baseMuscle,
+          movement_pattern: ex?.movement_pattern || null,
+          equipment_type: ex?.equipment_type || ex?.machine?.zona || 'Máquina',
+          machine_name: ex?.machine_name || ex?.machine?.nombre || '',
+          machine_key: ex?.machine?.id || ex?.machineId || null,
+          series: Number(ex?.series ?? ex?.sets) || 4,
+          reps: String(ex?.reps || '12'),
+          status: getExerciseStatus(ex, activeDayPlan.dayKey, idx),
+        });
+      }
+    });
+
+    if (slotsPayload.length === 0) return undefined;
+    syncMemberActiveSlotsRpc({
+      gymId,
+      memberId: member.id,
+      source: syncSource,
+      slots: slotsPayload,
+    }).catch(() => {});
+    return undefined;
+  }, [
+    hasCloudPortal,
+    member?.id,
+    gymId,
+    todayISO,
+    isLoadingPortalData,
+    cloudRoutinesLoaded,
+    activeDayPlan?.dayKey,
+    baseActiveExercises,
+    routineOriginBadge?.isPersonalized,
+    effectiveMemberRoutine?.is_general,
+    remoteExercises,
+  ]);
+
+  // Capa 3: Alternativas inteligentes desde Radar en Vivo (`rpc_get_exercise_alternatives`)
+  useEffect(() => {
+    if (!swapPickerState || !hasCloudPortal || !member?.id) {
+      setSwapRpcAlternatives((prev) =>
+        prev.loading || prev.variants !== null || prev.requestKey
+          ? { loading: false, requestKey: '', equipmentFilter: 'Todos', variants: null }
+          : prev
+      );
+      return undefined;
+    }
+
+    const targetPartName =
+      swapPickerState.swapMode === 'part1'
+        ? swapPickerState.partA
+        : swapPickerState.swapMode === 'part2'
+        ? swapPickerState.partB
+        : swapPickerState.partA || swapPickerState.currentName;
+
+    const rawMuscle = String(
+      swapPickerState.originalExercise?.muscle_group ||
+        swapPickerState.originalExercise?.category ||
+        swapPickerState.originalExercise?.grupoMuscular ||
+        swapPickerState.muscleLabel ||
+        ''
+    ).trim();
+    const resolvedSpecific = resolveSpecificMuscleGroups(rawMuscle, targetPartName);
+    const MUSCLE_CANONICAL_LABEL = {
+      pecho: 'Pecho',
+      espalda: 'Espalda',
+      hombro: 'Hombro',
+      biceps: 'Bíceps',
+      triceps: 'Tríceps',
+      cuadriceps: 'Cuádriceps',
+      femoral: 'Femoral',
+      gluteos: 'Glúteos',
+      pantorrilla: 'Pantorrilla',
+      abdomen: 'Abdomen',
+      cardio: 'Cardio',
+    };
+    const muscleGroup =
+      (resolvedSpecific[0] && MUSCLE_CANONICAL_LABEL[resolvedSpecific[0]]) ||
+      rawMuscle ||
+      swapPickerState.muscleLabel ||
+      'Entrenamiento';
+
+    const excludeSet = new Set();
+    (Array.isArray(swapPickerState.currentList) ? swapPickerState.currentList : []).forEach((item) => {
+      const nm = String(item?.machine?.nombre || item?.ejercicio || item?.name || '').trim();
+      if (!nm) return;
+      excludeSet.add(nm);
+      splitExerciseSupersetParts(nm).forEach((p) => {
+        if (p?.name) excludeSet.add(p.name);
+      });
+    });
+    (Array.isArray(swapPickerState.rejectedIds) ? swapPickerState.rejectedIds : []).forEach((tok) => {
+      const cleanTok = String(tok || '').trim();
+      if (cleanTok && !/^\d+$/.test(cleanTok) && !/^[0-9a-f-]{32,36}$/i.test(cleanTok)) {
+        excludeSet.add(cleanTok);
+      }
+    });
+
+    const equipmentFilter =
+      swapEquipmentFilter && swapEquipmentFilter !== 'Todos' ? swapEquipmentFilter : null;
+    const excludeNames = Array.from(excludeSet);
+    const reqKey = JSON.stringify([
+      member.id,
+      swapPickerState.dayKey,
+      swapPickerState.exIdx,
+      swapPickerState.swapMode,
+      muscleGroup,
+      equipmentFilter,
+      excludeNames,
+    ]);
+
+    let active = true;
+    setSwapRpcAlternatives({
+      loading: true,
+      requestKey: reqKey,
+      equipmentFilter: swapEquipmentFilter || 'Todos',
+      variants: null,
+    });
+
+    getExerciseAlternativesRpc({
+      gymId,
+      memberId: member.id,
+      muscleGroup,
+      movementPattern: swapPickerState.originalExercise?.movement_pattern || null,
+      excludeNames,
+      equipmentFilter,
+      limit: 4,
+    })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error || !data) {
+          setSwapRpcAlternatives({
+            loading: false,
+            requestKey: reqKey,
+            equipmentFilter: swapEquipmentFilter || 'Todos',
+            variants: null,
+          });
+          return;
+        }
+        const rows = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.alternatives)
+          ? data.alternatives
+          : [];
+        if (rows.length === 0) {
+          setSwapRpcAlternatives({
+            loading: false,
+            requestKey: reqKey,
+            equipmentFilter: swapEquipmentFilter || 'Todos',
+            variants: null,
+          });
+          return;
+        }
+        const rejectedSet = new Set(
+          (swapPickerState.rejectedIds || []).map((v) => String(v || '').trim().toLowerCase())
+        );
+        const mapped = rows
+          .map((alt) => {
+            const altId = alt?.exercise_id ?? alt?.id;
+            const altName = String(alt?.name || alt?.ejercicio || '').trim();
+            return {
+              id: altId,
+              exercise_id: altId,
+              name: altName,
+              ejercicio: altName,
+              muscle_group: alt?.muscle_group || muscleGroup,
+              movement_pattern: alt?.movement_pattern || null,
+              equipment_type: alt?.equipment_type || 'Máquina',
+              machine_name: alt?.machine_name || '',
+              machine_key: alt?.machine_key || null,
+              ocupacionActual: alt?.ocupacionActual ?? alt?.saturation_pct ?? null,
+              saturation_pct: alt?.saturation_pct ?? alt?.ocupacionActual ?? null,
+              series: swapPickerState.originalExercise?.series ?? 4,
+              reps: swapPickerState.originalExercise?.reps || '12',
+            };
+          })
+          .filter((alt) => {
+            if (!alt.name) return false;
+            const idLow = String(alt.id || '').trim().toLowerCase();
+            const nameLow = alt.name.toLowerCase();
+            return !rejectedSet.has(idLow) && !rejectedSet.has(nameLow);
+          });
+        setSwapRpcAlternatives({
+          loading: false,
+          requestKey: reqKey,
+          equipmentFilter: swapEquipmentFilter || 'Todos',
+          variants: mapped.length > 0 ? mapped : null,
+        });
+      })
+      .catch(() => {
+        if (active) {
+          setSwapRpcAlternatives({
+            loading: false,
+            requestKey: reqKey,
+            equipmentFilter: swapEquipmentFilter || 'Todos',
+            variants: null,
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [swapPickerState, swapEquipmentFilter, hasCloudPortal, member?.id, gymId]);
+
+  const isSwapModalOpen = Boolean(swapPickerState);
+  useEffect(() => {
+    if (!isSwapModalOpen || typeof document === 'undefined' || typeof window === 'undefined') {
+      return undefined;
+    }
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    const htmlEl = document.documentElement;
+    const bodyEl = document.body;
+
+    const prevHtmlOverflow = htmlEl.style.overflow;
+    const prevBodyStyle = {
+      position: bodyEl.style.position,
+      top: bodyEl.style.top,
+      left: bodyEl.style.left,
+      right: bodyEl.style.right,
+      width: bodyEl.style.width,
+      overflow: bodyEl.style.overflow,
+    };
+
+    htmlEl.style.overflow = 'hidden';
+    bodyEl.style.position = 'fixed';
+    bodyEl.style.top = `-${scrollY}px`;
+    bodyEl.style.left = '0';
+    bodyEl.style.right = '0';
+    bodyEl.style.width = '100%';
+    bodyEl.style.overflow = 'hidden';
+
+    const lockedContainers = [];
+    const allEls = document.querySelectorAll('*');
+    for (let i = 0; i < allEls.length; i += 1) {
+      const el = allEls[i];
+      if (!el || el === htmlEl || el === bodyEl) continue;
+      if (el.closest('[data-swap-modal="true"]')) continue;
+      const cs = window.getComputedStyle(el);
+      if (
+        (cs.overflowY === 'auto' || cs.overflowY === 'scroll') &&
+        el.scrollHeight > el.clientHeight
+      ) {
+        lockedContainers.push({
+          el,
+          overflowY: el.style.overflowY,
+          touchAction: el.style.touchAction,
+        });
+        el.style.overflowY = 'hidden';
+        el.style.touchAction = 'none';
+      }
+    }
+
+    let startX = 0;
+    let startY = 0;
+
+    const handleTouchStart = (e) => {
+      const touch = e.touches?.[0];
+      if (!touch) return;
+      startX = touch.clientX;
+      startY = touch.clientY;
+    };
+
+    const handleTouchMove = (e) => {
+      if (e.touches && e.touches.length > 1) return;
+      const touch = e.touches?.[0];
+      const dx = touch ? touch.clientX - startX : 0;
+      const dy = touch ? touch.clientY - startY : 0;
+      const rawTarget = e.target;
+      const targetEl =
+        rawTarget && rawTarget.nodeType === 1 ? rawTarget : rawTarget?.parentElement || null;
+
+      if (!targetEl || !targetEl.closest('[data-swap-modal="true"]')) {
+        e.preventDefault();
+        return;
+      }
+
+      const scrollXEl = targetEl.closest('[data-swap-scroll-x="true"]');
+      if (scrollXEl && Math.abs(dx) > Math.abs(dy)) {
+        return;
+      }
+
+      const scrollYEl = targetEl.closest('[data-swap-scroll-y="true"]');
+      if (scrollYEl && scrollYEl.scrollHeight > scrollYEl.clientHeight + 1) {
+        const atTop = scrollYEl.scrollTop <= 0 && dy > 0;
+        const atBottom =
+          scrollYEl.scrollTop + scrollYEl.clientHeight >= scrollYEl.scrollHeight - 1 && dy < 0;
+        if (!atTop && !atBottom) {
+          return;
+        }
+      }
+
+      e.preventDefault();
+    };
+
+    document.addEventListener('touchstart', handleTouchStart, { passive: true });
+    document.addEventListener('touchmove', handleTouchMove, { passive: false });
+
+    return () => {
+      document.removeEventListener('touchstart', handleTouchStart);
+      document.removeEventListener('touchmove', handleTouchMove, { passive: false });
+
+      for (let i = 0; i < lockedContainers.length; i += 1) {
+        const item = lockedContainers[i];
+        item.el.style.overflowY = item.overflowY;
+        item.el.style.touchAction = item.touchAction;
+      }
+
+      htmlEl.style.overflow = prevHtmlOverflow;
+      bodyEl.style.position = prevBodyStyle.position;
+      bodyEl.style.top = prevBodyStyle.top;
+      bodyEl.style.left = prevBodyStyle.left;
+      bodyEl.style.right = prevBodyStyle.right;
+      bodyEl.style.width = prevBodyStyle.width;
+      bodyEl.style.overflow = prevBodyStyle.overflow;
+      window.scrollTo(0, scrollY);
+    };
+  }, [isSwapModalOpen]);
+
   const effectiveGymName =
     String(cloudBranding?.gym_name || remoteGym?.nombreGym || gymConfig?.nombreGym || '').trim() ||
     'BLACK HORSE';
@@ -4381,495 +4875,6 @@ export default function MemberPortalPage({
     'Hoy';
   const recordedExitTime = latestExitToday?.hora || member.ultimaSalidaHora || '';
   const recordedStayLabel = latestExitToday?.tiempoEstancia || '';
-
-  const realTodayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
-  const activeDayPlan =
-    monthlyDays.find((d) => d.dayKey === selectedDayKey) ||
-    monthlyDays.find((d) => d.dayKey === sequentialDefaultDayKey) ||
-    monthlyDays.find((d) => Array.isArray(d.matchedWeekdays) && d.matchedWeekdays.includes(realTodayKey)) ||
-    monthlyDays[0] ||
-    null;
-  const isViewingToday = Boolean(activeDayPlan);
-  const isTodayRoutineCompleted =
-    localRoutineCompletedToday ||
-    member?.routine?.completedDays?.[todayISO]?.status === 'completed';
-  const baseActiveExercises = activeDayPlan?.exercises ?? [];
-  const activeExercises =
-    activeDayPlan?.dayKey && Array.isArray(swappedDayExercises[activeDayPlan.dayKey])
-      ? swappedDayExercises[activeDayPlan.dayKey]
-      : baseActiveExercises;
-  const doneCount = activeExercises.filter(
-    (ex, idx) => getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho'
-  ).length;
-
-  // Capa 1 (Rama fallback 5): Generación automática diaria desde RPC (`rpc_generate_daily_routine`)
-  useEffect(() => {
-    if (!hasCloudPortal || !member?.id || isLoadingPortalData || !cloudRoutinesLoaded) {
-      return undefined;
-    }
-    const hasCustomMemberWeek = Boolean(
-      Array.isArray(rawMember?.rutinaSemanal?.[todayKey]?.ejercicios) &&
-        rawMember.rutinaSemanal[todayKey].ejercicios.length > 0
-    );
-    const hasManualFallback = Boolean(
-      Array.isArray(rawMember?.rutinaManual?.bloques) && rawMember.rutinaManual.bloques.length > 0
-    );
-    if (effectiveMemberRoutine || hasCustomMemberWeek || hasManualFallback) {
-      return undefined;
-    }
-    const reqKey = `${member.id}:${todayISO}`;
-    if (rpcAutoRequestedRef.current === reqKey) return undefined;
-    rpcAutoRequestedRef.current = reqKey;
-
-    let active = true;
-    generateDailyRoutineRpc({
-      gymId,
-      memberId: member.id,
-    })
-      .then(({ data, error }) => {
-        if (!active || error || !data) return;
-        const rawSlots = Array.isArray(data?.slots)
-          ? data.slots
-          : Array.isArray(data)
-          ? data
-          : [];
-        if (rawSlots.length === 0) return;
-        const mappedSlots = rawSlots.map((slot, sIdx) => {
-          const slotName = String(slot?.name || slot?.ejercicio || `Ejercicio ${sIdx + 1}`).trim();
-          const slotMuscle = String(slot?.muscle_group || 'Entrenamiento').trim();
-          const slotEquip = String(slot?.equipment_type || 'Máquina').trim();
-          const slotMachineName = String(slot?.machine_name || '').trim();
-          const slotOcc = slot?.ocupacionActual ?? slot?.saturation_pct ?? 0;
-          const slotKey = String(slot?.slot_key || `slot_${sIdx + 1}`);
-          return {
-            uid: slotKey,
-            slotKey,
-            id: slot?.exercise_id,
-            ejercicio: slotName,
-            name: slotName,
-            muscle_group: slotMuscle,
-            movement_pattern: slot?.movement_pattern || null,
-            equipment_type: slotEquip,
-            machine_name: slotMachineName,
-            series: slot?.series ?? 4,
-            reps: slot?.reps || '8–12 reps',
-            descansoSeg: Number(slot?.rest_seconds ?? slot?.descansoSeg) || 75,
-            rest_seconds: Number(slot?.rest_seconds ?? slot?.descansoSeg) || 75,
-            ocupacionActual: slotOcc,
-            machine: {
-              id: slot?.machine_key || slotKey,
-              nombre: slotMachineName || slotName,
-              zonaMuscular: slotMuscle,
-              grupoMuscular: slotMuscle,
-              zona: slotEquip,
-              estado: 'activa',
-              is_active: true,
-              ocupacionActual: slotOcc,
-            },
-          };
-        });
-        setRpcAutoRoutineState({
-          memberId: member.id,
-          dateISO: todayISO,
-          splitDayName: String(data?.split_day_name || data?.focus_label || '').trim(),
-          slots: mappedSlots,
-        });
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
-  }, [
-    hasCloudPortal,
-    member?.id,
-    gymId,
-    todayISO,
-    todayKey,
-    isLoadingPortalData,
-    cloudRoutinesLoaded,
-    effectiveMemberRoutine,
-    rawMember?.rutinaSemanal,
-    rawMember?.rutinaManual,
-  ]);
-
-  // Capa 2: Sincronización silenciosa de rutinas de Coach y Plantillas hacia el Radar en Vivo (`rpc_sync_member_active_slots`)
-  useEffect(() => {
-    if (
-      !hasCloudPortal ||
-      !member?.id ||
-      isLoadingPortalData ||
-      !cloudRoutinesLoaded ||
-      !activeDayPlan?.dayKey ||
-      baseActiveExercises.length === 0
-    ) {
-      return undefined;
-    }
-    const isCoachRoutine = Boolean(routineOriginBadge?.isPersonalized);
-    const isGeneralTemplate = Boolean(effectiveMemberRoutine?.is_general);
-    if (!isCoachRoutine && !isGeneralTemplate) {
-      return undefined;
-    }
-    const syncSource = isCoachRoutine ? 'coach' : 'template';
-    const syncSignature = `${member.id}:${todayISO}:${syncSource}:${activeDayPlan.dayKey}`;
-    if (rpcSyncedSlotsSignatureRef.current.has(syncSignature)) {
-      return undefined;
-    }
-    rpcSyncedSlotsSignatureRef.current.add(syncSignature);
-
-    const exerciseIdByNormName = new Map();
-    (Array.isArray(remoteExercises) ? remoteExercises : []).forEach((re) => {
-      if (!re?.id || !re?.name) return;
-      exerciseIdByNormName.set(normalizeText(re.name), re.id);
-    });
-
-    const slotsPayload = [];
-    let orderCounter = 1;
-    baseActiveExercises.forEach((ex, idx) => {
-      const baseSlotKey = String(ex?.slotKey || ex?.uid || `slot_${idx + 1}`);
-      const rawName = String(ex?.ejercicio || ex?.name || ex?.machine?.nombre || '').trim();
-      const parsed = parseExerciseBiserieParts(rawName, ex?.reps || '12');
-      const baseMuscle = String(
-        ex?.muscle_group || ex?.category || ex?.grupoMuscular || ex?.machine?.zonaMuscular || ''
-      ).trim();
-
-      if (parsed.isBiserie || parsed.parts.length > 1) {
-        parsed.parts.forEach((part, pIdx) => {
-          const partName = String(part?.name || rawName).trim();
-          const matchedId = exerciseIdByNormName.get(normalizeText(partName)) || ex?.id || null;
-          slotsPayload.push({
-            slot_key: `${baseSlotKey}_part${pIdx + 1}`,
-            slot_order: orderCounter++,
-            exercise_id: matchedId,
-            name: partName,
-            muscle_group: baseMuscle,
-            movement_pattern: ex?.movement_pattern || null,
-            equipment_type: ex?.equipment_type || ex?.machine?.zona || 'Máquina',
-            machine_name: ex?.machine_name || '',
-            machine_key: ex?.machine?.id || ex?.machineId || null,
-            series: Number(ex?.series ?? ex?.sets) || 4,
-            reps: String(part?.reps || ex?.reps || '12'),
-            status: getExerciseStatus(ex, activeDayPlan.dayKey, idx),
-          });
-        });
-      } else {
-        const matchedId = ex?.id || exerciseIdByNormName.get(normalizeText(rawName)) || null;
-        slotsPayload.push({
-          slot_key: baseSlotKey,
-          slot_order: orderCounter++,
-          exercise_id: matchedId,
-          name: rawName || `Ejercicio ${idx + 1}`,
-          muscle_group: baseMuscle,
-          movement_pattern: ex?.movement_pattern || null,
-          equipment_type: ex?.equipment_type || ex?.machine?.zona || 'Máquina',
-          machine_name: ex?.machine_name || ex?.machine?.nombre || '',
-          machine_key: ex?.machine?.id || ex?.machineId || null,
-          series: Number(ex?.series ?? ex?.sets) || 4,
-          reps: String(ex?.reps || '12'),
-          status: getExerciseStatus(ex, activeDayPlan.dayKey, idx),
-        });
-      }
-    });
-
-    if (slotsPayload.length === 0) return undefined;
-    syncMemberActiveSlotsRpc({
-      gymId,
-      memberId: member.id,
-      source: syncSource,
-      slots: slotsPayload,
-    }).catch(() => {});
-    return undefined;
-  }, [
-    hasCloudPortal,
-    member?.id,
-    gymId,
-    todayISO,
-    isLoadingPortalData,
-    cloudRoutinesLoaded,
-    activeDayPlan?.dayKey,
-    baseActiveExercises,
-    routineOriginBadge?.isPersonalized,
-    effectiveMemberRoutine?.is_general,
-    remoteExercises,
-  ]);
-
-  // Capa 3: Alternativas inteligentes desde Radar en Vivo (`rpc_get_exercise_alternatives`)
-  useEffect(() => {
-    if (!swapPickerState || !hasCloudPortal || !member?.id) {
-      setSwapRpcAlternatives({ loading: false, requestKey: '', variants: null });
-      return undefined;
-    }
-
-    const targetPartName =
-      swapPickerState.swapMode === 'part1'
-        ? swapPickerState.partA
-        : swapPickerState.swapMode === 'part2'
-        ? swapPickerState.partB
-        : swapPickerState.partA || swapPickerState.currentName;
-
-    const rawMuscle = String(
-      swapPickerState.originalExercise?.muscle_group ||
-        swapPickerState.originalExercise?.category ||
-        swapPickerState.originalExercise?.grupoMuscular ||
-        swapPickerState.muscleLabel ||
-        ''
-    ).trim();
-    const resolvedSpecific = resolveSpecificMuscleGroups(rawMuscle, targetPartName);
-    const MUSCLE_CANONICAL_LABEL = {
-      pecho: 'Pecho',
-      espalda: 'Espalda',
-      hombro: 'Hombro',
-      biceps: 'Bíceps',
-      triceps: 'Tríceps',
-      cuadriceps: 'Cuádriceps',
-      femoral: 'Femoral',
-      gluteos: 'Glúteos',
-      pantorrilla: 'Pantorrilla',
-      abdomen: 'Abdomen',
-      cardio: 'Cardio',
-    };
-    const muscleGroup =
-      (resolvedSpecific[0] && MUSCLE_CANONICAL_LABEL[resolvedSpecific[0]]) ||
-      rawMuscle ||
-      swapPickerState.muscleLabel ||
-      'Entrenamiento';
-
-    const excludeSet = new Set();
-    (Array.isArray(swapPickerState.currentList) ? swapPickerState.currentList : []).forEach((item) => {
-      const nm = String(item?.machine?.nombre || item?.ejercicio || item?.name || '').trim();
-      if (!nm) return;
-      excludeSet.add(nm);
-      splitExerciseSupersetParts(nm).forEach((p) => {
-        if (p?.name) excludeSet.add(p.name);
-      });
-    });
-    (Array.isArray(swapPickerState.rejectedIds) ? swapPickerState.rejectedIds : []).forEach((tok) => {
-      const cleanTok = String(tok || '').trim();
-      if (cleanTok && !/^\d+$/.test(cleanTok) && !/^[0-9a-f-]{32,36}$/i.test(cleanTok)) {
-        excludeSet.add(cleanTok);
-      }
-    });
-
-    const equipmentFilter =
-      swapEquipmentFilter && swapEquipmentFilter !== 'Todos' ? swapEquipmentFilter : null;
-    const excludeNames = Array.from(excludeSet);
-    const reqKey = JSON.stringify([
-      member.id,
-      swapPickerState.dayKey,
-      swapPickerState.exIdx,
-      swapPickerState.swapMode,
-      muscleGroup,
-      equipmentFilter,
-      excludeNames,
-    ]);
-
-    let active = true;
-    setSwapRpcAlternatives({
-      loading: true,
-      requestKey: reqKey,
-      equipmentFilter: swapEquipmentFilter || 'Todos',
-      variants: null,
-    });
-
-    getExerciseAlternativesRpc({
-      gymId,
-      memberId: member.id,
-      muscleGroup,
-      movementPattern: swapPickerState.originalExercise?.movement_pattern || null,
-      excludeNames,
-      equipmentFilter,
-      limit: 4,
-    })
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error || !data) {
-          setSwapRpcAlternatives({
-            loading: false,
-            requestKey: reqKey,
-            equipmentFilter: swapEquipmentFilter || 'Todos',
-            variants: null,
-          });
-          return;
-        }
-        const rows = Array.isArray(data)
-          ? data
-          : Array.isArray(data?.alternatives)
-          ? data.alternatives
-          : [];
-        if (rows.length === 0) {
-          setSwapRpcAlternatives({
-            loading: false,
-            requestKey: reqKey,
-            equipmentFilter: swapEquipmentFilter || 'Todos',
-            variants: null,
-          });
-          return;
-        }
-        const rejectedSet = new Set(
-          (swapPickerState.rejectedIds || []).map((v) => String(v || '').trim().toLowerCase())
-        );
-        const mapped = rows
-          .map((alt) => {
-            const altId = alt?.exercise_id ?? alt?.id;
-            const altName = String(alt?.name || alt?.ejercicio || '').trim();
-            return {
-              id: altId,
-              exercise_id: altId,
-              name: altName,
-              ejercicio: altName,
-              muscle_group: alt?.muscle_group || muscleGroup,
-              movement_pattern: alt?.movement_pattern || null,
-              equipment_type: alt?.equipment_type || 'Máquina',
-              machine_name: alt?.machine_name || '',
-              machine_key: alt?.machine_key || null,
-              ocupacionActual: alt?.ocupacionActual ?? alt?.saturation_pct ?? null,
-              saturation_pct: alt?.saturation_pct ?? alt?.ocupacionActual ?? null,
-              series: swapPickerState.originalExercise?.series ?? 4,
-              reps: swapPickerState.originalExercise?.reps || '12',
-            };
-          })
-          .filter((alt) => {
-            if (!alt.name) return false;
-            const idLow = String(alt.id || '').trim().toLowerCase();
-            const nameLow = alt.name.toLowerCase();
-            return !rejectedSet.has(idLow) && !rejectedSet.has(nameLow);
-          });
-        setSwapRpcAlternatives({
-          loading: false,
-          requestKey: reqKey,
-          equipmentFilter: swapEquipmentFilter || 'Todos',
-          variants: mapped.length > 0 ? mapped : null,
-        });
-      })
-      .catch(() => {
-        if (active) {
-          setSwapRpcAlternatives({
-            loading: false,
-            requestKey: reqKey,
-            equipmentFilter: swapEquipmentFilter || 'Todos',
-            variants: null,
-          });
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [swapPickerState, swapEquipmentFilter, hasCloudPortal, member?.id, gymId]);
-
-  const isSwapModalOpen = Boolean(swapPickerState);
-  useEffect(() => {
-    if (!isSwapModalOpen || typeof document === 'undefined' || typeof window === 'undefined') {
-      return undefined;
-    }
-    const scrollY = window.scrollY || window.pageYOffset || 0;
-    const htmlEl = document.documentElement;
-    const bodyEl = document.body;
-
-    const prevHtmlOverflow = htmlEl.style.overflow;
-    const prevBodyStyle = {
-      position: bodyEl.style.position,
-      top: bodyEl.style.top,
-      left: bodyEl.style.left,
-      right: bodyEl.style.right,
-      width: bodyEl.style.width,
-      overflow: bodyEl.style.overflow,
-    };
-
-    htmlEl.style.overflow = 'hidden';
-    bodyEl.style.position = 'fixed';
-    bodyEl.style.top = `-${scrollY}px`;
-    bodyEl.style.left = '0';
-    bodyEl.style.right = '0';
-    bodyEl.style.width = '100%';
-    bodyEl.style.overflow = 'hidden';
-
-    const lockedContainers = [];
-    const allEls = document.querySelectorAll('*');
-    for (let i = 0; i < allEls.length; i += 1) {
-      const el = allEls[i];
-      if (!el || el === htmlEl || el === bodyEl) continue;
-      if (el.closest('[data-swap-modal="true"]')) continue;
-      const cs = window.getComputedStyle(el);
-      if (
-        (cs.overflowY === 'auto' || cs.overflowY === 'scroll') &&
-        el.scrollHeight > el.clientHeight
-      ) {
-        lockedContainers.push({
-          el,
-          overflowY: el.style.overflowY,
-          touchAction: el.style.touchAction,
-        });
-        el.style.overflowY = 'hidden';
-        el.style.touchAction = 'none';
-      }
-    }
-
-    let startX = 0;
-    let startY = 0;
-
-    const handleTouchStart = (e) => {
-      const touch = e.touches?.[0];
-      if (!touch) return;
-      startX = touch.clientX;
-      startY = touch.clientY;
-    };
-
-    const handleTouchMove = (e) => {
-      if (e.touches && e.touches.length > 1) return;
-      const touch = e.touches?.[0];
-      const dx = touch ? touch.clientX - startX : 0;
-      const dy = touch ? touch.clientY - startY : 0;
-      const rawTarget = e.target;
-      const targetEl =
-        rawTarget && rawTarget.nodeType === 1 ? rawTarget : rawTarget?.parentElement || null;
-
-      if (!targetEl || !targetEl.closest('[data-swap-modal="true"]')) {
-        e.preventDefault();
-        return;
-      }
-
-      const scrollXEl = targetEl.closest('[data-swap-scroll-x="true"]');
-      if (scrollXEl && Math.abs(dx) > Math.abs(dy)) {
-        return;
-      }
-
-      const scrollYEl = targetEl.closest('[data-swap-scroll-y="true"]');
-      if (scrollYEl && scrollYEl.scrollHeight > scrollYEl.clientHeight + 1) {
-        const atTop = scrollYEl.scrollTop <= 0 && dy > 0;
-        const atBottom =
-          scrollYEl.scrollTop + scrollYEl.clientHeight >= scrollYEl.scrollHeight - 1 && dy < 0;
-        if (!atTop && !atBottom) {
-          return;
-        }
-      }
-
-      e.preventDefault();
-    };
-
-    document.addEventListener('touchstart', handleTouchStart, { passive: true });
-    document.addEventListener('touchmove', handleTouchMove, { passive: false });
-
-    return () => {
-      document.removeEventListener('touchstart', handleTouchStart);
-      document.removeEventListener('touchmove', handleTouchMove, { passive: false });
-
-      for (let i = 0; i < lockedContainers.length; i += 1) {
-        const item = lockedContainers[i];
-        item.el.style.overflowY = item.overflowY;
-        item.el.style.touchAction = item.touchAction;
-      }
-
-      htmlEl.style.overflow = prevHtmlOverflow;
-      bodyEl.style.position = prevBodyStyle.position;
-      bodyEl.style.top = prevBodyStyle.top;
-      bodyEl.style.left = prevBodyStyle.left;
-      bodyEl.style.right = prevBodyStyle.right;
-      bodyEl.style.width = prevBodyStyle.width;
-      bodyEl.style.overflow = prevBodyStyle.overflow;
-      window.scrollTo(0, scrollY);
-    };
-  }, [isSwapModalOpen]);
 
   const persistSwappedExerciseToCloud = async (dayKey, nextDayExercises, swappedEx) => {
     if (!hasCloudPortal || !member?.id) return;
