@@ -1470,6 +1470,15 @@ export async function closeShiftResetCloudOccupancyAndRoutines(
   const todayStr = nowIso.slice(0, 10);
   const scopeGymId = resolveCloudGymFilterId(gymId);
 
+  // Limpiar slots activos obsoletos en el Radar en Vivo al cerrar turno (no bloqueante)
+  try {
+    void Promise.resolve(
+      client.rpc('rpc_close_stale_gym_slots', { p_gym_id: resolveCanonicalGymId(gymId) })
+    ).catch(() => {});
+  } catch {
+    // non-blocking
+  }
+
   const openMembers = (Array.isArray(membersList) ? membersList : []).filter(
     (m) => m?.id && (m.enPiso || m.routine?.activeSessionDate === todayStr)
   );
@@ -9111,5 +9120,170 @@ export async function upsertSeasonRouletteSuperAdminInCloud(
     return { ok: true, roulette: data || row, message: 'Temporada guardada en Supabase ✓' };
   } catch (err: any) {
     return { ok: false, message: err instanceof Error ? err.message : 'Error guardando temporada.' };
+  }
+}
+
+// ============================================================================
+// ARQUITECTURA DE 3 CAPAS + RADAR EN VIVO (active_workout_slots RPCs)
+// ============================================================================
+
+export async function generateDailyRoutineRpc({
+  gymId,
+  memberId,
+  splitDayId = null,
+  templateId = null,
+  forceRegenerate = false,
+}: {
+  gymId?: string | null;
+  memberId: string;
+  splitDayId?: string | null;
+  templateId?: string | null;
+  forceRegenerate?: boolean;
+}): Promise<{ data: any; error: any }> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return { data: null, error: new Error('Supabase no configurado o memberId vacío.') };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_generate_daily_routine', {
+      p_gym_id: resolveCanonicalGymId(gymId),
+      p_member_id: String(memberId).trim(),
+      p_split_day_id: splitDayId ?? null,
+      p_template_id: templateId ?? null,
+      p_force_regenerate: Boolean(forceRegenerate),
+    });
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+export async function syncMemberActiveSlotsRpc({
+  gymId,
+  memberId,
+  source = 'auto',
+  slots = [],
+}: {
+  gymId?: string | null;
+  memberId: string;
+  source: 'coach' | 'template' | 'auto';
+  slots: Record<string, any>[];
+}): Promise<{ data: any; error: any }> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return { data: null, error: new Error('Supabase no configurado o memberId vacío.') };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_sync_member_active_slots', {
+      p_gym_id: resolveCanonicalGymId(gymId),
+      p_member_id: String(memberId).trim(),
+      p_source: source,
+      p_slots: Array.isArray(slots) ? slots : [],
+    });
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+export async function getExerciseAlternativesRpc({
+  gymId,
+  memberId,
+  muscleGroup,
+  movementPattern = null,
+  excludeNames = [],
+  equipmentFilter = null,
+  limit = 4,
+}: {
+  gymId?: string | null;
+  memberId: string;
+  muscleGroup: string;
+  movementPattern?: string | null;
+  excludeNames?: string[];
+  equipmentFilter?: string | null;
+  limit?: number;
+}): Promise<{ data: any; error: any }> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return { data: null, error: new Error('Supabase no configurado o memberId vacío.') };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_get_exercise_alternatives', {
+      p_gym_id: resolveCanonicalGymId(gymId),
+      p_member_id: String(memberId).trim(),
+      p_muscle_group: String(muscleGroup || '').trim(),
+      p_movement_pattern: movementPattern ?? null,
+      p_exclude_names: Array.isArray(excludeNames) ? excludeNames : [],
+      p_equipment_filter: equipmentFilter ?? null,
+      p_limit: Math.max(1, Number(limit) || 4),
+    });
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+export async function swapActiveExerciseRpc({
+  gymId,
+  memberId,
+  slotKey,
+  newExerciseId,
+  expectedMuscleGroup = null,
+  slotOrder = 1,
+  source = 'auto',
+}: {
+  gymId?: string | null;
+  memberId: string;
+  slotKey: string;
+  newExerciseId: string | number;
+  expectedMuscleGroup?: string | null;
+  slotOrder?: number;
+  source?: 'coach' | 'template' | 'auto' | string;
+}): Promise<{ data: any; error: any }> {
+  const client = getSupabaseClient();
+  if (!client || !memberId || !slotKey || !newExerciseId) {
+    return { data: null, error: new Error('Parámetros insuficientes para rpc_swap_active_exercise.') };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_swap_active_exercise', {
+      p_gym_id: resolveCanonicalGymId(gymId),
+      p_member_id: String(memberId).trim(),
+      p_slot_key: String(slotKey).trim(),
+      p_new_exercise_id: newExerciseId,
+      p_expected_muscle_group: expectedMuscleGroup ?? null,
+      p_slot_order: Math.max(1, Number(slotOrder) || 1),
+      p_source: source || 'auto',
+    });
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+export async function updateActiveSlotStatusRpc({
+  gymId,
+  memberId,
+  slotKey,
+  status,
+}: {
+  gymId?: string | null;
+  memberId: string;
+  slotKey: string;
+  status: string;
+}): Promise<{ data: any; error: any }> {
+  const client = getSupabaseClient();
+  if (!client || !memberId || !slotKey) {
+    return { data: null, error: new Error('Parámetros insuficientes para rpc_update_active_slot_status.') };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_update_active_slot_status', {
+      p_gym_id: resolveCanonicalGymId(gymId),
+      p_member_id: String(memberId).trim(),
+      p_slot_key: String(slotKey).trim(),
+      p_status: String(status || '').trim(),
+    });
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
   }
 }

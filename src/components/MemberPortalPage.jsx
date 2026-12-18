@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   AlertTriangle,
@@ -80,6 +81,8 @@ import {
   fetchWorkoutSessionsWallFromCloud,
   finalizeStreakRouletteSpinInCloud,
   finalizeWorkoutSessionInCloud,
+  generateDailyRoutineRpc,
+  getExerciseAlternativesRpc,
   getSupabaseClient,
   isSupabaseConfigured,
   loadCachedGymBranding,
@@ -95,7 +98,10 @@ import {
   saveWorkoutSessionWithPhotoToCloud,
   spinStreakRouletteInCloud,
   subscribeRealtimeMemberPortal,
+  swapActiveExerciseRpc,
+  syncMemberActiveSlotsRpc,
   toggleWorkoutSessionFireInCloud,
+  updateActiveSlotStatusRpc,
   updateMemberPrivilegesInCloud,
   uploadMemberAvatarToStorageAndCloud,
   upsertMemberRoutineInCloud,
@@ -167,6 +173,7 @@ import {
   parseExerciseBiserieParts,
   resolveSafeAthleticProfile,
   resolveSequentialRotationDayKey,
+  resolveSpecificMuscleGroups,
   selectOsvaldoMasterTemplate,
   splitExerciseSupersetParts,
 } from '../utils/workoutEngine';
@@ -640,12 +647,29 @@ export default function MemberPortalPage({
   const [remoteMachines, setRemoteMachines] = useState([]);
   const [remoteMemberRoutine, setRemoteMemberRoutine] = useState(null);
   const [remoteMemberRoutinesList, setRemoteMemberRoutinesList] = useState([]);
+  const [cloudRoutinesLoaded, setCloudRoutinesLoaded] = useState(false);
+  const [rpcAutoRoutineState, setRpcAutoRoutineState] = useState({
+    memberId: '',
+    dateISO: '',
+    splitDayName: '',
+    slots: null,
+  });
+  const rpcAutoRequestedRef = useRef('');
+  const rpcSyncedSlotsSignatureRef = useRef(new Set());
   const [selectedMemberRoutineId, setSelectedMemberRoutineId] = useState('');
   const [customTimerOpen, setCustomTimerOpen] = useState(false);
   const [customRestMin, setCustomRestMin] = useState(1);
   const [customRestSec, setCustomRestSec] = useState(30);
   const [swapPickerState, setSwapPickerState] = useState(null);
+  const [selectedSwapCandidate, setSelectedSwapCandidate] = useState(null);
+  const [isApplyingSwap, setIsApplyingSwap] = useState(false);
   const [swapEquipmentFilter, setSwapEquipmentFilter] = useState('Todos');
+  const [swapRpcAlternatives, setSwapRpcAlternatives] = useState({
+    loading: false,
+    requestKey: '',
+    equipmentFilter: 'Todos',
+    variants: null,
+  });
   const [swapFeedbackMsg, setSwapFeedbackMsg] = useState('');
   const [osvaldoCoachModalOpen, setOsvaldoCoachModalOpen] = useState(false);
   const [osvaldoBioExpanded, setOsvaldoBioExpanded] = useState(false);
@@ -1144,7 +1168,10 @@ export default function MemberPortalPage({
                   setRemoteMemberRoutinesList(rRes.allRoutines);
                 }
               })
-              .catch(() => {});
+              .catch(() => {})
+              .finally(() => {
+                if (active) setCloudRoutinesLoaded(true);
+              });
             fetchMemberRecentWorkoutSessionsFromCloud(activeSession.memberId, 14)
               .then((wsRes) => {
                 if (active && wsRes?.ok && Array.isArray(wsRes.sessions)) {
@@ -1835,6 +1862,26 @@ export default function MemberPortalPage({
     });
 
     try {
+      if (hasCloudPortal && member?.id) {
+        const baseSlotKey = String(
+          ex?.slotKey || ex?.uid || (exIdx !== undefined ? `slot_${exIdx + 1}` : uidKey)
+        );
+        const parsedSlotParts = parseExerciseBiserieParts(exName, ex?.reps || '12');
+        const targetSlotKeys =
+          parsedSlotParts.isBiserie || parsedSlotParts.isTriserie
+            ? parsedSlotParts.parts.map((_, pIdx) => `${baseSlotKey}_part${pIdx + 1}`)
+            : [baseSlotKey];
+        Promise.all(
+          targetSlotKeys.map((sk) =>
+            updateActiveSlotStatusRpc({
+              gymId,
+              memberId: member.id,
+              slotKey: sk,
+              status: nextStatus,
+            })
+          )
+        ).catch(() => {});
+      }
       if (!onLogExercise && isSupabaseConfigured()) {
         saveMemberExerciseProgressInCloud({
           memberId: member.id,
@@ -2863,6 +2910,7 @@ export default function MemberPortalPage({
     athleticProfile.subGoal,
   ]);
 
+  const todayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
   const baseMonthlyDays = useMemo(() => {
     if (!rawMember) return [];
     const hasCloudOrMasterRoutine =
@@ -3017,6 +3065,20 @@ export default function MemberPortalPage({
           exercises: annotateManualRoutineWithInjuryWarning(mappedCustom, athleticProfile),
         };
       }
+      if (dayKey === todayKey &&
+        rpcAutoRoutineState.memberId === rawMember.id &&
+        rpcAutoRoutineState.dateISO === todayISO &&
+        Array.isArray(rpcAutoRoutineState.slots) &&
+        rpcAutoRoutineState.slots.length > 0
+      ) {
+        return {
+          dayKey,
+          dayLabel: WEEKDAY_LABELS[dayKey],
+          focusLabel: rpcAutoRoutineState.splitDayName || 'Rutina del día',
+          fromLiveRpc: true,
+          exercises: annotateManualRoutineWithInjuryWarning(rpcAutoRoutineState.slots, athleticProfile),
+        };
+      }
       if (dayIdx >= daysCount) {
         return {
           dayKey,
@@ -3058,14 +3120,15 @@ export default function MemberPortalPage({
       }
       return expertDay;
     });
-  }, [rawMember, machinesList, remoteExercises, gymState?.timeSlot, gymConfig, effectiveMemberRoutine, athleticProfile]);
+  }, [rawMember, machinesList, remoteExercises, gymState?.timeSlot, gymConfig, effectiveMemberRoutine, athleticProfile, rpcAutoRoutineState, todayKey, todayISO]);
 
-  const todayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
+  const hasLiveAutoRpc = baseMonthlyDays.some((d) => Boolean(d?.fromLiveRpc));
   const monthlyDays = useMemo(
     () =>
-      effectiveMemberRoutine &&
+      (effectiveMemberRoutine &&
       Array.isArray(effectiveMemberRoutine.days) &&
-      effectiveMemberRoutine.days.length > 0
+      effectiveMemberRoutine.days.length > 0) ||
+      hasLiveAutoRpc
         ? baseMonthlyDays
         : applyMissedWorkoutAdjustment({
             days: baseMonthlyDays,
@@ -3073,7 +3136,7 @@ export default function MemberPortalPage({
             missedLastWorkout: attendanceStats?.missedLastWorkout || null,
             mode: routineAdjustmentMode,
           }),
-    [effectiveMemberRoutine, baseMonthlyDays, todayKey, attendanceStats?.missedLastWorkout, routineAdjustmentMode]
+    [effectiveMemberRoutine, hasLiveAutoRpc, baseMonthlyDays, todayKey, attendanceStats?.missedLastWorkout, routineAdjustmentMode]
   );
 
   const consecutiveWorkoutDays = useMemo(
@@ -4339,6 +4402,475 @@ export default function MemberPortalPage({
     (ex, idx) => getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho'
   ).length;
 
+  // Capa 1 (Rama fallback 5): Generación automática diaria desde RPC (`rpc_generate_daily_routine`)
+  useEffect(() => {
+    if (!hasCloudPortal || !member?.id || isLoadingPortalData || !cloudRoutinesLoaded) {
+      return undefined;
+    }
+    const hasCustomMemberWeek = Boolean(
+      Array.isArray(rawMember?.rutinaSemanal?.[todayKey]?.ejercicios) &&
+        rawMember.rutinaSemanal[todayKey].ejercicios.length > 0
+    );
+    const hasManualFallback = Boolean(
+      Array.isArray(rawMember?.rutinaManual?.bloques) && rawMember.rutinaManual.bloques.length > 0
+    );
+    if (effectiveMemberRoutine || hasCustomMemberWeek || hasManualFallback) {
+      return undefined;
+    }
+    const reqKey = `${member.id}:${todayISO}`;
+    if (rpcAutoRequestedRef.current === reqKey) return undefined;
+    rpcAutoRequestedRef.current = reqKey;
+
+    let active = true;
+    generateDailyRoutineRpc({
+      gymId,
+      memberId: member.id,
+    })
+      .then(({ data, error }) => {
+        if (!active || error || !data) return;
+        const rawSlots = Array.isArray(data?.slots)
+          ? data.slots
+          : Array.isArray(data)
+          ? data
+          : [];
+        if (rawSlots.length === 0) return;
+        const mappedSlots = rawSlots.map((slot, sIdx) => {
+          const slotName = String(slot?.name || slot?.ejercicio || `Ejercicio ${sIdx + 1}`).trim();
+          const slotMuscle = String(slot?.muscle_group || 'Entrenamiento').trim();
+          const slotEquip = String(slot?.equipment_type || 'Máquina').trim();
+          const slotMachineName = String(slot?.machine_name || '').trim();
+          const slotOcc = slot?.ocupacionActual ?? slot?.saturation_pct ?? 0;
+          const slotKey = String(slot?.slot_key || `slot_${sIdx + 1}`);
+          return {
+            uid: slotKey,
+            slotKey,
+            id: slot?.exercise_id,
+            ejercicio: slotName,
+            name: slotName,
+            muscle_group: slotMuscle,
+            movement_pattern: slot?.movement_pattern || null,
+            equipment_type: slotEquip,
+            machine_name: slotMachineName,
+            series: slot?.series ?? 4,
+            reps: slot?.reps || '8–12 reps',
+            descansoSeg: Number(slot?.rest_seconds ?? slot?.descansoSeg) || 75,
+            rest_seconds: Number(slot?.rest_seconds ?? slot?.descansoSeg) || 75,
+            ocupacionActual: slotOcc,
+            machine: {
+              id: slot?.machine_key || slotKey,
+              nombre: slotMachineName || slotName,
+              zonaMuscular: slotMuscle,
+              grupoMuscular: slotMuscle,
+              zona: slotEquip,
+              estado: 'activa',
+              is_active: true,
+              ocupacionActual: slotOcc,
+            },
+          };
+        });
+        setRpcAutoRoutineState({
+          memberId: member.id,
+          dateISO: todayISO,
+          splitDayName: String(data?.split_day_name || data?.focus_label || '').trim(),
+          slots: mappedSlots,
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [
+    hasCloudPortal,
+    member?.id,
+    gymId,
+    todayISO,
+    todayKey,
+    isLoadingPortalData,
+    cloudRoutinesLoaded,
+    effectiveMemberRoutine,
+    rawMember?.rutinaSemanal,
+    rawMember?.rutinaManual,
+  ]);
+
+  // Capa 2: Sincronización silenciosa de rutinas de Coach y Plantillas hacia el Radar en Vivo (`rpc_sync_member_active_slots`)
+  useEffect(() => {
+    if (
+      !hasCloudPortal ||
+      !member?.id ||
+      isLoadingPortalData ||
+      !cloudRoutinesLoaded ||
+      !activeDayPlan?.dayKey ||
+      baseActiveExercises.length === 0
+    ) {
+      return undefined;
+    }
+    const isCoachRoutine = Boolean(routineOriginBadge?.isPersonalized);
+    const isGeneralTemplate = Boolean(effectiveMemberRoutine?.is_general);
+    if (!isCoachRoutine && !isGeneralTemplate) {
+      return undefined;
+    }
+    const syncSource = isCoachRoutine ? 'coach' : 'template';
+    const syncSignature = `${member.id}:${todayISO}:${syncSource}:${activeDayPlan.dayKey}`;
+    if (rpcSyncedSlotsSignatureRef.current.has(syncSignature)) {
+      return undefined;
+    }
+    rpcSyncedSlotsSignatureRef.current.add(syncSignature);
+
+    const exerciseIdByNormName = new Map();
+    (Array.isArray(remoteExercises) ? remoteExercises : []).forEach((re) => {
+      if (!re?.id || !re?.name) return;
+      exerciseIdByNormName.set(normalizeText(re.name), re.id);
+    });
+
+    const slotsPayload = [];
+    let orderCounter = 1;
+    baseActiveExercises.forEach((ex, idx) => {
+      const baseSlotKey = String(ex?.slotKey || ex?.uid || `slot_${idx + 1}`);
+      const rawName = String(ex?.ejercicio || ex?.name || ex?.machine?.nombre || '').trim();
+      const parsed = parseExerciseBiserieParts(rawName, ex?.reps || '12');
+      const baseMuscle = String(
+        ex?.muscle_group || ex?.category || ex?.grupoMuscular || ex?.machine?.zonaMuscular || ''
+      ).trim();
+
+      if (parsed.isBiserie || parsed.parts.length > 1) {
+        parsed.parts.forEach((part, pIdx) => {
+          const partName = String(part?.name || rawName).trim();
+          const matchedId = exerciseIdByNormName.get(normalizeText(partName)) || ex?.id || null;
+          slotsPayload.push({
+            slot_key: `${baseSlotKey}_part${pIdx + 1}`,
+            slot_order: orderCounter++,
+            exercise_id: matchedId,
+            name: partName,
+            muscle_group: baseMuscle,
+            movement_pattern: ex?.movement_pattern || null,
+            equipment_type: ex?.equipment_type || ex?.machine?.zona || 'Máquina',
+            machine_name: ex?.machine_name || '',
+            machine_key: ex?.machine?.id || ex?.machineId || null,
+            series: Number(ex?.series ?? ex?.sets) || 4,
+            reps: String(part?.reps || ex?.reps || '12'),
+            status: getExerciseStatus(ex, activeDayPlan.dayKey, idx),
+          });
+        });
+      } else {
+        const matchedId = ex?.id || exerciseIdByNormName.get(normalizeText(rawName)) || null;
+        slotsPayload.push({
+          slot_key: baseSlotKey,
+          slot_order: orderCounter++,
+          exercise_id: matchedId,
+          name: rawName || `Ejercicio ${idx + 1}`,
+          muscle_group: baseMuscle,
+          movement_pattern: ex?.movement_pattern || null,
+          equipment_type: ex?.equipment_type || ex?.machine?.zona || 'Máquina',
+          machine_name: ex?.machine_name || ex?.machine?.nombre || '',
+          machine_key: ex?.machine?.id || ex?.machineId || null,
+          series: Number(ex?.series ?? ex?.sets) || 4,
+          reps: String(ex?.reps || '12'),
+          status: getExerciseStatus(ex, activeDayPlan.dayKey, idx),
+        });
+      }
+    });
+
+    if (slotsPayload.length === 0) return undefined;
+    syncMemberActiveSlotsRpc({
+      gymId,
+      memberId: member.id,
+      source: syncSource,
+      slots: slotsPayload,
+    }).catch(() => {});
+    return undefined;
+  }, [
+    hasCloudPortal,
+    member?.id,
+    gymId,
+    todayISO,
+    isLoadingPortalData,
+    cloudRoutinesLoaded,
+    activeDayPlan?.dayKey,
+    baseActiveExercises,
+    routineOriginBadge?.isPersonalized,
+    effectiveMemberRoutine?.is_general,
+    remoteExercises,
+  ]);
+
+  // Capa 3: Alternativas inteligentes desde Radar en Vivo (`rpc_get_exercise_alternatives`)
+  useEffect(() => {
+    if (!swapPickerState || !hasCloudPortal || !member?.id) {
+      setSwapRpcAlternatives({ loading: false, requestKey: '', variants: null });
+      return undefined;
+    }
+
+    const targetPartName =
+      swapPickerState.swapMode === 'part1'
+        ? swapPickerState.partA
+        : swapPickerState.swapMode === 'part2'
+        ? swapPickerState.partB
+        : swapPickerState.partA || swapPickerState.currentName;
+
+    const rawMuscle = String(
+      swapPickerState.originalExercise?.muscle_group ||
+        swapPickerState.originalExercise?.category ||
+        swapPickerState.originalExercise?.grupoMuscular ||
+        swapPickerState.muscleLabel ||
+        ''
+    ).trim();
+    const resolvedSpecific = resolveSpecificMuscleGroups(rawMuscle, targetPartName);
+    const MUSCLE_CANONICAL_LABEL = {
+      pecho: 'Pecho',
+      espalda: 'Espalda',
+      hombro: 'Hombro',
+      biceps: 'Bíceps',
+      triceps: 'Tríceps',
+      cuadriceps: 'Cuádriceps',
+      femoral: 'Femoral',
+      gluteos: 'Glúteos',
+      pantorrilla: 'Pantorrilla',
+      abdomen: 'Abdomen',
+      cardio: 'Cardio',
+    };
+    const muscleGroup =
+      (resolvedSpecific[0] && MUSCLE_CANONICAL_LABEL[resolvedSpecific[0]]) ||
+      rawMuscle ||
+      swapPickerState.muscleLabel ||
+      'Entrenamiento';
+
+    const excludeSet = new Set();
+    (Array.isArray(swapPickerState.currentList) ? swapPickerState.currentList : []).forEach((item) => {
+      const nm = String(item?.machine?.nombre || item?.ejercicio || item?.name || '').trim();
+      if (!nm) return;
+      excludeSet.add(nm);
+      splitExerciseSupersetParts(nm).forEach((p) => {
+        if (p?.name) excludeSet.add(p.name);
+      });
+    });
+    (Array.isArray(swapPickerState.rejectedIds) ? swapPickerState.rejectedIds : []).forEach((tok) => {
+      const cleanTok = String(tok || '').trim();
+      if (cleanTok && !/^\d+$/.test(cleanTok) && !/^[0-9a-f-]{32,36}$/i.test(cleanTok)) {
+        excludeSet.add(cleanTok);
+      }
+    });
+
+    const equipmentFilter =
+      swapEquipmentFilter && swapEquipmentFilter !== 'Todos' ? swapEquipmentFilter : null;
+    const excludeNames = Array.from(excludeSet);
+    const reqKey = JSON.stringify([
+      member.id,
+      swapPickerState.dayKey,
+      swapPickerState.exIdx,
+      swapPickerState.swapMode,
+      muscleGroup,
+      equipmentFilter,
+      excludeNames,
+    ]);
+
+    let active = true;
+    setSwapRpcAlternatives({
+      loading: true,
+      requestKey: reqKey,
+      equipmentFilter: swapEquipmentFilter || 'Todos',
+      variants: null,
+    });
+
+    getExerciseAlternativesRpc({
+      gymId,
+      memberId: member.id,
+      muscleGroup,
+      movementPattern: swapPickerState.originalExercise?.movement_pattern || null,
+      excludeNames,
+      equipmentFilter,
+      limit: 4,
+    })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error || !data) {
+          setSwapRpcAlternatives({
+            loading: false,
+            requestKey: reqKey,
+            equipmentFilter: swapEquipmentFilter || 'Todos',
+            variants: null,
+          });
+          return;
+        }
+        const rows = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.alternatives)
+          ? data.alternatives
+          : [];
+        if (rows.length === 0) {
+          setSwapRpcAlternatives({
+            loading: false,
+            requestKey: reqKey,
+            equipmentFilter: swapEquipmentFilter || 'Todos',
+            variants: null,
+          });
+          return;
+        }
+        const rejectedSet = new Set(
+          (swapPickerState.rejectedIds || []).map((v) => String(v || '').trim().toLowerCase())
+        );
+        const mapped = rows
+          .map((alt) => {
+            const altId = alt?.exercise_id ?? alt?.id;
+            const altName = String(alt?.name || alt?.ejercicio || '').trim();
+            return {
+              id: altId,
+              exercise_id: altId,
+              name: altName,
+              ejercicio: altName,
+              muscle_group: alt?.muscle_group || muscleGroup,
+              movement_pattern: alt?.movement_pattern || null,
+              equipment_type: alt?.equipment_type || 'Máquina',
+              machine_name: alt?.machine_name || '',
+              machine_key: alt?.machine_key || null,
+              ocupacionActual: alt?.ocupacionActual ?? alt?.saturation_pct ?? null,
+              saturation_pct: alt?.saturation_pct ?? alt?.ocupacionActual ?? null,
+              series: swapPickerState.originalExercise?.series ?? 4,
+              reps: swapPickerState.originalExercise?.reps || '12',
+            };
+          })
+          .filter((alt) => {
+            if (!alt.name) return false;
+            const idLow = String(alt.id || '').trim().toLowerCase();
+            const nameLow = alt.name.toLowerCase();
+            return !rejectedSet.has(idLow) && !rejectedSet.has(nameLow);
+          });
+        setSwapRpcAlternatives({
+          loading: false,
+          requestKey: reqKey,
+          equipmentFilter: swapEquipmentFilter || 'Todos',
+          variants: mapped.length > 0 ? mapped : null,
+        });
+      })
+      .catch(() => {
+        if (active) {
+          setSwapRpcAlternatives({
+            loading: false,
+            requestKey: reqKey,
+            equipmentFilter: swapEquipmentFilter || 'Todos',
+            variants: null,
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [swapPickerState, swapEquipmentFilter, hasCloudPortal, member?.id, gymId]);
+
+  const isSwapModalOpen = Boolean(swapPickerState);
+  useEffect(() => {
+    if (!isSwapModalOpen || typeof document === 'undefined' || typeof window === 'undefined') {
+      return undefined;
+    }
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    const htmlEl = document.documentElement;
+    const bodyEl = document.body;
+
+    const prevHtmlOverflow = htmlEl.style.overflow;
+    const prevBodyStyle = {
+      position: bodyEl.style.position,
+      top: bodyEl.style.top,
+      left: bodyEl.style.left,
+      right: bodyEl.style.right,
+      width: bodyEl.style.width,
+      overflow: bodyEl.style.overflow,
+    };
+
+    htmlEl.style.overflow = 'hidden';
+    bodyEl.style.position = 'fixed';
+    bodyEl.style.top = `-${scrollY}px`;
+    bodyEl.style.left = '0';
+    bodyEl.style.right = '0';
+    bodyEl.style.width = '100%';
+    bodyEl.style.overflow = 'hidden';
+
+    const lockedContainers = [];
+    const allEls = document.querySelectorAll('*');
+    for (let i = 0; i < allEls.length; i += 1) {
+      const el = allEls[i];
+      if (!el || el === htmlEl || el === bodyEl) continue;
+      if (el.closest('[data-swap-modal="true"]')) continue;
+      const cs = window.getComputedStyle(el);
+      if (
+        (cs.overflowY === 'auto' || cs.overflowY === 'scroll') &&
+        el.scrollHeight > el.clientHeight
+      ) {
+        lockedContainers.push({
+          el,
+          overflowY: el.style.overflowY,
+          touchAction: el.style.touchAction,
+        });
+        el.style.overflowY = 'hidden';
+        el.style.touchAction = 'none';
+      }
+    }
+
+    let startX = 0;
+    let startY = 0;
+
+    const handleTouchStart = (e) => {
+      const touch = e.touches?.[0];
+      if (!touch) return;
+      startX = touch.clientX;
+      startY = touch.clientY;
+    };
+
+    const handleTouchMove = (e) => {
+      if (e.touches && e.touches.length > 1) return;
+      const touch = e.touches?.[0];
+      const dx = touch ? touch.clientX - startX : 0;
+      const dy = touch ? touch.clientY - startY : 0;
+      const rawTarget = e.target;
+      const targetEl =
+        rawTarget && rawTarget.nodeType === 1 ? rawTarget : rawTarget?.parentElement || null;
+
+      if (!targetEl || !targetEl.closest('[data-swap-modal="true"]')) {
+        e.preventDefault();
+        return;
+      }
+
+      const scrollXEl = targetEl.closest('[data-swap-scroll-x="true"]');
+      if (scrollXEl && Math.abs(dx) > Math.abs(dy)) {
+        return;
+      }
+
+      const scrollYEl = targetEl.closest('[data-swap-scroll-y="true"]');
+      if (scrollYEl && scrollYEl.scrollHeight > scrollYEl.clientHeight + 1) {
+        const atTop = scrollYEl.scrollTop <= 0 && dy > 0;
+        const atBottom =
+          scrollYEl.scrollTop + scrollYEl.clientHeight >= scrollYEl.scrollHeight - 1 && dy < 0;
+        if (!atTop && !atBottom) {
+          return;
+        }
+      }
+
+      e.preventDefault();
+    };
+
+    document.addEventListener('touchstart', handleTouchStart, { passive: true });
+    document.addEventListener('touchmove', handleTouchMove, { passive: false });
+
+    return () => {
+      document.removeEventListener('touchstart', handleTouchStart);
+      document.removeEventListener('touchmove', handleTouchMove, { passive: false });
+
+      for (let i = 0; i < lockedContainers.length; i += 1) {
+        const item = lockedContainers[i];
+        item.el.style.overflowY = item.overflowY;
+        item.el.style.touchAction = item.touchAction;
+      }
+
+      htmlEl.style.overflow = prevHtmlOverflow;
+      bodyEl.style.position = prevBodyStyle.position;
+      bodyEl.style.top = prevBodyStyle.top;
+      bodyEl.style.left = prevBodyStyle.left;
+      bodyEl.style.right = prevBodyStyle.right;
+      bodyEl.style.width = prevBodyStyle.width;
+      bodyEl.style.overflow = prevBodyStyle.overflow;
+      window.scrollTo(0, scrollY);
+    };
+  }, [isSwapModalOpen]);
+
   const persistSwappedExerciseToCloud = async (dayKey, nextDayExercises, swappedEx) => {
     if (!hasCloudPortal || !member?.id) return;
     try {
@@ -4486,6 +5018,14 @@ export default function MemberPortalPage({
     const origName = String(origEx?.machine?.nombre || origEx?.ejercicio || origEx?.name || '').trim();
     const parsedOrig = parseExerciseBiserieParts(origName, origEx?.reps || '12');
     const candidateName = String(candidate?.ejercicio || candidate?.name || 'Ejercicio').trim();
+    const chosenExerciseId = candidate?.exercise_id ?? candidate?.id ?? null;
+    const baseSlotKey = String(origEx?.slotKey || origEx?.uid || `slot_${exIdx + 1}`);
+    const rpcSlotKey =
+      parsedOrig.isBiserie && swapMode === 'part1'
+        ? `${baseSlotKey}_part1`
+        : parsedOrig.isBiserie && swapMode === 'part2'
+        ? `${baseSlotKey}_part2`
+        : baseSlotKey;
     const candidateCleanNote = String(
       candidate?.notas || candidate?.notes || candidate?.tip || candidate?.description || ''
     ).trim();
@@ -4500,12 +5040,15 @@ export default function MemberPortalPage({
       const nextReps = `${parsedOrig.repsA || '12'} VS ${parsedOrig.repsB || parsedOrig.repsA || '12'}`;
       finalExercise = {
         ...origEx,
-        uid: `SWAP-${Date.now().toString(36)}-${candidate?.id || exIdx}`,
+        uid: `SWAP-${Date.now().toString(36)}-${chosenExerciseId || exIdx}`,
+        slotKey: baseSlotKey,
+        id: chosenExerciseId || origEx?.id,
         ejercicio: nextName,
         name: nextName,
         reps: nextReps,
         muscle_group: origEx?.muscle_group || candidate?.muscle_group || 'Entrenamiento',
         category: origEx?.category || candidate?.muscle_group || 'Entrenamiento',
+        movement_pattern: candidate?.movement_pattern ?? origEx?.movement_pattern ?? null,
         equipment_type: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
         machine_name: candidate?.machine_name || origEx?.machine_name || '',
         notas: candidateCleanNote,
@@ -4526,12 +5069,15 @@ export default function MemberPortalPage({
       const nextReps = `${parsedOrig.repsA || '12'} VS ${parsedOrig.repsB || parsedOrig.repsA || '12'}`;
       finalExercise = {
         ...origEx,
-        uid: `SWAP-${Date.now().toString(36)}-${candidate?.id || exIdx}`,
+        uid: `SWAP-${Date.now().toString(36)}-${chosenExerciseId || exIdx}`,
+        slotKey: baseSlotKey,
+        id: chosenExerciseId || origEx?.id,
         ejercicio: nextName,
         name: nextName,
         reps: nextReps,
         muscle_group: origEx?.muscle_group || candidate?.muscle_group || 'Entrenamiento',
         category: origEx?.category || candidate?.muscle_group || 'Entrenamiento',
+        movement_pattern: candidate?.movement_pattern ?? origEx?.movement_pattern ?? null,
         equipment_type: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
         machine_name: candidate?.machine_name || origEx?.machine_name || '',
         notas: candidateCleanNote,
@@ -4552,7 +5098,9 @@ export default function MemberPortalPage({
       finalExercise = {
         ...origEx,
         ...candidate,
-        uid: `SWAP-${Date.now().toString(36)}-${candidate?.id || exIdx}`,
+        uid: `SWAP-${Date.now().toString(36)}-${chosenExerciseId || exIdx}`,
+        slotKey: baseSlotKey,
+        id: chosenExerciseId || origEx?.id,
         ejercicio: candidateName,
         name: candidateName,
         reps: singleReps,
@@ -4563,13 +5111,16 @@ export default function MemberPortalPage({
         supersetLabel: null,
         machine: {
           ...(candidate?.machine || {}),
-          id: String(candidate?.id || origEx?.machine?.id || `SWAP-${exIdx}`),
+          id: String(candidate?.machine_key || chosenExerciseId || origEx?.machine?.id || `SWAP-${exIdx}`),
           nombre: candidateName,
           zonaMuscular: candidate?.muscle_group || origEx?.muscle_group || 'General',
           grupoMuscular: candidate?.muscle_group || origEx?.muscle_group || 'General',
           zona: candidate?.equipment_type || origEx?.equipment_type || 'Máquina',
           estado: 'activa',
           is_active: true,
+          ...(candidate?.ocupacionActual !== undefined && candidate?.ocupacionActual !== null
+            ? { ocupacionActual: candidate.ocupacionActual }
+            : {}),
         },
       };
     }
@@ -4627,7 +5178,23 @@ export default function MemberPortalPage({
       }
     }
 
-    setSwapPickerState(null);
+    // Actualizar Radar en Vivo en Supabase (`rpc_swap_active_exercise`) tanto para 'today' como para 'persist'
+    if (hasCloudPortal && member?.id && chosenExerciseId) {
+      const rpcSource = routineOriginBadge?.isPersonalized
+        ? 'coach'
+        : effectiveMemberRoutine?.is_general
+        ? 'template'
+        : 'auto';
+      swapActiveExerciseRpc({
+        gymId,
+        memberId: member.id,
+        slotKey: rpcSlotKey,
+        newExerciseId: chosenExerciseId,
+        expectedMuscleGroup: finalExercise?.muscle_group || candidate?.muscle_group || null,
+        slotOrder: exIdx + 1,
+        source: rpcSource,
+      }).catch(() => {});
+    }
 
     if (applyScope === 'persist') {
       await persistSwappedExerciseToCloud(dayKey, nextList, finalExercise);
@@ -4635,6 +5202,9 @@ export default function MemberPortalPage({
       setSwapFeedbackMsg('🔄 Cambio aplicado solo para tu sesión de hoy.');
       setTimeout(() => setSwapFeedbackMsg(''), 3000);
     }
+
+    setSelectedSwapCandidate(null);
+    setSwapPickerState(null);
   };
 
   const handleSwapExercise = (ex, exIdx) => {
@@ -4658,6 +5228,8 @@ export default function MemberPortalPage({
       : [];
 
     setSwapEquipmentFilter('Todos');
+    setSelectedSwapCandidate(null);
+    setIsApplyingSwap(false);
     setSwapPickerState({
       dayKey,
       exIdx,
@@ -9585,7 +10157,7 @@ export default function MemberPortalPage({
             ? swapPickerState.partB
             : swapPickerState.partA || swapPickerState.currentName;
 
-        const computedVariants = getEquivalentSwapVariantsInEngine({
+        const localComputedVariants = getEquivalentSwapVariantsInEngine({
           currentExercise: swapPickerState.originalExercise,
           currentSessionExercises: swapPickerState.currentList,
           allowedGroups: swapPickerState.allowedGroups,
@@ -9596,149 +10168,191 @@ export default function MemberPortalPage({
           targetPartName,
         });
 
+        const hasLiveRpcAlternatives =
+          swapRpcAlternatives?.equipmentFilter === swapEquipmentFilter &&
+          Array.isArray(swapRpcAlternatives?.variants) &&
+          swapRpcAlternatives.variants.length > 0;
+        const computedVariants = hasLiveRpcAlternatives
+          ? swapRpcAlternatives.variants
+          : localComputedVariants;
+
         const enrichedVariants = computedVariants.map((v) => ({
           raw: v,
           specificEquip: deduceSpecificEquipmentLabel(v),
           displayEquip:
             String(v.machine_name || '').trim() || deduceSpecificEquipmentLabel(v),
+          liveOccupancy:
+            v.ocupacionActual !== undefined && v.ocupacionActual !== null
+              ? Math.round(Number(v.ocupacionActual))
+              : v.saturation_pct !== undefined && v.saturation_pct !== null
+              ? Math.round(Number(v.saturation_pct))
+              : null,
         }));
-        const availableFilterChips = ['Todos'].concat(
-          SWAP_EQUIPMENT_CHIPS.slice(1).filter((chip) =>
-            enrichedVariants.some((ev) => ev.specificEquip === chip)
-          )
-        );
+        const availableFilterChips =
+          hasLiveRpcAlternatives || swapEquipmentFilter !== 'Todos'
+            ? SWAP_EQUIPMENT_CHIPS
+            : ['Todos'].concat(
+                SWAP_EQUIPMENT_CHIPS.slice(1).filter((chip) =>
+                  enrichedVariants.some((ev) => ev.specificEquip === chip)
+                )
+              );
         const visibleVariants =
-          swapEquipmentFilter === 'Todos'
+          hasLiveRpcAlternatives || swapEquipmentFilter === 'Todos'
             ? enrichedVariants
             : enrichedVariants.filter((ev) => ev.specificEquip === swapEquipmentFilter);
 
-        return (
+        const closeSwapPickerModal = () => {
+          if (isApplyingSwap) return;
+          setSelectedSwapCandidate(null);
+          setSwapPickerState(null);
+        };
+
+        const modalNode = (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 pb-8"
-            onClick={() => setSwapPickerState(null)}
+            className="fixed inset-0 z-[999] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 pb-8 touch-none overscroll-none"
+            onClick={closeSwapPickerModal}
           >
             <div
-              className="w-full max-w-md rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[88vh] flex flex-col"
+              data-swap-modal="true"
+              className="w-full max-w-md rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[85dvh] flex flex-col touch-auto"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
-                <div className="min-w-0">
-                  <div className="text-[10px] font-black uppercase tracking-wider text-[#DC2626]">
-                    Cambiar ejercicio · {swapPickerState.muscleLabel}
+              {/* Header fijo */}
+              <div className="shrink-0">
+                <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-[#DC2626]">
+                      Cambiar ejercicio · {swapPickerState.muscleLabel}
+                    </div>
+                    <h3 className="text-sm font-black text-white truncate">
+                      {swapPickerState.isBiserie
+                        ? swapPickerState.swapMode === 'part1'
+                          ? `Reemplazar Ej. 1: ${swapPickerState.partA}`
+                          : swapPickerState.swapMode === 'part2'
+                          ? `Reemplazar Ej. 2: ${swapPickerState.partB}`
+                          : 'Convertir biserie a ejercicio normal'
+                        : `Alternativas para ${swapPickerState.currentName}`}
+                    </h3>
                   </div>
-                  <h3 className="text-sm font-black text-white truncate">
-                    {swapPickerState.isBiserie
-                      ? swapPickerState.swapMode === 'part1'
-                        ? `Reemplazar Ej. 1: ${swapPickerState.partA}`
-                        : swapPickerState.swapMode === 'part2'
-                        ? `Reemplazar Ej. 2: ${swapPickerState.partB}`
-                        : 'Convertir biserie a ejercicio normal'
-                      : `Alternativas para ${swapPickerState.currentName}`}
-                  </h3>
+                  <button
+                    type="button"
+                    disabled={isApplyingSwap}
+                    onClick={closeSwapPickerModal}
+                    className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer disabled:opacity-50"
+                    aria-label="Cerrar variantes"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSwapPickerState(null)}
-                  className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
-                  aria-label="Cerrar variantes"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
 
-              {/* Opciones de biserie si el bloque actual tiene " VS " */}
-              {swapPickerState.isBiserie && (
-                <div className="px-4 pt-3 pb-2 border-b border-zinc-800/80 space-y-1.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                    ¿Qué parte de la biserie deseas cambiar?
+                {/* Opciones de biserie si el bloque actual tiene " VS " */}
+                {swapPickerState.isBiserie && (
+                  <div className="px-4 pt-3 pb-2 border-b border-zinc-800/80 space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      ¿Qué parte de la biserie deseas cambiar?
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { id: 'part1', label: 'Ejercicio 1' },
+                        { id: 'part2', label: 'Ejercicio 2' },
+                        { id: 'convert_single', label: 'Pasar a normal' },
+                      ].map((opt) => {
+                        const active = swapPickerState.swapMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={isApplyingSwap}
+                            onClick={() => {
+                              setSelectedSwapCandidate(null);
+                              setSwapEquipmentFilter('Todos');
+                              setSwapPickerState((prev) =>
+                                prev ? { ...prev, swapMode: opt.id } : prev
+                              );
+                            }}
+                            className={`rounded-xl px-2 py-1.5 text-[11px] font-extrabold border transition cursor-pointer disabled:opacity-50 ${
+                              active
+                                ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                                : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5">
+                )}
+
+                {/* Selector de alcance: Solo por hoy vs Guardar en mi rutina */}
+                <div className="px-4 py-2.5 border-b border-zinc-800/80 flex items-center justify-between gap-2 bg-zinc-950/50">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Aplicar cambio:
+                  </span>
+                  <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-0.5">
                     {[
-                      { id: 'part1', label: 'Ejercicio 1' },
-                      { id: 'part2', label: 'Ejercicio 2' },
-                      { id: 'convert_single', label: 'Pasar a normal' },
-                    ].map((opt) => {
-                      const active = swapPickerState.swapMode === opt.id;
+                      { id: 'today', label: 'Solo por hoy' },
+                      { id: 'persist', label: 'Guardar en mi rutina' },
+                    ].map((sc) => {
+                      const active = (swapPickerState.applyScope || 'today') === sc.id;
                       return (
                         <button
-                          key={opt.id}
+                          key={sc.id}
                           type="button"
-                          onClick={() => {
-                            setSwapEquipmentFilter('Todos');
+                          disabled={isApplyingSwap}
+                          onClick={() =>
                             setSwapPickerState((prev) =>
-                              prev ? { ...prev, swapMode: opt.id } : prev
-                            );
-                          }}
-                          className={`rounded-xl px-2 py-1.5 text-[11px] font-extrabold border transition cursor-pointer ${
+                              prev ? { ...prev, applyScope: sc.id } : prev
+                            )
+                          }
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer disabled:opacity-50 ${
                             active
-                              ? 'border-[#DC2626] bg-[#DC2626] text-white'
-                              : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'
+                              ? 'bg-[#DC2626] text-white'
+                              : 'text-zinc-400 hover:text-white'
                           }`}
                         >
-                          {opt.label}
+                          {sc.label}
                         </button>
                       );
                     })}
                   </div>
                 </div>
-              )}
 
-              {/* Selector de alcance: Solo por hoy vs Guardar en mi rutina */}
-              <div className="px-4 py-2.5 border-b border-zinc-800/80 flex items-center justify-between gap-2 bg-zinc-950/50">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                  Aplicar cambio:
-                </span>
-                <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-0.5">
-                  {[
-                    { id: 'today', label: 'Solo por hoy' },
-                    { id: 'persist', label: 'Guardar en mi rutina' },
-                  ].map((sc) => {
-                    const active = (swapPickerState.applyScope || 'today') === sc.id;
-                    return (
-                      <button
-                        key={sc.id}
-                        type="button"
-                        onClick={() =>
-                          setSwapPickerState((prev) =>
-                            prev ? { ...prev, applyScope: sc.id } : prev
-                          )
-                        }
-                        className={`rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
-                          active
-                            ? 'bg-[#DC2626] text-white'
-                            : 'text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        {sc.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {availableFilterChips.length > 1 && (
+                  <div
+                    data-swap-scroll-x="true"
+                    className="px-4 pt-2.5 pb-1.5 flex items-center gap-1.5 overflow-x-auto border-b border-zinc-800/70"
+                  >
+                    {availableFilterChips.map((chip) => {
+                      const active = swapEquipmentFilter === chip;
+                      return (
+                        <button
+                          key={chip}
+                          type="button"
+                          disabled={isApplyingSwap}
+                          onClick={() => {
+                            setSelectedSwapCandidate(null);
+                            setSwapEquipmentFilter(chip);
+                          }}
+                          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-extrabold border transition cursor-pointer disabled:opacity-50 ${
+                            active
+                              ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                              : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          {chip}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              {availableFilterChips.length > 1 && (
-                <div className="px-4 pt-2.5 pb-1.5 flex items-center gap-1.5 overflow-x-auto border-b border-zinc-800/70">
-                  {availableFilterChips.map((chip) => {
-                    const active = swapEquipmentFilter === chip;
-                    return (
-                      <button
-                        key={chip}
-                        type="button"
-                        onClick={() => setSwapEquipmentFilter(chip)}
-                        className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-extrabold border transition cursor-pointer ${
-                          active
-                            ? 'border-[#DC2626] bg-[#DC2626] text-white'
-                            : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:text-white'
-                        }`}
-                      >
-                        {chip}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="overflow-y-auto p-4 space-y-2 pb-6">
+              {/* Lista con scroll interno exclusivo */}
+              <div
+                data-swap-scroll-y="true"
+                className="flex-1 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-2"
+              >
                 {visibleVariants.length === 0 ? (
                   <div className="rounded-2xl border border-zinc-800 bg-[#0A0A0B] p-4 text-center space-y-2.5">
                     <p className="text-xs text-zinc-400">
@@ -9747,76 +10361,141 @@ export default function MemberPortalPage({
                     {(swapPickerState.rejectedIds || []).length > 0 && (
                       <button
                         type="button"
-                        onClick={() =>
+                        disabled={isApplyingSwap}
+                        onClick={() => {
+                          setSelectedSwapCandidate(null);
                           setSwapPickerState((prev) =>
                             prev ? { ...prev, rejectedIds: [] } : prev
-                          )
-                        }
-                        className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:border-[#DC2626] cursor-pointer"
+                          );
+                        }}
+                        className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:border-[#DC2626] cursor-pointer disabled:opacity-50"
                       >
                         Restablecer descartados
                       </button>
                     )}
                   </div>
                 ) : (
-                  visibleVariants.map(({ raw: variant, displayEquip }, vIdx) => (
-                    <div
-                      key={`${variant.id || variant.name}-${vIdx}`}
-                      className="rounded-2xl border border-zinc-800 bg-[#0A0A0B] p-3.5 hover:border-[#DC2626] transition flex items-center justify-between gap-2.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          applySwapCandidate(
-                            swapPickerState.dayKey,
-                            swapPickerState.exIdx,
-                            variant,
-                            {
-                              swapMode: swapPickerState.swapMode,
-                              originalExercise: swapPickerState.originalExercise,
-                              applyScope: swapPickerState.applyScope,
-                            }
-                          )
-                        }
-                        className="min-w-0 flex-1 text-left cursor-pointer space-y-0.5"
+                  visibleVariants.map(({ raw: variant, displayEquip, liveOccupancy }, vIdx) => {
+                    const isSelected = Boolean(
+                      selectedSwapCandidate &&
+                        ((variant.id !== undefined &&
+                          variant.id !== null &&
+                          selectedSwapCandidate.id !== undefined &&
+                          selectedSwapCandidate.id !== null &&
+                          String(selectedSwapCandidate.id) === String(variant.id)) ||
+                          String(selectedSwapCandidate.ejercicio || selectedSwapCandidate.name || '')
+                            .trim()
+                            .toLowerCase() ===
+                            String(variant.ejercicio || variant.name || '').trim().toLowerCase())
+                    );
+                    return (
+                      <div
+                        key={`${variant.id || variant.name}-${vIdx}`}
+                        className={`rounded-2xl border p-3.5 transition flex items-center justify-between gap-2.5 ${
+                          isSelected
+                            ? 'border-[#DC2626] ring-2 ring-[#DC2626]/60 bg-[#DC2626]/10'
+                            : 'border-zinc-800 bg-[#0A0A0B] hover:border-zinc-600'
+                        }`}
                       >
-                        <div className="text-sm sm:text-base font-semibold text-white leading-snug">
-                          {variant.ejercicio || variant.name}
-                        </div>
-                        <div className="text-xs text-zinc-400">
-                          {variant.muscle_group || swapPickerState.muscleLabel} · {displayEquip}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        title="Descartar y ver otra opción"
-                        onClick={() => {
-                          const rejectTokens = [
-                            String(variant.id || '').trim(),
-                            String(variant.name || variant.ejercicio || '').trim(),
-                          ].filter(Boolean);
-                          setSwapPickerState((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  rejectedIds: Array.from(
-                                    new Set([...(prev.rejectedIds || []), ...rejectTokens])
-                                  ),
-                                }
-                              : prev
-                          );
-                        }}
-                        className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-bold text-zinc-300 hover:border-amber-500 hover:text-amber-300 cursor-pointer"
-                      >
-                        Otra
-                      </button>
-                    </div>
-                  ))
+                        <button
+                          type="button"
+                          disabled={isApplyingSwap}
+                          onClick={() => setSelectedSwapCandidate(variant)}
+                          className="min-w-0 flex-1 text-left cursor-pointer space-y-0.5 flex items-center gap-2.5 disabled:opacity-60"
+                        >
+                          <div
+                            className={`h-5 w-5 shrink-0 rounded-full border flex items-center justify-center transition ${
+                              isSelected
+                                ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                                : 'border-zinc-700 bg-zinc-900 text-transparent'
+                            }`}
+                          >
+                            <Check className="h-3 w-3" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm sm:text-base font-semibold text-white leading-snug">
+                              {variant.ejercicio || variant.name}
+                            </div>
+                            <div className="text-xs text-zinc-400">
+                              {variant.muscle_group || swapPickerState.muscleLabel} · {displayEquip}
+                              {Number.isFinite(liveOccupancy) ? ` · ${liveOccupancy}% ocupación` : ''}
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isApplyingSwap}
+                          title="Descartar y ver otra opción"
+                          onClick={() => {
+                            const rejectTokens = [
+                              String(variant.id || '').trim(),
+                              String(variant.name || variant.ejercicio || '').trim(),
+                            ].filter(Boolean);
+                            setSelectedSwapCandidate(null);
+                            setSwapPickerState((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    rejectedIds: Array.from(
+                                      new Set([...(prev.rejectedIds || []), ...rejectTokens])
+                                    ),
+                                  }
+                                : prev
+                            );
+                          }}
+                          className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-bold text-zinc-300 hover:border-amber-500 hover:text-amber-300 cursor-pointer disabled:opacity-50"
+                        >
+                          Otra
+                        </button>
+                      </div>
+                    );
+                  })
                 )}
+              </div>
+
+              {/* Footer fijo con Cancelar y Confirmar cambio */}
+              <div className="shrink-0 border-t border-zinc-800 bg-[#141417] px-4 py-3 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={isApplyingSwap}
+                  onClick={closeSwapPickerModal}
+                  className="flex-1 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-xs font-extrabold text-zinc-200 hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedSwapCandidate || isApplyingSwap}
+                  onClick={async () => {
+                    if (!selectedSwapCandidate || isApplyingSwap) return;
+                    setIsApplyingSwap(true);
+                    try {
+                      await applySwapCandidate(
+                        swapPickerState.dayKey,
+                        swapPickerState.exIdx,
+                        selectedSwapCandidate,
+                        {
+                          swapMode: swapPickerState.swapMode,
+                          originalExercise: swapPickerState.originalExercise,
+                          applyScope: swapPickerState.applyScope,
+                        }
+                      );
+                    } finally {
+                      setIsApplyingSwap(false);
+                      setSelectedSwapCandidate(null);
+                      setSwapPickerState(null);
+                    }
+                  }}
+                  className="flex-[1.4] rounded-xl bg-[#DC2626] px-3 py-2.5 text-xs font-extrabold text-white hover:bg-[#B91C1C] transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {isApplyingSwap ? 'Aplicando...' : 'Confirmar cambio'}
+                </button>
               </div>
             </div>
           </div>
         );
+
+        return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
       })()}
 
       {/* Modal Ficha Profesional "Conoce a tu Coach — Lic. Nutrición Osvaldo Sánchez" */}
