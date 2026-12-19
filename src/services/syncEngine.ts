@@ -403,15 +403,11 @@ export function resolveCloudGymFilterId(gymId?: string | null): string {
 }
 
 export function resolveBlackHorseScopedGymId(gymId?: string | null): string {
-  const clean = String(gymId || '').trim();
-  if (!clean || clean === DEFAULT_GYM_ID || clean === 'default' || clean === 'black-horse') {
-    return 'black-horse';
-  }
-  return clean;
+  return resolveCanonicalGymId(gymId);
 }
 
 /**
- * Verifica el conteo exacto de socios reales guardados en `public.members` para un `gym_id`.
+ * Verifica el conteo exacto de socios reales activos (`deleted_at IS NULL`) en `public.members` para un `gym_id`.
  */
 export async function verifyCloudMembersCount(gymId?: string): Promise<{
   ok: boolean;
@@ -434,12 +430,14 @@ export async function verifyCloudMembersCount(gymId?: string): Promise<{
     let { count, error } = await client
       .from('members')
       .select('id', { count: 'exact', head: true })
-      .eq('gym_id', effectiveGymId);
+      .eq('gym_id', effectiveGymId)
+      .is('deleted_at', null);
     if (!error && Number(count) === 0 && effectiveGymId === 'default') {
       const legacy = await client
         .from('members')
         .select('id', { count: 'exact', head: true })
-        .eq('gym_id', DEFAULT_GYM_ID);
+        .eq('gym_id', DEFAULT_GYM_ID)
+        .is('deleted_at', null);
       if (!legacy.error && Number(legacy.count) > 0) {
         count = legacy.count;
       }
@@ -1406,7 +1404,9 @@ export async function registerMemberQrCheckinInCloud({
       method: 'QR Monitor Recepción',
       created_at: nowIso,
     };
-    const { error } = await client.from('checkins').upsert(row, { onConflict: 'id' });
+    const { error } = await client
+      .from('checkins')
+      .upsert(row, { onConflict: 'id', ignoreDuplicates: true });
     if (error) {
       return {
         ok: false,
@@ -1415,6 +1415,12 @@ export async function registerMemberQrCheckinInCloud({
         message: error.message,
       };
     }
+
+    // Disparo en 2do plano (no bloqueante) para pre-generar/actualizar rutina diaria
+    void triggerCheckinRoutineBackgroundRpc({
+      gymId: effectiveGymId,
+      memberId,
+    }).catch(() => {});
 
     if (memberSnapshot?.id) {
       const [annRes, schedRes] = await Promise.all([
@@ -1556,7 +1562,9 @@ export async function upsertCheckinToCloud(
   };
 
   try {
-    const { error } = await client.from('checkins').upsert(row, { onConflict: 'id' });
+    const { error } = await client
+      .from('checkins')
+      .upsert(row, { onConflict: 'id', ignoreDuplicates: true });
     if (error) {
       const code = error.code || 'CHECKIN_UPSERT_ERROR';
       lastCloudSyncError = `[${code}] ${error.message}`;
@@ -1566,6 +1574,14 @@ export async function upsertCheckinToCloud(
         isNetworkError: isNetworkFailureError(code, error.message),
         message: error.message,
       };
+    }
+
+    // Carril 2 asíncrono: pre-generar rutina diaria en segundo plano sin bloquear check-in
+    if (row.member_id) {
+      void triggerCheckinRoutineBackgroundRpc({
+        gymId: effectiveGymId,
+        memberId: String(row.member_id),
+      }).catch(() => {});
     }
 
     if (memberSnapshot?.id) {
@@ -1882,7 +1898,7 @@ export async function saveWorkoutSessionWithPhotoToCloud({
   try {
     if (blobOrFile) {
       const safeId = String(memberId).replace(/[^a-zA-Z0-9_-]/g, '');
-      const cleanGym = String(effectiveGymId || 'black-horse').replace(/[^a-zA-Z0-9_-]/g, '') || 'black-horse';
+      const cleanGym = String(effectiveGymId || 'default').replace(/[^a-zA-Z0-9_-]/g, '') || 'default';
       const storagePath = `${cleanGym}/${safeId}-${Date.now()}.jpg`;
       const { error: uploadErr } = await client.storage
         .from('workout-photos')
@@ -2692,6 +2708,7 @@ export async function pushOperationToSupabase(
   if (type === 'REGISTER_EXPENSE') {
     return upsertGymExpenseInCloud({
       id: payload?.id,
+      gym_id: resolveCanonicalGymId(payload?.gym_id || gymState?.gymConfig?.gym_id || 'default'),
       category: payload?.category || payload?.categoria || 'otros',
       concept: payload?.concepto || payload?.concept || 'Gasto / Compra Caja',
       amount: Number(payload?.montoMXN ?? payload?.amount ?? 0) || 0,
@@ -3393,6 +3410,7 @@ export async function resetSeasonStreaksInCloud(
       .from('members')
       .update({ streak: 0 })
       .eq('gym_id', effectiveGymId)
+      .is('deleted_at', null)
       .select('id');
 
     if (error) {
@@ -3501,7 +3519,7 @@ export async function deleteStreakRouletteInCloud(id: string): Promise<{ ok: boo
   }
 }
 
-export async function fetchGymExpensesFromCloud(_gymId = 'default'): Promise<{
+export async function fetchGymExpensesFromCloud(gymId = 'default'): Promise<{
   ok: boolean;
   expenses: Record<string, any>[];
   errorCode?: string;
@@ -3511,11 +3529,12 @@ export async function fetchGymExpensesFromCloud(_gymId = 'default'): Promise<{
   if (!client) {
     return { ok: false, expenses: [], errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
+  const canonicalGymId = resolveCanonicalGymId(gymId);
   try {
-    // public.gym_expenses no tiene columna gym_id en el esquema real
     const { data, error } = await client
       .from('gym_expenses')
       .select('*')
+      .eq('gym_id', canonicalGymId)
       .order('expense_date', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(2000);
@@ -3541,7 +3560,8 @@ export async function fetchGymExpensesFromCloud(_gymId = 'default'): Promise<{
 }
 
 export async function upsertGymExpenseInCloud(
-  expense: Record<string, any>
+  expense: Record<string, any>,
+  gymId = 'default'
 ): Promise<{
   ok: boolean;
   expense?: Record<string, any> | null;
@@ -3551,8 +3571,10 @@ export async function upsertGymExpenseInCloud(
 }> {
   const client = getSupabaseClient();
   const nowIso = new Date().toISOString();
+  const canonicalGymId = resolveCanonicalGymId(expense?.gym_id || gymId || 'default');
   const row = {
     id: String(expense?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
+    gym_id: canonicalGymId,
     category: String(expense?.category || 'otros').trim(),
     concept: String(expense?.concept || '').trim(),
     amount: Math.max(0, Number(expense?.amount) || 0),
@@ -3620,7 +3642,8 @@ export async function upsertGymExpenseInCloud(
 }
 
 export async function upsertGymExpensesBatchInCloud(
-  expenses: Record<string, any>[] = []
+  expenses: Record<string, any>[] = [],
+  gymId = 'default'
 ): Promise<{
   ok: boolean;
   expenses?: Record<string, any>[];
@@ -3631,6 +3654,7 @@ export async function upsertGymExpensesBatchInCloud(
   const nowIso = new Date().toISOString();
   const rows = safeList.map((expense) => ({
     id: String(expense?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
+    gym_id: resolveCanonicalGymId(expense?.gym_id || gymId || 'default'),
     category: String(expense?.category || 'otros').trim(),
     concept: String(expense?.concept || '').trim(),
     amount: Math.max(0, Number(expense?.amount) || 0),
@@ -3804,6 +3828,7 @@ export async function pullGymDataFromCloud(
           .from('members')
           .select('*')
           .eq('gym_id', effectiveGymId)
+          .is('deleted_at', null)
           .order('updated_at', { ascending: false })
           .limit(2000),
         client
@@ -3844,6 +3869,7 @@ export async function pullGymDataFromCloud(
         .from('members')
         .select('*')
         .eq('gym_id', DEFAULT_GYM_ID)
+        .is('deleted_at', null)
         .order('updated_at', { ascending: false })
         .limit(2000);
       if (!legacyMembersRes.error && Array.isArray(legacyMembersRes.data)) {
@@ -4096,6 +4122,7 @@ export async function authenticateMemberPortalInSupabase({
       .from('members')
       .select('*')
       .eq('gym_id', effectiveGymId)
+      .is('deleted_at', null)
       .limit(2000);
 
     if (membersRes.error) {
@@ -4117,6 +4144,7 @@ export async function authenticateMemberPortalInSupabase({
         .from('members')
         .select('*')
         .eq('gym_id', DEFAULT_GYM_ID)
+        .is('deleted_at', null)
         .limit(2000);
       if (!legacyRes.error && Array.isArray(legacyRes.data) && legacyRes.data.length > 0) {
         membersRes = legacyRes;
@@ -4132,6 +4160,7 @@ export async function authenticateMemberPortalInSupabase({
       const globalRes = await client
         .from('members')
         .select('*')
+        .is('deleted_at', null)
         .limit(2000);
       if (!globalRes.error && Array.isArray(globalRes.data) && globalRes.data.length > 0) {
         const globalPool = globalRes.data.map(hydrateMemberFromSupabaseRow);
@@ -4254,7 +4283,7 @@ export async function fetchAllGymsForSuperAdminFromCloud(): Promise<{
   try {
     const [gymsRes, membersIdRes, ticketsRes] = await Promise.all([
       client.from('gyms').select('*').order('created_at', { ascending: false }).limit(500),
-      client.from('members').select('id, gym_id').limit(10000),
+      client.from('members').select('id, gym_id').is('deleted_at', null).limit(10000),
       client.from('support_tickets').select('*').order('created_at', { ascending: false }).limit(500),
     ]);
 
@@ -4894,10 +4923,11 @@ export async function fetchGymResetEpochFromCloud(
 }
 
 /**
- * Borra un socio individual en `public.members` con verificación RLS (`count: 'exact'`).
+ * Soft Delete de un socio individual en `public.members` (`deleted_at`) aislado por `gym_id`.
  */
 export async function deleteMemberFromCloud(
-  memberId: string
+  memberId: string,
+  gymId = 'default'
 ): Promise<{ ok: boolean; count: number; rlsBlocked?: boolean; errorCode?: string; message: string }> {
   const client = getSupabaseClient();
   const cleanId = String(memberId || '').trim();
@@ -4909,11 +4939,28 @@ export async function deleteMemberFromCloud(
       message: 'Supabase no configurado o ID de socio inválido.',
     };
   }
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  const nowIso = new Date().toISOString();
   try {
-    const { error, count } = await client
+    let { data, error } = await client
       .from('members')
-      .delete({ count: 'exact' })
-      .eq('id', cleanId);
+      .update({ deleted_at: nowIso, updated_at: nowIso })
+      .eq('id', cleanId)
+      .eq('gym_id', canonicalGymId)
+      .select('id');
+
+    if (!error && (!Array.isArray(data) || data.length === 0) && canonicalGymId === 'default') {
+      const legacySoftDel = await client
+        .from('members')
+        .update({ deleted_at: nowIso, updated_at: nowIso })
+        .eq('id', cleanId)
+        .eq('gym_id', DEFAULT_GYM_ID)
+        .select('id');
+      if (!legacySoftDel.error && Array.isArray(legacySoftDel.data) && legacySoftDel.data.length > 0) {
+        data = legacySoftDel.data;
+      }
+    }
+
     if (error) {
       return {
         ok: false,
@@ -4922,22 +4969,26 @@ export async function deleteMemberFromCloud(
         message: `Error eliminando socio en Supabase: ${error.message}`,
       };
     }
-    const deletedCount = Number(count) || 0;
+    const deletedCount = Array.isArray(data) ? data.length : 0;
     if (deletedCount === 0) {
       return {
         ok: false,
         count: 0,
         rlsBlocked: true,
         errorCode: 'RLS_ZERO_ROWS',
-        message: '⚠️ Supabase devolvió 0 filas eliminadas (posible bloqueo RLS o el socio no existía en la nube).',
+        message: '⚠️ Supabase devolvió 0 filas actualizadas (posible bloqueo RLS o el socio no existía en la nube).',
       };
     }
     try {
-      await client.from('member_fingerprints').delete().eq('member_id', cleanId);
+      await client
+        .from('member_fingerprints')
+        .delete()
+        .eq('member_id', cleanId)
+        .eq('gym_id', canonicalGymId);
     } catch {
       // Non-fatal
     }
-    return { ok: true, count: deletedCount, message: 'Socio eliminado en Supabase y respaldo local ✓' };
+    return { ok: true, count: deletedCount, message: 'Socio archivado en Supabase (soft delete) y respaldo local ✓' };
   } catch (err: any) {
     return {
       ok: false,
@@ -5015,11 +5066,11 @@ export async function resetDatabaseZeroCloudAndLocal(
       details[tbl] = deletedCount;
     }
 
-    // public.gym_expenses NO tiene columna gym_id: eliminar por id not null
+    // public.gym_expenses filtrada por gym_id para aislamiento Multi-Gym
     const expPre = await client
       .from('gym_expenses')
       .select('id', { count: 'exact', head: true })
-      .not('id', 'is', null);
+      .eq('gym_id', effectiveGymId);
     if (expPre.error && expPre.error.code !== '42P01' && expPre.error.code !== 'PGRST205') {
       return {
         ok: false,
@@ -5031,7 +5082,7 @@ export async function resetDatabaseZeroCloudAndLocal(
     const expDel = await client
       .from('gym_expenses')
       .delete({ count: 'exact' })
-      .not('id', 'is', null);
+      .eq('gym_id', effectiveGymId);
     if (expDel.error && expDel.error.code !== '42P01' && expDel.error.code !== 'PGRST205') {
       return {
         ok: false,
@@ -5364,30 +5415,13 @@ export async function fetchGymSchedulesFromCloud(
   if (!client) {
     return { ok: false, schedules: fallback, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
-  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const canonicalGymId = resolveCanonicalGymId(gymId);
   try {
-    let { data, error } = await client
+    const { data, error } = await client
       .from('gym_schedules')
       .select('id, gym_id, day_of_week, day_name, is_open, open_time, close_time')
-      .eq('gym_id', effectiveGymId)
+      .eq('gym_id', canonicalGymId)
       .order('day_of_week', { ascending: true });
-
-    if (error && (error.code === '42703' || error.code === 'PGRST204' || /gym_id/i.test(error.message || ''))) {
-      const retry = await client
-        .from('gym_schedules')
-        .select('*')
-        .order('day_of_week', { ascending: true });
-      data = retry.data;
-      error = retry.error;
-    } else if (!error && Array.isArray(data) && data.length === 0) {
-      const anyRes = await client
-        .from('gym_schedules')
-        .select('*')
-        .order('day_of_week', { ascending: true });
-      if (!anyRes.error && Array.isArray(anyRes.data) && anyRes.data.length > 0 && effectiveGymId === 'default') {
-        data = anyRes.data;
-      }
-    }
 
     if (error) {
       return {
@@ -5501,7 +5535,7 @@ export async function upsertGymSchedulesToCloud(
  * Carga los planes activos desde `public.membership_plans` ordenados por `sort_order ASC` (con fallback local).
  */
 export async function fetchMembershipPlansFromCloud(
-  gymId = 'black-horse'
+  gymId = 'default'
 ): Promise<{
   ok: boolean;
   plans: Record<string, any>[];
@@ -5514,32 +5548,22 @@ export async function fetchMembershipPlansFromCloud(
   if (!client) {
     return { ok: false, plans: fallback, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
-  const effectiveGymId = resolveBlackHorseScopedGymId(gymId);
+  const canonicalGymId = resolveCanonicalGymId(gymId);
   try {
     let { data, error } = await client
       .from('membership_plans')
       .select('id, name, duration_days, price, sort_order, is_active, active, gym_id')
-      .eq('gym_id', effectiveGymId)
+      .eq('gym_id', canonicalGymId)
       .order('sort_order', { ascending: true });
 
-    if (error && (error.code === '42703' || error.code === 'PGRST204' || /is_active|active|gym_id/i.test(error.message || ''))) {
+    if (error && (error.code === '42703' || error.code === 'PGRST204' || /is_active|active/i.test(error.message || ''))) {
       const retry = await client
         .from('membership_plans')
         .select('*')
-        .eq('gym_id', effectiveGymId)
+        .eq('gym_id', canonicalGymId)
         .order('sort_order', { ascending: true });
       data = retry.data;
       error = retry.error;
-    }
-
-    if (!error && Array.isArray(data) && data.length === 0) {
-      const retryAlt = await client
-        .from('membership_plans')
-        .select('*')
-        .order('sort_order', { ascending: true });
-      if (!retryAlt.error && Array.isArray(retryAlt.data) && retryAlt.data.length > 0) {
-        data = retryAlt.data;
-      }
     }
 
     if (error) {
@@ -5574,7 +5598,7 @@ export async function fetchMembershipPlansFromCloud(
  */
 export async function upsertMembershipPlansToCloud(
   plans: Record<string, any>[] = [],
-  gymId = 'black-horse'
+  gymId = 'default'
 ): Promise<{
   ok: boolean;
   plans: Record<string, any>[];
@@ -5587,17 +5611,14 @@ export async function upsertMembershipPlansToCloud(
   if (!client) {
     return { ok: false, plans: normalized, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
-  const defaultScopedGym = resolveBlackHorseScopedGymId(gymId);
+  const canonicalGymId = resolveCanonicalGymId(gymId);
 
   try {
     const updatedRows: Record<string, any>[] = [];
 
     for (const p of normalized) {
       const planId = String(p.id || '').trim();
-      const targetGymId =
-        p.gym_id && p.gym_id !== DEFAULT_GYM_ID && p.gym_id !== 'default'
-          ? String(p.gym_id).trim()
-          : defaultScopedGym;
+      const targetGymId = resolveCanonicalGymId(p.gym_id || canonicalGymId);
       const numericPrice = Number(p.price);
       if (!planId || !Number.isFinite(numericPrice) || numericPrice <= 0) {
         return {
@@ -5779,6 +5800,7 @@ export async function fetchLatestMemberCoachRequestFromCloud({
   if (!cleanMemberId && !cleanMemberName) {
     return { ok: true, latestRequest: null };
   }
+  const canonicalGymId = resolveCanonicalGymId(gymId);
 
   try {
     let rows: Record<string, any>[] = [];
@@ -5786,6 +5808,7 @@ export async function fetchLatestMemberCoachRequestFromCloud({
       const byIdRes = await client
         .from('coach_requests')
         .select('*')
+        .eq('gym_id', canonicalGymId)
         .eq('member_id', cleanMemberId)
         .order('created_at', { ascending: false })
         .limit(5);
@@ -5798,6 +5821,7 @@ export async function fetchLatestMemberCoachRequestFromCloud({
       const byNameRes = await client
         .from('coach_requests')
         .select('*')
+        .eq('gym_id', canonicalGymId)
         .ilike('member_name', cleanMemberName)
         .order('created_at', { ascending: false })
         .limit(5);
@@ -5849,9 +5873,10 @@ export async function createCoachRequestInCloud({
   const nowIso = new Date().toISOString();
   const nextAllowedAt = new Date(Date.now() + COACH_REQUEST_COOLDOWN_DAYS * DAY_MS).toISOString();
   const cleanId = String(id || `CREQ-${Date.now()}`);
-  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const canonicalGymId = resolveCanonicalGymId(gymId);
   const minimalPayload = {
     id: cleanId,
+    gym_id: canonicalGymId,
     member_id: String(memberId || ''),
     member_name: String(memberName || 'Socio').trim(),
     member_phone: String(memberPhone || '').trim(),
@@ -5866,7 +5891,7 @@ export async function createCoachRequestInCloud({
     coach_name: String(coachName || '').trim() || null,
     next_allowed_at: nextAllowedAt,
   };
-  const hydrated = hydrateCoachRequestRow({ ...extendedPayload, gym_id: effectiveGymId });
+  const hydrated = hydrateCoachRequestRow({ ...extendedPayload, gym_id: canonicalGymId });
   const client = getSupabaseClient();
   if (!client) {
     return { ok: false, request: hydrated, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
@@ -5946,16 +5971,18 @@ export async function createCoachRequestInCloud({
 /**
  * Lee solicitudes en `public.coach_requests` ordenadas por `created_at DESC`.
  */
-export async function fetchCoachRequestsFromCloud(_gymId = 'default'): Promise<{
+export async function fetchCoachRequestsFromCloud(gymId = 'default'): Promise<{
   ok: boolean;
   requests: Record<string, any>[];
 }> {
   const client = getSupabaseClient();
   if (!client) return { ok: false, requests: [] };
+  const canonicalGymId = resolveCanonicalGymId(gymId);
   try {
     const { data, error } = await client
       .from('coach_requests')
       .select('*')
+      .eq('gym_id', canonicalGymId)
       .order('created_at', { ascending: false })
       .limit(200);
 
@@ -6574,6 +6601,7 @@ export async function fetchGymMachinesFromCloud(gymId = 'default'): Promise<{
       .from('gym_machines')
       .select('*')
       .eq('gym_id', effectiveGymId)
+      .is('deleted_at', null)
       .order('sort_order', { ascending: true });
 
     if (
@@ -6585,6 +6613,7 @@ export async function fetchGymMachinesFromCloud(gymId = 'default'): Promise<{
       const retry = await client
         .from('gym_machines')
         .select('*')
+        .is('deleted_at', null)
         .order('sort_order', { ascending: true });
       data = retry.data;
       error = retry.error;
@@ -6599,6 +6628,33 @@ export async function fetchGymMachinesFromCloud(gymId = 'default'): Promise<{
     };
   } catch {
     return { ok: false, machines: [] };
+  }
+}
+
+/**
+ * Soft Delete de una máquina en `public.gym_machines` (`deleted_at`, `is_active: false`) aislado por `gym_id`.
+ */
+export async function deleteGymMachineInCloud(
+  machineId: string,
+  gymId = 'default'
+): Promise<{ ok: boolean; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(machineId || '').trim();
+  if (!client || !cleanId) return { ok: false, message: 'ID de máquina inválido.' };
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  const nowIso = new Date().toISOString();
+  try {
+    const { error } = await client
+      .from('gym_machines')
+      .update({ deleted_at: nowIso, is_active: false })
+      .eq('id', cleanId)
+      .eq('gym_id', canonicalGymId);
+    if (error) {
+      return { ok: false, message: error.message };
+    }
+    return { ok: true, message: 'Máquina archivada (soft delete) en Supabase ✓' };
+  } catch (err: any) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Error eliminando máquina.' };
   }
 }
 
@@ -6839,10 +6895,9 @@ export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
   ok: boolean;
   routines: Record<string, any>[];
 }> {
-  const effectiveGymId = resolveCloudGymFilterId(gymId);
-  const rawGym = String(gymId || '').trim();
-  const gymCandidates = Array.from(
-    new Set(['black-horse', 'default', effectiveGymId, rawGym].filter(Boolean))
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  const templateGymCandidates = Array.from(
+    new Set([canonicalGymId, 'default', 'black-horse'].filter(Boolean))
   );
   const client = getSupabaseClient();
   if (!client) return { ok: false, routines: [] };
@@ -6850,7 +6905,7 @@ export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
     let { data, error } = await client
       .from('member_routines')
       .select('*')
-      .in('gym_id', gymCandidates)
+      .in('gym_id', templateGymCandidates)
       .order('updated_at', { ascending: false })
       .limit(500);
 
@@ -6870,7 +6925,11 @@ export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
     }
     const hydrated = data
       .map(hydrateMemberRoutineRow)
-      .filter((r) => r.is_general || !r.gym_id || r.gym_id === effectiveGymId || r.gym_id === rawGym || r.gym_id === 'default')
+      .filter((r) =>
+        r.is_general
+          ? templateGymCandidates.includes(resolveCanonicalGymId(r.gym_id)) || r.gym_id === 'black-horse'
+          : resolveCanonicalGymId(r.gym_id) === canonicalGymId
+      )
       .sort((a, b) => {
         if (Boolean(a.is_general) !== Boolean(b.is_general)) {
           return a.is_general ? 1 : -1;
@@ -7617,26 +7676,25 @@ export async function fetchProductsFromCloud(gymId = 'black-horse'): Promise<{
 }> {
   const client = getSupabaseClient();
   if (!client) return { ok: false, products: [] };
-  const effectiveGymId = resolveBlackHorseScopedGymId(gymId);
+  const canonicalGymId = resolveCanonicalGymId(gymId);
 
   for (const tableName of ['gym_products', 'products']) {
     try {
       let { data, error } = await client
         .from(tableName)
         .select('*')
-        .eq('gym_id', effectiveGymId)
+        .eq('gym_id', canonicalGymId)
+        .is('deleted_at', null)
         .limit(1000);
-      if (!error && Array.isArray(data) && data.length === 0 && tableName === 'gym_products') {
-        const legacyRes = await client.from(tableName).select('*').limit(1000);
-        if (!legacyRes.error && Array.isArray(legacyRes.data) && legacyRes.data.length > 0) {
-          data = legacyRes.data;
-        }
-      }
       if (
         error &&
-        (error.code === 'PGRST204' || error.code === '42703' || /gym_id/i.test(error.message || ''))
+        (error.code === 'PGRST204' || error.code === '42703' || /gym_id|deleted_at/i.test(error.message || ''))
       ) {
-        const retry = await client.from(tableName).select('*').limit(1000);
+        const retry = await client
+          .from(tableName)
+          .select('*')
+          .eq('gym_id', canonicalGymId)
+          .limit(1000);
         data = retry.data;
         error = retry.error;
       }
@@ -7663,10 +7721,10 @@ export async function fetchProductsFromCloud(gymId = 'black-horse'): Promise<{
 
 export async function upsertProductToCloud(
   product: Record<string, any>,
-  gymId = 'black-horse'
+  gymId = 'default'
 ): Promise<{ ok: boolean; product: Record<string, any>; message?: string }> {
   const nowIso = new Date().toISOString();
-  const effectiveGymId = resolveBlackHorseScopedGymId(gymId || product?.gym_id);
+  const effectiveGymId = resolveCanonicalGymId(gymId || product?.gym_id || 'default');
   const cleanId = String(
     product?.id || `PRD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`
   );
@@ -7788,40 +7846,31 @@ export async function decrementGymProductsStockInCloud(
 
 export async function deleteOrDeactivateProductInCloud(
   productId: string,
-  gymId = 'black-horse'
+  gymId = 'default'
 ): Promise<{ ok: boolean; softDeleted?: boolean; message?: string }> {
   if (!productId) return { ok: false, message: 'ID de producto faltante.' };
   const client = getSupabaseClient();
   if (!client) {
     return { ok: true, softDeleted: false, message: 'Producto eliminado localmente.' };
   }
-  const effectiveGymId = resolveBlackHorseScopedGymId(gymId);
+  const canonicalGymId = resolveCanonicalGymId(gymId);
   const nowIso = new Date().toISOString();
 
   for (const tableName of ['gym_products', 'products']) {
     try {
-      let { data: delRows, error } = await client
+      const { data: updRows, error } = await client
         .from(tableName)
-        .delete()
+        .update({ deleted_at: nowIso, is_active: false })
         .eq('id', productId)
-        .eq('gym_id', effectiveGymId)
+        .eq('gym_id', canonicalGymId)
         .select('id');
 
-      if (!error && (!Array.isArray(delRows) || delRows.length === 0)) {
-        const fallbackDel = await client
-          .from(tableName)
-          .delete()
-          .eq('id', productId)
-          .select('id');
-        if (!fallbackDel.error && Array.isArray(fallbackDel.data) && fallbackDel.data.length > 0) {
-          delRows = fallbackDel.data;
-        } else if (fallbackDel.error) {
-          error = fallbackDel.error;
-        }
-      }
-
-      if (!error && Array.isArray(delRows) && delRows.length > 0) {
-        return { ok: true, softDeleted: false, message: 'Producto eliminado de la tienda.' };
+      if (!error && Array.isArray(updRows) && updRows.length > 0) {
+        return {
+          ok: true,
+          softDeleted: false,
+          message: 'Producto eliminado del catálogo activo (soft delete).',
+        };
       }
 
       const missingTable =
@@ -7831,42 +7880,22 @@ export async function deleteOrDeactivateProductInCloud(
           /relation .* does not exist|could not find the table/i.test(error.message || ''));
       if (missingTable) continue;
 
-      const isFkViolation =
-        error &&
-        (error.code === '23503' ||
-          /foreign key|violates foreign key constraint|referenced/i.test(error.message || ''));
-      if (isFkViolation) {
-        const soft = await client
-          .from(tableName)
-          .update({ is_active: false })
-          .eq('id', productId)
-          .select('id');
-        if (!soft.error && Array.isArray(soft.data) && soft.data.length > 0) {
-          return {
-            ok: true,
-            softDeleted: true,
-            message: 'Producto desactivado (`is_active = false`) manteniendo historial de ventas.',
-          };
-        }
-        return { ok: false, message: soft.error?.message || 'No se pudo desactivar el producto.' };
-      }
-
-      if (!error && (!Array.isArray(delRows) || delRows.length === 0)) {
+      if (!error && (!Array.isArray(updRows) || updRows.length === 0)) {
         if (tableName === 'gym_products') {
           return {
             ok: false,
-            message: `No se encontró o no se permitió eliminar el producto "${productId}" en public.gym_products.`,
+            message: `No se encontró o no se permitió archivar el producto "${productId}" en public.gym_products.`,
           };
         }
         continue;
       }
 
-      return { ok: false, message: error?.message || 'Error eliminando producto en Supabase.' };
+      return { ok: false, message: error?.message || 'Error archivando producto en Supabase.' };
     } catch {
       continue;
     }
   }
-  return { ok: false, message: 'No se pudo eliminar el producto en public.gym_products.' };
+  return { ok: false, message: 'No se pudo archivar el producto en public.gym_products.' };
 }
 
 export async function fetchGymExercisesFromCloud(gymId = 'default'): Promise<{
@@ -8016,6 +8045,7 @@ export async function fetchLiveMemberPortalSnapshot({
         .from('members')
         .select('*')
         .eq('gym_id', effectiveGymId)
+        .is('deleted_at', null)
         .order('updated_at', { ascending: false })
         .limit(2000),
       client
@@ -8065,6 +8095,7 @@ export async function fetchLiveMemberPortalSnapshot({
         .from('members')
         .select('*')
         .eq('gym_id', DEFAULT_GYM_ID)
+        .is('deleted_at', null)
         .order('updated_at', { ascending: false })
         .limit(2000);
       if (!legacyMembersRes.error && Array.isArray(legacyMembersRes.data)) {
@@ -8734,6 +8765,7 @@ export async function verifySuperAdminByEmailInCloud(email: string): Promise<{
       .select('id, name, email, gym_id, platform_role, max_routines, unlocked_skins, active_skin, photo_url')
       .ilike('email', cleanEmail)
       .eq('platform_role', 'super_admin')
+      .is('deleted_at', null)
       .limit(1);
 
     if (error) {
@@ -8855,6 +8887,7 @@ export async function fetchSuperAdminDashboardDataFromCloud(): Promise<{
       client
         .from('members')
         .select('id, gym_id, name, phone, pin, email, plan, status, streak, best_streak, gender, last_checkin, expiry_date, max_routines, platform_role, unlocked_skins, active_skin, photo_url, created_at')
+        .is('deleted_at', null)
         .order('created_at', { ascending: false })
         .limit(3000),
       client
@@ -8863,7 +8896,7 @@ export async function fetchSuperAdminDashboardDataFromCloud(): Promise<{
         .gte('created_at', todayRangeStart)
         .order('created_at', { ascending: false })
         .limit(3000),
-      client.from('gym_machines').select('*').order('name', { ascending: true }).limit(2000),
+      client.from('gym_machines').select('*').is('deleted_at', null).order('name', { ascending: true }).limit(2000),
       client.from('support_tickets').select('*').order('created_at', { ascending: false }).limit(500),
       client.from('gym_exercises').select('*').order('name', { ascending: true }).limit(1000),
       client.from('gym_coaches').select('*').order('created_at', { ascending: true }).limit(500),
@@ -9281,6 +9314,28 @@ export async function updateActiveSlotStatusRpc({
       p_member_id: String(memberId).trim(),
       p_slot_key: String(slotKey).trim(),
       p_status: String(status || '').trim(),
+    });
+    return { data, error };
+  } catch (error) {
+    return { data: null, error };
+  }
+}
+
+export async function triggerCheckinRoutineBackgroundRpc({
+  gymId,
+  memberId,
+}: {
+  gymId?: string | null;
+  memberId: string;
+}): Promise<{ data: any; error: any }> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return { data: null, error: new Error('Supabase no configurado o memberId vacío.') };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_on_member_checkin_background', {
+      p_gym_id: resolveCanonicalGymId(gymId),
+      p_member_id: String(memberId).trim(),
     });
     return { data, error };
   } catch (error) {

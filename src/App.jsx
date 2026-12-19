@@ -160,6 +160,7 @@ import {
   closeShiftResetCloudOccupancyAndRoutines,
   createCoachRequestInCloud,
   deleteGymExpenseInCloud,
+  deleteGymMachineInCloud,
   deleteMemberFromCloud,
   deleteOrDeactivateProductInCloud,
   deleteStreakRouletteInCloud,
@@ -1083,19 +1084,26 @@ export default function App() {
   const mergeCloudDataIntoState = useCallback((cloudData) => {
     if (!cloudData?.ok) return;
     const pendingQueue = loadSyncQueue();
-    const pendingMemberIds = new Set();
+    const pendingCreatedMemberIds = new Set();
+    const pendingUpdatedMemberIds = new Set();
     for (const op of pendingQueue) {
       if (!op) continue;
+      const isCreateMemberOp = op.type === 'CREATE_MEMBER';
       const isMemberOp =
+        isCreateMemberOp ||
         op.table === 'members' ||
-        ['CREATE_MEMBER', 'UPDATE_MEMBER', 'UPDATE_FINGERPRINT', 'RENEW_MEMBER', 'LOG_MEMBER_WEIGHT', 'LOG_EXERCISE'].includes(op.type);
+        ['UPDATE_MEMBER', 'UPDATE_FINGERPRINT', 'RENEW_MEMBER', 'LOG_MEMBER_WEIGHT', 'LOG_EXERCISE'].includes(op.type);
       if (!isMemberOp) continue;
       const candidateId =
         op.payload?.id ||
         op.payload?.memberId ||
         op.payload?.member?.id ||
         op.payload?.memberSnapshot?.id;
-      if (candidateId) pendingMemberIds.add(String(candidateId));
+      if (candidateId) {
+        const cleanCand = String(candidateId);
+        if (isCreateMemberOp) pendingCreatedMemberIds.add(cleanCand);
+        pendingUpdatedMemberIds.add(cleanCand);
+      }
     }
 
     if (Array.isArray(cloudData.members)) {
@@ -1110,10 +1118,10 @@ export default function App() {
               if (!lm?.id) continue;
               const lmId = String(lm.id);
               const cm = merged.get(lm.id);
-              // Reemplazo autoritativo: purgar socios fantasma locales y conservar únicamente pendientes reales en syncQueue
-              if (!cm && pendingMemberIds.has(lmId)) {
+              // Soft-delete safe: solo conservar socios locales ausentes en Supabase si son CREATE_MEMBER pendientes de subir
+              if (!cm && pendingCreatedMemberIds.has(lmId)) {
                 merged.set(lm.id, lm);
-              } else if (cm && pendingMemberIds.has(lmId) && lm.updated_at && (!cm.updated_at || lm.updated_at > cm.updated_at)) {
+              } else if (cm && pendingUpdatedMemberIds.has(lmId) && lm.updated_at && (!cm.updated_at || lm.updated_at > cm.updated_at)) {
                 merged.set(lm.id, lm);
               }
             }
@@ -1697,14 +1705,9 @@ export default function App() {
     loadMembersAndFingerprintsFromIndexedDB(activeGymId).then(({ members, memberFingerprints }) => {
       if (!active) return;
       const pendingQ = loadSyncQueue();
-      const pendingMemberIds = new Set(
+      const pendingCreatedMemberIds = new Set(
         pendingQ
-          .filter(
-            (op) =>
-              op &&
-              (op.table === 'members' ||
-                ['CREATE_MEMBER', 'UPDATE_MEMBER', 'UPDATE_FINGERPRINT', 'RENEW_MEMBER', 'LOG_MEMBER_WEIGHT', 'LOG_EXERCISE'].includes(op.type))
-          )
+          .filter((op) => op && op.type === 'CREATE_MEMBER')
           .map((op) =>
             String(
               op.payload?.id ||
@@ -1727,8 +1730,8 @@ export default function App() {
           for (const idbM of members || []) {
             if (!idbM?.id) continue;
             const idStr = String(idbM.id).trim();
-            // Si Supabase ya entregó public.members, no reinyectar socios fantasma de IndexedDB salvo pendientes reales en syncQueue
-            if (cloudReady && !pendingMemberIds.has(idStr)) continue;
+            // Si Supabase ya entregó public.members (deleted_at IS NULL), no reinyectar borrados/fantasma salvo CREATE_MEMBER pendiente
+            if (cloudReady && !pendingCreatedMemberIds.has(idStr)) continue;
             const existing = memberMap.get(idbM.id);
             if (
               !existing ||
@@ -3423,9 +3426,8 @@ export default function App() {
 
   const handleDeleteMachine = (machineId) => {
     const nextState = applyServiceTransition(deleteGymMachine, machineId);
-    const updated = nextState?.machines?.find((m) => m.id === machineId);
-    if (updated && isSupabaseConfigured() && !isOfflineEffective) {
-      upsertGymMachineInCloud(updated, activeGymId).catch(() => {});
+    if (isSupabaseConfigured() && !isOfflineEffective) {
+      deleteGymMachineInCloud(machineId, activeGymId).catch(() => {});
     }
     if (nextState && backendOnline) {
       backendSync.updateMachine(machineId, {
@@ -5425,7 +5427,7 @@ export default function App() {
             onDeleteMember={async (memberId) => {
               if (!memberId) return;
               if (!isOfflineEffective && isSupabaseConfigured()) {
-                const cloudRes = await deleteMemberFromCloud(memberId);
+                const cloudRes = await deleteMemberFromCloud(memberId, activeGymId);
                 if (!cloudRes?.ok) {
                   setCloudSyncBanner({
                     ok: false,

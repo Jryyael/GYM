@@ -1,3 +1,5 @@
+import { triggerCheckinRoutineBackgroundRpc } from './syncEngine';
+
 export const HARDWARE_BRIDGE_BASE_URL = 'http://127.0.0.1:5000';
 export const HARDWARE_BRIDGE_LOCALHOST_URL = 'http://localhost:5000';
 export const HARDWARE_BRIDGE_FALLBACK_URL = 'http://localhost:3000';
@@ -331,6 +333,12 @@ export function logNativeCheckinCloud({ memberId = '', memberName = '', gymId = 
       gymId: String(gymId || 'default'),
       method: String(method || 'fingerprint'),
     });
+    if (memberId) {
+      void triggerCheckinRoutineBackgroundRpc({
+        gymId: gymId || 'default',
+        memberId: String(memberId),
+      }).catch(() => {});
+    }
     return true;
   } catch {
     return false;
