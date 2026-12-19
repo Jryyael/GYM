@@ -164,6 +164,7 @@ import {
   deleteMemberFromCloud,
   deleteOrDeactivateProductInCloud,
   deleteStreakRouletteInCloud,
+  deterministicUuidFromKey,
   ensureValidUuid,
   fetchCoachesFromCloud,
   fetchGymBrandingFromCloud,
@@ -176,6 +177,7 @@ import {
   hydrateMemberFromSupabaseRow,
   insertMemberToCloud,
   isSupabaseConfigured,
+  isValidUuid,
   loadCachedGymBranding,
   markRoulettePrizeDeliveredInCloud,
   pullGymDataFromCloud,
@@ -1225,7 +1227,33 @@ export default function App() {
         ...(Array.isArray(cloudData.gymExercises)
           ? { gymExercises: cloudData.gymExercises }
           : {}),
-        ...(Array.isArray(cloudData.products) && cloudData.products.length > 0
+        ...(cloudData.productsSyncedFromCloud
+          ? {
+              products: (() => {
+                const cloudList = Array.isArray(cloudData.products) ? cloudData.products : [];
+                const byId = new Map(cloudList.map((p) => [String(p.id), p]));
+                const pendingProdIds = new Set(
+                  loadSyncQueue()
+                    .filter(
+                      (op) =>
+                        op &&
+                        (op.table === 'gym_products' ||
+                          op.table === 'products' ||
+                          ['CREATE_PRODUCT', 'UPDATE_PRODUCT', 'SAVE_PRODUCT'].includes(op.type))
+                    )
+                    .map((op) => String(op.payload?.id || op.payload?.productId || '').trim())
+                    .filter((pid) => isValidUuid(pid))
+                );
+                for (const lp of prev.products || []) {
+                  const lpId = String(lp?.id || '').trim();
+                  if (lpId && isValidUuid(lpId) && pendingProdIds.has(lpId) && !byId.has(lpId)) {
+                    byId.set(lpId, lp);
+                  }
+                }
+                return Array.from(byId.values());
+              })(),
+            }
+          : Array.isArray(cloudData.products) && cloudData.products.length > 0
           ? {
               products: (() => {
                 const byId = new Map(cloudData.products.map((p) => [String(p.id), p]));
@@ -3071,8 +3099,7 @@ export default function App() {
 
   const handleSaveGymExpense = async (payload) => {
     const nowIso = new Date().toISOString();
-    const localId =
-      payload?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    const localId = ensureValidUuid(payload?.id);
     const draft = {
       ...payload,
       id: localId,
@@ -3150,8 +3177,7 @@ export default function App() {
   };
 
   const handleRegisterQuickCajaExpense = async (payload) => {
-    const expenseId =
-      payload?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    const expenseId = ensureValidUuid(payload?.id);
     const normalizedPm =
       payload?.payment_method === 'transferencia' ? 'transferencia' : 'efectivo_caja';
     const shiftOk = applyServiceTransition(registerShiftExpense, {
@@ -4068,13 +4094,28 @@ export default function App() {
 
   /** Guarda o actualiza un producto de catálogo y sincroniza con Supabase + caché local. */
   const handleSaveProduct = async (payload) => {
+    const rawIncomingId = String(payload?.id || '').trim();
+    const resolvedLocalId = isValidUuid(rawIncomingId)
+      ? rawIncomingId
+      : /^PRD-\d{1,3}$/i.test(rawIncomingId)
+      ? deterministicUuidFromKey(`${resolveCanonicalGymId(activeGymId)}:${rawIncomingId}`)
+      : ensureValidUuid();
     const cleanPayload = {
       ...payload,
+      id: resolvedLocalId,
       gym_id: activeGymId,
       is_active: payload?.is_active !== false && payload?.activo !== false,
       activo: payload?.is_active !== false && payload?.activo !== false,
     };
-    const exists = gymState.products.some((p) => p.id === cleanPayload.id);
+    if (rawIncomingId && rawIncomingId !== resolvedLocalId) {
+      commitGymState((prev) => ({
+        ...prev,
+        products: (prev.products || []).filter((p) => String(p.id) !== rawIncomingId),
+      }));
+    }
+    const exists = gymState.products.some(
+      (p) => p.id === cleanPayload.id || (rawIncomingId && p.id === rawIncomingId)
+    );
     const ok = applyServiceTransition(saveCatalogProduct, cleanPayload);
     if (!ok) {
       return { ok: false, message: 'No se pudo guardar el producto en el estado local.' };
@@ -4106,6 +4147,12 @@ export default function App() {
         });
       } else {
         if (cloudRes?.product) {
+          if (cloudRes.product.id && cloudRes.product.id !== cleanPayload.id) {
+            commitGymState((prev) => ({
+              ...prev,
+              products: (prev.products || []).filter((p) => String(p.id) !== cleanPayload.id),
+            }));
+          }
           applyServiceTransition(saveCatalogProduct, cloudRes.product);
         }
         showToast(`Producto "${cleanPayload.nombre}" guardado en tienda.`);

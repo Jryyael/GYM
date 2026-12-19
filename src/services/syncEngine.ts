@@ -29,7 +29,7 @@ import {
 } from '../utils/memberEnrich.js';
 import { computeProtectedStreakOnCheckin } from '../utils/attendanceUtils.js';
 import { isExerciseEquipmentRecord } from '../utils/exerciseCatalog.js';
-import { DEFAULT_COACHES } from '../data/mockData.js';
+import { DEFAULT_COACHES, DEFAULT_PRODUCTS } from '../data/mockData.js';
 
 const envMeta: Record<string, any> =
   typeof import.meta !== 'undefined' && (import.meta as any).env
@@ -372,6 +372,32 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
 const UUID_V4_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+export function isValidUuid(value?: unknown): boolean {
+  return UUID_V4_RE.test(String(value || '').trim());
+}
+
+export function deterministicUuidFromKey(seedKey: string): string {
+  const input = String(seedKey || 'default').trim() || 'default';
+  const seeds = [0x811c9dc5, 0x9e3779b1, 0x85ebca6b, 0xc2b2ae35];
+  const words = seeds.map((init, round) => {
+    let h = init >>> 0;
+    const salted = `${round}:${input}:${round * 31}`;
+    for (let i = 0; i < salted.length; i += 1) {
+      h ^= salted.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+      h ^= h >>> 13;
+      h = Math.imul(h, 0x85ebca6b) >>> 0;
+    }
+    h ^= h >>> 16;
+    return (h >>> 0).toString(16).padStart(8, '0');
+  });
+  const raw = words.join('').slice(0, 32).split('');
+  raw[12] = '4';
+  raw[16] = ((parseInt(raw[16] || '0', 16) & 0x3) | 0x8).toString(16);
+  const hex = raw.join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
 export function generateUuidV4(): string {
   try {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -389,7 +415,7 @@ export function generateUuidV4(): string {
 
 export function ensureValidUuid(raw?: unknown): string {
   const s = String(raw || '').trim();
-  return UUID_V4_RE.test(s) ? s : generateUuidV4();
+  return isValidUuid(s) ? s : generateUuidV4();
 }
 
 export function resolveCanonicalGymId(gymId?: string | null): string {
@@ -2234,7 +2260,7 @@ export async function upsertAnnouncementToCloud(
     ? announcement.images.map((u: any) => String(u || '').trim()).filter(Boolean)
     : [];
   const row = {
-    id: String(announcement?.id || ensureValidUuid()),
+    id: ensureValidUuid(announcement?.id),
     title: String(announcement?.title || 'Aviso del gimnasio').trim(),
     description: String(announcement?.description || '').trim(),
     event_date: /^\d{4}-\d{2}-\d{2}$/.test(rawEventDate) ? rawEventDate : getMexicoDateString(),
@@ -2284,11 +2310,15 @@ export async function deleteAnnouncementInCloud(
   announcementId: string
 ): Promise<{ ok: boolean; message: string }> {
   const client = getSupabaseClient();
-  if (!client || !announcementId) {
+  const cleanId = String(announcementId || '').trim();
+  if (!client || !cleanId) {
     return { ok: false, message: 'Supabase no configurado.' };
   }
+  if (!isValidUuid(cleanId)) {
+    return { ok: true, message: 'Aviso local eliminado.' };
+  }
   try {
-    const { error } = await client.from('announcements').delete().eq('id', announcementId);
+    const { error } = await client.from('announcements').delete().eq('id', cleanId);
     if (error) {
       return { ok: false, message: error.message };
     }
@@ -2700,14 +2730,17 @@ export async function pushOperationToSupabase(
       created_at: payload?.updated_at || new Date().toISOString(),
     });
     if (Array.isArray(payload?.items) && payload.items.length > 0) {
-      await decrementGymProductsStockInCloud(payload.items);
+      await decrementGymProductsStockInCloud(
+        payload.items,
+        payload?.gym_id || gymState?.gymConfig?.gym_id || 'default'
+      );
     }
     return txRes;
   }
 
   if (type === 'REGISTER_EXPENSE') {
     return upsertGymExpenseInCloud({
-      id: payload?.id,
+      id: ensureValidUuid(payload?.id),
       gym_id: resolveCanonicalGymId(payload?.gym_id || gymState?.gymConfig?.gym_id || 'default'),
       category: payload?.category || payload?.categoria || 'otros',
       concept: payload?.concepto || payload?.concept || 'Gasto / Compra Caja',
@@ -3573,7 +3606,7 @@ export async function upsertGymExpenseInCloud(
   const nowIso = new Date().toISOString();
   const canonicalGymId = resolveCanonicalGymId(expense?.gym_id || gymId || 'default');
   const row = {
-    id: String(expense?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
+    id: ensureValidUuid(expense?.id),
     gym_id: canonicalGymId,
     category: String(expense?.category || 'otros').trim(),
     concept: String(expense?.concept || '').trim(),
@@ -3653,7 +3686,7 @@ export async function upsertGymExpensesBatchInCloud(
   if (safeList.length === 0) return { ok: true, expenses: [], message: 'Sin gastos para clonar.' };
   const nowIso = new Date().toISOString();
   const rows = safeList.map((expense) => ({
-    id: String(expense?.id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`),
+    id: ensureValidUuid(expense?.id),
     gym_id: resolveCanonicalGymId(expense?.gym_id || gymId || 'default'),
     category: String(expense?.category || 'otros').trim(),
     concept: String(expense?.concept || '').trim(),
@@ -3702,9 +3735,13 @@ export async function upsertGymExpensesBatchInCloud(
 
 export async function deleteGymExpenseInCloud(id: string): Promise<{ ok: boolean; message?: string }> {
   const client = getSupabaseClient();
-  if (!client || !id) return { ok: false };
+  const cleanId = String(id || '').trim();
+  if (!client || !cleanId) return { ok: false };
+  if (!isValidUuid(cleanId)) {
+    return { ok: true, message: 'Gasto local eliminado.' };
+  }
   try {
-    const { error } = await client.from('gym_expenses').delete().eq('id', id);
+    const { error } = await client.from('gym_expenses').delete().eq('id', cleanId);
     if (error && (error.code === '42P01' || error.code === 'PGRST205')) {
       return { ok: true };
     }
@@ -3800,6 +3837,7 @@ export async function pullGymDataFromCloud(
   machines?: Record<string, any>[];
   gymExercises?: Record<string, any>[];
   products?: Record<string, any>[];
+  productsSyncedFromCloud?: boolean;
   memberRoutines?: Record<string, any>[];
 } | null> {
   const client = getSupabaseClient();
@@ -3926,8 +3964,11 @@ export async function pullGymDataFromCloud(
       ...(gymExercisesRes?.ok && gymExercisesRes.exercises.length > 0
         ? { gymExercises: gymExercisesRes.exercises }
         : {}),
-      ...(productsRes?.ok && productsRes.products.length > 0
-        ? { products: productsRes.products }
+      ...(productsRes?.ok
+        ? {
+            products: Array.isArray(productsRes.products) ? productsRes.products : [],
+            productsSyncedFromCloud: Boolean(productsRes.productsSyncedFromCloud ?? true),
+          }
         : {}),
       ...(memberRoutinesRes?.ok ? { memberRoutines: memberRoutinesRes.routines } : {}),
       message: `✅ Sincronizado en la nube: ${hydratedMembers.length} socios`,
@@ -7673,6 +7714,7 @@ function hydrateProductCloudRow(row: Record<string, any>) {
 export async function fetchProductsFromCloud(gymId = 'black-horse'): Promise<{
   ok: boolean;
   products: Record<string, any>[];
+  productsSyncedFromCloud?: boolean;
 }> {
   const client = getSupabaseClient();
   if (!client) return { ok: false, products: [] };
@@ -7680,6 +7722,100 @@ export async function fetchProductsFromCloud(gymId = 'black-horse'): Promise<{
 
   for (const tableName of ['gym_products', 'products']) {
     try {
+      const { count, error: countErr } = await client
+        .from(tableName)
+        .select('id', { count: 'exact', head: true })
+        .eq('gym_id', canonicalGymId);
+
+      if (countErr) {
+        const missingTable =
+          countErr.code === '42P01' ||
+          countErr.code === 'PGRST205' ||
+          /relation .* does not exist|could not find the table/i.test(countErr.message || '');
+        if (missingTable) continue;
+        return { ok: false, products: [] };
+      }
+
+      if (count === 0) {
+        let localSeed: Record<string, any>[] = [];
+        try {
+          if (typeof window !== 'undefined') {
+            const localState = loadGymState(canonicalGymId);
+            if (Array.isArray(localState?.products) && localState.products.length > 0) {
+              localSeed = localState.products.filter(
+                (p: any) => p && (!p.gym_id || resolveCanonicalGymId(p.gym_id) === canonicalGymId)
+              );
+            }
+          }
+        } catch {
+          localSeed = [];
+        }
+        const sourceItems =
+          localSeed.length > 0 ? localSeed : Array.isArray(DEFAULT_PRODUCTS) ? DEFAULT_PRODUCTS : [];
+
+        const seedRows = sourceItems.map((item: Record<string, any>) => {
+          const rawKey = String(item?.id || item?.nombre || item?.name || generateUuidV4()).trim();
+          const deterministicId = isValidUuid(rawKey)
+            ? rawKey
+            : deterministicUuidFromKey(`${canonicalGymId}:${rawKey}`);
+          const row: Record<string, any> =
+            tableName === 'gym_products'
+              ? {
+                  id: deterministicId,
+                  gym_id: canonicalGymId,
+                  name: String(item?.nombre ?? item?.name ?? 'Producto').trim() || 'Producto',
+                  category: String(item?.categoria ?? item?.category ?? 'General').trim() || 'General',
+                  sale_price: Math.max(
+                    0,
+                    Number(item?.precioMXN ?? item?.sale_price ?? item?.price ?? 0) || 0
+                  ),
+                  cost_price: Math.max(
+                    0,
+                    Number(item?.costoMXN ?? item?.cost_price ?? item?.cost ?? 0) || 0
+                  ),
+                  stock: Math.max(0, Math.round(Number(item?.stock ?? 0) || 0)),
+                  is_active: item?.is_active !== false && item?.activo !== false,
+                }
+              : {
+                  id: deterministicId,
+                  gym_id: canonicalGymId,
+                  nombre: String(item?.nombre ?? item?.name ?? 'Producto').trim() || 'Producto',
+                  categoria: String(item?.categoria ?? item?.category ?? 'General').trim() || 'General',
+                  precio_mxn: Math.max(
+                    0,
+                    Number(item?.precioMXN ?? item?.sale_price ?? item?.price ?? 0) || 0
+                  ),
+                  costo_mxn: Math.max(
+                    0,
+                    Number(item?.costoMXN ?? item?.cost_price ?? item?.cost ?? 0) || 0
+                  ),
+                  stock: Math.max(0, Math.round(Number(item?.stock ?? 0) || 0)),
+                  is_active: item?.is_active !== false && item?.activo !== false,
+                };
+          const cleanBarcode = String(item?.barcode || '').trim();
+          if (cleanBarcode) {
+            row.barcode = cleanBarcode;
+          }
+          return row;
+        });
+
+        if (seedRows.length > 0) {
+          const seedRes = await client
+            .from(tableName)
+            .upsert(seedRows, { onConflict: 'id', ignoreDuplicates: true });
+          if (
+            seedRes.error &&
+            (seedRes.error.code === 'PGRST204' || seedRes.error.code === '42703') &&
+            /barcode/i.test(seedRes.error.message || '')
+          ) {
+            const rowsWithoutBarcode = seedRows.map(({ barcode: _omitBc, ...rest }) => rest);
+            await client
+              .from(tableName)
+              .upsert(rowsWithoutBarcode, { onConflict: 'id', ignoreDuplicates: true });
+          }
+        }
+      }
+
       let { data, error } = await client
         .from(tableName)
         .select('*')
@@ -7710,6 +7846,7 @@ export async function fetchProductsFromCloud(gymId = 'black-horse'): Promise<{
         return {
           ok: true,
           products: data.map(hydrateProductCloudRow),
+          productsSyncedFromCloud: true,
         };
       }
     } catch {
@@ -7725,9 +7862,7 @@ export async function upsertProductToCloud(
 ): Promise<{ ok: boolean; product: Record<string, any>; message?: string }> {
   const nowIso = new Date().toISOString();
   const effectiveGymId = resolveCanonicalGymId(gymId || product?.gym_id || 'default');
-  const cleanId = String(
-    product?.id || `PRD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`
-  );
+  const cleanId = ensureValidUuid(product?.id);
   const hydrated = hydrateProductCloudRow({
     ...product,
     id: cleanId,
@@ -7816,7 +7951,8 @@ export async function upsertProductToCloud(
 }
 
 export async function decrementGymProductsStockInCloud(
-  items: Array<{ id?: string; productId?: string; qty?: number; quantity?: number }> = []
+  items: Array<{ id?: string; productId?: string; gym_id?: string; qty?: number; quantity?: number }> = [],
+  gymId = 'default'
 ): Promise<{ ok: boolean; updatedCount: number; message?: string }> {
   const client = getSupabaseClient();
   if (!client || !Array.isArray(items) || items.length === 0) {
@@ -7825,17 +7961,25 @@ export async function decrementGymProductsStockInCloud(
   let updatedCount = 0;
   try {
     for (const item of items) {
-      const pid = String(item.id || item.productId || '').trim();
+      const rawPid = String(item.id || item.productId || '').trim();
       const qty = Math.max(1, Math.round(Number(item.qty ?? item.quantity ?? 1) || 1));
-      if (!pid) continue;
-      const curRes = await client.from('gym_products').select('id, stock').eq('id', pid).maybeSingle();
-      if (!curRes.error && curRes.data) {
-        const nextStock = Math.max(0, (Number(curRes.data.stock) || 0) - qty);
-        const updRes = await client
-          .from('gym_products')
-          .update({ stock: nextStock })
-          .eq('id', pid);
-        if (!updRes.error) updatedCount += 1;
+      if (!rawPid) continue;
+      const itemGymId = resolveCanonicalGymId(item.gym_id || gymId || 'default');
+      const pid = isValidUuid(rawPid)
+        ? rawPid
+        : deterministicUuidFromKey(`${itemGymId}:${rawPid}`);
+      try {
+        const curRes = await client.from('gym_products').select('id, stock').eq('id', pid).maybeSingle();
+        if (!curRes.error && curRes.data) {
+          const nextStock = Math.max(0, (Number(curRes.data.stock) || 0) - qty);
+          const updRes = await client
+            .from('gym_products')
+            .update({ stock: nextStock })
+            .eq('id', pid);
+          if (!updRes.error) updatedCount += 1;
+        }
+      } catch {
+        // continuar con el resto de ítems sin bloquear el cobro
       }
     }
     return { ok: true, updatedCount };
@@ -7848,20 +7992,25 @@ export async function deleteOrDeactivateProductInCloud(
   productId: string,
   gymId = 'default'
 ): Promise<{ ok: boolean; softDeleted?: boolean; message?: string }> {
-  if (!productId) return { ok: false, message: 'ID de producto faltante.' };
+  const rawId = String(productId || '').trim();
+  if (!rawId) return { ok: false, message: 'ID de producto faltante.' };
   const client = getSupabaseClient();
   if (!client) {
     return { ok: true, softDeleted: false, message: 'Producto eliminado localmente.' };
   }
   const canonicalGymId = resolveCanonicalGymId(gymId);
   const nowIso = new Date().toISOString();
+  const isUuidId = isValidUuid(rawId);
+  const targetUuid = isUuidId
+    ? rawId
+    : deterministicUuidFromKey(`${canonicalGymId}:${rawId}`);
 
   for (const tableName of ['gym_products', 'products']) {
     try {
       const { data: updRows, error } = await client
         .from(tableName)
         .update({ deleted_at: nowIso, is_active: false })
-        .eq('id', productId)
+        .eq('id', targetUuid)
         .eq('gym_id', canonicalGymId)
         .select('id');
 
@@ -7880,11 +8029,19 @@ export async function deleteOrDeactivateProductInCloud(
           /relation .* does not exist|could not find the table/i.test(error.message || ''));
       if (missingTable) continue;
 
+      if (!isUuidId) {
+        return {
+          ok: true,
+          softDeleted: false,
+          message: 'Producto legacy eliminado del catálogo local.',
+        };
+      }
+
       if (!error && (!Array.isArray(updRows) || updRows.length === 0)) {
         if (tableName === 'gym_products') {
           return {
             ok: false,
-            message: `No se encontró o no se permitió archivar el producto "${productId}" en public.gym_products.`,
+            message: `No se encontró o no se permitió archivar el producto "${rawId}" en public.gym_products.`,
           };
         }
         continue;
@@ -7892,10 +8049,19 @@ export async function deleteOrDeactivateProductInCloud(
 
       return { ok: false, message: error?.message || 'Error archivando producto en Supabase.' };
     } catch {
+      if (!isUuidId) {
+        return {
+          ok: true,
+          softDeleted: false,
+          message: 'Producto legacy eliminado del catálogo local.',
+        };
+      }
       continue;
     }
   }
-  return { ok: false, message: 'No se pudo archivar el producto en public.gym_products.' };
+  return !isUuidId
+    ? { ok: true, softDeleted: false, message: 'Producto legacy eliminado del catálogo local.' }
+    : { ok: false, message: 'No se pudo archivar el producto en public.gym_products.' };
 }
 
 export async function fetchGymExercisesFromCloud(gymId = 'default'): Promise<{

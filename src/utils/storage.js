@@ -1305,7 +1305,7 @@ export function normalizeLoadedState(parsed) {
       activeGymId
     ),
     products: stampCollectionGymId(
-      Array.isArray(parsed.products) && parsed.products.length > 0
+      Array.isArray(parsed.products)
         ? parsed.products
         : fallback.products,
       activeGymId

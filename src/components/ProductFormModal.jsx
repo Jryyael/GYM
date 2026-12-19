@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Barcode, PackagePlus, Trash2, X } from 'lucide-react';
+import { ensureValidUuid, isValidUuid } from '../services/syncEngine';
 import { formatMXN } from '../utils/storage';
 import ImagePickerField from './ImagePickerField';
 import ProductCategoryBadge, {
@@ -100,12 +101,9 @@ export default function ProductFormModal({
 
     try {
       const categoryLabel = getCategoryDisplayLabel(categoria, cleanName);
-      const generatedId = `PRD-${Date.now().toString(36).toUpperCase()}-${Math.random()
-        .toString(36)
-        .slice(2, 5)
-        .toUpperCase()}`;
+      const generatedId = ensureValidUuid(isValidUuid(product?.id) ? product.id : undefined);
       const res = await onSaveProduct({
-        id: product?.id || generatedId,
+        id: generatedId,
         barcode: barcode.trim(),
         sku: sku.trim(),
         nombre: cleanName,

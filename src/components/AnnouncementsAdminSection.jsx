@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   deleteAnnouncementInCloud,
+  ensureValidUuid,
   fetchAnnouncementsFromCloud,
   isSupabaseConfigured,
   resolveCloudGymFilterId,
@@ -152,11 +153,7 @@ export default function AnnouncementsAdminSection({
 
     const existingItem = editingId ? announcements.find((a) => a.id === editingId) : null;
     const draft = {
-      id:
-        editingId ||
-        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `ANN-${Date.now()}`),
+      id: ensureValidUuid(editingId),
       title: cleanTitle,
       description: description.trim(),
       event_date: eventDate || getMexicoDateString(),

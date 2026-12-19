@@ -44,6 +44,7 @@ import {
   getClientDeviceSummary,
   persistAuditEventBackup,
 } from '../utils/auditClient.js';
+import { ensureValidUuid } from './syncEngine';
 
 const FEE_DAYS = {
   Mensualidad: 30,
@@ -879,7 +880,7 @@ export function registerShiftExpense(
   const displayMetodo = normalizedPm === 'transferencia' ? 'Transferencia' : 'Efectivo';
 
   const expense = {
-    id: id || `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+    id: ensureValidUuid(id),
     gym_id: gymId,
     fecha: toISODate(),
     hora: formatShortTimeNow(),

@@ -1,4 +1,5 @@
 import { toISODate } from './memberEnrich';
+import { ensureValidUuid } from '../services/syncEngine';
 
 export const PNL_EXPENSE_CATEGORY_ITEMS = [
   { id: 'limpieza_insumos', label: 'Limpieza e Insumos' },
@@ -320,7 +321,7 @@ export function buildClonedRecurringExpenses({
     const clonedDate = `${safeTarget}-${String(origDay).padStart(2, '0')}`;
 
     cloned.push({
-      id: `GEXP-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`,
+      id: ensureValidUuid(),
       gym_id: gymId,
       category: cat,
       concept,
