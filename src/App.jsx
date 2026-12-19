@@ -5887,6 +5887,7 @@ export default function App() {
         {activeTab === 'roulette' && isAdmin && (
           <StreakRouletteAdminPage
             gymId={activeGymId}
+            operatorName={activeUser?.nombre || staffSession?.nombre || 'Admin'}
             members={scopedMembers}
             accessLogs={scopedAccessLogs}
             diasApertura={gymState.gymConfig?.diasApertura}

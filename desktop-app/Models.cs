@@ -16,6 +16,10 @@ namespace JsoRecepcion
         public string paperWidth { get; set; } = "58mm";
         public string defaultPrinter { get; set; } = "";
         public int syncIntervalSeconds { get; set; } = 10;
+        public string TurnstileMode { get; set; } = "serial";
+        public string TurnstileIp { get; set; } = "";
+        public int TurnstileIpPort { get; set; } = 80;
+        public string TurnstileApiKey { get; set; } = "";
     }
 
     public class MemberFingerprintEntry

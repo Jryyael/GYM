@@ -25,6 +25,11 @@ import {
   pickActiveNextAndLastRoulettes,
   resolveSeasonPrizeImage,
 } from '../utils/streakRoulette';
+import {
+  fetchSeasonVouchersFromCloud,
+  isSupabaseConfigured,
+  redeemSeasonVoucherInCloud,
+} from '../services/syncEngine';
 import ImagePickerField from './ImagePickerField';
 import StreakRouletteWidget from './StreakRouletteWidget';
 
@@ -161,6 +166,7 @@ function SeasonDurationPicker({ value, onSelect }) {
 
 export default function StreakRouletteAdminPage({
   gymId = 'default',
+  operatorName = 'Recepción',
   members = [],
   accessLogs = [],
   diasApertura,
@@ -178,6 +184,28 @@ export default function StreakRouletteAdminPage({
     [streakRoulettes]
   );
   const { activeRoulette, nextRoulette, lastFinishedRoulette, finishedHistory } = selection;
+
+  const [seasonVouchers, setSeasonVouchers] = useState([]);
+  const [loadingVouchers, setLoadingVouchers] = useState(false);
+  const [redeemingVoucherId, setRedeemingVoucherId] = useState('');
+
+  const loadSeasonVouchers = async () => {
+    if (!isSupabaseConfigured()) return;
+    setLoadingVouchers(true);
+    try {
+      const res = await fetchSeasonVouchersFromCloud(gymId);
+      if (res?.ok && Array.isArray(res.vouchers)) {
+        setSeasonVouchers(res.vouchers);
+      }
+    } finally {
+      setLoadingVouchers(false);
+    }
+  };
+
+  useEffect(() => {
+    loadSeasonVouchers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gymId]);
 
   // Temporada Actual ('activa')
   const [curSeasonLabel, setCurSeasonLabel] = useState('T01');
@@ -357,6 +385,7 @@ export default function StreakRouletteAdminPage({
     try {
       const res = await onSpinNow?.(targetRoul, top100Participants, rank1Full);
       if (res?.ok) {
+        await loadSeasonVouchers();
         showStatus(
           true,
           res.message ||
@@ -890,6 +919,115 @@ export default function StreakRouletteAdminPage({
                 </button>
               </div>
             ))}
+          </div>
+        )}
+      </div>
+
+      {/* Vales Top 10 de Temporada (Proteína / Recompensas) */}
+      <div className="rounded-2xl border border-zinc-200 bg-white p-5 space-y-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-black text-zinc-900 flex items-center gap-2">
+              <Gift className="h-4 w-4 text-[#E10600]" />
+              Vales Top 10 de Temporada ({seasonVouchers.length})
+            </h3>
+            <p className="text-[11px] text-zinc-500">
+              Premios emitidos al cerrar temporada. Canjea en recepción tras entregar la proteína.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={loadSeasonVouchers}
+            disabled={loadingVouchers}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-bold text-zinc-700 hover:border-zinc-400 cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingVouchers ? 'animate-spin' : ''}`} />
+            Actualizar vales
+          </button>
+        </div>
+
+        {seasonVouchers.length === 0 ? (
+          <p className="text-xs text-zinc-500 py-4 text-center">
+            {loadingVouchers
+              ? 'Cargando vales desde Supabase...'
+              : 'Aún no hay vales de Top 10 emitidos en este gimnasio.'}
+          </p>
+        ) : (
+          <div className="divide-y divide-zinc-200">
+            {seasonVouchers.map((v) => {
+              const isRedeemed = v.status === 'redeemed' || Boolean(v.redeemed_at);
+              const isBusy = redeemingVoucherId === v.id;
+              return (
+                <div
+                  key={v.id}
+                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 font-black text-zinc-900">
+                      <span className="rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 font-mono text-[10px] text-amber-800">
+                        {v.season_code || 'T01'}
+                      </span>
+                      <span className="font-mono text-[#E10600]">#{v.rank_position || 1}</span>
+                      <span className="truncate">{v.member_name || v.member_id}</span>
+                      <span className="rounded bg-orange-50 border border-orange-200 px-1.5 py-0.5 font-mono text-[10px] text-orange-700">
+                        🔥 {Number(v.streak_days) || 0}d
+                      </span>
+                    </div>
+                    <div className="text-zinc-600">
+                      {v.reward_label || 'Vale de Proteína — Top 10 Temporada'}
+                      {isRedeemed && v.redeemed_at ? (
+                        <span className="text-emerald-700 font-semibold">
+                          {' '}
+                          · Entregado ({formatRouletteScheduleDate(v.redeemed_at)})
+                          {v.delivered_by ? ` por ${v.delivered_by}` : ''}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase ${
+                        isRedeemed
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-amber-200 bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {isRedeemed ? 'Entregado' : 'Pendiente'}
+                    </span>
+                    {!isRedeemed && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          if (redeemingVoucherId) return;
+                          setRedeemingVoucherId(v.id);
+                          try {
+                            const res = await redeemSeasonVoucherInCloud({
+                              gymId,
+                              voucherId: v.id,
+                              deliveredBy: operatorName || 'Recepción',
+                            });
+                            if (res?.ok) {
+                              showStatus(true, res.message || 'Vale marcado como entregado ✓');
+                              await loadSeasonVouchers();
+                            } else {
+                              showStatus(false, res?.message || 'No se pudo canjear el vale.');
+                            }
+                          } finally {
+                            setRedeemingVoucherId('');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-600 px-3 py-1.5 text-xs font-black text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {isBusy ? 'Canjeando...' : 'Marcar entregado'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

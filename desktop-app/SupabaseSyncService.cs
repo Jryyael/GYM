@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.WebSockets;
 using System.Text;
@@ -77,6 +78,8 @@ namespace JsoRecepcion
                             if (parsed.baudRate <= 0) parsed.baudRate = 9600;
                             if (parsed.pulseMs <= 0) parsed.pulseMs = 350;
                             if (parsed.syncIntervalSeconds <= 0) parsed.syncIntervalSeconds = 10;
+                            if (string.IsNullOrWhiteSpace(parsed.TurnstileMode)) parsed.TurnstileMode = "serial";
+                            if (parsed.TurnstileIpPort <= 0) parsed.TurnstileIpPort = 80;
                             return parsed;
                         }
                     }
@@ -212,9 +215,12 @@ namespace JsoRecepcion
                 string gymFilterQuery = string.Equals(scope, "default", StringComparison.OrdinalIgnoreCase)
                     ? "gym_id=in.(default,black-horse)"
                     : ("gym_id=eq." + Uri.EscapeDataString(scope));
+                string fpGymFilterQuery = string.Equals(scope, "default", StringComparison.OrdinalIgnoreCase)
+                    ? "gym_id=in.(default,black-horse)"
+                    : ("gym_id=eq." + Uri.EscapeDataString(scope));
                 string colsWithAlt = "id,name,phone,gym_id,status,plan,expiry_date,streak,best_streak,last_checkin,photo_url,fingerprint_id,fingerprint_template,fingerprint_template_alt,updated_at";
                 string colsLegacy = "id,name,phone,gym_id,status,plan,expiry_date,streak,fingerprint_id,fingerprint_template,updated_at";
-                string url = restBase + "/members?select=" + colsWithAlt + "&" + gymFilterQuery + "&order=name.asc&limit=5000";
+                string url = restBase + "/members?select=" + colsWithAlt + "&" + gymFilterQuery + "&deleted_at=is.null&order=name.asc&limit=5000";
 
                 using HttpRequestMessage req = CreateRequest(HttpMethod.Get, url, key, null, null);
                 using HttpResponseMessage res = await http.SendAsync(req);
@@ -222,7 +228,7 @@ namespace JsoRecepcion
                 HttpResponseMessage fallbackAltRes = null;
                 if (!res.IsSuccessStatusCode)
                 {
-                    string legacyUrl = restBase + "/members?select=" + colsLegacy + "&" + gymFilterQuery + "&order=name.asc&limit=5000";
+                    string legacyUrl = restBase + "/members?select=" + colsLegacy + "&" + gymFilterQuery + "&deleted_at=is.null&order=name.asc&limit=5000";
                     using HttpRequestMessage reqLegacy = CreateRequest(HttpMethod.Get, legacyUrl, key, null, null);
                     fallbackAltRes = await http.SendAsync(reqLegacy);
                     activeRes = fallbackAltRes;
@@ -238,7 +244,7 @@ namespace JsoRecepcion
                 List<MemberCacheEntry> pulled = JsonSerializer.Deserialize<List<MemberCacheEntry>>(body, jsonOpts) ?? new List<MemberCacheEntry>();
                 if (pulled.Count == 0 && string.Equals(scope, "default", StringComparison.OrdinalIgnoreCase))
                 {
-                    string fallbackUrl = restBase + "/members?select=" + colsLegacy + "&order=name.asc&limit=5000";
+                    string fallbackUrl = restBase + "/members?select=" + colsLegacy + "&deleted_at=is.null&order=name.asc&limit=5000";
                     using HttpRequestMessage req2 = CreateRequest(HttpMethod.Get, fallbackUrl, key, null, null);
                     using HttpResponseMessage res2 = await http.SendAsync(req2);
                     if (res2.IsSuccessStatusCode)
@@ -254,7 +260,7 @@ namespace JsoRecepcion
                 try
                 {
                     string fpCols = "id,member_id,fingerprint_id,fingerprint_template,finger_label,updated_at";
-                    string fpUrl = restBase + "/member_fingerprints?select=" + fpCols + "&" + gymFilterQuery + "&limit=10000";
+                    string fpUrl = restBase + "/member_fingerprints?select=" + fpCols + "&" + fpGymFilterQuery + "&limit=10000";
                     using HttpRequestMessage fpReq = CreateRequest(HttpMethod.Get, fpUrl, key, null, null);
                     using HttpResponseMessage fpRes = await http.SendAsync(fpReq);
                     if (fpRes.IsSuccessStatusCode)
@@ -545,20 +551,69 @@ namespace JsoRecepcion
             try
             {
                 string validId = Guid.TryParse(uuid, out Guid g) ? g.ToString() : Guid.NewGuid().ToString();
-                var row = new Dictionary<string, object>
+                string resolvedGymId = string.IsNullOrWhiteSpace(gymId) ? "default" : gymId.Trim();
+                string resolvedName = string.IsNullOrWhiteSpace(memberName) ? "Socio" : memberName.Trim();
+                string resolvedMethod = string.IsNullOrWhiteSpace(method) ? "fingerprint" : method.Trim();
+                string resolvedCreated = string.IsNullOrWhiteSpace(createdIso) ? DateTime.UtcNow.ToString("o") : createdIso.Trim();
+
+                var rpcBody = new Dictionary<string, object>
                 {
-                    ["id"] = validId,
-                    ["member_id"] = memberId,
-                    ["member_name"] = string.IsNullOrWhiteSpace(memberName) ? "Socio" : memberName,
-                    ["gym_id"] = string.IsNullOrWhiteSpace(gymId) ? "default" : gymId,
-                    ["method"] = string.IsNullOrWhiteSpace(method) ? "fingerprint" : method,
-                    ["created_at"] = string.IsNullOrWhiteSpace(createdIso) ? DateTime.UtcNow.ToString("o") : createdIso
+                    ["p_checkin_id"] = validId,
+                    ["p_gym_id"] = resolvedGymId,
+                    ["p_member_id"] = memberId,
+                    ["p_member_name"] = resolvedName,
+                    ["p_method"] = resolvedMethod,
+                    ["p_created_at"] = resolvedCreated
                 };
-                string payload = JsonSerializer.Serialize(row);
-                string url = restBase + "/checkins?on_conflict=id";
-                using HttpRequestMessage req = CreateRequest(HttpMethod.Post, url, key, payload, "resolution=merge-duplicates,return=minimal");
-                using HttpResponseMessage res = await http.SendAsync(req);
-                return res.IsSuccessStatusCode;
+                string rpcPayload = JsonSerializer.Serialize(rpcBody);
+                string rpcUrl = restBase + "/rpc/rpc_register_verified_checkin";
+                using HttpRequestMessage rpcReq = CreateRequest(HttpMethod.Post, rpcUrl, key, rpcPayload, null);
+                using HttpResponseMessage rpcRes = await http.SendAsync(rpcReq);
+
+                bool uploadedOk = false;
+                if (rpcRes.IsSuccessStatusCode)
+                {
+                    uploadedOk = true;
+                }
+                else if (rpcRes.StatusCode == HttpStatusCode.NotFound)
+                {
+                    var row = new Dictionary<string, object>
+                    {
+                        ["id"] = validId,
+                        ["member_id"] = memberId,
+                        ["member_name"] = resolvedName,
+                        ["gym_id"] = resolvedGymId,
+                        ["method"] = resolvedMethod,
+                        ["created_at"] = resolvedCreated
+                    };
+                    string payload = JsonSerializer.Serialize(row);
+                    string url = restBase + "/checkins?on_conflict=id";
+                    using HttpRequestMessage req = CreateRequest(HttpMethod.Post, url, key, payload, "resolution=merge-duplicates,return=minimal");
+                    using HttpResponseMessage res = await http.SendAsync(req);
+                    uploadedOk = res.IsSuccessStatusCode;
+                }
+
+                if (uploadedOk)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            var bgBody = new Dictionary<string, object>
+                            {
+                                ["p_gym_id"] = resolvedGymId,
+                                ["p_member_id"] = memberId
+                            };
+                            string bgPayload = JsonSerializer.Serialize(bgBody);
+                            string bgUrl = restBase + "/rpc/rpc_on_member_checkin_background";
+                            using HttpRequestMessage bgReq = CreateRequest(HttpMethod.Post, bgUrl, key, bgPayload, null);
+                            using HttpResponseMessage bgRes = await http.SendAsync(bgReq);
+                        }
+                        catch { }
+                    });
+                }
+
+                return uploadedOk;
             }
             catch
             {

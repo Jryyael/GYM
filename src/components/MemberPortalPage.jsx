@@ -23,6 +23,7 @@ import {
   Dumbbell,
   ExternalLink,
   Flame,
+  Gift,
   HeartPulse,
   Home,
   Info,
@@ -76,6 +77,7 @@ import {
   fetchLiveMemberPortalSnapshot,
   fetchMemberEffectiveRoutineFromCloud,
   fetchMemberRecentWorkoutSessionsFromCloud,
+  fetchMemberSeasonVouchersFromCloud,
   fetchMembershipPlansFromCloud,
   fetchStreakRoulettesFromCloud,
   fetchWorkoutSessionsWallFromCloud,
@@ -234,6 +236,61 @@ const VIP_SKINS_OPTIONS = [
   { id: 'blood_crimson', label: 'Blood Crimson', badge: '🔥' },
   { id: 'black_horse_pro', label: 'Black Horse Pro', badge: '⚡' },
 ];
+
+const VIP_SKIN_THEME_MAP = {
+  gold_champion: {
+    id: 'gold_champion',
+    label: 'Campeón Dorado',
+    badgeIcon: '👑',
+    headerClass: 'border-amber-500/45 bg-gradient-to-r from-[#120F07]/95 via-[#0A0A0B]/95 to-[#0A0A0B]/95',
+    avatarRingClass: 'border-2 border-amber-300 ring-2 ring-amber-400/75 shadow-[0_0_16px_rgba(251,191,36,0.45)]',
+    avatarBgClass: 'bg-gradient-to-br from-amber-900/60 to-zinc-900',
+    nameClass: 'text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-white',
+    badgeClass: 'border-amber-400/60 bg-amber-500/20 text-amber-200',
+    pillClass: 'border-amber-400/60 bg-amber-500/15 text-amber-300',
+    cardClass: 'border-amber-400/60 bg-gradient-to-br from-[#191306] via-[#121215] to-[#121215] shadow-[0_0_25px_rgba(251,191,36,0.14)]',
+    showCrown: true,
+  },
+  obsidian_vip: {
+    id: 'obsidian_vip',
+    label: 'Obsidian VIP',
+    badgeIcon: '💎',
+    headerClass: 'border-slate-300/40 bg-gradient-to-r from-[#16181D]/95 via-[#0A0A0C]/95 to-[#09090B]/95',
+    avatarRingClass: 'border-2 border-slate-200 ring-2 ring-slate-400/70 shadow-[0_0_16px_rgba(226,232,240,0.35)]',
+    avatarBgClass: 'bg-gradient-to-br from-slate-700/60 to-zinc-950',
+    nameClass: 'text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-200 to-slate-400',
+    badgeClass: 'border-slate-300/50 bg-slate-500/20 text-slate-100',
+    pillClass: 'border-slate-300/50 bg-slate-500/15 text-slate-200',
+    cardClass: 'border-slate-300/45 bg-gradient-to-br from-[#17191F] via-[#101114] to-[#0B0B0D] shadow-[0_0_25px_rgba(226,232,240,0.12)]',
+    showCrown: false,
+  },
+  blood_crimson: {
+    id: 'blood_crimson',
+    label: 'Blood Crimson',
+    badgeIcon: '🔥',
+    headerClass: 'border-[#E10600]/60 bg-gradient-to-r from-[#220505]/95 via-[#110607]/95 to-[#0A0A0B]/95',
+    avatarRingClass: 'border-2 border-red-400 ring-2 ring-[#E10600]/80 shadow-[0_0_18px_rgba(225,6,0,0.55)]',
+    avatarBgClass: 'bg-gradient-to-br from-[#7F1D1D]/70 to-zinc-950',
+    nameClass: 'text-transparent bg-clip-text bg-gradient-to-r from-red-200 via-[#FF3B30] to-white',
+    badgeClass: 'border-[#E10600]/60 bg-[#E10600]/25 text-red-100',
+    pillClass: 'border-[#E10600]/55 bg-[#E10600]/20 text-red-200',
+    cardClass: 'border-[#E10600]/55 bg-gradient-to-br from-[#1E0707] via-[#140A0B] to-[#0E0E11] shadow-[0_0_25px_rgba(225,6,0,0.18)]',
+    showCrown: false,
+  },
+  black_horse_pro: {
+    id: 'black_horse_pro',
+    label: 'Black Horse Pro',
+    badgeIcon: '⚡',
+    headerClass: 'border-white/30 bg-gradient-to-r from-[#18181B]/95 via-[#0F0F12]/95 to-[#1F0707]/95',
+    avatarRingClass: 'border-2 border-white ring-2 ring-[#E10600]/75 shadow-[0_0_16px_rgba(255,255,255,0.28)]',
+    avatarBgClass: 'bg-gradient-to-br from-zinc-800 to-black',
+    nameClass: 'text-transparent bg-clip-text bg-gradient-to-r from-white via-zinc-100 to-red-400',
+    badgeClass: 'border-white/40 bg-zinc-800/80 text-white',
+    pillClass: 'border-white/35 bg-zinc-800/70 text-white',
+    cardClass: 'border-white/30 bg-gradient-to-br from-[#18181B] via-[#111114] to-[#1A0808] shadow-[0_0_25px_rgba(255,255,255,0.08)]',
+    showCrown: false,
+  },
+};
 
 const SWAP_EQUIPMENT_CHIPS = ['Todos', 'Mancuernas', 'Barra', 'Disco', 'Máquina', 'Polea', 'Peso Corporal'];
 
@@ -1091,6 +1148,7 @@ export default function MemberPortalPage({
   const [streakRoulettes, setStreakRoulettes] = useState(() =>
     Array.isArray(gymState?.streakRoulettes) ? gymState.streakRoulettes : []
   );
+  const [memberVouchers, setMemberVouchers] = useState([]);
   const [exitFeedback, setExitFeedback] = useState('');
 
   // Payment notice form state
@@ -1419,6 +1477,24 @@ export default function MemberPortalPage({
     athleticProfile.injuryZone,
     athleticProfile.injurySeverity,
   ]);
+
+  useEffect(() => {
+    if (!member?.id || !hasCloudPortal) {
+      setMemberVouchers([]);
+      return undefined;
+    }
+    let active = true;
+    fetchMemberSeasonVouchersFromCloud(member?.gym_id || gymId || 'default', member.id).then(
+      (res) => {
+        if (active && res?.ok && Array.isArray(res.vouchers)) {
+          setMemberVouchers(res.vouchers);
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [member?.id, member?.gym_id, gymId, hasCloudPortal]);
 
   const todayISO = getMexicoDateString();
   useEffect(() => {
@@ -5625,8 +5701,15 @@ export default function MemberPortalPage({
   const championSeasons = normalizeChampionSeasons(
     member?.champion_seasons || member?.championSeasons
   );
-  const isSeasonChampion =
-    championSeasons.length > 0 || String(member?.active_skin || '') === 'gold_champion';
+  const explicitActiveSkin = String(member?.active_skin || '').trim();
+  const resolvedSkinKey = VIP_SKIN_THEME_MAP[explicitActiveSkin]
+    ? explicitActiveSkin
+    : championSeasons.length > 0
+    ? 'gold_champion'
+    : '';
+  const activeVipSkinTheme = resolvedSkinKey ? VIP_SKIN_THEME_MAP[resolvedSkinKey] : null;
+  const isSeasonChampion = championSeasons.length > 0 || resolvedSkinKey === 'gold_champion';
+  const pendingSeasonVouchers = (memberVouchers || []).filter((v) => v && v.status === 'pending');
 
   const handleSelectVipSkin = async (skinId) => {
     if (!member?.id || isUpdatingSkin) return;
@@ -5765,8 +5848,8 @@ export default function MemberPortalPage({
       {/* Compact Sticky Top Bar */}
       <header
         className={`sticky top-0 z-30 border-b backdrop-blur-md ${
-          isSeasonChampion
-            ? 'border-amber-500/45 bg-gradient-to-r from-[#120F07]/95 via-[#0A0A0B]/95 to-[#0A0A0B]/95'
+          activeVipSkinTheme
+            ? activeVipSkinTheme.headerClass
             : 'border-zinc-800/90 bg-[#0A0A0B]/95'
         }`}
       >
@@ -5795,21 +5878,21 @@ export default function MemberPortalPage({
                   src={member.fotoUrl}
                   fallbackLabel={member?.nombre}
                   className={`h-9 w-9 rounded-full shrink-0 object-cover ${
-                    isSeasonChampion
-                      ? 'border-2 border-amber-300 ring-2 ring-amber-400/75 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+                    activeVipSkinTheme
+                      ? activeVipSkinTheme.avatarRingClass
                       : 'border border-zinc-700 group-hover:border-[#DC2626]'
                   }`}
                 />
               ) : (
                 <div
                   style={
-                    isSeasonChampion
+                    activeVipSkinTheme
                       ? undefined
                       : { borderColor: 'var(--brand-accent, #E10600)' }
                   }
                   className={`h-9 w-9 rounded-full flex items-center justify-center font-black text-xs text-white shrink-0 ${
-                    isSeasonChampion
-                      ? 'bg-gradient-to-br from-amber-900/60 to-zinc-900 border-2 border-amber-300 ring-2 ring-amber-400/75 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+                    activeVipSkinTheme
+                      ? `${activeVipSkinTheme.avatarBgClass} ${activeVipSkinTheme.avatarRingClass}`
                       : 'bg-zinc-900 border'
                   }`}
                 >
@@ -5838,9 +5921,7 @@ export default function MemberPortalPage({
               )}
               <div
                 className={`text-sm font-black truncate ${
-                  isSeasonChampion
-                    ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-white'
-                    : 'text-white'
+                  activeVipSkinTheme ? activeVipSkinTheme.nameClass : 'text-white'
                 }`}
               >
                 Hola, {firstName}
@@ -8565,6 +8646,25 @@ export default function MemberPortalPage({
             {/* Tarjeta Compacta Pase de Temporada (abre Modal con Ruleta Horizontal Top 100) */}
             <StreakRouletteWidget {...streakRouletteWidgetProps} />
 
+            {pendingSeasonVouchers.length > 0 && (
+              <div className="rounded-2xl border border-amber-400/60 bg-gradient-to-r from-amber-950/60 via-[#16120A] to-[#141417] p-3.5 space-y-1.5">
+                {pendingSeasonVouchers.map((v) => (
+                  <div key={v.id} className="flex items-start gap-2.5 text-xs">
+                    <Gift className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <div className="font-black text-amber-200">
+                        Vale de Proteína Top 10 pendiente — preséntalo en recepción
+                      </div>
+                      <div className="text-[11px] text-amber-100/80">
+                        Temporada {v.season_code || 'T01'} · Puesto #{v.rank_position || 1} ·{' '}
+                        {v.reward_label || 'Vale de Proteína — Top 10 Temporada'}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Selector Este Mes | Histórico debajo del Pase de Temporada y encima del Podio */}
             <div className="flex justify-center">
               <div className="inline-flex rounded-xl border border-zinc-800 bg-[#121215] p-1 text-xs font-bold">
@@ -8755,8 +8855,8 @@ export default function MemberPortalPage({
           <div className="space-y-4">
             <section
               className={`rounded-3xl border p-5 space-y-4 ${
-                isSeasonChampion
-                  ? 'border-amber-400/60 bg-gradient-to-br from-[#191306] via-[#121215] to-[#121215] shadow-[0_0_25px_rgba(251,191,36,0.14)]'
+                activeVipSkinTheme
+                  ? activeVipSkinTheme.cardClass
                   : 'border-zinc-800 bg-[#121215]'
               }`}
             >
@@ -8767,16 +8867,16 @@ export default function MemberPortalPage({
                       src={member.fotoUrl}
                       fallbackLabel={member?.nombre}
                       className={`h-16 w-16 rounded-2xl shrink-0 ${
-                        isSeasonChampion
-                          ? 'border-2 border-amber-300 ring-2 ring-amber-400/75 shadow-[0_0_18px_rgba(251,191,36,0.4)]'
+                        activeVipSkinTheme
+                          ? activeVipSkinTheme.avatarRingClass
                           : 'border border-zinc-700'
                       }`}
                     />
                   ) : (
                     <div
                       className={`h-16 w-16 rounded-2xl flex items-center justify-center font-black text-xl text-white shrink-0 ${
-                        isSeasonChampion
-                          ? 'bg-gradient-to-br from-amber-900/60 to-zinc-900 border-2 border-amber-300 ring-2 ring-amber-400/75 shadow-[0_0_18px_rgba(251,191,36,0.4)]'
+                        activeVipSkinTheme
+                          ? `${activeVipSkinTheme.avatarBgClass} ${activeVipSkinTheme.avatarRingClass}`
                           : 'bg-zinc-800 border border-zinc-700'
                       }`}
                     >
@@ -8795,9 +8895,7 @@ export default function MemberPortalPage({
                 <div className="min-w-0">
                   <h1
                     className={`text-lg font-black truncate ${
-                      isSeasonChampion
-                        ? 'text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-white'
-                        : 'text-white'
+                      activeVipSkinTheme ? activeVipSkinTheme.nameClass : 'text-white'
                     }`}
                   >
                     {member?.nombre}
@@ -8806,13 +8904,20 @@ export default function MemberPortalPage({
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                        isSeasonChampion
-                          ? 'border border-amber-400/60 bg-amber-500/15 text-amber-300'
+                        activeVipSkinTheme
+                          ? activeVipSkinTheme.pillClass
                           : 'bg-[#DC2626]/15 border border-[#DC2626]/40 text-red-300'
                       }`}
                     >
                       <Award className="h-3 w-3" /> {member?.objetivo || 'Fitness'} · {member?.nivel || 'Intermedio'}
                     </span>
+                    {activeVipSkinTheme && !isSeasonChampion && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-black ${activeVipSkinTheme.badgeClass}`}
+                      >
+                        {activeVipSkinTheme.badgeIcon} {activeVipSkinTheme.label}
+                      </span>
+                    )}
                     {isSeasonChampion && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/60 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-black text-amber-200">
                         <Crown className="h-3 w-3 text-amber-400 fill-amber-400" /> Campeón {championSeasons.join(' · ')}
@@ -8858,8 +8963,27 @@ export default function MemberPortalPage({
               </div>
             </section>
 
-            {/* Selector compacto de Skins VIP cuando el socio tiene > 1 skin desbloqueada */}
-            {Array.isArray(member?.unlocked_skins) && member.unlocked_skins.length > 1 && (
+            {pendingSeasonVouchers.length > 0 && (
+              <section className="rounded-3xl border border-amber-400/60 bg-gradient-to-r from-amber-950/60 via-[#16120A] to-[#141417] p-4 space-y-2">
+                {pendingSeasonVouchers.map((v) => (
+                  <div key={`prof-v-${v.id}`} className="flex items-start gap-2.5 text-xs">
+                    <Gift className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <div className="font-black text-amber-200">
+                        Vale de Proteína Top 10 pendiente — preséntalo en recepción
+                      </div>
+                      <div className="text-[11px] text-amber-100/80">
+                        Temporada {v.season_code || 'T01'} · Puesto #{v.rank_position || 1} ·{' '}
+                        {v.reward_label || 'Vale de Proteína — Top 10 Temporada'}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {/* Selector compacto de Skins VIP cuando el socio tiene skins desbloqueadas */}
+            {Array.isArray(member?.unlocked_skins) && member.unlocked_skins.length >= 1 && (
               <section className="rounded-3xl border border-amber-500/40 bg-[#141417] p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">

@@ -1367,6 +1367,86 @@ export async function autoCloseStaleMemberRoutineInCloud({
 /**
  * Registra asistencia por escaneo del QR del monitor en `public.checkins` evitando duplicados en el día.
  */
+export async function registerVerifiedCheckinRpc({
+  checkinId,
+  gymId = 'default',
+  memberId,
+  memberName = '',
+  method = 'fingerprint',
+  createdAt = null,
+}: {
+  checkinId?: string | null;
+  gymId?: string | null;
+  memberId: string;
+  memberName?: string | null;
+  method?: string | null;
+  createdAt?: string | null;
+}): Promise<{
+  ok: boolean;
+  data?: Record<string, any> | null;
+  streak?: number;
+  best_streak?: number;
+  already_checked_in_today?: boolean;
+  missingRpc?: boolean;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return {
+      ok: false,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      isNetworkError: !client,
+      message: 'Supabase no configurado o memberId faltante.',
+    };
+  }
+  const validUuid = ensureValidUuid(checkinId);
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  try {
+    const { data, error } = await client.rpc('rpc_register_verified_checkin', {
+      p_checkin_id: validUuid,
+      p_gym_id: canonicalGymId,
+      p_member_id: String(memberId),
+      p_member_name: memberName || String(memberId),
+      p_method: method || 'fingerprint',
+      p_created_at: createdAt || new Date().toISOString(),
+    });
+    if (error) {
+      const code = error.code || 'RPC_CHECKIN_ERROR';
+      const missingRpc =
+        code === 'PGRST202' ||
+        code === '42883' ||
+        /could not find the function|does not exist/i.test(error.message || '');
+      return {
+        ok: false,
+        missingRpc,
+        errorCode: code,
+        isNetworkError: isNetworkFailureError(code, error.message),
+        message: error.message,
+      };
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    return {
+      ok: true,
+      data: row && typeof row === 'object' ? row : null,
+      streak: row && row.streak !== undefined ? Number(row.streak) || 0 : undefined,
+      best_streak: row && row.best_streak !== undefined ? Number(row.best_streak) || 0 : undefined,
+      already_checked_in_today: Boolean(row?.already_checked_in_today),
+      message: 'Check-in verificado por RPC ✓',
+    };
+  } catch (err: any) {
+    const code = err?.code || 'NETWORK_ERROR';
+    const msg = err instanceof Error ? err.message : 'Error de red en rpc_register_verified_checkin.';
+    return {
+      ok: false,
+      errorCode: code,
+      isNetworkError: isNetworkFailureError(code, msg),
+      message: msg,
+    };
+  }
+}
+
 export async function registerMemberQrCheckinInCloud({
   memberId,
   memberName,
@@ -1382,6 +1462,8 @@ export async function registerMemberQrCheckinInCloud({
 }): Promise<{
   ok: boolean;
   alreadyCheckedIn?: boolean;
+  streak?: number;
+  best_streak?: number;
   checkin?: Record<string, any>;
   errorCode?: string;
   isNetworkError?: boolean;
@@ -1398,6 +1480,40 @@ export async function registerMemberQrCheckinInCloud({
   const todayStr = dateISO || getMexicoDateString();
   const nowIso = new Date().toISOString();
   const effectiveGymId = resolveCloudGymFilterId(memberSnapshot?.gym_id || gymId);
+  const checkinUuid = ensureValidUuid();
+
+  const rpcRes = await registerVerifiedCheckinRpc({
+    checkinId: checkinUuid,
+    gymId: effectiveGymId,
+    memberId,
+    memberName: memberName || 'Socio',
+    method: 'QR Monitor Recepción',
+    createdAt: nowIso,
+  });
+
+  if (rpcRes.ok) {
+    void triggerCheckinRoutineBackgroundRpc({
+      gymId: effectiveGymId,
+      memberId,
+    }).catch(() => {});
+    return {
+      ok: true,
+      alreadyCheckedIn: Boolean(rpcRes.already_checked_in_today),
+      streak: rpcRes.streak,
+      best_streak: rpcRes.best_streak,
+      checkin: {
+        id: checkinUuid,
+        gym_id: effectiveGymId,
+        member_id: memberId,
+        member_name: memberName || 'Socio',
+        method: 'QR Monitor Recepción',
+        created_at: nowIso,
+      },
+      message: rpcRes.already_checked_in_today
+        ? 'Ya registraste tu asistencia de hoy.'
+        : '✅ Check-in registrado con QR del gimnasio',
+    };
+  }
 
   try {
     const existingRes = await client
@@ -1570,7 +1686,15 @@ export async function upsertCheckinToCloud(
   checkin: Record<string, any>,
   gymStateOrConfig: Record<string, any> = {},
   memberSnapshot?: Record<string, any> | null
-): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message: string }> {
+): Promise<{
+  ok: boolean;
+  alreadyCheckedIn?: boolean;
+  streak?: number;
+  best_streak?: number;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
   const client = getSupabaseClient();
   if (!client) {
     return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
@@ -1579,12 +1703,44 @@ export async function upsertCheckinToCloud(
   const effectiveGymId = resolveCloudGymFilterId(
     checkin?.gym_id || memberSnapshot?.gym_id || gymStateOrConfig?.gymConfig?.gym_id || 'default'
   );
+  const resolvedMemberId = checkin?.memberId || checkin?.member_id || memberSnapshot?.id || null;
+  const resolvedMemberName =
+    checkin?.nombre || checkin?.member_name || memberSnapshot?.name || memberSnapshot?.nombre || 'Socio';
+  const resolvedMethod = checkin?.metodo || checkin?.method || 'Huella';
+  const validUuid = ensureValidUuid(checkin?.id);
+
+  if (resolvedMemberId) {
+    const rpcRes = await registerVerifiedCheckinRpc({
+      checkinId: validUuid,
+      gymId: effectiveGymId,
+      memberId: String(resolvedMemberId),
+      memberName: resolvedMemberName,
+      method: resolvedMethod,
+      createdAt: nowIso,
+    });
+    if (rpcRes.ok) {
+      void triggerCheckinRoutineBackgroundRpc({
+        gymId: effectiveGymId,
+        memberId: String(resolvedMemberId),
+      }).catch(() => {});
+      lastCloudSyncAt = nowIso;
+      lastCloudSyncError = '';
+      return {
+        ok: true,
+        alreadyCheckedIn: Boolean(rpcRes.already_checked_in_today),
+        streak: rpcRes.streak,
+        best_streak: rpcRes.best_streak,
+        message: `Check-in sincronizado en Supabase (${resolvedMemberName}).`,
+      };
+    }
+  }
+
   const row = {
-    id: ensureValidUuid(checkin?.id),
-    member_id: checkin?.memberId || checkin?.member_id || memberSnapshot?.id || null,
-    member_name: checkin?.nombre || checkin?.member_name || memberSnapshot?.name || memberSnapshot?.nombre || 'Socio',
+    id: validUuid,
+    member_id: resolvedMemberId,
+    member_name: resolvedMemberName,
     gym_id: effectiveGymId,
-    method: checkin?.metodo || checkin?.method || 'Huella',
+    method: resolvedMethod,
     created_at: nowIso,
   };
 
@@ -3554,6 +3710,165 @@ export async function spinStreakRouletteInCloud({
   }
 }
 
+export async function closeSeasonAndIssueRewardsRpc({
+  gymId = 'default',
+  seasonCode,
+  rouletteId = null,
+  rank1MemberId = null,
+  top10Members = [],
+  rewardLabel = 'Vale de Proteína — Top 10 Temporada',
+}: {
+  gymId?: string;
+  seasonCode: string;
+  rouletteId?: string | null;
+  rank1MemberId?: string | null;
+  top10Members?: Array<{ id: string; name: string; streak: number }>;
+  rewardLabel?: string;
+}): Promise<{
+  ok: boolean;
+  data?: Record<string, any> | null;
+  errorCode?: string;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_close_season_and_issue_rewards', {
+      p_gym_id: resolveCanonicalGymId(gymId),
+      p_season_code: String(seasonCode || 'T01').trim().toUpperCase(),
+      p_roulette_id: rouletteId && isValidUuid(rouletteId) ? String(rouletteId) : null,
+      p_rank1_member_id: rank1MemberId ? String(rank1MemberId) : null,
+      p_top10_members: Array.isArray(top10Members) ? top10Members : [],
+      p_reward_label: String(rewardLabel || 'Vale de Proteína — Top 10 Temporada').trim(),
+    });
+    if (error) {
+      return { ok: false, errorCode: error.code, message: error.message };
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    return { ok: true, data: row && typeof row === 'object' ? row : null };
+  } catch (err: any) {
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error cerrando temporada en Supabase.',
+    };
+  }
+}
+
+export async function fetchSeasonVouchersFromCloud(
+  gymId = 'default',
+  seasonCode: string | null = null
+): Promise<{
+  ok: boolean;
+  vouchers: Record<string, any>[];
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, vouchers: [] };
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  try {
+    let query = client
+      .from('season_reward_vouchers')
+      .select('*')
+      .eq('gym_id', canonicalGymId);
+    if (seasonCode && String(seasonCode).trim()) {
+      query = query.eq('season_code', String(seasonCode).trim().toUpperCase());
+    }
+    const { data, error } = await query
+      .order('created_at', { ascending: false })
+      .order('rank_position', { ascending: true })
+      .limit(500);
+    if (error) {
+      return { ok: false, vouchers: [], message: error.message };
+    }
+    return { ok: true, vouchers: Array.isArray(data) ? data : [] };
+  } catch (err: any) {
+    return {
+      ok: false,
+      vouchers: [],
+      message: err instanceof Error ? err.message : 'Error cargando vales de temporada.',
+    };
+  }
+}
+
+export async function fetchMemberSeasonVouchersFromCloud(
+  gymId = 'default',
+  memberId: string
+): Promise<{
+  ok: boolean;
+  vouchers: Record<string, any>[];
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) return { ok: false, vouchers: [] };
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  try {
+    const { data, error } = await client
+      .from('season_reward_vouchers')
+      .select('*')
+      .eq('gym_id', canonicalGymId)
+      .eq('member_id', String(memberId))
+      .order('created_at', { ascending: false })
+      .limit(50);
+    if (error) {
+      return { ok: false, vouchers: [], message: error.message };
+    }
+    return { ok: true, vouchers: Array.isArray(data) ? data : [] };
+  } catch (err: any) {
+    return {
+      ok: false,
+      vouchers: [],
+      message: err instanceof Error ? err.message : 'Error cargando vales del socio.',
+    };
+  }
+}
+
+export async function redeemSeasonVoucherInCloud({
+  gymId = 'default',
+  voucherId,
+  deliveredBy = 'Recepción',
+}: {
+  gymId?: string;
+  voucherId: string;
+  deliveredBy?: string;
+}): Promise<{
+  ok: boolean;
+  data?: Record<string, any> | null;
+  message?: string;
+}> {
+  const cleanId = String(voucherId || '').trim();
+  if (!isValidUuid(cleanId)) {
+    return { ok: false, message: 'ID de vale inválido.' };
+  }
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, message: 'Supabase no configurado.' };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_redeem_season_voucher', {
+      p_gym_id: resolveCanonicalGymId(gymId),
+      p_voucher_id: cleanId,
+      p_delivered_by: String(deliveredBy || 'Recepción').trim() || 'Recepción',
+    });
+    if (error) {
+      return { ok: false, message: error.message };
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    return {
+      ok: true,
+      data: row && typeof row === 'object' ? row : null,
+      message: 'Vale entregado y marcado como canjeado ✓',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error canjeando vale en Supabase.',
+    };
+  }
+}
+
 export async function closeSeasonAndCrownChampionInCloud({
   roulette,
   top100Participants = [],
@@ -3578,7 +3893,35 @@ export async function closeSeasonAndCrownChampionInCloud({
   }
 
   const seasonCode = String(roulette?.season_label || 'T01').trim().toUpperCase() || 'T01';
+  const top10Members = safeTop100.slice(0, 10).map((p: any) => ({
+    id: String(p?.id || ''),
+    name: String(p?.nombre || p?.name || 'Socio').trim(),
+    streak: Number(p?.streak ?? p?.rachaActual ?? 0) || 0,
+  }));
+  const resolvedRank1Id = rank1Member?.id
+    ? String(rank1Member.id)
+    : safeTop100[0]?.id
+    ? String(safeTop100[0].id)
+    : null;
+
   let updatedRank1Member: Record<string, any> | null = null;
+
+  if (getSupabaseClient()) {
+    const closeRpcRes = await closeSeasonAndIssueRewardsRpc({
+      gymId,
+      seasonCode,
+      rouletteId: roulette?.id || null,
+      rank1MemberId: resolvedRank1Id,
+      top10Members,
+      rewardLabel: 'Vale de Proteína — Top 10 Temporada',
+    });
+    if (!closeRpcRes.ok && closeRpcRes.errorCode && closeRpcRes.errorCode !== 'PGRST202' && closeRpcRes.errorCode !== '42883') {
+      return {
+        ok: false,
+        message: closeRpcRes.message || 'No se pudo cerrar la temporada en Supabase.',
+      };
+    }
+  }
 
   if (rank1Member?.id) {
     const today = new Date();
@@ -3602,6 +3945,9 @@ export async function closeSeasonAndCrownChampionInCloud({
       ])
     );
 
+    const prevSkins = Array.isArray(rank1Member.unlocked_skins) ? rank1Member.unlocked_skins : [];
+    const mergedSkins = Array.from(new Set([...prevSkins, 'gold_champion']));
+
     const prevRec =
       rank1Member.recommendations && typeof rank1Member.recommendations === 'object'
         ? rank1Member.recommendations
@@ -3615,15 +3961,13 @@ export async function closeSeasonAndCrownChampionInCloud({
       estado: 'Activo',
       champion_seasons: mergedSeasons,
       championSeasons: mergedSeasons,
+      unlocked_skins: mergedSkins,
+      active_skin: rank1Member.active_skin || 'gold_champion',
       recommendations: {
         ...prevRec,
         champion_seasons: mergedSeasons,
       },
     };
-
-    if (getSupabaseClient()) {
-      await upsertMemberToCloud(updatedRank1Member, gymConfig).catch(() => null);
-    }
   }
 
   const spinRes = await spinStreakRouletteInCloud({

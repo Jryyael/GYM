@@ -19,6 +19,7 @@ namespace JsoRecepcion
         private readonly SupabaseSyncService syncService;
         private readonly FingerprintService fingerprint;
         private readonly AppConfig config;
+        private readonly ITurnstileAdapter turnstileAdapter;
         private readonly System.Windows.Forms.Timer cloudSyncTimer;
         private readonly System.Windows.Forms.Timer realtimeSyncDebounceTimer;
         private readonly System.Windows.Forms.Timer offlineFlushTimer;
@@ -44,6 +45,9 @@ namespace JsoRecepcion
 
             syncService = new SupabaseSyncService();
             config = syncService.GetConfig();
+            turnstileAdapter = string.Equals(config.TurnstileMode, "ip_facial", StringComparison.OrdinalIgnoreCase)
+                ? (ITurnstileAdapter)new IpFaceTurnstileAdapter(config)
+                : new SerialTurnstileAdapter(config.comPort);
             fingerprint = new FingerprintService();
 
             webView = new WebView2
@@ -555,11 +559,7 @@ namespace JsoRecepcion
         private async Task ExecuteTurnstileAsync(string port, int baud, int pulse, string cmd, string reqId)
         {
             string targetPortCfg = string.IsNullOrWhiteSpace(port) ? config.comPort : port;
-            SerialPulseResult res = await Task.Run(() =>
-            {
-                string resolvedPort = TurnstileSerialService.ResolveComPort(targetPortCfg);
-                return TurnstileSerialService.OpenTurnstile(resolvedPort, baud, pulse, cmd);
-            });
+            SerialPulseResult res = await turnstileAdapter.OpenGateAsync(targetPortCfg, baud, pulse, cmd);
             if (res.Ok)
             {
                 turnstilePortBusy = false;
