@@ -51,8 +51,10 @@ export function getMexicoTimeHHMM(date = new Date()) {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
+      hourCycle: 'h23',
     }).formatToParts(d);
-    const hh = parts.find((p) => p.type === 'hour')?.value || '12';
+    const rawHh = parts.find((p) => p.type === 'hour')?.value || '12';
+    const hh = rawHh === '24' ? '00' : rawHh;
     const mm = parts.find((p) => p.type === 'minute')?.value || '00';
     return `${hh}:${mm}`;
   } catch {
@@ -60,6 +62,41 @@ export function getMexicoTimeHHMM(date = new Date()) {
     const mm = String(d.getMinutes()).padStart(2, '0');
     return `${hh}:${mm}`;
   }
+}
+
+export function getMexicoDateTimeParts(inputDate = new Date()) {
+  if (typeof inputDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(inputDate.trim())) {
+    return { fecha: inputDate.trim(), hora: '00:00' };
+  }
+  const parsed = inputDate instanceof Date ? inputDate : new Date(inputDate);
+  const d = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: MEXICO_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      hourCycle: 'h23',
+    }).formatToParts(d);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    const rawHh = parts.find((p) => p.type === 'hour')?.value || '00';
+    const hh = rawHh === '24' ? '00' : rawHh;
+    const mm = parts.find((p) => p.type === 'minute')?.value || '00';
+    if (y && m && day) {
+      return { fecha: `${y}-${m}-${day}`, hora: `${hh}:${mm}` };
+    }
+  } catch {
+    // Fallback below
+  }
+  return {
+    fecha: getMexicoDateString(d) || getMexicoDateString(new Date()),
+    hora: getMexicoTimeHHMM(d),
+  };
 }
 
 export function toISODate(date = new Date()) {

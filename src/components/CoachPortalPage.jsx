@@ -33,7 +33,7 @@ import { filterCollectionByGymId } from '../services/gymApi';
 import {
   authenticateCoachPortalInSupabase,
   computeCoachTutorialVisibility,
-  decrementGymProductsStockInCloud,
+  ensureValidUuid,
   fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
   fetchGymMachinesFromCloud,
@@ -42,6 +42,7 @@ import {
   fetchProductsFromCloud,
   isSupabaseConfigured,
   pullGymDataFromCloud,
+  recordPosSaleAtomicInCloud,
   reportMachineFaultInCloud,
   resolveCoachRequestInCloud,
   touchCoachFirstLoginInCloud,
@@ -816,7 +817,9 @@ export default function CoachPortalPage({
         0
       );
       const concept = posCart.map((it) => `${it.qty}x ${it.nombre}`).join(', ');
-      const txRes = await upsertGymTransactionToCloud({
+      const txId = ensureValidUuid();
+      const txRes = await recordPosSaleAtomicInCloud({
+        id: txId,
         gym_id: gymId,
         type: 'pos',
         concept: `POS Móvil (${coachSession?.name || 'Staff'}): ${concept}`,
@@ -826,12 +829,12 @@ export default function CoachPortalPage({
         member_name: posSelectedMember?.nombre || posSelectedMember?.name || null,
         collected_by_name: coachSession?.name || coachSession?.nombre || 'Staff',
         collected_by_role: roleType === 'receptionist' ? 'receptionist' : 'coach',
+        items: posCart,
       });
       if (!txRes.ok) {
         setPosNotice(`Error registrando venta en gym_transactions: ${txRes.message}`);
         return;
       }
-      await decrementGymProductsStockInCloud(posCart);
       const freshProds = await fetchProductsFromCloud(gymId);
       if (freshProds?.ok) setRemoteProducts(freshProds.products);
       setPosCart([]);

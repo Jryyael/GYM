@@ -16,7 +16,7 @@ import {
 } from '../services/accessHardwareService';
 import { getTurnstileBadgeInfo } from '../services/gymApi';
 import { loadHardwareConfig } from '../services/hardwareConfigStore';
-import { enrichMember, normalizeText } from '../utils/memberEnrich';
+import { enrichMember, getMexicoDateTimeParts, normalizeText } from '../utils/memberEnrich';
 import { formatTimeNow } from '../utils/storage';
 import SafeImage from '../components/SafeImage';
 import {
@@ -752,7 +752,7 @@ export default function TurnstilePage({
                 const isAllowed = log?.permitido !== false && log?.allowed !== false;
                 const who = log?.socioNombre || log?.member_name || log?.memberNombre || 'Socio';
                 const timeStr =
-                  log?.hora || (log?.timestamp ? String(log.timestamp).slice(11, 16) : '');
+                  log?.hora || (log?.timestamp ? getMexicoDateTimeParts(log.timestamp).hora : '');
                 const methodStr = log?.metodo || log?.method || 'Puerta';
                 const detailStr = log?.detalle || log?.resultado || '';
                 const logMemberId = log?.memberId || log?.socioId || log?.member_id;

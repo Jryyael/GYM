@@ -272,6 +272,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     let totalTransfer = 0;
     const byGym = new Map();
     for (const tx of transactions) {
+      if (tx?.is_cancelled === true) continue;
       const amt = Number(tx?.amount) || 0;
       const gid = String(tx?.gym_id || 'default');
       const tipo = String(tx?.type || 'membership').toLowerCase();
@@ -1356,16 +1357,18 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
 
             <div className="rounded-2xl border border-zinc-800 bg-[#141417] divide-y divide-zinc-800 max-h-96 overflow-y-auto">
               {transactions.slice(0, 60).map((tx) => (
-                <div key={tx.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+                <div key={tx.id} className={`px-4 py-2.5 flex items-center justify-between gap-2 text-xs ${tx?.is_cancelled ? 'opacity-50' : ''}`}>
                   <div className="min-w-0">
-                    <div className="font-bold text-white truncate">{tx.concept}</div>
+                    <div className={`font-bold truncate ${tx?.is_cancelled ? 'line-through text-zinc-400' : 'text-white'}`}>
+                      {tx.concept}{tx?.is_cancelled ? ' (Anulada)' : ''}
+                    </div>
                     <div className="text-[11px] font-mono text-zinc-400">
                       {gymNameById.get(tx.gym_id) || tx.gym_id} · {tx.payment_method}
                       {tx.collected_by_name ? ` · Cobró: ${tx.collected_by_name}` : ''} ·{' '}
                       {String(tx.created_at || '').slice(0, 16).replace('T', ' ')}
                     </div>
                   </div>
-                  <span className="font-mono font-black text-white shrink-0">
+                  <span className={`font-mono font-black shrink-0 ${tx?.is_cancelled ? 'line-through text-zinc-500' : 'text-white'}`}>
                     {formatMXN(tx.amount)}
                   </span>
                 </div>

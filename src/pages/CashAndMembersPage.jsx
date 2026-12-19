@@ -49,6 +49,7 @@ import {
   computeMembershipExpiryISO,
   enrichMember,
   getMexicoDateString,
+  getMexicoDateTimeParts,
   normalizeMembershipPlans,
   normalizeText,
   resolveAdminMemberCardStatus,
@@ -1781,7 +1782,7 @@ export default function CashAndMembersPage({
                       log?.socioNombre || log?.member_name || log?.memberNombre || 'Socio';
                     const timeStr =
                       log?.hora ||
-                      (log?.timestamp ? String(log.timestamp).slice(11, 16) : '');
+                      (log?.timestamp ? getMexicoDateTimeParts(log.timestamp).hora : '');
                     const methodStr = log?.metodo || log?.method || 'Puerta';
                     return (
                       <div

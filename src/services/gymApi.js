@@ -1105,6 +1105,7 @@ export function closeShiftCut(state, options = {}) {
 
   const cut = {
     id: `COR-${Date.now().toString().slice(-4)}`,
+    cloudShiftId: state.cashShiftSession?.cloudShiftId || null,
     gym_id: gymId,
     fechaISO: dateStr,
     fecha: `${dateStr} · Cierre ${timeStr} · ${turno}`,
@@ -1200,7 +1201,7 @@ export function closeShiftCut(state, options = {}) {
 
 export function openCashRegisterShift(
   state,
-  { turno = detectShiftFromDate(), fondoInicialMXN = 500 } = {}
+  { turno = detectShiftFromDate(), fondoInicialMXN = 500, cloudShiftId = null } = {}
 ) {
   const cleanShift = normalizeShiftLabel(turno) || detectShiftFromDate();
   const fondo = Math.max(0, Math.round(Number(fondoInicialMXN) || 0));
@@ -1208,6 +1209,7 @@ export function openCashRegisterShift(
   const nowIso = new Date().toISOString();
   const todayStr = toISODate();
   const hora24 = formatShortTimeNow();
+  const resolvedShiftId = cloudShiftId || ensureValidUuid();
 
   return {
     state: {
@@ -1215,6 +1217,7 @@ export function openCashRegisterShift(
       currentShift: cleanShift,
       cashShiftSession: {
         isOpen: true,
+        cloudShiftId: resolvedShiftId,
         turno: cleanShift,
         fondoInicialMXN: fondo,
         trabajadorId: activeUser.id,
@@ -1234,7 +1237,7 @@ export function openCashRegisterShift(
   };
 }
 
-export function completePosSale(state, { items, method = 'Efectivo' }) {
+export function completePosSale(state, { items, method = 'Efectivo', txId = null }) {
   assertCashRegisterOpen(state);
   if (!Array.isArray(items) || items.length === 0) {
     throw new Error('El ticket está vacío.');
@@ -1299,8 +1302,10 @@ export function completePosSale(state, { items, method = 'Efectivo' }) {
 
   if (normalizedCatalogItems.length > 0) {
     const summaryText = normalizedCatalogItems.map((i) => `${i.qty}× ${i.nombre}`).join(', ');
+    const resolvedPosTxId = txId ? String(txId) : `TRX-${stampBase}P`;
     const posTrx = {
-      id: `TRX-${stampBase}P`,
+      id: resolvedPosTxId,
+      ...(txId ? { cloudId: resolvedPosTxId } : {}),
       gym_id: gymId,
       fecha: today,
       hora: timeNow,

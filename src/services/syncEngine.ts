@@ -22,6 +22,7 @@ import {
 } from '../utils/storage.js';
 import {
   getMexicoDateString,
+  getMexicoDateTimeParts,
   getMexicoTimeHHMM,
   normalizeGymSchedules,
   normalizeMembershipPlans,
@@ -1049,7 +1050,7 @@ export async function saveMemberBiometricsToCloud({
   const roundedCm = Math.round(numCm);
   const heightM = roundedCm / 100;
   const bmi = Math.round((roundedKg / (heightM * heightM)) * 10) / 10;
-  const dateISO = fecha || new Date().toISOString().slice(0, 10);
+  const dateISO = fecha || getMexicoDateString();
   const nowIso = new Date().toISOString();
 
   const baseList = Array.isArray(existingHistory) ? existingHistory : [];
@@ -1499,7 +1500,7 @@ export async function closeShiftResetCloudOccupancyAndRoutines(
   const client = getSupabaseClient();
   if (!client) return { ok: false, updatedCount: 0, errorCode: 'NO_SUPABASE_CLIENT' };
   const nowIso = new Date().toISOString();
-  const todayStr = nowIso.slice(0, 10);
+  const todayStr = getMexicoDateTimeParts(nowIso).fecha;
   const scopeGymId = resolveCloudGymFilterId(gymId);
 
   // Limpiar slots activos obsoletos en el Radar en Vivo al cerrar turno (no bloqueante)
@@ -2603,6 +2604,192 @@ export async function fetchGymTransactionsFromCloud(gymId?: string): Promise<{
   }
 }
 
+export async function recordPosSaleAtomicInCloud(payload: Record<string, any>): Promise<{
+  ok: boolean;
+  transaction?: Record<string, any>;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  const txId = ensureValidUuid(payload?.id || payload?.txId);
+  const canonicalGymId = resolveCanonicalGymId(payload?.gym_id || payload?.gymId || 'default');
+  const rawItems = Array.isArray(payload?.items) ? payload.items : [];
+  const normalizedItems = rawItems
+    .map((it: any) => {
+      const rawPid = String(it?.product_id || it?.productId || it?.id || '').trim();
+      if (!rawPid) return null;
+      const resolvedPid = isValidUuid(rawPid)
+        ? rawPid
+        : deterministicUuidFromKey(`${canonicalGymId}:${rawPid}`);
+      const quantity = Math.max(1, Math.round(Number(it?.quantity ?? it?.qty ?? 1) || 1));
+      const unitPrice = Math.max(0, Number(it?.unit_price ?? it?.precioMXN ?? it?.price ?? 0) || 0);
+      return {
+        product_id: resolvedPid,
+        name: String(it?.name || it?.nombre || 'Producto').trim(),
+        quantity,
+        unit_price: unitPrice,
+      };
+    })
+    .filter(Boolean);
+
+  const amountVal = Math.max(0, Number(payload?.amount ?? payload?.totalMXN ?? 0) || 0);
+  const conceptVal = String(payload?.concept || payload?.concepto || 'Venta POS Mostrador').trim();
+  const paymentMethod = String(
+    payload?.payment_method || payload?.metodo || payload?.method || 'Efectivo'
+  ).trim();
+  const createdAtIso = payload?.created_at || payload?.updated_at || new Date().toISOString();
+  const shiftId =
+    payload?.shift_id && isValidUuid(payload.shift_id) ? String(payload.shift_id) : null;
+
+  if (!client) {
+    return {
+      ok: false,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      message: 'Supabase no configurado.',
+    };
+  }
+
+  try {
+    const { data, error } = await client.rpc('rpc_record_pos_sale', {
+      p_tx_id: txId,
+      p_gym_id: canonicalGymId,
+      p_type: String(payload?.type || payload?.tipo || 'pos').trim(),
+      p_concept: conceptVal,
+      p_amount: amountVal,
+      p_payment_method: paymentMethod,
+      p_member_id: payload?.member_id || payload?.memberId ? String(payload.member_id || payload.memberId) : null,
+      p_member_name: String(payload?.member_name || payload?.memberNombre || '').trim() || null,
+      p_collected_by_name: String(
+        payload?.collected_by_name || payload?.collectedByName || payload?.trabajadorNombre || ''
+      ).trim() || null,
+      p_collected_by_role: String(
+        payload?.collected_by_role || payload?.collectedByRole || payload?.trabajadorRol || ''
+      ).trim() || null,
+      p_shift_id: shiftId,
+      p_items: normalizedItems,
+      p_created_at: createdAtIso,
+    });
+
+    if (error) {
+      const missingRpc =
+        error.code === 'PGRST202' ||
+        error.code === '42883' ||
+        /could not find the function|does not exist/i.test(error.message || '');
+      if (missingRpc) {
+        const txFallback = await upsertGymTransactionToCloud({
+          id: txId,
+          gym_id: canonicalGymId,
+          type: String(payload?.type || payload?.tipo || 'pos').trim(),
+          concept: conceptVal,
+          amount: amountVal,
+          payment_method: paymentMethod,
+          member_id: payload?.member_id || payload?.memberId || null,
+          member_name: payload?.member_name || payload?.memberNombre || null,
+          collected_by_name: payload?.collected_by_name || payload?.collectedByName || null,
+          collected_by_role: payload?.collected_by_role || payload?.collectedByRole || null,
+          created_at: createdAtIso,
+        });
+        if (rawItems.length > 0) {
+          await decrementGymProductsStockInCloud(rawItems, canonicalGymId);
+        }
+        return txFallback;
+      }
+      return {
+        ok: false,
+        errorCode: error.code || 'RPC_POS_SALE_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    return {
+      ok: true,
+      transaction: row && typeof row === 'object' ? row : { id: txId, gym_id: canonicalGymId, amount: amountVal },
+      message: 'Venta POS atómica registrada en Supabase ✓',
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error registrando venta POS.';
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+export async function cancelPosSaleInCloud({
+  gymId = 'default',
+  txId,
+  cancelledBy = 'Admin',
+  reason = 'Anulación desde Caja',
+  fallbackItems = [],
+}: {
+  gymId?: string;
+  txId: string;
+  cancelledBy?: string;
+  reason?: string;
+  fallbackItems?: Array<Record<string, any>>;
+}): Promise<{
+  ok: boolean;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const cleanTxId = String(txId || '').trim();
+  if (!isValidUuid(cleanTxId)) {
+    return { ok: true, message: 'Venta local anulada.' };
+  }
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', isNetworkError: true, message: 'Supabase no configurado.' };
+  }
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  const normalizedFallbackItems = (Array.isArray(fallbackItems) ? fallbackItems : [])
+    .map((it: any) => {
+      const rawPid = String(it?.product_id || it?.productId || it?.id || '').trim();
+      if (!rawPid) return null;
+      const resolvedPid = isValidUuid(rawPid)
+        ? rawPid
+        : deterministicUuidFromKey(`${canonicalGymId}:${rawPid}`);
+      const quantity = Math.max(1, Math.round(Number(it?.quantity ?? it?.qty ?? it?.cantidad ?? 1) || 1));
+      return {
+        product_id: resolvedPid,
+        quantity,
+      };
+    })
+    .filter(Boolean);
+
+  try {
+    const { error } = await client.rpc('rpc_cancel_pos_sale', {
+      p_gym_id: canonicalGymId,
+      p_tx_id: cleanTxId,
+      p_cancelled_by: String(cancelledBy || 'Admin').trim() || 'Admin',
+      p_reason: String(reason || 'Anulación desde Caja').trim(),
+      p_fallback_items: normalizedFallbackItems,
+    });
+    if (error) {
+      return {
+        ok: false,
+        errorCode: error.code || 'RPC_CANCEL_POS_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+    return { ok: true, message: 'Venta anulada y stock restaurado en Supabase ✓' };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error anulando venta en Supabase.';
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
 /**
  * Envía una operación individual hacia Supabase usando únicamente tablas reales.
  */
@@ -2716,7 +2903,7 @@ export async function pushOperationToSupabase(
     const activeUserSnap = gymState?.users?.find((u: any) => u?.id === gymState?.activeUserId) || gymState?.activeUser || {};
     const collectorName = String(payload?.collected_by_name || payload?.collectedByName || activeUserSnap?.nombre || '').trim() || null;
     const collectorRole = String(payload?.collected_by_role || payload?.collectedByRole || activeUserSnap?.rol || '').trim() || null;
-    const txRes = await upsertGymTransactionToCloud({
+    return recordPosSaleAtomicInCloud({
       id: payload?.id,
       gym_id: payload?.gym_id || gymState?.gymConfig?.gym_id,
       type: 'pos',
@@ -2727,15 +2914,53 @@ export async function pushOperationToSupabase(
       member_name: payload?.memberNombre || payload?.member_name || null,
       collected_by_name: collectorName,
       collected_by_role: collectorRole,
+      shift_id: payload?.shift_id || gymState?.cashShiftSession?.cloudShiftId || null,
+      items: Array.isArray(payload?.items) ? payload.items : [],
       created_at: payload?.updated_at || new Date().toISOString(),
     });
-    if (Array.isArray(payload?.items) && payload.items.length > 0) {
-      await decrementGymProductsStockInCloud(
-        payload.items,
-        payload?.gym_id || gymState?.gymConfig?.gym_id || 'default'
-      );
-    }
-    return txRes;
+  }
+
+  if (type === 'CANCEL_POS_SALE') {
+    return cancelPosSaleInCloud({
+      gymId: payload?.gym_id || gymState?.gymConfig?.gym_id || 'default',
+      txId: payload?.txId || payload?.id,
+      cancelledBy: payload?.cancelledBy || 'Admin',
+      reason: payload?.reason || 'Anulación desde Caja',
+      fallbackItems: Array.isArray(payload?.fallbackItems) ? payload.fallbackItems : [],
+    });
+  }
+
+  if (type === 'CANCEL_EXPENSE') {
+    return deleteGymExpenseInCloud(
+      payload?.expenseId || payload?.id,
+      payload?.gym_id || gymState?.gymConfig?.gym_id || 'default',
+      payload?.cancelledBy || 'Admin'
+    );
+  }
+
+  if (type === 'OPEN_CASH_SHIFT') {
+    return openCashShiftInCloud({
+      gymId: payload?.gymId || payload?.gym_id || gymState?.gymConfig?.gym_id || 'default',
+      openedByName: payload?.openedByName || 'Recepción',
+      openedByRole: payload?.openedByRole || 'Staff',
+      openedById: payload?.openedById || null,
+      shiftLabel: payload?.shiftLabel || 'Matutino',
+      openingAmount: Number(payload?.openingAmount ?? 0) || 0,
+      shiftId: payload?.shiftId || payload?.id,
+    });
+  }
+
+  if (type === 'CLOSE_CASH_SHIFT') {
+    return closeCashShiftInCloud({
+      gymId: payload?.gymId || payload?.gym_id || gymState?.gymConfig?.gym_id || 'default',
+      shiftId: payload?.shiftId || null,
+      closingAmount: payload?.closingAmount ?? null,
+      closedByName: payload?.closedByName || 'Recepción',
+      waterCountRemaining: payload?.waterCountRemaining ?? null,
+      closedWithoutCount: Boolean(payload?.closedWithoutCount),
+      notes: payload?.notes || '',
+      summaryJson: payload?.summaryJson || {},
+    });
   }
 
   if (type === 'REGISTER_EXPENSE') {
@@ -3564,13 +3789,28 @@ export async function fetchGymExpensesFromCloud(gymId = 'default'): Promise<{
   }
   const canonicalGymId = resolveCanonicalGymId(gymId);
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('gym_expenses')
       .select('*')
       .eq('gym_id', canonicalGymId)
+      .eq('is_cancelled', false)
       .order('expense_date', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(2000);
+    if (
+      error &&
+      (error.code === 'PGRST204' || error.code === '42703' || /is_cancelled/i.test(error.message || ''))
+    ) {
+      const retry = await client
+        .from('gym_expenses')
+        .select('*')
+        .eq('gym_id', canonicalGymId)
+        .order('expense_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(2000);
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) {
       return {
         ok: error.code === '42P01' || error.code === 'PGRST205',
@@ -3581,7 +3821,7 @@ export async function fetchGymExpensesFromCloud(gymId = 'default'): Promise<{
     }
     return {
       ok: true,
-      expenses: Array.isArray(data) ? data : [],
+      expenses: Array.isArray(data) ? data.filter((e: any) => e?.is_cancelled !== true) : [],
     };
   } catch (err: any) {
     return {
@@ -3604,6 +3844,7 @@ export async function upsertGymExpenseInCloud(
 }> {
   const client = getSupabaseClient();
   const nowIso = new Date().toISOString();
+  const mexToday = getMexicoDateTimeParts(nowIso).fecha;
   const canonicalGymId = resolveCanonicalGymId(expense?.gym_id || gymId || 'default');
   const row = {
     id: ensureValidUuid(expense?.id),
@@ -3611,7 +3852,7 @@ export async function upsertGymExpenseInCloud(
     category: String(expense?.category || 'otros').trim(),
     concept: String(expense?.concept || '').trim(),
     amount: Math.max(0, Number(expense?.amount) || 0),
-    expense_date: String(expense?.expense_date || nowIso.slice(0, 10)).slice(0, 10),
+    expense_date: String(expense?.expense_date || mexToday).slice(0, 10),
     payment_method: String(expense?.payment_method || 'efectivo_caja').trim(),
     is_recurring: Boolean(expense?.is_recurring),
     shift: String(expense?.shift || 'Matutino').trim(),
@@ -3685,13 +3926,14 @@ export async function upsertGymExpensesBatchInCloud(
   const safeList = Array.isArray(expenses) ? expenses.filter((e) => e && e.concept) : [];
   if (safeList.length === 0) return { ok: true, expenses: [], message: 'Sin gastos para clonar.' };
   const nowIso = new Date().toISOString();
+  const mexToday = getMexicoDateTimeParts(nowIso).fecha;
   const rows = safeList.map((expense) => ({
     id: ensureValidUuid(expense?.id),
     gym_id: resolveCanonicalGymId(expense?.gym_id || gymId || 'default'),
     category: String(expense?.category || 'otros').trim(),
     concept: String(expense?.concept || '').trim(),
     amount: Math.max(0, Number(expense?.amount) || 0),
-    expense_date: String(expense?.expense_date || nowIso.slice(0, 10)).slice(0, 10),
+    expense_date: String(expense?.expense_date || mexToday).slice(0, 10),
     payment_method: String(expense?.payment_method || 'efectivo_caja').trim(),
     is_recurring: Boolean(expense?.is_recurring),
     shift: String(expense?.shift || 'Matutino').trim(),
@@ -3733,21 +3975,295 @@ export async function upsertGymExpensesBatchInCloud(
   }
 }
 
-export async function deleteGymExpenseInCloud(id: string): Promise<{ ok: boolean; message?: string }> {
+export async function deleteGymExpenseInCloud(
+  id: string,
+  gymId = 'default',
+  cancelledBy = 'Admin'
+): Promise<{ ok: boolean; errorCode?: string; isNetworkError?: boolean; message?: string }> {
   const client = getSupabaseClient();
   const cleanId = String(id || '').trim();
   if (!client || !cleanId) return { ok: false };
   if (!isValidUuid(cleanId)) {
     return { ok: true, message: 'Gasto local eliminado.' };
   }
+  const canonicalGymId = resolveCanonicalGymId(gymId);
   try {
-    const { error } = await client.from('gym_expenses').delete().eq('id', cleanId);
-    if (error && (error.code === '42P01' || error.code === 'PGRST205')) {
-      return { ok: true };
+    const { error } = await client.rpc('rpc_cancel_gym_expense', {
+      p_gym_id: canonicalGymId,
+      p_expense_id: cleanId,
+      p_cancelled_by: String(cancelledBy || 'Admin').trim() || 'Admin',
+    });
+    if (error) {
+      const missingRpc =
+        error.code === 'PGRST202' ||
+        error.code === '42883' ||
+        /could not find the function|does not exist/i.test(error.message || '');
+      if (missingRpc) {
+        const soft = await client
+          .from('gym_expenses')
+          .update({ is_cancelled: true })
+          .eq('id', cleanId)
+          .eq('gym_id', canonicalGymId);
+        return { ok: !soft.error, message: soft.error?.message };
+      }
+      return {
+        ok: false,
+        errorCode: error.code,
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
     }
-    return { ok: !error, message: error?.message };
+    return { ok: true, message: 'Gasto cancelado en Supabase ✓' };
   } catch (err: any) {
-    return { ok: false, message: err instanceof Error ? err.message : 'Error eliminando gasto.' };
+    const msg = err instanceof Error ? err.message : 'Error cancelando gasto.';
+    return { ok: false, isNetworkError: isNetworkFailureError(err?.code, msg), message: msg };
+  }
+}
+
+export async function openCashShiftInCloud({
+  gymId = 'default',
+  openedByName = 'Recepción',
+  openedByRole = 'Staff',
+  openedById = null,
+  shiftLabel = 'Matutino',
+  openingAmount = 0,
+  shiftId,
+}: {
+  gymId?: string;
+  openedByName?: string;
+  openedByRole?: string;
+  openedById?: string | null;
+  shiftLabel?: string;
+  openingAmount?: number;
+  shiftId?: string | null;
+}): Promise<{
+  ok: boolean;
+  shiftId: string;
+  shift?: Record<string, any> | null;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const resolvedShiftId = ensureValidUuid(shiftId);
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      shiftId: resolvedShiftId,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      isNetworkError: true,
+      message: 'Supabase no configurado.',
+    };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_open_cash_shift', {
+      p_shift_id: resolvedShiftId,
+      p_gym_id: canonicalGymId,
+      p_opened_by_name: String(openedByName || 'Recepción').trim(),
+      p_opened_by_role: String(openedByRole || 'Staff').trim(),
+      p_opened_by_id: openedById ? String(openedById) : null,
+      p_shift_label: String(shiftLabel || 'Matutino').trim(),
+      p_opening_amount: Math.max(0, Number(openingAmount) || 0),
+    });
+    if (error) {
+      return {
+        ok: false,
+        shiftId: resolvedShiftId,
+        errorCode: error.code || 'RPC_OPEN_SHIFT_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    const returnedId =
+      typeof row === 'string' && isValidUuid(row)
+        ? row
+        : row && typeof row === 'object' && isValidUuid(row.id || row.shift_id)
+        ? String(row.id || row.shift_id)
+        : resolvedShiftId;
+    return {
+      ok: true,
+      shiftId: returnedId,
+      shift: row && typeof row === 'object' ? row : { id: returnedId },
+      message: 'Turno abierto en cash_shifts ✓',
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error abriendo turno en Supabase.';
+    return {
+      ok: false,
+      shiftId: resolvedShiftId,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+export async function closeCashShiftInCloud({
+  gymId = 'default',
+  shiftId = null,
+  closingAmount = null,
+  closedByName = 'Recepción',
+  waterCountRemaining = null,
+  closedWithoutCount = false,
+  notes = '',
+  summaryJson = {},
+}: {
+  gymId?: string;
+  shiftId?: string | null;
+  closingAmount?: number | null;
+  closedByName?: string;
+  waterCountRemaining?: number | null;
+  closedWithoutCount?: boolean;
+  notes?: string;
+  summaryJson?: Record<string, any>;
+}): Promise<{
+  ok: boolean;
+  shift?: Record<string, any> | null;
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message: string;
+}> {
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      errorCode: 'NO_SUPABASE_CLIENT',
+      isNetworkError: true,
+      message: 'Supabase no configurado.',
+    };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_close_cash_shift', {
+      p_gym_id: canonicalGymId,
+      p_shift_id: shiftId && isValidUuid(shiftId) ? String(shiftId) : null,
+      p_closing_amount:
+        closingAmount === null || closingAmount === undefined ? null : Math.max(0, Number(closingAmount) || 0),
+      p_closed_by_name: String(closedByName || 'Recepción').trim(),
+      p_water_count_remaining:
+        waterCountRemaining === null || waterCountRemaining === undefined
+          ? null
+          : Math.max(0, Math.round(Number(waterCountRemaining) || 0)),
+      p_closed_without_count: Boolean(closedWithoutCount),
+      p_notes: String(notes || '').trim(),
+      p_summary_json: summaryJson && typeof summaryJson === 'object' ? summaryJson : {},
+    });
+    if (error) {
+      return {
+        ok: false,
+        errorCode: error.code || 'RPC_CLOSE_SHIFT_ERROR',
+        isNetworkError: isNetworkFailureError(error.code, error.message),
+        message: error.message,
+      };
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    return {
+      ok: true,
+      shift: row && typeof row === 'object' ? row : null,
+      message: 'Corte de turno guardado en cash_shifts ✓',
+    };
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Error cerrando turno en Supabase.';
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      isNetworkError: isNetworkFailureError(err?.code, msg),
+      message: msg,
+    };
+  }
+}
+
+function mapCloudCashShiftToCut(row: Record<string, any>, canonicalGymId: string) {
+  const rawSummary =
+    row?.summary_json && typeof row.summary_json === 'object'
+      ? row.summary_json
+      : typeof row?.summary_json === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(row.summary_json);
+          } catch {
+            return {};
+          }
+        })()
+      : {};
+  const mexParts = getMexicoDateTimeParts(row.closed_at || row.opened_at || new Date().toISOString());
+  const turno = String(rawSummary.turno || row.shift_label || 'Matutino');
+  const fechaISO = String(rawSummary.fechaISO || mexParts.fecha);
+  const horaCierre = String(rawSummary.horaCierre || mexParts.hora);
+  return {
+    ...rawSummary,
+    id: String(row.id),
+    cloudShiftId: String(row.id),
+    gym_id: row.gym_id || canonicalGymId,
+    fechaISO,
+    horaCierre,
+    fecha: rawSummary.fecha || `${fechaISO} · Cierre ${horaCierre} · ${turno}`,
+    turno,
+    fondoInicialMXN: Number(rawSummary.fondoInicialMXN ?? row.opening_amount ?? 0) || 0,
+    trabajadorNombre: String(
+      rawSummary.trabajadorNombre || row.closed_by_name || row.opened_by_name || 'Recepción'
+    ),
+    trabajadorRol: String(rawSummary.trabajadorRol || row.opened_by_role || 'Staff'),
+    membresiasMXN: Number(rawSummary.membresiasMXN ?? 0) || 0,
+    mostradorMXN: Number(rawSummary.mostradorMXN ?? 0) || 0,
+    gastosMXN: Number(rawSummary.gastosMXN ?? 0) || 0,
+    netoMXN: Number(rawSummary.netoMXN ?? row.closing_amount ?? 0) || 0,
+    porMetodo: rawSummary.porMetodo || {
+      Efectivo: Number(rawSummary.netoMXN ?? row.closing_amount ?? 0) || 0,
+      Transferencia: 0,
+      Tarjeta: 0,
+    },
+    detalles: Array.isArray(rawSummary.detalles) ? rawSummary.detalles : [],
+    movimientos: Number(rawSummary.movimientos ?? (Array.isArray(rawSummary.detalles) ? rawSummary.detalles.length : 0)) || 0,
+    efectivoContadoMXN:
+      rawSummary.efectivoContadoMXN !== undefined
+        ? rawSummary.efectivoContadoMXN
+        : row.closing_amount ?? null,
+    aguasFisicasCierre:
+      rawSummary.aguasFisicasCierre !== undefined
+        ? rawSummary.aguasFisicasCierre
+        : row.water_count_remaining ?? null,
+    cierreSinConteoFinal: Boolean(rawSummary.cierreSinConteoFinal ?? row.closed_without_count),
+    notaAjuste: rawSummary.notaAjuste ?? row.notes ?? '',
+  };
+}
+
+export async function fetchCashShiftsFromCloud(
+  gymId = 'default',
+  limit = 60
+): Promise<{
+  ok: boolean;
+  shifts: Record<string, any>[];
+  closedCuts: Record<string, any>[];
+  openShift: Record<string, any> | null;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, shifts: [], closedCuts: [], openShift: null };
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  try {
+    const { data, error } = await client
+      .from('cash_shifts')
+      .select('*')
+      .eq('gym_id', canonicalGymId)
+      .order('opened_at', { ascending: false })
+      .limit(limit);
+    if (error || !Array.isArray(data)) {
+      return { ok: false, shifts: [], closedCuts: [], openShift: null };
+    }
+    const openShift =
+      data.find((r: any) => r && (r.status === 'open' || !r.closed_at)) || null;
+    const closedRows = data.filter((r: any) => r && (r.status === 'closed' || Boolean(r.closed_at)));
+    const closedCuts = closedRows.map((r: any) => mapCloudCashShiftToCut(r, canonicalGymId));
+    return {
+      ok: true,
+      shifts: data,
+      closedCuts,
+      openShift,
+    };
+  } catch {
+    return { ok: false, shifts: [], closedCuts: [], openShift: null };
   }
 }
 
@@ -3838,6 +4354,8 @@ export async function pullGymDataFromCloud(
   gymExercises?: Record<string, any>[];
   products?: Record<string, any>[];
   productsSyncedFromCloud?: boolean;
+  shiftHistory?: Record<string, any>[];
+  openCashShift?: Record<string, any> | null;
   memberRoutines?: Record<string, any>[];
 } | null> {
   const client = getSupabaseClient();
@@ -3861,6 +4379,7 @@ export async function pullGymDataFromCloud(
       gymExpensesRes,
       gymExercisesRes,
       productsRes,
+      cashShiftsRes,
     ] = await Promise.all([
         client
           .from('members')
@@ -3887,6 +4406,7 @@ export async function pullGymDataFromCloud(
         fetchGymExpensesFromCloud(effectiveGymId),
         fetchGymExercisesFromCloud(effectiveGymId),
         fetchProductsFromCloud(effectiveGymId),
+        fetchCashShiftsFromCloud(effectiveGymId),
       ]);
 
     if (membersRes.error) {
@@ -3968,6 +4488,12 @@ export async function pullGymDataFromCloud(
         ? {
             products: Array.isArray(productsRes.products) ? productsRes.products : [],
             productsSyncedFromCloud: Boolean(productsRes.productsSyncedFromCloud ?? true),
+          }
+        : {}),
+      ...(cashShiftsRes?.ok
+        ? {
+            shiftHistory: cashShiftsRes.closedCuts,
+            openCashShift: cashShiftsRes.openShift || null,
           }
         : {}),
       ...(memberRoutinesRes?.ok ? { memberRoutines: memberRoutinesRes.routines } : {}),
@@ -5210,14 +5736,9 @@ let auditLogWriteChain: Promise<any> = Promise.resolve();
 function normalizeAuditLogItem(raw: Record<string, any> = {}, gymId = 'default') {
   const createdAt = String(raw.created_at || new Date().toISOString());
   const dateObj = new Date(createdAt);
-  const horaFallback = Number.isNaN(dateObj.getTime())
-    ? createdAt.slice(11, 16)
-    : dateObj.toLocaleTimeString('es-MX', {
-        timeZone: 'America/Mexico_City',
-        hour12: false,
-        hour: '2-digit',
-        minute: '2-digit',
-      });
+  const mexParts = !Number.isNaN(dateObj.getTime())
+    ? getMexicoDateTimeParts(dateObj)
+    : { fecha: createdAt.slice(0, 10), hora: createdAt.slice(11, 16) };
   return {
     id: ensureValidUuid(raw.id),
     gym_id: resolveCanonicalGymId(raw.gym_id || gymId || 'default'),
@@ -5227,8 +5748,8 @@ function normalizeAuditLogItem(raw: Record<string, any> = {}, gymId = 'default')
     detalle: String(raw.detalle || '').slice(0, 500),
     device: String(raw.device || 'PC').slice(0, 80),
     ip: String(raw.ip || 'Offline / Local').slice(0, 64),
-    hora: String(raw.hora || horaFallback),
-    fecha: String(raw.fecha || createdAt.slice(0, 10)),
+    hora: String(raw.hora || mexParts.hora),
+    fecha: String(raw.fecha || mexParts.fecha),
     created_at: createdAt,
   };
 }
@@ -7887,6 +8408,8 @@ export async function upsertProductToCloud(
               sale_price: hydrated.precioMXN,
               cost_price: hydrated.costoMXN ?? 0,
               stock: hydrated.stock,
+              barcode: product?.barcode ? String(product.barcode).trim() : null,
+              sku: product?.sku ? String(product.sku).trim() : null,
               is_active: hydrated.is_active,
               gym_id: effectiveGymId,
             }
@@ -7913,7 +8436,21 @@ export async function upsertProductToCloud(
         .select()
         .single();
 
-      if (error && (error.code === 'PGRST204' || error.code === '42703') && tableName === 'products') {
+      if (
+        error &&
+        (error.code === 'PGRST204' || error.code === '42703') &&
+        tableName === 'gym_products' &&
+        /barcode|sku/i.test(error.message || '')
+      ) {
+        const { barcode: _omitBc, sku: _omitSku, ...compatGymProd } = payload as any;
+        const retry = await client
+          .from(tableName)
+          .upsert(compatGymProd, { onConflict: 'id' })
+          .select()
+          .single();
+        data = retry.data;
+        error = retry.error;
+      } else if (error && (error.code === 'PGRST204' || error.code === '42703') && tableName === 'products') {
         const {
           is_active: _omitActive,
           barcode: _omitBc,

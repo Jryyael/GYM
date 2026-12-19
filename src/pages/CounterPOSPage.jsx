@@ -79,6 +79,7 @@ export default function CounterPOSPage({
   const [cashReceivedInput, setCashReceivedInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const checkoutLockRef = useRef(false);
+  const handleCheckoutRef = useRef(null);
   const [lastReceipt, setLastReceipt] = useState(null);
   const [posFeedback, setPosFeedback] = useState('');
   const [editingProduct, setEditingProduct] = useState(null);
@@ -483,6 +484,22 @@ export default function CounterPOSPage({
       }
     }, 150);
   };
+  handleCheckoutRef.current = handleCheckout;
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key !== 'F2') return;
+      e.preventDefault();
+      if (showProductModal) return;
+      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"]')) return;
+      if (posTab !== 'ventas' || !isCashOpen) return;
+      if (!Array.isArray(cartDetails) || cartDetails.length === 0 || cartTotal <= 0) return;
+      if (isSubmitting || checkoutLockRef.current) return;
+      handleCheckoutRef.current?.();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showProductModal, posTab, isCashOpen, cartDetails, cartTotal, isSubmitting]);
 
   const handleRestockSubmit = async (e) => {
     e.preventDefault();
@@ -1556,11 +1573,16 @@ export default function CounterPOSPage({
                 <>
                   <Check className="h-4 w-4" />
                   <span>
-                    {!isCashOpen
-                      ? 'Caja cerrada'
-                      : cartTotal > 0
-                      ? `Confirmar Cobro (${formatMXN(cartTotal)})`
-                      : 'Confirmar Cobro'}
+                    {!isCashOpen ? (
+                      'Caja cerrada'
+                    ) : (
+                      <>
+                        {cartTotal > 0
+                          ? `Confirmar Cobro (${formatMXN(cartTotal)})`
+                          : 'Confirmar Cobro'}
+                        <span className="hidden sm:inline opacity-75 ml-1">(F2)</span>
+                      </>
+                    )}
                   </span>
                 </>
               )}

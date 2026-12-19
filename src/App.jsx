@@ -224,6 +224,7 @@ import {
   saveConnectivityMode,
   saveSyncQueue,
 } from './utils/syncQueue';
+import { getMexicoDateTimeParts } from './utils/memberEnrich';
 import { detectShiftFromDate, resolveAutoShiftInfo } from './utils/shiftUtils';
 import { resolveZoneTheme } from './utils/theme';
 
@@ -1266,6 +1267,36 @@ export default function App() {
               })(),
             }
           : {}),
+        ...(Array.isArray(cloudData.shiftHistory) && cloudData.shiftHistory.length > 0
+          ? {
+              shiftHistory: (() => {
+                const byKey = new Map();
+                for (const c of cloudData.shiftHistory) {
+                  if (!c) continue;
+                  const k = String(c.cloudShiftId || c.id || '');
+                  if (k) byKey.set(k, c);
+                }
+                for (const lc of prev.shiftHistory || []) {
+                  if (!lc) continue;
+                  const k = String(lc.cloudShiftId || lc.id || '');
+                  if (k && !byKey.has(k)) {
+                    byKey.set(k, lc);
+                  }
+                }
+                return Array.from(byKey.values()).sort((a, b) =>
+                  String(b.fechaISO || b.fecha || '').localeCompare(String(a.fechaISO || a.fecha || ''))
+                );
+              })(),
+            }
+          : {}),
+        ...(cloudData.openCashShift?.id && prev.cashShiftSession?.isOpen !== false
+          ? {
+              cashShiftSession: {
+                ...(prev.cashShiftSession || {}),
+                cloudShiftId: prev.cashShiftSession?.cloudShiftId || String(cloudData.openCashShift.id),
+              },
+            }
+          : {}),
         accessLogs: nextLogs,
       };
     });
@@ -1548,6 +1579,10 @@ export default function App() {
             };
           });
         } else if (table === 'checkins' && newRow?.id) {
+          const createdParts =
+            typeof newRow.created_at === 'string' && newRow.created_at
+              ? getMexicoDateTimeParts(newRow.created_at)
+              : { fecha: '', hora: '' };
           const logItem = {
             id: newRow.id,
             gym_id: newRow.gym_id || activeGymId,
@@ -1557,8 +1592,8 @@ export default function App() {
             metodo: newRow.method || 'Huella',
             permitido: true,
             motivo: 'Acceso concedido',
-            fecha: typeof newRow.created_at === 'string' ? newRow.created_at.slice(0, 10) : '',
-            hora: typeof newRow.created_at === 'string' ? newRow.created_at.slice(11, 16) : '',
+            fecha: createdParts.fecha,
+            hora: createdParts.hora,
           };
           commitGymState((prev) => ({
             ...prev,
@@ -2388,6 +2423,13 @@ export default function App() {
         ? 'checkins'
         : type === 'CREATE_ANNOUNCEMENT' || type === 'SYNC_ANNOUNCEMENT'
         ? 'announcements'
+        : type === 'POS_SALE' ||
+          type === 'REGISTER_EXPENSE' ||
+          type === 'CANCEL_POS_SALE' ||
+          type === 'CANCEL_EXPENSE'
+        ? 'movements'
+        : type === 'OPEN_CASH_SHIFT' || type === 'CLOSE_CASH_SHIFT'
+        ? 'cash_shifts'
         : 'members';
     const stampedPayload = {
       ...(payload || {}),
@@ -3166,12 +3208,20 @@ export default function App() {
 
   const handleDeleteGymExpense = async (expenseId) => {
     if (!expenseId) return { ok: false };
+    const cancelledBy = activeUser?.nombre || staffSession?.nombre || 'Admin';
     commitGymState((prev) => ({
       ...prev,
       gymExpenses: (prev.gymExpenses || []).filter((e) => e.id !== expenseId),
     }));
-    if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
-      await deleteGymExpenseInCloud(expenseId);
+    if (isValidUuid(expenseId)) {
+      await syncOrQueueOperation('CANCEL_EXPENSE', {
+        id: expenseId,
+        expenseId,
+        gym_id: activeGymId,
+        cancelledBy,
+      });
+    } else if (!isOfflineEffective && navigator.onLine !== false && isSupabaseConfigured()) {
+      await deleteGymExpenseInCloud(expenseId, activeGymId, cancelledBy);
     }
     return { ok: true };
   };
@@ -3200,13 +3250,43 @@ export default function App() {
   };
 
   const handleOpenCashShift = (payload = {}) => {
+    const shiftUuid = ensureValidUuid(payload?.shiftId || payload?.cloudShiftId);
+    const shiftLabel = detectShiftFromDate();
     const cleanPayload = {
       ...payload,
-      turno: detectShiftFromDate(),
+      turno: shiftLabel,
+      cloudShiftId: shiftUuid,
     };
     const ok = applyServiceTransition(openCashRegisterShift, cleanPayload);
-    if (ok && backendOnline && !isOfflineEffective) {
-      backendSync.openCashRegister(cleanPayload);
+    if (ok) {
+      const openerName = activeUser?.nombre || staffSession?.nombre || 'Recepción';
+      const openerRole = activeUser?.rol || staffSession?.rol || 'Staff';
+      const openerId = activeUser?.id || staffSession?.userId || null;
+      syncOrQueueOperation(
+        'OPEN_CASH_SHIFT',
+        {
+          id: shiftUuid,
+          shiftId: shiftUuid,
+          gymId: activeGymId,
+          gym_id: activeGymId,
+          openedByName: openerName,
+          openedByRole: openerRole,
+          openedById: openerId,
+          shiftLabel,
+          openingAmount: Number(cleanPayload.fondoInicialMXN) || 0,
+        },
+        () => (backendOnline ? backendSync.openCashRegister(cleanPayload) : Promise.resolve(null))
+      ).then((res) => {
+        if (res?.ok && res?.shiftId && res.shiftId !== shiftUuid) {
+          commitGymState((prev) => ({
+            ...prev,
+            cashShiftSession: {
+              ...(prev.cashShiftSession || {}),
+              cloudShiftId: String(res.shiftId),
+            },
+          }));
+        }
+      });
     }
   };
 
@@ -3541,6 +3621,7 @@ export default function App() {
 
     if (result.allowed) {
       const latestLog = nextState.accessLogs?.[0] || null;
+      const nowMex = getMexicoDateTimeParts();
       syncOrQueueOperation(
         'CHECKIN_MEMBER',
         {
@@ -3551,8 +3632,8 @@ export default function App() {
           metodo: method || latestLog?.metodo || 'Check-in Manual / Huella',
           motivo: latestLog?.motivo || 'Acceso concedido',
           permitido: true,
-          fecha: latestLog?.fecha || new Date().toISOString().slice(0, 10),
-          hora: latestLog?.hora || '',
+          fecha: latestLog?.fecha || nowMex.fecha,
+          hora: latestLog?.hora || nowMex.hora,
           memberSnapshot: resolvedMember,
           updated_at: new Date().toISOString(),
         },
@@ -4195,7 +4276,9 @@ export default function App() {
 
   /** Registra venta POS (productos + mensualidades pendientes) con sincronización offline-first. */
   const handleCompletePosSale = (payload) => {
-    const ok = applyServiceTransition(completePosSale, payload);
+    const posTxUuid = ensureValidUuid(payload?.txId);
+    const activeShiftId = gymStateRef.current?.cashShiftSession?.cloudShiftId || null;
+    const ok = applyServiceTransition(completePosSale, { ...payload, txId: posTxUuid });
     if (ok) {
       const allItems = payload.items || [];
       const catalogItems = allItems.filter(
@@ -4206,13 +4289,15 @@ export default function App() {
       );
       if (catalogItems.length > 0) {
         const nowSaleIso = new Date().toISOString();
+        const saleMexParts = getMexicoDateTimeParts(nowSaleIso);
         const collectorName = activeUser?.nombre || staffSession?.nombre || 'Admin';
         const collectorRole = activeUser?.rol || staffSession?.rol || 'Admin';
         syncOrQueueOperation(
           'POS_SALE',
           {
-            id: ensureValidUuid(),
+            id: posTxUuid,
             gym_id: activeGymId,
+            shift_id: activeShiftId,
             items: catalogItems,
             metodo: payload.method,
             totalMXN: catalogItems.reduce(
@@ -4221,8 +4306,8 @@ export default function App() {
             ),
             collected_by_name: collectorName,
             collected_by_role: collectorRole,
-            fecha: nowSaleIso.slice(0, 10),
-            hora: nowSaleIso.slice(11, 16),
+            fecha: saleMexParts.fecha,
+            hora: saleMexParts.hora,
             updated_at: nowSaleIso,
           },
           () => backendSync.posSale(catalogItems, payload.method)
@@ -4232,6 +4317,7 @@ export default function App() {
         if (!mItem.memberId) return;
         const updatedM = (ok.members || []).find((m) => m.id === mItem.memberId);
         const nowRenewIso = new Date().toISOString();
+        const renewMexParts = getMexicoDateTimeParts(nowRenewIso);
         const collectorName = activeUser?.nombre || staffSession?.nombre || 'Admin';
         const collectorRole = activeUser?.rol || staffSession?.rol || 'Admin';
         const renewPayload = {
@@ -4244,8 +4330,8 @@ export default function App() {
           collected_by_name: collectorName,
           collected_by_role: collectorRole,
           memberSnapshot: updatedM || null,
-          fecha: nowRenewIso.slice(0, 10),
-          hora: nowRenewIso.slice(11, 16),
+          fecha: renewMexParts.fecha,
+          hora: renewMexParts.hora,
           updated_at: nowRenewIso,
         };
         syncOrQueueOperation('RENEW_MEMBER', renewPayload, () =>
@@ -4730,12 +4816,30 @@ export default function App() {
   /** Cierra el corte de turno activo, reinicia aforo en 0, cierra rutinas abiertas y sincroniza en Supabase. */
   const handleCloseShiftCut = (options = {}) => {
     const membersBeforeClose = gymStateRef.current?.members || [];
+    const activeShiftId = gymStateRef.current?.cashShiftSession?.cloudShiftId || null;
+    const closedByName = activeUser?.nombre || staffSession?.nombre || 'Recepción';
     const ok = applyServiceTransition(closeShiftCut, options);
     if (ok) {
+      const closedCut = Array.isArray(ok.shiftHistory) ? ok.shiftHistory[0] || null : null;
+      syncOrQueueOperation(
+        'CLOSE_CASH_SHIFT',
+        {
+          id: activeShiftId || ensureValidUuid(),
+          gymId: activeGymId,
+          gym_id: activeGymId,
+          shiftId: activeShiftId,
+          closingAmount: closedCut?.efectivoContadoMXN ?? null,
+          closedByName,
+          waterCountRemaining: closedCut?.aguasFisicasCierre ?? null,
+          closedWithoutCount: Boolean(closedCut?.cierreSinConteoFinal),
+          notes: closedCut?.notaAjuste || '',
+          summaryJson: closedCut || {},
+        },
+        () => (backendOnline ? backendSync.closeShift() : Promise.resolve(null))
+      );
       if (!isOfflineEffective && isSupabaseConfigured()) {
         closeShiftResetCloudOccupancyAndRoutines(membersBeforeClose, activeGymId).catch(() => {});
       }
-      if (backendOnline) backendSync.closeShift();
     }
     return ok;
   };
@@ -4752,10 +4856,29 @@ export default function App() {
     return ok;
   };
 
-  /** Anula una venta POS (solo Admin) y revierte su impacto en el servidor si aplica. */
+  /** Anula una venta POS (solo Admin) y revierte su impacto en Supabase y backend si aplica. */
   const handleCancelPosSale = (saleId) => {
+    const targetTx = (gymStateRef.current?.transactions || []).find((t) => t?.id === saleId) || null;
     const ok = applyServiceTransition(cancelPosSale, saleId);
-    if (ok && backendOnline) backendSync.cancelPosSale(saleId);
+    if (ok) {
+      const targetUuid = targetTx?.cloudId || targetTx?.id || saleId;
+      if (isValidUuid(targetUuid)) {
+        syncOrQueueOperation(
+          'CANCEL_POS_SALE',
+          {
+            id: targetUuid,
+            txId: targetUuid,
+            gym_id: activeGymId,
+            cancelledBy: activeUser?.nombre || staffSession?.nombre || 'Admin',
+            reason: 'Anulación desde Caja / Reportes',
+            fallbackItems: Array.isArray(targetTx?.items) ? targetTx.items : [],
+          },
+          () => (backendOnline ? backendSync.cancelPosSale(saleId) : Promise.resolve(null))
+        );
+      } else if (backendOnline) {
+        backendSync.cancelPosSale(saleId);
+      }
+    }
     return ok;
   };
 
@@ -5804,12 +5927,7 @@ export default function App() {
             onCloneRecurringExpenses={handleCloneRecurringExpenses}
             onDeleteGymExpense={handleDeleteGymExpense}
             onCancelPosSale={
-              canDeleteHistory
-                ? (saleId) => {
-                    const ok = applyServiceTransition(cancelPosSale, saleId);
-                    if (ok && backendOnline) backendSync.cancelPosSale(saleId);
-                  }
-                : undefined
+              canDeleteHistory ? handleCancelPosSale : undefined
             }
           />
         )}

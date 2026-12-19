@@ -301,14 +301,23 @@ export function resolveQueueDedupeKey({ table, type, payload = {}, operationId =
       ? 'checkins'
       : type === 'CREATE_ANNOUNCEMENT' || type === 'SYNC_ANNOUNCEMENT'
       ? 'announcements'
-      : type === 'POS_SALE' || type === 'REGISTER_EXPENSE'
+      : type === 'POS_SALE' ||
+        type === 'REGISTER_EXPENSE' ||
+        type === 'CANCEL_POS_SALE' ||
+        type === 'CANCEL_EXPENSE'
       ? 'movements'
+      : type === 'OPEN_CASH_SHIFT' || type === 'CLOSE_CASH_SHIFT'
+      ? 'cash_shifts'
       : 'members');
   if (
     type === 'POS_SALE' ||
     type === 'REGISTER_EXPENSE' ||
     type === 'RENEW_MEMBER' ||
-    type === 'CREATE_PAYMENT_NOTICE'
+    type === 'CREATE_PAYMENT_NOTICE' ||
+    type === 'CANCEL_POS_SALE' ||
+    type === 'CANCEL_EXPENSE' ||
+    type === 'OPEN_CASH_SHIFT' ||
+    type === 'CLOSE_CASH_SHIFT'
   ) {
     return `${resolvedTable}:${type}:${payload?.id || operationId || 'op'}`;
   }

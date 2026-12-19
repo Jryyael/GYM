@@ -8,7 +8,7 @@ import { computeCashSummary } from '../services/gymApi';
 import { fetchAuditLogFromCloud, fetchGymTransactionsFromCloud } from '../services/syncEngine';
 import { loadLocalAuditBackup } from '../utils/auditClient';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
-import { addDaysISO, enrichMember, getMexicoDateString, toISODate } from '../utils/memberEnrich';
+import { addDaysISO, enrichMember, getMexicoDateString, getMexicoDateTimeParts, toISODate } from '../utils/memberEnrich';
 import { formatMXN } from '../utils/storage';
 
 function formatLargeCutDate(fechaISO) {
@@ -139,7 +139,7 @@ export default function ReportsAndCutsPage({
     const byId = new Map();
     const todayRows = [];
     (cloudTodayTransactions || []).forEach((tx) => {
-      if (!tx?.id) return;
+      if (!tx?.id || tx.is_cancelled === true) return;
       const dateStr = tx.created_at ? getMexicoDateString(tx.created_at) : mexicoTodayISO;
       if (dateStr !== mexicoTodayISO) return;
       byId.set(String(tx.id), {
@@ -229,6 +229,7 @@ export default function ReportsAndCutsPage({
       if (!ev) return;
       const key = String(ev.id || `${ev.created_at || ev.hora}-${ev.accion}-${ev.actor}`);
       if (!byKey.has(key)) {
+        const evParts = ev.created_at ? getMexicoDateTimeParts(ev.created_at) : { fecha: '', hora: '' };
         byKey.set(key, {
           id: key,
           actor: ev.actor || 'Recepción',
@@ -237,8 +238,8 @@ export default function ReportsAndCutsPage({
           detalle: ev.detalle || '',
           device: ev.device || 'PC',
           ip: ev.ip || 'Offline / Local',
-          hora: ev.hora || (ev.created_at ? String(ev.created_at).slice(11, 16) : ''),
-          fecha: ev.fecha || (ev.created_at ? String(ev.created_at).slice(0, 10) : ''),
+          hora: ev.hora || evParts.hora,
+          fecha: ev.fecha || evParts.fecha,
           created_at: ev.created_at || '',
         });
       }
@@ -375,7 +376,11 @@ export default function ReportsAndCutsPage({
   const periodAttendancesCount = useMemo(() => {
     return (accessLogs || []).filter((log) => {
       if (log.permitido === false) return false;
-      const dateStr = String(log.fecha || log.timestamp || today).slice(0, 10);
+      const dateStr = log.fecha
+        ? String(log.fecha).slice(0, 10)
+        : log.timestamp
+        ? getMexicoDateTimeParts(log.timestamp).fecha
+        : today;
       if (periodFilter === 'este_mes') return dateStr.startsWith(currentMonthPrefix);
       if (periodFilter === 'mes_pasado') return dateStr.startsWith(prevMonthPrefix);
       return true;
