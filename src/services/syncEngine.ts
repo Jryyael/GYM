@@ -10626,3 +10626,41 @@ export async function logMemberExerciseSetRpc({
     };
   }
 }
+
+export async function fetchMemberExerciseHistoryFromCloud(
+  gymId?: string | null,
+  memberId?: string | null,
+  exerciseName?: string | null
+): Promise<{
+  ok: boolean;
+  exerciseKey: string;
+  history: Record<string, any>[];
+}> {
+  const exerciseKey = normalizeExerciseLogKey(exerciseName);
+  const client = getSupabaseClient();
+  if (!client || !memberId || !exerciseKey) {
+    return { ok: false, exerciseKey, history: [] };
+  }
+  try {
+    const { data, error } = await client
+      .from('member_exercise_logs')
+      .select(
+        'id, exercise_name, weight_kg, reps, sets_done, estimated_1rm, is_pr, logged_date, created_at'
+      )
+      .eq('gym_id', resolveCanonicalGymId(gymId))
+      .eq('member_id', String(memberId).trim())
+      .eq('exercise_key', exerciseKey)
+      .order('created_at', { ascending: true })
+      .limit(40);
+    if (error) {
+      return { ok: false, exerciseKey, history: [] };
+    }
+    return {
+      ok: true,
+      exerciseKey,
+      history: Array.isArray(data) ? data : [],
+    };
+  } catch {
+    return { ok: false, exerciseKey, history: [] };
+  }
+}

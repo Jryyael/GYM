@@ -48,6 +48,7 @@ import {
   Target,
   Timer,
   Trash2,
+  TrendingUp,
   Trophy,
   User,
   UserCheck,
@@ -77,6 +78,7 @@ import {
   fetchLatestMeasurementsForMembers,
   fetchLatestMemberCoachRequestFromCloud,
   fetchLiveMemberPortalSnapshot,
+  fetchMemberExerciseHistoryFromCloud,
   fetchMemberExerciseSummaryRpc,
   fetchMemberEffectiveRoutineFromCloud,
   fetchMemberRecentWorkoutSessionsFromCloud,
@@ -441,7 +443,81 @@ async function compressWorkoutPhotoJpeg(file) {
   }
 }
 
-function playRestFinishedCue(audioCtxRef) {
+function buildBeepWavDataUri(tones = []) {
+  const sampleRate = 22050;
+  const list = Array.isArray(tones) && tones.length > 0 ? tones : [{ freq: 0, durationMs: 50, amplitude: 0 }];
+  const segments = list.map((t) => {
+    const durSamples = Math.max(1, Math.round(((Number(t?.durationMs) || 50) / 1000) * sampleRate));
+    const pauseSamples = Math.max(0, Math.round(((Number(t?.pauseMs) || 0) / 1000) * sampleRate));
+    return {
+      freq: Number(t?.freq) || 0,
+      amplitude: Number(t?.amplitude ?? 0.4),
+      durSamples,
+      pauseSamples,
+    };
+  });
+  const totalSamples = segments.reduce((acc, s) => acc + s.durSamples + s.pauseSamples, 0);
+  const dataSize = totalSamples * 2;
+  const bytes = new Uint8Array(44 + dataSize);
+  const view = new DataView(bytes.buffer);
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i += 1) {
+      bytes[offset + i] = str.charCodeAt(i);
+    }
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  let cursor = 0;
+  const fadeInSamples = Math.round(0.006 * sampleRate);
+  const fadeOutSamples = Math.round(0.025 * sampleRate);
+  for (let sIdx = 0; sIdx < segments.length; sIdx += 1) {
+    const seg = segments[sIdx];
+    for (let i = 0; i < seg.durSamples; i += 1) {
+      let sample = 0;
+      if (seg.freq > 0 && seg.amplitude > 0) {
+        let env = 1;
+        if (i < fadeInSamples) env = i / Math.max(1, fadeInSamples);
+        const rem = seg.durSamples - 1 - i;
+        if (rem < fadeOutSamples) env = Math.min(env, rem / Math.max(1, fadeOutSamples));
+        sample = Math.sin((2 * Math.PI * seg.freq * i) / sampleRate) * seg.amplitude * env;
+      }
+      const clamped = Math.max(-1, Math.min(1, sample));
+      view.setInt16(44 + (cursor + i) * 2, Math.round(clamped * 32767), true);
+    }
+    cursor += seg.durSamples + seg.pauseSamples;
+  }
+
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  const encoded = typeof btoa === 'function' ? btoa(binary) : '';
+  return encoded ? `data:audio/wav;base64,${encoded}` : '';
+}
+
+const SILENT_WAV_DATA_URI = buildBeepWavDataUri([{ freq: 0, durationMs: 50, amplitude: 0 }]);
+const REST_DONE_WAV_DATA_URI = buildBeepWavDataUri([
+  { freq: 880, durationMs: 140, pauseMs: 80, amplitude: 0.42 },
+  { freq: 1174, durationMs: 220, amplitude: 0.45 },
+]);
+const TEST_PING_WAV_DATA_URI = buildBeepWavDataUri([
+  { freq: 1046, durationMs: 90, amplitude: 0.35 },
+]);
+
+function playWebAudioFallbackCue(audioCtxRef) {
   try {
     if (typeof window !== 'undefined') {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -468,12 +544,38 @@ function playRestFinishedCue(audioCtxRef) {
           osc.start(tStart);
           osc.stop(tStart + durationSec + 0.01);
         };
-        scheduleTone(880, 0.01, 0.12);
-        scheduleTone(1174, 0.22, 0.18);
+        scheduleTone(880, 0.01, 0.14);
+        scheduleTone(1174, 0.23, 0.22);
       }
     }
   } catch {
     // ignore Web Audio failure
+  }
+}
+
+function playRestFinishedCue(audioCtxRef, restAudioRef) {
+  let playedHtmlAudio = false;
+  try {
+    const audioEl = restAudioRef?.current;
+    if (audioEl && REST_DONE_WAV_DATA_URI) {
+      if (audioEl.src !== REST_DONE_WAV_DATA_URI) {
+        audioEl.src = REST_DONE_WAV_DATA_URI;
+      }
+      audioEl.volume = 1;
+      audioEl.currentTime = 0;
+      const playPromise = audioEl.play();
+      playedHtmlAudio = true;
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          playWebAudioFallbackCue(audioCtxRef);
+        });
+      }
+    }
+  } catch {
+    playedHtmlAudio = false;
+  }
+  if (!playedHtmlAudio) {
+    playWebAudioFallbackCue(audioCtxRef);
   }
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -1245,6 +1347,7 @@ export default function MemberPortalPage({
   const restTimerEndTs = activeTimerState?.endTs ?? null;
   const [restNowTs, setRestNowTs] = useState(() => Date.now());
   const audioCtxRef = useRef(null);
+  const restAudioRef = useRef(null);
   const lastAlertedTimerEndTsRef = useRef(null);
   const [restSoundMuted, setRestSoundMuted] = useState(() => {
     try {
@@ -1253,25 +1356,87 @@ export default function MemberPortalPage({
       return false;
     }
   });
-  const toggleRestSoundMuted = useCallback(() => {
-    setRestSoundMuted((prev) => {
-      const next = !prev;
-      try {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          window.localStorage.setItem('bh_rest_sound_muted', next ? '1' : '0');
-        }
-      } catch {
-        // ignore
+  const unlockIosRestAudio = useCallback((playPing = false) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.audioSession) {
+        navigator.audioSession.type = 'playback';
       }
-      return next;
-    });
+    } catch {
+      // ignore unsupported audioSession
+    }
+    try {
+      if (typeof window !== 'undefined') {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+            audioCtxRef.current = new AudioCtx();
+          }
+          if (audioCtxRef.current.state === 'suspended') {
+            audioCtxRef.current.resume().catch(() => {});
+          }
+        }
+      }
+    } catch {
+      // ignore Web Audio unlock failure
+    }
+    try {
+      const audioEl = restAudioRef.current;
+      const targetUri = playPing ? TEST_PING_WAV_DATA_URI : SILENT_WAV_DATA_URI;
+      if (audioEl && targetUri) {
+        audioEl.src = targetUri;
+        audioEl.volume = 1;
+        audioEl.currentTime = 0;
+        const preloadDoneAudio = () => {
+          try {
+            if (restAudioRef.current && REST_DONE_WAV_DATA_URI) {
+              restAudioRef.current.src = REST_DONE_WAV_DATA_URI;
+              restAudioRef.current.load();
+            }
+          } catch {
+            // ignore preload failure
+          }
+        };
+        const p = audioEl.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            if (playPing) {
+              setTimeout(preloadDoneAudio, 130);
+            } else {
+              preloadDoneAudio();
+            }
+          }).catch(() => {});
+        } else if (!playPing) {
+          preloadDoneAudio();
+        }
+      }
+    } catch {
+      // ignore HTMLAudio unlock failure
+    }
   }, []);
+  const toggleRestSoundMuted = useCallback(() => {
+    const nextMuted = !restSoundMuted;
+    setRestSoundMuted(nextMuted);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem('bh_rest_sound_muted', nextMuted ? '1' : '0');
+      }
+    } catch {
+      // ignore
+    }
+    if (!nextMuted) {
+      unlockIosRestAudio(true);
+    }
+  }, [restSoundMuted, unlockIosRestAudio]);
   const [exerciseLoadSummary, setExerciseLoadSummary] = useState({});
   const [loadDrafts, setLoadDrafts] = useState({});
   const [savingLoadUid, setSavingLoadUid] = useState('');
   const [sessionPrBadges, setSessionPrBadges] = useState({});
   const [prCelebrationMsg, setPrCelebrationMsg] = useState('');
   const prToastTimerRef = useRef(null);
+  const [selectedProgressExercise, setSelectedProgressExercise] = useState(null);
+  const [progressHistoryRows, setProgressHistoryRows] = useState([]);
+  const [isLoadingProgressHistory, setIsLoadingProgressHistory] = useState(false);
+  const [progressChartMetric, setProgressChartMetric] = useState('weight'); // 'weight' | '1rm'
   const [swappedDayExercises, setSwappedDayExercises] = useState({});
   const [coachTipsModalOpen, setCoachTipsModalOpen] = useState(false);
   const [selectedNoticeModal, setSelectedNoticeModal] = useState(null);
@@ -1289,41 +1454,30 @@ export default function MemberPortalPage({
   const [isUploadingWorkoutPhoto, setIsUploadingWorkoutPhoto] = useState(false);
   const [workoutPhotoStatusMsg, setWorkoutPhotoStatusMsg] = useState('');
 
-  const startRestTimer = useCallback((seconds, mode = 'rest', label = 'Descanso') => {
-    try {
-      if (typeof window !== 'undefined') {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
-            audioCtxRef.current = new AudioCtx();
-          }
-          if (audioCtxRef.current.state === 'suspended') {
-            audioCtxRef.current.resume().catch(() => {});
-          }
+  const startRestTimer = useCallback(
+    (seconds, mode = 'rest', label = 'Descanso') => {
+      unlockIosRestAudio(false);
+      const secs = Math.max(15, Number(seconds) || 90);
+      const endTs = Date.now() + secs * 1000;
+      lastAlertedTimerEndTsRef.current = null;
+      const nextTimer = {
+        endTs,
+        mode: mode === 'warmup' ? 'warmup' : 'rest',
+        label: label || (mode === 'warmup' ? 'Calentamiento' : 'Descanso'),
+      };
+      setActiveTimerState(nextTimer);
+      setRestNowTs(Date.now());
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(BH_ACTIVE_TIMER_KEY, JSON.stringify(nextTimer));
+          window.localStorage.removeItem(BH_REST_TIMER_KEY);
         }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore iOS Web Audio unlock errors
-    }
-    const secs = Math.max(15, Number(seconds) || 90);
-    const endTs = Date.now() + secs * 1000;
-    lastAlertedTimerEndTsRef.current = null;
-    const nextTimer = {
-      endTs,
-      mode: mode === 'warmup' ? 'warmup' : 'rest',
-      label: label || (mode === 'warmup' ? 'Calentamiento' : 'Descanso'),
-    };
-    setActiveTimerState(nextTimer);
-    setRestNowTs(Date.now());
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(BH_ACTIVE_TIMER_KEY, JSON.stringify(nextTimer));
-        window.localStorage.removeItem(BH_REST_TIMER_KEY);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+    },
+    [unlockIosRestAudio]
+  );
 
   const stopRestTimer = useCallback(() => {
     lastAlertedTimerEndTsRef.current = null;
@@ -1340,6 +1494,7 @@ export default function MemberPortalPage({
 
   const handleSelectRestDuration = useCallback(
     (secs) => {
+      unlockIosRestAudio(false);
       setRestDurationSecs(secs);
       try {
         if (typeof window !== 'undefined' && window.localStorage) {
@@ -1352,7 +1507,7 @@ export default function MemberPortalPage({
         startRestTimer(secs, 'rest', 'Descanso');
       }
     },
-    [activeTimerState, startRestTimer]
+    [activeTimerState, startRestTimer, unlockIosRestAudio]
   );
 
   useEffect(() => {
@@ -1397,7 +1552,7 @@ export default function MemberPortalPage({
     ) {
       lastAlertedTimerEndTsRef.current = restTimerEndTs;
       if (!restSoundMuted) {
-        playRestFinishedCue(audioCtxRef);
+        playRestFinishedCue(audioCtxRef, restAudioRef);
       }
     }
   }, [restTimerEndTs, restNowTs, restSoundMuted]);
@@ -2210,10 +2365,37 @@ export default function MemberPortalPage({
     return 'pendiente';
   };
 
-  const handleSaveExerciseLoad = async (ex, uidKey, muscleGroup = null, overrideDraft = null) => {
+  const openExerciseProgressModal = async (exerciseName, muscle = '') => {
+    const cleanName = String(exerciseName || '').trim();
+    if (!cleanName || !member?.id) return;
+    setSelectedProgressExercise({ name: cleanName, muscle });
+    setProgressChartMetric('weight');
+    setProgressHistoryRows([]);
+    setIsLoadingProgressHistory(true);
+    try {
+      const res = await fetchMemberExerciseHistoryFromCloud(
+        member?.gym_id || gymId,
+        member.id,
+        cleanName
+      );
+      if (res?.ok && Array.isArray(res.history)) {
+        setProgressHistoryRows(res.history);
+      }
+    } finally {
+      setIsLoadingProgressHistory(false);
+    }
+  };
+
+  const handleSaveExerciseLoad = async (
+    ex,
+    uidKey,
+    muscleGroup = null,
+    overrideDraft = null,
+    targetExerciseName = null
+  ) => {
     if (!member?.id || !uidKey) return { ok: false };
     const exName = String(
-      ex?.machine?.nombre || ex?.ejercicio || ex?.name || ''
+      targetExerciseName || ex?.machine?.nombre || ex?.ejercicio || ex?.name || ''
     ).trim();
     if (!exName) return { ok: false };
     const draft = overrideDraft || loadDrafts[uidKey] || {};
@@ -2317,6 +2499,7 @@ export default function MemberPortalPage({
     const currentStatus = getExerciseStatus(ex, dayKey, exIdx);
     const nextStatus = currentStatus === desiredStatus ? 'pendiente' : desiredStatus;
     if (nextStatus === 'hecho') {
+      unlockIosRestAudio(false);
       const exRecommended = Number(ex?.rest_seconds ?? ex?.descansoSeg);
       startRestTimer(
         Number.isFinite(exRecommended) && exRecommended > 0 ? exRecommended : restDurationSecs,
@@ -2331,11 +2514,24 @@ export default function MemberPortalPage({
       exName
     );
     if (nextStatus === 'hecho') {
-      const pendingDraft = loadDrafts[uidKey];
-      const draftKg = Number(String(pendingDraft?.kg ?? '').replace(',', '.').trim());
-      const draftReps = parseInt(String(pendingDraft?.reps ?? '').trim(), 10);
-      if (Number.isFinite(draftKg) && draftKg > 0 && Number.isFinite(draftReps) && draftReps > 0) {
-        void handleSaveExerciseLoad(ex, uidKey, grupoMuscular, pendingDraft);
+      const supersetParts = splitExerciseSupersetParts(exName, ex?.reps || '12');
+      if (supersetParts.length > 1) {
+        supersetParts.forEach((part, partIdx) => {
+          const partUidKey = `${uidKey}__p${partIdx}`;
+          const partDraft = loadDrafts[partUidKey];
+          const pKg = Number(String(partDraft?.kg ?? '').replace(',', '.').trim());
+          const pReps = parseInt(String(partDraft?.reps ?? '').trim(), 10);
+          if (Number.isFinite(pKg) && pKg > 0 && Number.isFinite(pReps) && pReps > 0) {
+            void handleSaveExerciseLoad(ex, partUidKey, grupoMuscular, partDraft, part.name);
+          }
+        });
+      } else {
+        const pendingDraft = loadDrafts[uidKey];
+        const draftKg = Number(String(pendingDraft?.kg ?? '').replace(',', '.').trim());
+        const draftReps = parseInt(String(pendingDraft?.reps ?? '').trim(), 10);
+        if (Number.isFinite(draftKg) && draftKg > 0 && Number.isFinite(draftReps) && draftReps > 0) {
+          void handleSaveExerciseLoad(ex, uidKey, grupoMuscular, pendingDraft);
+        }
       }
     }
 
@@ -6461,8 +6657,10 @@ export default function MemberPortalPage({
       style={portalTheme.cssVars}
       className="min-h-screen bg-[#0A0A0B] text-zinc-100 pb-28 overflow-x-hidden"
     >
+      <audio ref={restAudioRef} playsInline preload="auto" className="hidden" />
       {/* Compact Sticky Top Bar */}
       <header
+        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
         className={`sticky top-0 z-30 border-b backdrop-blur-md ${
           activeVipSkinTheme
             ? activeVipSkinTheme.headerClass
@@ -8060,10 +8258,11 @@ export default function MemberPortalPage({
                     return (
                       <div
                         role="status"
-                        className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                        style={{ top: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}
+                        className={`fixed inset-x-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-lg z-40 rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3 backdrop-blur-md shadow-2xl ${
                           isOvertime
-                            ? 'border-amber-500/70 bg-amber-950/50'
-                            : 'border-[#DC2626]/70 bg-[#DC2626]/15'
+                            ? 'border-amber-500/80 bg-amber-950/95'
+                            : 'border-[#DC2626]/80 bg-[#141417]/95'
                         }`}
                       >
                         <div className="flex items-center gap-2 text-xs font-black text-white">
@@ -8183,6 +8382,11 @@ export default function MemberPortalPage({
                               ex?.machine?.is_active === false ||
                               (ex?.machine?.estado && ex.machine.estado !== 'activa')
                           );
+                          const supersetLoadParts = splitExerciseSupersetParts(
+                            exName,
+                            ex?.reps || '8–12 reps'
+                          );
+                          const isMultiPartSuperset = supersetLoadParts.length > 1;
                           const loadSummaryEntry =
                             exerciseLoadSummary?.[normalizeExerciseLogKey(exName)] || null;
                           const sessionPrEntry = sessionPrBadges?.[key] || null;
@@ -8329,90 +8533,257 @@ export default function MemberPortalPage({
                                     {rawNote}
                                   </div>
                                 )}
-                                {loadSummaryEntry &&
-                                  (Number(loadSummaryEntry.last_weight_kg) > 0 ||
-                                    Number(loadSummaryEntry.pr_weight_kg) > 0) && (
-                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300 pt-0.5">
-                                      {Number(loadSummaryEntry.last_weight_kg) > 0 && (
-                                        <span className="font-mono text-zinc-300">
-                                          Última vez:{' '}
-                                          <strong className="text-white">
-                                            {loadSummaryEntry.last_weight_kg} kg
-                                          </strong>
-                                          {Number(loadSummaryEntry.last_reps) > 0
-                                            ? ` × ${loadSummaryEntry.last_reps}`
-                                            : ''}
-                                        </span>
-                                      )}
-                                      {Number(loadSummaryEntry.pr_weight_kg) > 0 && (
-                                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 font-mono">
-                                          PR: {loadSummaryEntry.pr_weight_kg} kg
-                                        </span>
-                                      )}
-                                    </div>
-                                  )}
-                                {isViewingToday && (
-                                  <div className="flex items-center gap-1.5 pt-1 min-w-0">
-                                    <input
-                                      type="text"
-                                      inputMode="decimal"
-                                      aria-label={`Peso en kg para ${exName}`}
-                                      disabled={exerciseButtonsDisabled}
-                                      value={currentLoadDraft.kg}
-                                      placeholder={
-                                        Number(loadSummaryEntry?.last_weight_kg) > 0
-                                          ? String(loadSummaryEntry.last_weight_kg)
-                                          : 'kg'
-                                      }
-                                      onChange={(e) => {
-                                        const clean = e.target.value
-                                          .replace(/,/g, '.')
-                                          .replace(/[^\d.]/g, '');
-                                        setLoadDrafts((prev) => ({
-                                          ...(prev || {}),
-                                          [key]: { ...(prev?.[key] || { reps: '' }), kg: clean },
-                                        }));
-                                      }}
-                                      className="w-[72px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
-                                    />
-                                    <span className="text-xs font-black text-zinc-400 shrink-0">
-                                      ×
-                                    </span>
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      aria-label={`Repeticiones para ${exName}`}
-                                      disabled={exerciseButtonsDisabled}
-                                      value={currentLoadDraft.reps}
-                                      placeholder={
-                                        Number(loadSummaryEntry?.last_reps) > 0
-                                          ? String(loadSummaryEntry.last_reps)
-                                          : 'reps'
-                                      }
-                                      onChange={(e) => {
-                                        const clean = e.target.value.replace(/\D/g, '').slice(0, 3);
-                                        setLoadDrafts((prev) => ({
-                                          ...(prev || {}),
-                                          [key]: { ...(prev?.[key] || { kg: '' }), reps: clean },
-                                        }));
-                                      }}
-                                      className="w-[62px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-950 px-2 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
-                                    />
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        exerciseButtonsDisabled ||
-                                        !isDraftLoadValid ||
-                                        savingLoadUid === key
-                                      }
-                                      onClick={() =>
-                                        handleSaveExerciseLoad(ex, key, canonicalMuscle)
-                                      }
-                                      className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-black text-white hover:border-[#DC2626] hover:bg-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
-                                    >
-                                      {savingLoadUid === key ? '...' : 'Guardar'}
-                                    </button>
+                                {isMultiPartSuperset ? (
+                                  <div className="space-y-2 pt-1">
+                                    {supersetLoadParts.map((part, partIdx) => {
+                                      const partUidKey = `${key}__p${partIdx}`;
+                                      const partSummary =
+                                        exerciseLoadSummary?.[normalizeExerciseLogKey(part.name)] ||
+                                        null;
+                                      const partPrBadge = sessionPrBadges?.[partUidKey] || null;
+                                      const partDraft = loadDrafts?.[partUidKey] || {
+                                        kg: '',
+                                        reps: '',
+                                      };
+                                      const pKg = Number(
+                                        String(partDraft.kg ?? '').replace(',', '.').trim()
+                                      );
+                                      const pReps = parseInt(
+                                        String(partDraft.reps ?? '').trim(),
+                                        10
+                                      );
+                                      const isPartDraftValid =
+                                        Number.isFinite(pKg) &&
+                                        pKg > 0 &&
+                                        Number.isFinite(pReps) &&
+                                        pReps > 0;
+                                      return (
+                                        <div
+                                          key={partUidKey}
+                                          className="rounded-xl border border-zinc-800 bg-zinc-950/75 px-2.5 py-2 space-y-1.5"
+                                        >
+                                          <div className="flex items-center justify-between gap-2 min-w-0">
+                                            <span className="text-[11px] font-extrabold text-zinc-200 truncate min-w-0">
+                                              A{partIdx + 1} · {part.name}
+                                            </span>
+                                            {partPrBadge && (
+                                              <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-amber-400/70 bg-amber-500/20 px-2 py-0.5 text-[9px] font-black uppercase text-amber-200">
+                                                🏆 NUEVO PR
+                                              </span>
+                                            )}
+                                          </div>
+                                          {partSummary &&
+                                            (Number(partSummary.last_weight_kg) > 0 ||
+                                              Number(partSummary.pr_weight_kg) > 0) && (
+                                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
+                                                {Number(partSummary.last_weight_kg) > 0 && (
+                                                  <span className="font-mono text-zinc-300">
+                                                    Última vez:{' '}
+                                                    <strong className="text-white">
+                                                      {partSummary.last_weight_kg} kg
+                                                    </strong>
+                                                    {Number(partSummary.last_reps) > 0
+                                                      ? ` × ${partSummary.last_reps}`
+                                                      : ''}
+                                                  </span>
+                                                )}
+                                                {Number(partSummary.pr_weight_kg) > 0 && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      openExerciseProgressModal(
+                                                        part.name,
+                                                        canonicalMuscle
+                                                      )
+                                                    }
+                                                    title={`Ver curva de progreso y 1RM de ${part.name}`}
+                                                    className="inline-flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 font-mono hover:bg-amber-500/30 transition cursor-pointer"
+                                                  >
+                                                    <TrendingUp className="h-2.5 w-2.5 shrink-0" />
+                                                    <span>PR: {partSummary.pr_weight_kg} kg</span>
+                                                  </button>
+                                                )}
+                                              </div>
+                                            )}
+                                          {isViewingToday && (
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                              <input
+                                                type="text"
+                                                inputMode="decimal"
+                                                aria-label={`Peso en kg para ${part.name}`}
+                                                disabled={exerciseButtonsDisabled}
+                                                value={partDraft.kg}
+                                                placeholder={
+                                                  Number(partSummary?.last_weight_kg) > 0
+                                                    ? String(partSummary.last_weight_kg)
+                                                    : 'kg'
+                                                }
+                                                onChange={(e) => {
+                                                  const clean = e.target.value
+                                                    .replace(/,/g, '.')
+                                                    .replace(/[^\d.]/g, '');
+                                                  setLoadDrafts((prev) => ({
+                                                    ...(prev || {}),
+                                                    [partUidKey]: {
+                                                      ...(prev?.[partUidKey] || { reps: '' }),
+                                                      kg: clean,
+                                                    },
+                                                  }));
+                                                }}
+                                                className="w-[72px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
+                                              />
+                                              <span className="text-xs font-black text-zinc-400 shrink-0">
+                                                ×
+                                              </span>
+                                              <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                aria-label={`Repeticiones para ${part.name}`}
+                                                disabled={exerciseButtonsDisabled}
+                                                value={partDraft.reps}
+                                                placeholder={
+                                                  Number(partSummary?.last_reps) > 0
+                                                    ? String(partSummary.last_reps)
+                                                    : 'reps'
+                                                }
+                                                onChange={(e) => {
+                                                  const clean = e.target.value
+                                                    .replace(/\D/g, '')
+                                                    .slice(0, 3);
+                                                  setLoadDrafts((prev) => ({
+                                                    ...(prev || {}),
+                                                    [partUidKey]: {
+                                                      ...(prev?.[partUidKey] || { kg: '' }),
+                                                      reps: clean,
+                                                    },
+                                                  }));
+                                                }}
+                                                className="w-[62px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
+                                              />
+                                              <button
+                                                type="button"
+                                                disabled={
+                                                  exerciseButtonsDisabled ||
+                                                  !isPartDraftValid ||
+                                                  savingLoadUid === partUidKey
+                                                }
+                                                onClick={() =>
+                                                  handleSaveExerciseLoad(
+                                                    ex,
+                                                    partUidKey,
+                                                    canonicalMuscle,
+                                                    null,
+                                                    part.name
+                                                  )
+                                                }
+                                                className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-black text-white hover:border-[#DC2626] hover:bg-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                              >
+                                                {savingLoadUid === partUidKey ? '...' : 'Guardar'}
+                                              </button>
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
                                   </div>
+                                ) : (
+                                  <>
+                                    {loadSummaryEntry &&
+                                      (Number(loadSummaryEntry.last_weight_kg) > 0 ||
+                                        Number(loadSummaryEntry.pr_weight_kg) > 0) && (
+                                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300 pt-0.5">
+                                          {Number(loadSummaryEntry.last_weight_kg) > 0 && (
+                                            <span className="font-mono text-zinc-300">
+                                              Última vez:{' '}
+                                              <strong className="text-white">
+                                                {loadSummaryEntry.last_weight_kg} kg
+                                              </strong>
+                                              {Number(loadSummaryEntry.last_reps) > 0
+                                                ? ` × ${loadSummaryEntry.last_reps}`
+                                                : ''}
+                                            </span>
+                                          )}
+                                          {Number(loadSummaryEntry.pr_weight_kg) > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                openExerciseProgressModal(exName, canonicalMuscle)
+                                              }
+                                              title={`Ver curva de progreso y 1RM de ${exName}`}
+                                              className="inline-flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 font-mono hover:bg-amber-500/30 transition cursor-pointer"
+                                            >
+                                              <TrendingUp className="h-2.5 w-2.5 shrink-0" />
+                                              <span>PR: {loadSummaryEntry.pr_weight_kg} kg</span>
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                    {isViewingToday && (
+                                      <div className="flex items-center gap-1.5 pt-1 min-w-0">
+                                        <input
+                                          type="text"
+                                          inputMode="decimal"
+                                          aria-label={`Peso en kg para ${exName}`}
+                                          disabled={exerciseButtonsDisabled}
+                                          value={currentLoadDraft.kg}
+                                          placeholder={
+                                            Number(loadSummaryEntry?.last_weight_kg) > 0
+                                              ? String(loadSummaryEntry.last_weight_kg)
+                                              : 'kg'
+                                          }
+                                          onChange={(e) => {
+                                            const clean = e.target.value
+                                              .replace(/,/g, '.')
+                                              .replace(/[^\d.]/g, '');
+                                            setLoadDrafts((prev) => ({
+                                              ...(prev || {}),
+                                              [key]: { ...(prev?.[key] || { reps: '' }), kg: clean },
+                                            }));
+                                          }}
+                                          className="w-[72px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
+                                        />
+                                        <span className="text-xs font-black text-zinc-400 shrink-0">
+                                          ×
+                                        </span>
+                                        <input
+                                          type="text"
+                                          inputMode="numeric"
+                                          aria-label={`Repeticiones para ${exName}`}
+                                          disabled={exerciseButtonsDisabled}
+                                          value={currentLoadDraft.reps}
+                                          placeholder={
+                                            Number(loadSummaryEntry?.last_reps) > 0
+                                              ? String(loadSummaryEntry.last_reps)
+                                              : 'reps'
+                                          }
+                                          onChange={(e) => {
+                                            const clean = e.target.value
+                                              .replace(/\D/g, '')
+                                              .slice(0, 3);
+                                            setLoadDrafts((prev) => ({
+                                              ...(prev || {}),
+                                              [key]: { ...(prev?.[key] || { kg: '' }), reps: clean },
+                                            }));
+                                          }}
+                                          className="w-[62px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-950 px-2 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
+                                        />
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            exerciseButtonsDisabled ||
+                                            !isDraftLoadValid ||
+                                            savingLoadUid === key
+                                          }
+                                          onClick={() =>
+                                            handleSaveExerciseLoad(ex, key, canonicalMuscle)
+                                          }
+                                          className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-black text-white hover:border-[#DC2626] hover:bg-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                        >
+                                          {savingLoadUid === key ? '...' : 'Guardar'}
+                                        </button>
+                                      </div>
+                                    )}
+                                  </>
                                 )}
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -11049,6 +11420,320 @@ export default function MemberPortalPage({
                     Listo
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal de Progreso del Ejercicio y 1RM Estimado */}
+      {selectedProgressExercise && (() => {
+        const pts = (Array.isArray(progressHistoryRows) ? progressHistoryRows : []).map((row, rIdx) => {
+          const w = Number(row?.weight_kg) || 0;
+          const r = Number(row?.reps) || 0;
+          const est1Rm =
+            Number(row?.estimated_1rm) > 0
+              ? Math.round(Number(row.estimated_1rm) * 10) / 10
+              : w > 0 && r > 0
+              ? Math.round(w * (1 + r / 30) * 10) / 10
+              : w;
+          const rawDate = String(
+            row?.logged_date || (row?.created_at ? getMexicoDateString(row.created_at) : '')
+          ).slice(0, 10);
+          return {
+            id: row?.id || `hist-${rIdx}`,
+            dateStr: rawDate || '—',
+            weightKg: w,
+            reps: r,
+            oneRm: est1Rm,
+            isPr: Boolean(row?.is_pr),
+          };
+        });
+        const maxWeight = pts.reduce((m, p) => Math.max(m, p.weightKg), 0);
+        const maxOneRm = pts.reduce((m, p) => Math.max(m, p.oneRm), 0);
+        const metricValues = pts.map((p) =>
+          progressChartMetric === '1rm' ? p.oneRm : p.weightKg
+        );
+        const minVal = metricValues.length > 0 ? Math.min(...metricValues) : 0;
+        const maxVal = metricValues.length > 0 ? Math.max(...metricValues) : 0;
+        const padLow = Math.max(0, minVal * 0.9);
+        const padHigh = maxVal > padLow ? maxVal * 1.08 : padLow + 10;
+        const span = Math.max(1, padHigh - padLow);
+        const W = 360;
+        const H = 155;
+        const padX = 28;
+        const padTop = 22;
+        const padBottom = 26;
+        const plotW = W - padX * 2;
+        const plotH = H - padTop - padBottom;
+        const coords = pts.map((p, idx) => {
+          const val = metricValues[idx];
+          const x =
+            pts.length === 1
+              ? W / 2
+              : padX + (idx / Math.max(1, pts.length - 1)) * plotW;
+          const y = padTop + (1 - (val - padLow) / span) * plotH;
+          return {
+            ...p,
+            val,
+            x: Number(x.toFixed(1)),
+            y: Number(y.toFixed(1)),
+          };
+        });
+        const peakCoord = coords.reduce(
+          (best, c) => (!best || c.val > best.val ? c : best),
+          null
+        );
+        const lastCoord = coords[coords.length - 1] || null;
+        const polylinePoints = coords.map((c) => `${c.x},${c.y}`).join(' ');
+        const areaPath =
+          coords.length >= 2
+            ? `M ${coords[0].x},${padTop + plotH} ${coords
+                .map((c) => `L ${c.x},${c.y}`)
+                .join(' ')} L ${coords[coords.length - 1].x},${padTop + plotH} Z`
+            : '';
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Progreso de ${selectedProgressExercise.name}`}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 pb-8"
+            onClick={() => setSelectedProgressExercise(null)}
+          >
+            <div
+              className="w-full max-w-lg rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[88vh] flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-zinc-800">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <TrendingUp className="h-4 w-4 text-amber-400 shrink-0" />
+                    <span className="text-xs font-black uppercase tracking-wider text-amber-300">
+                      Progreso y Récords
+                    </span>
+                    {selectedProgressExercise.muscle && (
+                      <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-300">
+                        {selectedProgressExercise.muscle}
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-sm sm:text-base font-black text-white truncate mt-0.5">
+                    {selectedProgressExercise.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedProgressExercise(null)}
+                  className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer shrink-0"
+                  aria-label="Cerrar gráfica de progreso"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto p-4 space-y-4">
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-amber-300">
+                      Mejor Peso (PR)
+                    </div>
+                    <div className="font-mono text-sm sm:text-base font-black text-white mt-0.5">
+                      {maxWeight > 0 ? `${maxWeight} kg` : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">
+                      1RM Est. Máx
+                    </div>
+                    <div className="font-mono text-sm sm:text-base font-black text-white mt-0.5">
+                      {maxOneRm > 0 ? `${maxOneRm} kg` : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">
+                      Sesiones
+                    </div>
+                    <div className="font-mono text-sm sm:text-base font-black text-white mt-0.5">
+                      {pts.length}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-950/80 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
+                      Curva de Progreso
+                    </span>
+                    <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setProgressChartMetric('weight')}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
+                          progressChartMetric === 'weight'
+                            ? 'bg-[#DC2626] text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        Peso (kg)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProgressChartMetric('1rm')}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
+                          progressChartMetric === '1rm'
+                            ? 'bg-[#DC2626] text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        1RM est.
+                      </button>
+                    </div>
+                  </div>
+
+                  {isLoadingProgressHistory ? (
+                    <div className="py-10 text-center text-xs text-zinc-400">
+                      Cargando historial de cargas...
+                    </div>
+                  ) : coords.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-zinc-400">
+                      Aún no hay registros históricos en la nube para este ejercicio.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <svg
+                        viewBox={`0 0 ${W} ${H}`}
+                        className="w-full h-40 overflow-visible"
+                        role="img"
+                        aria-label="Gráfica de progreso"
+                      >
+                        <defs>
+                          <linearGradient id="bhPrChartFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#DC2626" stopOpacity="0.35" />
+                            <stop offset="100%" stopColor="#DC2626" stopOpacity="0" />
+                          </linearGradient>
+                        </defs>
+                        {[0, 0.5, 1].map((frac, gIdx) => {
+                          const gy = padTop + frac * plotH;
+                          return (
+                            <line
+                              key={gIdx}
+                              x1={padX}
+                              x2={W - padX}
+                              y1={gy}
+                              y2={gy}
+                              stroke="#27272A"
+                              strokeDasharray="3 3"
+                              strokeWidth="1"
+                            />
+                          );
+                        })}
+                        {areaPath && <path d={areaPath} fill="url(#bhPrChartFill)" />}
+                        {coords.length >= 2 && (
+                          <polyline
+                            fill="none"
+                            stroke="#DC2626"
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            points={polylinePoints}
+                          />
+                        )}
+                        {coords.map((c) => {
+                          const isPeak = peakCoord && c.id === peakCoord.id;
+                          return (
+                            <circle
+                              key={c.id}
+                              cx={c.x}
+                              cy={c.y}
+                              r={isPeak ? 5 : 3.5}
+                              fill={isPeak ? '#FBBF24' : '#DC2626'}
+                              stroke="#09090B"
+                              strokeWidth="1.5"
+                            />
+                          );
+                        })}
+                        {lastCoord && (
+                          <text
+                            x={Math.min(W - padX, Math.max(padX, lastCoord.x))}
+                            y={Math.max(12, lastCoord.y - 10)}
+                            textAnchor={coords.length === 1 ? 'middle' : 'end'}
+                            fill="#FBBF24"
+                            fontSize="11"
+                            fontWeight="800"
+                            fontFamily="monospace"
+                          >
+                            {lastCoord.val} kg
+                          </text>
+                        )}
+                        {coords[0] && (
+                          <text
+                            x={coords.length === 1 ? W / 2 : padX}
+                            y={H - 6}
+                            textAnchor={coords.length === 1 ? 'middle' : 'start'}
+                            fill="#71717A"
+                            fontSize="9"
+                            fontFamily="monospace"
+                          >
+                            {coords[0].dateStr.slice(5)}
+                          </text>
+                        )}
+                        {coords.length >= 2 && lastCoord && (
+                          <text
+                            x={W - padX}
+                            y={H - 6}
+                            textAnchor="end"
+                            fill="#71717A"
+                            fontSize="9"
+                            fontFamily="monospace"
+                          >
+                            {lastCoord.dateStr.slice(5)}
+                          </text>
+                        )}
+                      </svg>
+                      {coords.length === 1 && (
+                        <p className="text-center text-[11px] font-semibold text-zinc-400">
+                          Registra una segunda sesión para ver tu curva de progreso
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {pts.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
+                      Historial reciente ({pts.length})
+                    </div>
+                    <div className="divide-y divide-zinc-800 rounded-2xl border border-zinc-800 bg-zinc-950/60 overflow-hidden">
+                      {[...pts].reverse().map((row) => (
+                        <div
+                          key={`prog-row-${row.id}`}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono text-[11px] text-zinc-400 shrink-0">
+                              {row.dateStr}
+                            </span>
+                            <span className="font-mono font-black text-white">
+                              {row.weightKg} kg × {row.reps}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono text-[10px] text-zinc-400">
+                              1RM {row.oneRm} kg
+                            </span>
+                            {row.isPr && (
+                              <span className="rounded-full border border-amber-400/70 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-200">
+                                PR
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
