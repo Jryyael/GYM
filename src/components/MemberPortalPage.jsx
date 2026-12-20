@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import MobileOfflineBanner from './MobileOfflineBanner';
 import {
   Activity,
   AlertTriangle,
@@ -5622,6 +5623,7 @@ export default function MemberPortalPage({
         style={portalTheme.cssVars}
         className="min-h-screen bg-[#0A0A0B] text-zinc-100 flex flex-col justify-between p-4 sm:p-6"
       >
+        <MobileOfflineBanner />
         <div className="w-full max-w-md mx-auto my-auto space-y-5">
           <div className="flex items-center justify-between gap-2">
             <BlackHorseLogo
@@ -6657,6 +6659,7 @@ export default function MemberPortalPage({
       style={portalTheme.cssVars}
       className="min-h-screen bg-[#0A0A0B] text-zinc-100 pb-28 overflow-x-hidden"
     >
+      <MobileOfflineBanner />
       <audio ref={restAudioRef} playsInline preload="auto" className="hidden" />
       {/* Compact Sticky Top Bar */}
       <header

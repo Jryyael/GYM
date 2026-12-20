@@ -1,12 +1,13 @@
 {
-  "name": "J$O · Portal Móvil de Socios",
-  "short_name": "J$O Socios",
-  "description": "Portal móvil para socios: racha, rutina personalizada, pase QR y aforo en vivo.",
+  "name": "BLACK HORSE · Portal Móvil",
+  "short_name": "BLACK HORSE",
+  "description": "Portal móvil Black Horse: racha, rutina personalizada, pase QR y aforo en vivo.",
   "start_url": "/mi-gym",
   "scope": "/",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#09090B",
-  "theme_color": "#0A0A0A",
+  "theme_color": "#09090B",
   "icons": [
     {
       "src": "/logo-jso.png",

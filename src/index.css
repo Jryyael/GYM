@@ -23,6 +23,7 @@
     color: #0f172a;
     overflow-x: hidden;
     max-width: 100%;
+    overscroll-behavior-y: none;
   }
 
   body {
@@ -34,12 +35,27 @@
     min-height: 100vh;
     overflow-x: hidden;
     max-width: 100%;
+    overscroll-behavior-y: none;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    -webkit-tap-highlight-color: transparent;
   }
 
   #root {
     overflow-x: hidden;
     max-width: 100%;
   }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 /* BLACK HORSE Inverted Shell: Black Header (#09090B) + Crisp White/Slate Content (#F8FAFC / #FFFFFF) + Red (#E10600) */

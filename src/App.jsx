@@ -1,12 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, CheckCircle2, Copy, ExternalLink, MessageCircle, X } from 'lucide-react';
+import ErrorBoundary from './components/ErrorBoundary';
 import Navbar from './components/Navbar';
 import CheckinSplashModal from './components/CheckinSplashModal';
 import MissingPhoneAlertModal from './components/MissingPhoneAlertModal';
 import GlobalBarcodePOSListener from './components/GlobalBarcodePOSListener';
-import CoachPortalPage from './components/CoachPortalPage';
 import CoachesManagerSection from './components/CoachesManagerSection';
-import MemberPortalPage from './components/MemberPortalPage';
 import OperatorSwitchModal from './components/OperatorSwitchModal';
 import ProductFormModal from './components/ProductFormModal';
 import ShiftHandoverConfirmModal from './components/ShiftHandoverConfirmModal';
@@ -14,20 +13,63 @@ import SupportTicketModal from './components/SupportTicketModal';
 import ThermalReceiptPrintHost from './components/ThermalReceiptPrint';
 import UnknownFingerprintEnrollModal from './components/UnknownFingerprintEnrollModal';
 import MemberFormModal from './components/MemberFormModal';
-import JriCommandPage from './components/JriCommandPage';
-import SuperAdminPage from './components/SuperAdminPage';
-import StreakRouletteAdminPage from './components/StreakRouletteAdminPage';
 import BlackHorseLogo from './components/BlackHorseLogo';
 import JsoLogo from './components/JsoLogo';
-import SecondMonitorView from './components/SecondMonitorView';
 import StaffLoginPage from './components/StaffLoginPage';
-import CashAndMembersPage from './pages/CashAndMembersPage';
-import CajaPage from './pages/CajaPage';
-import TurnstilePage from './pages/TurnstilePage';
-import RoutinesPage from './pages/RoutinesPage';
-import MachinesPage from './pages/MachinesPage';
-import ReportsAndCutsPage from './pages/ReportsAndCutsPage';
-import SettingsPage from './pages/SettingsPage';
+import { lazyWithRetry } from './utils/lazyWithRetry';
+
+const CoachPortalPage = lazyWithRetry(
+  () => import('./components/CoachPortalPage'),
+  'coach-portal'
+);
+const MemberPortalPage = lazyWithRetry(
+  () => import('./components/MemberPortalPage'),
+  'member-portal'
+);
+const JriCommandPage = lazyWithRetry(
+  () => import('./components/JriCommandPage'),
+  'jri-command'
+);
+const SuperAdminPage = lazyWithRetry(
+  () => import('./components/SuperAdminPage'),
+  'super-admin'
+);
+const StreakRouletteAdminPage = lazyWithRetry(
+  () => import('./components/StreakRouletteAdminPage'),
+  'streak-roulette'
+);
+const SecondMonitorView = lazyWithRetry(
+  () => import('./components/SecondMonitorView'),
+  'second-monitor'
+);
+const CashAndMembersPage = lazyWithRetry(
+  () => import('./pages/CashAndMembersPage'),
+  'cash-members'
+);
+const CajaPage = lazyWithRetry(
+  () => import('./pages/CajaPage'),
+  'caja-pos'
+);
+const TurnstilePage = lazyWithRetry(
+  () => import('./pages/TurnstilePage'),
+  'turnstile'
+);
+const RoutinesPage = lazyWithRetry(
+  () => import('./pages/RoutinesPage'),
+  'routines'
+);
+const MachinesPage = lazyWithRetry(
+  () => import('./pages/MachinesPage'),
+  'machines'
+);
+const ReportsAndCutsPage = lazyWithRetry(
+  () => import('./pages/ReportsAndCutsPage'),
+  'reports-cuts'
+);
+const SettingsPage = lazyWithRetry(
+  () => import('./pages/SettingsPage'),
+  'settings'
+);
 import { GYM_CAPACITY } from './data/mockData';
 import { triggerTurnstileOpen } from './services/accessHardwareService';
 import fingerprintService from './services/fingerprintService';
@@ -253,6 +295,37 @@ function resolveCurrentRoute() {
     window.history.replaceState({}, '', resolved.redirectTo);
   }
   return resolved;
+}
+
+function ViewSuspenseFallback({ compact = false }) {
+  if (compact) {
+    return (
+      <div className="w-full py-12 px-4 flex items-center justify-center">
+        <div className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-[#121215] px-5 py-6 text-center space-y-3 shadow-lg">
+          <div className="mx-auto h-7 w-7 rounded-full border-2 border-zinc-700 border-t-[#E10600] animate-spin" />
+          <div className="space-y-1">
+            <p className="text-[11px] font-black uppercase tracking-[0.2em] text-[#E10600]">
+              BLACK HORSE
+            </p>
+            <p className="text-xs font-semibold text-zinc-300">Cargando módulo...</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="min-h-screen bg-[#09090B] text-white flex items-center justify-center p-6">
+      <div className="w-full max-w-xs rounded-3xl border border-zinc-800 bg-[#121215] px-6 py-7 text-center space-y-3.5 shadow-2xl">
+        <div className="mx-auto h-8 w-8 rounded-full border-2 border-zinc-700 border-t-[#E10600] animate-spin" />
+        <div className="space-y-1">
+          <p className="text-[11px] font-black uppercase tracking-[0.22em] text-[#E10600]">
+            BLACK HORSE
+          </p>
+          <p className="text-xs font-semibold text-zinc-300">Cargando vista...</p>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function App() {
@@ -4887,8 +4960,14 @@ export default function App() {
       typeof window !== 'undefined' && /^\/super-admin(\/.*)?$/i.test(window.location.pathname || '');
     if (isPrivateSuperAdminPath) {
       return (
-        <SuperAdminPage
-          onEnterGymAsOwner={(gymObj) => {
+        <ErrorBoundary
+          sectionName="Super Admin"
+          compact={false}
+          resetKey={jriCommandMode ? 'super-admin' : 'admin'}
+        >
+          <Suspense fallback={<ViewSuspenseFallback />}>
+            <SuperAdminPage
+              onEnterGymAsOwner={(gymObj) => {
             const targetId = String(gymObj?.id || gymObj?.gym_id || 'default');
             const targetSlug = String(gymObj?.slug || targetId || 'default').toLowerCase();
             const targetName = String(gymObj?.name || gymObj?.nombreGym || targetSlug);
@@ -4945,18 +5024,26 @@ export default function App() {
               window.history.pushState({}, '', targetUrl);
             }
           }}
-          onExitToPublicLogin={() => {
-            setJriCommandMode(false);
-            if (typeof window !== 'undefined' && window.history?.pushState) {
-              window.history.pushState({}, '', '/admin');
-            }
-          }}
-        />
+            onExitToPublicLogin={() => {
+              setJriCommandMode(false);
+              if (typeof window !== 'undefined' && window.history?.pushState) {
+                window.history.pushState({}, '', '/admin');
+              }
+            }}
+          />
+          </Suspense>
+        </ErrorBoundary>
       );
     }
     return (
-      <JriCommandPage
-        gymState={gymState}
+      <ErrorBoundary
+        sectionName="Centro JRI"
+        compact={false}
+        resetKey={jriCommandMode ? 'jri' : 'admin'}
+      >
+        <Suspense fallback={<ViewSuspenseFallback />}>
+          <JriCommandPage
+            gymState={gymState}
         onCreateMasterGym={async (payload) => {
           const res = createMasterGymDatabase(gymStateRef.current, payload);
           commitGymState(res.state);
@@ -5019,6 +5106,8 @@ export default function App() {
           }
         }}
       />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -5121,71 +5210,95 @@ export default function App() {
 
   if (portalMode) {
     return (
-      <MemberPortalPage
-        gymState={gymState}
-        tenantSlug={activeTenantSlug}
-        theme={theme}
-        liveOccupancy={liveOccupancy}
-        isOfflineEffective={isOfflineEffective}
-        onSubmitPaymentNotice={handleSubmitPortalPaymentNotice}
-        onSaveWeight={handleSavePortalWeight}
-        onLogExercise={handleLogPortalExercise}
-        onSubmitFrequencyRequest={handleSubmitPortalFrequencyRequest}
-        onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
-        onSaveMemberRoutine={handleSaveMemberRoutine}
-        onResolveFrequencyRequest={handleResolveFrequencyRequest}
-        onRemoteSyncPatch={(pullRes) => {
-          if (pullRes?.ok) mergeCloudDataIntoState(pullRes);
-        }}
-        onToggleRestDay={(payload) => applyServiceTransition(toggleMemberRestDay, payload)}
-        onPortalSelfExit={(payload) => {
-          const ok = applyServiceTransition(recordTurnstileExit, {
-            ...payload,
-            modeOverride: 'huella',
-          });
-          if (ok && backendOnline) backendSync.checkout(payload);
-          return ok;
-        }}
-        onPortalSessionChange={(sess) => setPortalSession(sess)}
-      />
+      <ErrorBoundary
+        sectionName="Portal Móvil de Socios"
+        compact={false}
+        resetKey={portalSession?.id || (portalMode ? 'member-portal' : 'admin')}
+      >
+        <Suspense fallback={<ViewSuspenseFallback />}>
+          <MemberPortalPage
+            gymState={gymState}
+            tenantSlug={activeTenantSlug}
+            theme={theme}
+            liveOccupancy={liveOccupancy}
+            isOfflineEffective={isOfflineEffective}
+            onSubmitPaymentNotice={handleSubmitPortalPaymentNotice}
+            onSaveWeight={handleSavePortalWeight}
+            onLogExercise={handleLogPortalExercise}
+            onSubmitFrequencyRequest={handleSubmitPortalFrequencyRequest}
+            onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
+            onSaveMemberRoutine={handleSaveMemberRoutine}
+            onResolveFrequencyRequest={handleResolveFrequencyRequest}
+            onRemoteSyncPatch={(pullRes) => {
+              if (pullRes?.ok) mergeCloudDataIntoState(pullRes);
+            }}
+            onToggleRestDay={(payload) => applyServiceTransition(toggleMemberRestDay, payload)}
+            onPortalSelfExit={(payload) => {
+              const ok = applyServiceTransition(recordTurnstileExit, {
+                ...payload,
+                modeOverride: 'huella',
+              });
+              if (ok && backendOnline) backendSync.checkout(payload);
+              return ok;
+            }}
+            onPortalSessionChange={(sess) => setPortalSession(sess)}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
   if (coachMode) {
     return (
-      <CoachPortalPage
-        gymState={gymState}
-        tenantSlug={activeTenantSlug}
-        theme={theme}
-        onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
-        onSaveMemberRoutine={handleSaveMemberRoutine}
-        onResolveFrequencyRequest={handleResolveFrequencyRequest}
-        onRemoteSyncPatch={(pullRes) => {
-          if (pullRes?.ok) mergeCloudDataIntoState(pullRes);
-        }}
-      />
+      <ErrorBoundary
+        sectionName="Portal del Coach"
+        compact={false}
+        resetKey={coachMode ? 'coach-portal' : 'admin'}
+      >
+        <Suspense fallback={<ViewSuspenseFallback />}>
+          <CoachPortalPage
+            gymState={gymState}
+            tenantSlug={activeTenantSlug}
+            theme={theme}
+            onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
+            onSaveMemberRoutine={handleSaveMemberRoutine}
+            onResolveFrequencyRequest={handleResolveFrequencyRequest}
+            onRemoteSyncPatch={(pullRes) => {
+              if (pullRes?.ok) mergeCloudDataIntoState(pullRes);
+            }}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
   if (monitorMode) {
     return (
-      <SecondMonitorView
-        initialState={gymState}
-        onExitMonitor={isStaffAuthenticated ? () => setMonitorMode(false) : null}
-        onOpenTab={isStaffAuthenticated ? (tab) => setActiveTab(tab) : null}
-        onOpenTurnstile={
-          isStaffAuthenticated
-            ? () => {
-                const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
-                const port = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
-                if (backendOnline) {
-                  backendSync.openTurnstile('manual', 'Apertura rápida desde 2do Monitor', secs, port);
-                }
-                showToast(`Torniquete abierto por ${secs}s (${port}).`);
-              }
-            : null
-        }
-      />
+      <ErrorBoundary
+        sectionName="2do Monitor"
+        compact={false}
+        resetKey={monitorMode ? 'second-monitor' : 'admin'}
+      >
+        <Suspense fallback={<ViewSuspenseFallback />}>
+          <SecondMonitorView
+            initialState={gymState}
+            onExitMonitor={isStaffAuthenticated ? () => setMonitorMode(false) : null}
+            onOpenTab={isStaffAuthenticated ? (tab) => setActiveTab(tab) : null}
+            onOpenTurnstile={
+              isStaffAuthenticated
+                ? () => {
+                    const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
+                    const port = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
+                    if (backendOnline) {
+                      backendSync.openTurnstile('manual', 'Apertura rápida desde 2do Monitor', secs, port);
+                    }
+                    showToast(`Torniquete abierto por ${secs}s (${port}).`);
+                  }
+                : null
+            }
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -5404,8 +5517,10 @@ export default function App() {
           </div>
         )}
         {activeTab === 'membresias' && canReception && (
-          <CashAndMembersPage
-            sectionView="membresias"
+          <ErrorBoundary sectionName="Socios y Membresías" compact resetKey={activeTab}>
+            <Suspense fallback={<ViewSuspenseFallback compact />}>
+              <CashAndMembersPage
+                sectionView="membresias"
             members={scopedMembers}
             machines={scopedMachines}
             onSaveMachine={handleSaveMachine}
@@ -5665,51 +5780,59 @@ export default function App() {
             onQuickSaveMemberPhone={handleQuickSaveMemberPhone}
             isSyncingMembersCloud={isSyncingMembersCloud}
           />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {activeTab === 'cash' && canReception && (
-          <CajaPage
-            gymId={activeGymId}
-            products={gymState.products}
-            inventoryMovements={gymState.inventoryMovements}
-            renewals={scopedRenewals}
-            transactions={scopedTransactions}
-            expenses={scopedExpenses}
-            shiftHistory={scopedShiftHistory}
-            gymConfig={{ ...gymState.gymConfig, apparelEnabled: gymState.apparelEnabled }}
-            posCart={posCart}
-            onPosCartChange={setPosCart}
-            theme={theme}
-            activeUser={activeUser}
-            currentShift={resolvedHeaderShift}
-            cashShiftSession={gymState.cashShiftSession}
-            isAdmin={isAdmin}
-            canViewCharts={canViewCharts}
-            canDeleteHistory={canDeleteHistory}
-            initialCajaTab={initialCajaTab}
-            onClearInitialCajaTab={clearInitialCajaTab}
-            initialPosTab={initialPosTab}
-            onClearInitialPosTab={clearInitialPosTab}
-            onOpenCashShift={handleOpenCashShift}
-            onCloseShiftCut={handleCloseShiftCut}
-            onUpdateClosedCut={handleUpdateClosedCut}
-            onCancelPosSale={handleCancelPosSale}
-            onSaveProduct={handleSaveProduct}
-            onDeleteProduct={handleDeleteProduct}
-            onCompleteSale={handleCompletePosSale}
-            onSubmitPhysicalCount={(counts) => {
-              const ok = applyServiceTransition(submitPhysicalCount, counts);
-              if (ok && backendOnline) backendSync.submitPhysicalCount(counts);
-            }}
-            onRegisterPurchaseOrExpense={handleRegisterPurchaseOrExpense}
-            onRegisterQuickExpense={handleRegisterQuickCajaExpense}
-            onGoToMembers={() => handleSelectTab('membresias')}
-          />
+          <ErrorBoundary sectionName="Caja y Punto de Venta" compact resetKey={activeTab}>
+            <Suspense fallback={<ViewSuspenseFallback compact />}>
+              <CajaPage
+                gymId={activeGymId}
+                products={gymState.products}
+                inventoryMovements={gymState.inventoryMovements}
+                renewals={scopedRenewals}
+                transactions={scopedTransactions}
+                expenses={scopedExpenses}
+                shiftHistory={scopedShiftHistory}
+                gymConfig={{ ...gymState.gymConfig, apparelEnabled: gymState.apparelEnabled }}
+                posCart={posCart}
+                onPosCartChange={setPosCart}
+                theme={theme}
+                activeUser={activeUser}
+                currentShift={resolvedHeaderShift}
+                cashShiftSession={gymState.cashShiftSession}
+                isAdmin={isAdmin}
+                canViewCharts={canViewCharts}
+                canDeleteHistory={canDeleteHistory}
+                initialCajaTab={initialCajaTab}
+                onClearInitialCajaTab={clearInitialCajaTab}
+                initialPosTab={initialPosTab}
+                onClearInitialPosTab={clearInitialPosTab}
+                onOpenCashShift={handleOpenCashShift}
+                onCloseShiftCut={handleCloseShiftCut}
+                onUpdateClosedCut={handleUpdateClosedCut}
+                onCancelPosSale={handleCancelPosSale}
+                onSaveProduct={handleSaveProduct}
+                onDeleteProduct={handleDeleteProduct}
+                onCompleteSale={handleCompletePosSale}
+                onSubmitPhysicalCount={(counts) => {
+                  const ok = applyServiceTransition(submitPhysicalCount, counts);
+                  if (ok && backendOnline) backendSync.submitPhysicalCount(counts);
+                }}
+                onRegisterPurchaseOrExpense={handleRegisterPurchaseOrExpense}
+                onRegisterQuickExpense={handleRegisterQuickCajaExpense}
+                onGoToMembers={() => handleSelectTab('membresias')}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
-                {(activeTab === 'access' || activeTab === 'turnstile') && (
-          <TurnstilePage
-            members={gymState.members}
+        {(activeTab === 'access' || activeTab === 'turnstile') && (
+          <ErrorBoundary sectionName="Control de Acceso y Torniquete" compact resetKey={activeTab}>
+            <Suspense fallback={<ViewSuspenseFallback compact />}>
+              <TurnstilePage
+                members={gymState.members}
             products={gymState.products}
             accessLogs={gymState.accessLogs}
             gymConfig={gymState.gymConfig}
@@ -5803,139 +5926,161 @@ export default function App() {
             onSaveTurnstileUsbConfig={handleSaveTurnstileUsbConfig}
             onTestTurnstileUsb={handleTestTurnstileUsb}
           />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {activeTab === 'routines' && (isAdmin || canReception || canEditCoach) && (
-          <RoutinesPage
-            machines={gymState.machines}
-            gymExercises={scopedGymExercises}
-            members={gymState.members}
-            coaches={scopedCoaches}
-            memberRoutines={scopedMemberRoutines}
-            accessLogs={scopedAccessLogs}
-            frequencyRequests={scopedFrequencyRequests}
-            gymConfig={gymState.gymConfig}
-            theme={theme}
-            timeSlot={gymState.timeSlot}
-            liveOccupancy={liveOccupancy}
-            canEditCoach={canEditCoach || canReception || isAdmin}
-            activeUser={activeUser}
-            onChangeTimeSlot={(slotId) =>
-              commitGymState((prev) => ({ ...prev, timeSlot: slotId }))
-            }
-            onSaveMachine={handleSaveMachine}
-            onDeleteMachine={handleDeleteMachine}
-            onUpdateMachineOccupancy={handleUpdateMachineOccupancy}
-            onSaveMember={(payload) => {
-              const ok = applyServiceTransition(saveMemberProfile, payload);
-              if (ok && backendOnline && payload.id) {
-                backendSync.updateMember(payload.id, {
-                  nombre: payload.nombre,
-                  sexo: payload.sexo,
-                  objetivo: payload.objetivo,
-                  nivel: payload.nivel,
-                  diasPorSemana: payload.diasPorSemana,
-                  rutinaSemanal: payload.rutinaSemanal,
-                });
-              }
-            }}
-            onSaveGymRoutineTemplate={(payload) => {
-              const nextState = applyServiceTransition(updateGymRoutineTemplate, payload);
-              if (nextState && backendOnline) {
-                backendSync.updateGym({
-                  plantillasRutina: nextState.gymConfig.plantillasRutina,
-                });
-              }
-            }}
-            onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
-            onSaveMemberRoutine={handleSaveMemberRoutine}
-            onResolveFrequencyRequest={handleResolveFrequencyRequest}
-          />
+          <ErrorBoundary sectionName="Rutinas y Ejercicios" compact resetKey={activeTab}>
+            <Suspense fallback={<ViewSuspenseFallback compact />}>
+              <RoutinesPage
+                machines={gymState.machines}
+                gymExercises={scopedGymExercises}
+                members={gymState.members}
+                coaches={scopedCoaches}
+                memberRoutines={scopedMemberRoutines}
+                accessLogs={scopedAccessLogs}
+                frequencyRequests={scopedFrequencyRequests}
+                gymConfig={gymState.gymConfig}
+                theme={theme}
+                timeSlot={gymState.timeSlot}
+                liveOccupancy={liveOccupancy}
+                canEditCoach={canEditCoach || canReception || isAdmin}
+                activeUser={activeUser}
+                onChangeTimeSlot={(slotId) =>
+                  commitGymState((prev) => ({ ...prev, timeSlot: slotId }))
+                }
+                onSaveMachine={handleSaveMachine}
+                onDeleteMachine={handleDeleteMachine}
+                onUpdateMachineOccupancy={handleUpdateMachineOccupancy}
+                onSaveMember={(payload) => {
+                  const ok = applyServiceTransition(saveMemberProfile, payload);
+                  if (ok && backendOnline && payload.id) {
+                    backendSync.updateMember(payload.id, {
+                      nombre: payload.nombre,
+                      sexo: payload.sexo,
+                      objetivo: payload.objetivo,
+                      nivel: payload.nivel,
+                      diasPorSemana: payload.diasPorSemana,
+                      rutinaSemanal: payload.rutinaSemanal,
+                    });
+                  }
+                }}
+                onSaveGymRoutineTemplate={(payload) => {
+                  const nextState = applyServiceTransition(updateGymRoutineTemplate, payload);
+                  if (nextState && backendOnline) {
+                    backendSync.updateGym({
+                      plantillasRutina: nextState.gymConfig.plantillasRutina,
+                    });
+                  }
+                }}
+                onSaveManualCoachRoutine={handleSaveManualCoachRoutine}
+                onSaveMemberRoutine={handleSaveMemberRoutine}
+                onResolveFrequencyRequest={handleResolveFrequencyRequest}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {activeTab === 'machines' && isAdmin && (
-          <MachinesPage
-            machines={gymState.machines}
-            theme={theme}
-            isAdmin={isAdmin}
-            onSaveMachine={handleSaveMachine}
-            onToggleMaintenance={handleToggleMachineMaintenance}
-            onAdjustUnits={handleAdjustMachineUnits}
-            onUpdateOccupancy={handleUpdateMachineOccupancy}
-            onDeleteMachine={handleDeleteMachine}
-          />
+          <ErrorBoundary sectionName="Máquinas y Equipos" compact resetKey={activeTab}>
+            <Suspense fallback={<ViewSuspenseFallback compact />}>
+              <MachinesPage
+                machines={gymState.machines}
+                theme={theme}
+                isAdmin={isAdmin}
+                onSaveMachine={handleSaveMachine}
+                onToggleMaintenance={handleToggleMachineMaintenance}
+                onAdjustUnits={handleAdjustMachineUnits}
+                onUpdateOccupancy={handleUpdateMachineOccupancy}
+                onDeleteMachine={handleDeleteMachine}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {activeTab === 'coaches' && isAdmin && (
-          <CoachesManagerSection
-            coaches={scopedCoaches}
-            theme={theme}
-            onSaveCoach={handleSaveCoach}
-            onToggleCoachActive={handleToggleCoachActive}
-            onRefreshCoaches={handleRefreshCoaches}
-            onAnnouncementsChange={(nextAnnouncements) => {
-              commitGymState((prev) => ({
-                ...prev,
-                announcements: Array.isArray(nextAnnouncements)
-                  ? nextAnnouncements
-                  : prev.announcements,
-              }));
-            }}
-          />
+          <ErrorBoundary sectionName="Coaches" compact resetKey={activeTab}>
+            <CoachesManagerSection
+              coaches={scopedCoaches}
+              theme={theme}
+              onSaveCoach={handleSaveCoach}
+              onToggleCoachActive={handleToggleCoachActive}
+              onRefreshCoaches={handleRefreshCoaches}
+              onAnnouncementsChange={(nextAnnouncements) => {
+                commitGymState((prev) => ({
+                  ...prev,
+                  announcements: Array.isArray(nextAnnouncements)
+                    ? nextAnnouncements
+                    : prev.announcements,
+                }));
+              }}
+            />
+          </ErrorBoundary>
         )}
 
         {activeTab === 'roulette' && isAdmin && (
-          <StreakRouletteAdminPage
-            gymId={activeGymId}
-            operatorName={activeUser?.nombre || staffSession?.nombre || 'Admin'}
-            members={scopedMembers}
-            accessLogs={scopedAccessLogs}
-            diasApertura={gymState.gymConfig?.diasApertura}
-            streakRoulettes={scopedStreakRoulettes}
-            onSaveRoulette={handleSaveStreakRoulette}
-            onSpinNow={handleSpinStreakRouletteNow}
-            onFinalizeSpin={handleFinalizeStreakRoulette}
-            onMarkDelivered={handleMarkRouletteDelivered}
-            onDeleteRoulette={handleDeleteStreakRoulette}
-            onRefreshRoulettes={handleRefreshStreakRoulettes}
-            onResetSeasonStreaks={handleResetSeasonStreaks}
-          />
+          <ErrorBoundary sectionName="Ruleta de Racha" compact resetKey={activeTab}>
+            <Suspense fallback={<ViewSuspenseFallback compact />}>
+              <StreakRouletteAdminPage
+                gymId={activeGymId}
+                operatorName={activeUser?.nombre || staffSession?.nombre || 'Admin'}
+                members={scopedMembers}
+                accessLogs={scopedAccessLogs}
+                diasApertura={gymState.gymConfig?.diasApertura}
+                streakRoulettes={scopedStreakRoulettes}
+                onSaveRoulette={handleSaveStreakRoulette}
+                onSpinNow={handleSpinStreakRouletteNow}
+                onFinalizeSpin={handleFinalizeStreakRoulette}
+                onMarkDelivered={handleMarkRouletteDelivered}
+                onDeleteRoulette={handleDeleteStreakRoulette}
+                onRefreshRoulettes={handleRefreshStreakRoulettes}
+                onResetSeasonStreaks={handleResetSeasonStreaks}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {activeTab === 'reports' && isAdmin && canViewCharts && (
-          <ReportsAndCutsPage
-            gymId={activeGymId}
-            gymConfig={gymState.gymConfig}
-            transactions={gymState.transactions}
-            expenses={gymState.expenses}
-            gymExpenses={scopedGymExpenses}
-            shiftHistory={gymState.shiftHistory}
-            auditTrail={gymState.auditTrail}
-            renewals={scopedRenewals}
-            accessLogs={scopedAccessLogs}
-            members={scopedMembers}
-            theme={theme}
-            activeUser={activeUser}
-            isAdmin={isAdmin}
-            isCashOpen={isHeaderCashOpen}
-            onImportMembersBulk={handleImportMembersBulk}
-            onQuickChargeMember={(member) => {
-              if (!member?.id) return;
-              setPreselectedMemberId(member.id);
-              handleSelectTab('membresias');
-            }}
-            onSaveGymExpense={handleSaveGymExpense}
-            onCloneRecurringExpenses={handleCloneRecurringExpenses}
-            onDeleteGymExpense={handleDeleteGymExpense}
-            onCancelPosSale={
-              canDeleteHistory ? handleCancelPosSale : undefined
-            }
-          />
+          <ErrorBoundary sectionName="Reportes y Cortes" compact resetKey={activeTab}>
+            <Suspense fallback={<ViewSuspenseFallback compact />}>
+              <ReportsAndCutsPage
+                gymId={activeGymId}
+                gymConfig={gymState.gymConfig}
+                transactions={gymState.transactions}
+                expenses={gymState.expenses}
+                gymExpenses={scopedGymExpenses}
+                shiftHistory={gymState.shiftHistory}
+                auditTrail={gymState.auditTrail}
+                renewals={scopedRenewals}
+                accessLogs={scopedAccessLogs}
+                members={scopedMembers}
+                theme={theme}
+                activeUser={activeUser}
+                isAdmin={isAdmin}
+                isCashOpen={isHeaderCashOpen}
+                onImportMembersBulk={handleImportMembersBulk}
+                onQuickChargeMember={(member) => {
+                  if (!member?.id) return;
+                  setPreselectedMemberId(member.id);
+                  handleSelectTab('membresias');
+                }}
+                onSaveGymExpense={handleSaveGymExpense}
+                onCloneRecurringExpenses={handleCloneRecurringExpenses}
+                onDeleteGymExpense={handleDeleteGymExpense}
+                onCancelPosSale={
+                  canDeleteHistory ? handleCancelPosSale : undefined
+                }
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {activeTab === 'settings' && isAdmin && (
-          <SettingsPage
-            gymState={gymState}
+          <ErrorBoundary sectionName="Ajustes" compact resetKey={activeTab}>
+            <Suspense fallback={<ViewSuspenseFallback compact />}>
+              <SettingsPage
+                gymState={gymState}
             gymConfig={gymState.gymConfig}
             products={gymState.products}
             theme={theme}
@@ -6049,6 +6194,8 @@ export default function App() {
             onClearLocalCache={handleClearLocalBrowserCache}
             onResetDatabaseCloudAndLocal={handleResetDatabaseCloudAndLocal}
           />
+            </Suspense>
+          </ErrorBoundary>
         )}
       </main>
 

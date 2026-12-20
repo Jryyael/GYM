@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import MobileOfflineBanner from './MobileOfflineBanner';
 import {
   AlertTriangle,
   Award,
@@ -947,6 +948,7 @@ export default function CoachPortalPage({
 
     return (
       <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col justify-between">
+        <MobileOfflineBanner />
         <header className="w-full bg-[#09090B] border-b border-[#27272A] px-4 sm:px-6 py-3">
           <div className="w-full max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
             <BlackHorseLogo
@@ -1072,6 +1074,7 @@ export default function CoachPortalPage({
 
   return (
     <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col">
+      <MobileOfflineBanner />
       {/* Header limpio en 1 sola fila: Logo | Nombre Coach | Mi Entreno (si es socio) | Salir */}
       <header className="sticky top-0 z-30 border-b border-[#27272A] bg-[#09090B] text-white">
         <div className="mx-auto w-full max-w-5xl px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
