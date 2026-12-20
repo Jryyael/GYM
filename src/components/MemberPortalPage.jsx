@@ -389,6 +389,32 @@ function formatEditorialDateEs(isoStr) {
   return `${wd} ${day} ${month}`.trim();
 }
 
+function resolveExerciseDisplayName(ex) {
+  const candidates = [ex?.ejercicio, ex?.exercise_name, ex?.name, ex?.machine?.nombre];
+  for (const candidate of candidates) {
+    const clean = String(candidate || '').trim();
+    if (clean) return clean;
+  }
+  return 'Ejercicio';
+}
+
+function isBodyweightExercise(ex, overrideName = '') {
+  const machineKey = String(ex?.machine_key || ex?.machine?.id || '').toLowerCase().trim();
+  if (machineKey === 'peso_corporal') return true;
+  const text = [
+    overrideName,
+    ex?.equipment_type,
+    ex?.machine_name,
+    ex?.machineName,
+    ex?.machine?.zona,
+    ex?.machine?.equipoDetalle,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return /peso corporal|sin máquina|sin maquina|bodyweight/.test(text);
+}
+
 const AVATAR_CROP_VIEWPORT_PX = 260;
 
 function clampAvatarCropOffset(offsetX, offsetY, imgWidth, imgHeight, zoom) {
@@ -1691,6 +1717,7 @@ export default function MemberPortalPage({
   const [lastSubmittedCoachReq, setLastSubmittedCoachReq] = useState(null);
   const [isCoachRequestExpanded, setIsCoachRequestExpanded] = useState(false);
   const [isPlanCardExpanded, setIsPlanCardExpanded] = useState(false);
+  const [dismissedProgressHint, setDismissedProgressHint] = useState(false);
   const [latestCloudCoachReq, setLatestCloudCoachReq] = useState(null);
   const [remoteCoaches, setRemoteCoaches] = useState([]);
   const [remoteAnnouncements, setRemoteAnnouncements] = useState([]);
@@ -2515,11 +2542,14 @@ export default function MemberPortalPage({
   }, [member?.id, stopQrCamera, handleProcessGymQrCode]);
 
   const getExerciseStatus = (ex, dayKey, exIdx) => {
-    const exName =
-      ex?.machine?.nombre ||
-      ex?.ejercicio ||
-      ex?.name ||
-      (exIdx !== undefined ? `Ejercicio ${exIdx + 1}` : '');
+    const hasExplicitName = Boolean(
+      ex?.ejercicio || ex?.exercise_name || ex?.name || ex?.machine?.nombre
+    );
+    const exName = hasExplicitName
+      ? resolveExerciseDisplayName(ex)
+      : exIdx !== undefined
+      ? `Ejercicio ${exIdx + 1}`
+      : '';
     const uidKey = ex?.uid || (exIdx !== undefined ? `${dayKey}-${exIdx}` : `${dayKey}-${exName}`);
     const uidVal = completedExercises?.[uidKey];
     if (uidVal === 'hecho' || uidVal === true) return 'hecho';
@@ -2574,14 +2604,24 @@ export default function MemberPortalPage({
     targetExerciseName = null
   ) => {
     if (!member?.id || !uidKey) return { ok: false };
+    const hasExplicitName = Boolean(
+      targetExerciseName || ex?.ejercicio || ex?.exercise_name || ex?.name || ex?.machine?.nombre
+    );
     const exName = String(
-      targetExerciseName || ex?.machine?.nombre || ex?.ejercicio || ex?.name || ''
+      targetExerciseName || (hasExplicitName ? resolveExerciseDisplayName(ex) : '')
     ).trim();
     if (!exName) return { ok: false };
     const draft = overrideDraft || loadDrafts[uidKey] || {};
-    const weightKg = Number(String(draft.kg ?? '').replace(',', '.').trim());
+    const isBodyweight = isBodyweightExercise(ex, exName);
+    const rawKgStr = String(draft.kg ?? '').replace(',', '.').trim();
+    const weightKg = rawKgStr === '' && isBodyweight ? 0 : Number(rawKgStr);
     const repsNum = parseInt(String(draft.reps ?? '').trim(), 10);
-    if (!Number.isFinite(weightKg) || weightKg <= 0 || !Number.isFinite(repsNum) || repsNum <= 0) {
+    if (
+      !Number.isFinite(weightKg) ||
+      (isBodyweight ? weightKg < 0 : weightKg <= 0) ||
+      !Number.isFinite(repsNum) ||
+      repsNum <= 0
+    ) {
       return { ok: false, invalid: true };
     }
     if (savingLoadUid === uidKey) return { ok: false };
@@ -2644,7 +2684,11 @@ export default function MemberPortalPage({
           [uidKey]: { weightKg: nextPrWeight, reps: nextPrReps },
         }));
         setPrCelebrationMsg(
-          `🏆 ¡NUEVO PR en ${exName}! ${nextPrWeight} kg × ${nextPrReps} reps`
+          `🏆 ¡NUEVO PR en ${exName}! ${
+            nextPrWeight === 0
+              ? `Peso corporal × ${nextPrReps} reps`
+              : `${nextPrWeight} kg × ${nextPrReps} reps`
+          }`
         );
         if (prToastTimerRef.current) clearTimeout(prToastTimerRef.current);
         prToastTimerRef.current = setTimeout(() => setPrCelebrationMsg(''), 4500);
@@ -2670,11 +2714,14 @@ export default function MemberPortalPage({
     if (isCompletedToday) {
       return;
     }
-    const exName =
-      ex?.machine?.nombre ||
-      ex?.ejercicio ||
-      ex?.name ||
-      (exIdx !== undefined ? `Ejercicio ${exIdx + 1}` : '');
+    const hasExplicitName = Boolean(
+      ex?.ejercicio || ex?.exercise_name || ex?.name || ex?.machine?.nombre
+    );
+    const exName = hasExplicitName
+      ? resolveExerciseDisplayName(ex)
+      : exIdx !== undefined
+      ? `Ejercicio ${exIdx + 1}`
+      : '';
     const uidKey = ex?.uid || (exIdx !== undefined ? `${dayKey}-${exIdx}` : `${dayKey}-${exName}`);
     const currentStatus = getExerciseStatus(ex, dayKey, exIdx);
     const nextStatus = currentStatus === desiredStatus ? 'pendiente' : desiredStatus;
@@ -5208,7 +5255,9 @@ export default function MemberPortalPage({
           : [];
         if (rawSlots.length === 0) return;
         const mappedSlots = rawSlots.map((slot, sIdx) => {
-          const slotName = String(slot?.name || slot?.ejercicio || `Ejercicio ${sIdx + 1}`).trim();
+          const slotName = String(
+            slot?.exercise_name || slot?.name || slot?.ejercicio || `Ejercicio ${sIdx + 1}`
+          ).trim();
           const slotMuscle = String(slot?.muscle_group || 'Entrenamiento').trim();
           const slotEquip = String(slot?.equipment_type || 'Máquina').trim();
           const slotMachineName = String(slot?.machine_name || '').trim();
@@ -5219,11 +5268,14 @@ export default function MemberPortalPage({
             slotKey,
             id: slot?.exercise_id,
             ejercicio: slotName,
+            exercise_name: slotName,
             name: slotName,
             muscle_group: slotMuscle,
             movement_pattern: slot?.movement_pattern || null,
             equipment_type: slotEquip,
+            machine_key: slot?.machine_key || '',
             machine_name: slotMachineName,
+            machineName: slotMachineName,
             series: slot?.series ?? 4,
             reps: slot?.reps || '8–12 reps',
             descansoSeg: Number(slot?.rest_seconds ?? slot?.descansoSeg) || 75,
@@ -5231,7 +5283,8 @@ export default function MemberPortalPage({
             ocupacionActual: slotOcc,
             machine: {
               id: slot?.machine_key || slotKey,
-              nombre: slotMachineName || slotName,
+              nombre: slotName,
+              equipoDetalle: slotMachineName,
               zonaMuscular: slotMuscle,
               grupoMuscular: slotMuscle,
               zona: slotEquip,
@@ -6285,7 +6338,7 @@ export default function MemberPortalPage({
     const currentList = Array.isArray(swappedDayExercises[dayKey])
       ? swappedDayExercises[dayKey]
       : baseActiveExercises;
-    const currentName = ex?.machine?.nombre || ex?.ejercicio || ex?.name || 'Ejercicio';
+    const currentName = resolveExerciseDisplayName(ex);
     const parsedVs = parseExerciseBiserieParts(currentName, ex?.reps || '12');
     const exMuscle = String(
       ex?.muscle_group || ex?.category || ex?.grupoMuscular || ex?.machine?.zonaMuscular || ''
@@ -7778,113 +7831,6 @@ export default function MemberPortalPage({
             {/* Sub-tab 1: Hoy */}
             {(routineSubTab === 'hoy' || routineSubTab === 'rutina') && (
               <div className="space-y-4">
-                <CoachWarmupBanner
-                  dark
-                  focusLabel={activeDayPlan?.focusLabel}
-                  grupos={activeDayPlan?.grupos}
-                  age={athleticProfile.age}
-                  injuryZone={athleticProfile.injuryZone}
-                  injurySeverity={athleticProfile.injurySeverity}
-                  onStartWarmupTimer={(secs) => startRestTimer(secs, 'warmup', 'Calentamiento')}
-                  onStopWarmupTimer={stopRestTimer}
-                  timerMode={activeTimerState?.mode || null}
-                  timerRemainingDiffMs={
-                    activeTimerState?.mode === 'warmup' && restTimerEndTs !== null
-                      ? restTimerEndTs - restNowTs
-                      : null
-                  }
-                  warmupTimerActive={activeTimerState?.mode === 'warmup'}
-                />
-
-                {athleticProfile.needsOnboarding && !onboardingDismissed && (
-                  <div className="rounded-2xl border border-[#DC2626]/50 bg-[#141417] px-3.5 py-3 flex items-center justify-between gap-2.5">
-                    <div className="min-w-0">
-                      <div className="text-xs font-black text-white">
-                        Personaliza tu rutina en 15 segundos
-                      </div>
-                      <p className="text-[11px] text-zinc-400">
-                        Ajusta tu disciplina, nivel, edad y si tienes alguna molestia o lesión.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAthleticStep(1);
-                          setAthleticWizardOpen(true);
-                        }}
-                        className="rounded-xl bg-[#DC2626] px-3 py-1.5 text-[11px] font-black text-white hover:bg-red-700 cursor-pointer"
-                      >
-                        Configurar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setOnboardingDismissed(true)}
-                        className="h-7 w-7 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
-                        aria-label="Ocultar aviso"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {activeDayPlan?.medicalAlert && (
-                  <div
-                    role="alert"
-                    className={`rounded-2xl border px-3.5 py-2.5 text-xs font-bold flex items-start gap-2 ${
-                      athleticProfile.injurySeverity === 'acute'
-                        ? 'border-[#DC2626] bg-[#DC2626]/20 text-red-100'
-                        : 'border-amber-500/60 bg-amber-950/45 text-amber-100'
-                    }`}
-                  >
-                    <HeartPulse className="h-4 w-4 shrink-0 mt-0.5 text-[#DC2626]" />
-                    <span>{activeDayPlan.medicalAlert}</span>
-                  </div>
-                )}
-
-                {workoutProgressStatus?.daysWithoutProgress >= 1 && (
-                  <div
-                    role="status"
-                    className="rounded-2xl border border-amber-500/50 bg-amber-950/40 p-3.5 text-xs font-semibold text-amber-100 flex items-start gap-2.5"
-                  >
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
-                    <span>
-                      Llevas {workoutProgressStatus.daysWithoutProgress}{' '}
-                      {workoutProgressStatus.daysWithoutProgress === 1 ? 'día' : 'días'} asistiendo sin registrar tu progreso. Marca tus ejercicios al terminar para llevar tu historial.
-                    </span>
-                  </div>
-                )}
-
-                {autoClosedIncompleteDate && (
-                  <div
-                    role="status"
-                    className="rounded-2xl border border-zinc-700 bg-zinc-900/90 px-3.5 py-2.5 text-xs text-zinc-300 flex items-center gap-2"
-                  >
-                    <Clock className="h-4 w-4 shrink-0 text-zinc-400" />
-                    <span>
-                      Tu sesión abierta del <strong className="font-mono text-white">{autoClosedIncompleteDate}</strong> quedó marcada automáticamente como <strong className="text-amber-300">Incompleta</strong> (sin racha falsa). Ya puedes iniciar la rutina de hoy.
-                    </span>
-                  </div>
-                )}
-
-                {consecutiveWorkoutDays >= 6 && (
-                  <div
-                    role="status"
-                    className="rounded-2xl border border-amber-500/60 bg-gradient-to-r from-amber-950/60 to-[#DC2626]/20 p-3.5 text-xs font-semibold text-amber-100 flex items-start gap-2.5"
-                  >
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
-                    <div>
-                      <div className="font-black text-amber-300 uppercase tracking-wide text-[11px]">
-                        Alerta preventiva de recuperación ({consecutiveWorkoutDays} días seguidos)
-                      </div>
-                      <p className="mt-0.5 text-zinc-200 leading-relaxed">
-                        Llevas {consecutiveWorkoutDays} días consecutivos completando entrenamientos. Considera tomar un día de descarga o recuperación activa para proteger articulaciones y sistema nervioso.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
                 {/* Tarjeta Unificada Colapsable PLAN ASIGNADO */}
                 {(() => {
                   const enfoqueLabelDisplay = /mujer|fem|^\s*f\s*$/i.test(
@@ -8282,38 +8228,177 @@ export default function MemberPortalPage({
                   );
                 })()}
 
-                {attendanceStats?.missedLastWorkout && (
-                  <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 p-4 space-y-2.5">
-                    <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
-                      <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
-                      <span>
-                        Faltaste el {attendanceStats.missedLastWorkout.dayLabel} (
-                        {attendanceStats.missedLastWorkout.dateISO}). ¿Cómo prefieres continuar hoy?
+                <div className="grid grid-cols-7 gap-1">
+                  {monthlyDays.map((d) => {
+                    const active = d.dayKey === activeDayPlan?.dayKey;
+                    const { shortLabel } = formatRoutineDayPillLabels(d);
+                    return (
+                      <button
+                        key={d.dayKey}
+                        type="button"
+                        onClick={() => {
+                          userPickedDayRef.current = true;
+                          setSelectedDayKey(d.dayKey);
+                        }}
+                        className={`w-full rounded-full py-2 px-0.5 text-center text-[11px] font-semibold transition cursor-pointer whitespace-nowrap leading-tight ${
+                          active
+                            ? 'bg-white text-zinc-950 shadow-sm'
+                            : 'bg-white/[0.04] text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <CoachWarmupBanner
+                  dark
+                  focusLabel={activeDayPlan?.focusLabel}
+                  grupos={activeDayPlan?.grupos}
+                  age={athleticProfile.age}
+                  injuryZone={athleticProfile.injuryZone}
+                  injurySeverity={athleticProfile.injurySeverity}
+                  onStartWarmupTimer={(secs) => startRestTimer(secs, 'warmup', 'Calentamiento')}
+                  onStopWarmupTimer={stopRestTimer}
+                  timerMode={activeTimerState?.mode || null}
+                  timerRemainingDiffMs={
+                    activeTimerState?.mode === 'warmup' && restTimerEndTs !== null
+                      ? restTimerEndTs - restNowTs
+                      : null
+                  }
+                  warmupTimerActive={activeTimerState?.mode === 'warmup'}
+                />
+
+                {athleticProfile.needsOnboarding && !onboardingDismissed && (
+                  <div className="rounded-2xl border border-[#DC2626]/50 bg-[#141417] px-3.5 py-3 flex items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <div className="text-xs font-black text-white">
+                        Personaliza tu rutina en 15 segundos
+                      </div>
+                      <p className="text-[11px] text-zinc-400">
+                        Ajusta tu disciplina, nivel, edad y si tienes alguna molestia o lesión.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAthleticStep(1);
+                          setAthleticWizardOpen(true);
+                        }}
+                        className="rounded-xl bg-[#DC2626] px-3 py-1.5 text-[11px] font-black text-white hover:bg-red-700 cursor-pointer"
+                      >
+                        Configurar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOnboardingDismissed(true)}
+                        className="h-7 w-7 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white inline-flex items-center justify-center cursor-pointer"
+                        aria-label="Ocultar aviso"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {activeDayPlan?.medicalAlert && (
+                  <div
+                    role="alert"
+                    className={`rounded-2xl border px-3.5 py-2.5 text-xs font-bold flex items-start gap-2 ${
+                      athleticProfile.injurySeverity === 'acute'
+                        ? 'border-[#DC2626] bg-[#DC2626]/20 text-red-100'
+                        : 'border-amber-500/60 bg-amber-950/45 text-amber-100'
+                    }`}
+                  >
+                    <HeartPulse className="h-4 w-4 shrink-0 mt-0.5 text-[#DC2626]" />
+                    <span>{activeDayPlan.medicalAlert}</span>
+                  </div>
+                )}
+
+                {workoutProgressStatus?.daysWithoutProgress >= 1 && !dismissedProgressHint && (
+                  <div
+                    role="status"
+                    className="rounded-2xl px-3.5 py-2.5 bg-amber-500/10 border border-amber-500/20 flex items-center justify-between gap-2 text-xs text-amber-200"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <span className="leading-snug">
+                        Llevas {workoutProgressStatus.daysWithoutProgress}{' '}
+                        {workoutProgressStatus.daysWithoutProgress === 1 ? 'día' : 'días'} sin marcar ejercicios. Márcalos al terminar para tu historial.
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDismissedProgressHint(true)}
+                      aria-label="Ocultar aviso de progreso"
+                      className="shrink-0 h-6 w-6 rounded-full inline-flex items-center justify-center text-amber-300/70 hover:text-amber-100 hover:bg-amber-500/15 transition cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {autoClosedIncompleteDate && (
+                  <div
+                    role="status"
+                    className="rounded-2xl border border-zinc-700 bg-zinc-900/90 px-3.5 py-2.5 text-xs text-zinc-300 flex items-center gap-2"
+                  >
+                    <Clock className="h-4 w-4 shrink-0 text-zinc-400" />
+                    <span>
+                      Tu sesión abierta del <strong className="font-mono text-white">{autoClosedIncompleteDate}</strong> quedó marcada automáticamente como <strong className="text-amber-300">Incompleta</strong> (sin racha falsa). Ya puedes iniciar la rutina de hoy.
+                    </span>
+                  </div>
+                )}
+
+                {consecutiveWorkoutDays >= 6 && (
+                  <div
+                    role="status"
+                    className="rounded-2xl border border-amber-500/60 bg-gradient-to-r from-amber-950/60 to-[#DC2626]/20 p-3.5 text-xs font-semibold text-amber-100 flex items-start gap-2.5"
+                  >
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                    <div>
+                      <div className="font-black text-amber-300 uppercase tracking-wide text-[11px]">
+                        Alerta preventiva de recuperación ({consecutiveWorkoutDays} días seguidos)
+                      </div>
+                      <p className="mt-0.5 text-zinc-200 leading-relaxed">
+                        Llevas {consecutiveWorkoutDays} días consecutivos completando entrenamientos. Considera tomar un día de descarga o recuperación activa para proteger articulaciones y sistema nervioso.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {attendanceStats?.missedLastWorkout && (
+                  <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 space-y-2">
+                    <div className="text-xs font-semibold text-amber-200 flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <span className="truncate">
+                        Faltaste el {attendanceStats.missedLastWorkout.dayLabel} · ¿Qué prefieres?
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => handleSelectRoutineAdjustment('recuperar')}
-                        className={`text-left rounded-xl border p-2.5 text-xs transition cursor-pointer ${
+                        className={`rounded-full border py-2 px-3 text-xs font-semibold text-center truncate transition cursor-pointer ${
                           routineAdjustmentMode === 'recuperar'
-                            ? 'border-[#DC2626] bg-[#DC2626]/15 text-white font-semibold'
-                            : 'border-zinc-700 bg-zinc-900 text-zinc-300'
+                            ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                            : 'border-white/15 bg-white/[0.04] text-zinc-200 hover:text-white'
                         }`}
                       >
-                        <strong>Opción A (Recuperar):</strong> Hacer hoy la rutina del{' '}
-                        {attendanceStats.missedLastWorkout.dayLabel}.
+                        Recuperar {attendanceStats.missedLastWorkout.dayLabel}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleSelectRoutineAdjustment('normal')}
-                        className={`text-left rounded-xl border p-2.5 text-xs transition cursor-pointer ${
+                        className={`rounded-full border py-2 px-3 text-xs font-semibold text-center truncate transition cursor-pointer ${
                           routineAdjustmentMode !== 'recuperar'
-                            ? 'border-[#DC2626] bg-[#DC2626]/15 text-white font-semibold'
-                            : 'border-zinc-700 bg-zinc-900 text-zinc-300'
+                            ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                            : 'border-white/15 bg-white/[0.04] text-zinc-200 hover:text-white'
                         }`}
                       >
-                        <strong>Opción B (Normal):</strong> Continuar directamente con la rutina de hoy.
+                        Seguir hoy
                       </button>
                     </div>
                   </div>
@@ -8362,30 +8447,6 @@ export default function MemberPortalPage({
                       <span>{prCelebrationMsg}</span>
                     </div>
                   )}
-
-                  <div className="grid grid-cols-7 gap-1">
-                    {monthlyDays.map((d) => {
-                      const active = d.dayKey === activeDayPlan?.dayKey;
-                      const { shortLabel } = formatRoutineDayPillLabels(d);
-                      return (
-                        <button
-                          key={d.dayKey}
-                          type="button"
-                          onClick={() => {
-                            userPickedDayRef.current = true;
-                            setSelectedDayKey(d.dayKey);
-                          }}
-                          className={`w-full rounded-full py-2 px-0.5 text-center text-[11px] font-semibold transition cursor-pointer whitespace-nowrap leading-tight ${
-                            active
-                              ? 'bg-white text-zinc-950 shadow-sm'
-                              : 'bg-white/[0.04] text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {shortLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
 
                   {/* Barra de progreso del entrenamiento de hoy */}
                   {activeExercises.length > 0 && (
@@ -8617,8 +8678,12 @@ export default function MemberPortalPage({
                         </div>
                       ) : (
                         activeExercises.map((ex, idx) => {
-                          const exName =
-                            ex?.machine?.nombre || ex?.ejercicio || ex?.name || `Ejercicio ${idx + 1}`;
+                          const hasExplicitName = Boolean(
+                            ex?.ejercicio || ex?.exercise_name || ex?.name || ex?.machine?.nombre
+                          );
+                          const exName = hasExplicitName
+                            ? resolveExerciseDisplayName(ex)
+                            : `Ejercicio ${idx + 1}`;
                           const key = ex?.uid || `${activeDayPlan.dayKey}-${idx}`;
                           const status = getExerciseStatus(ex, activeDayPlan.dayKey, idx);
                           const canonicalMuscle = normalizeCanonicalMuscleGroup(
@@ -8629,6 +8694,14 @@ export default function MemberPortalPage({
                             ex?.equipment_type || ex?.machine?.zona || ex?.patronMovimiento,
                             exName
                           );
+                          const machineDetailLabel = String(
+                            ex?.machine_name || ex?.machineName || ex?.machine?.equipoDetalle || ''
+                          ).trim();
+                          const showMachineDetail =
+                            Boolean(machineDetailLabel) &&
+                            machineDetailLabel.toLowerCase() !== exName.toLowerCase() &&
+                            machineDetailLabel.toLowerCase() !== shortEquipment.toLowerCase();
+                          const isExBodyweight = isBodyweightExercise(ex, exName);
                           const isDone = status === 'hecho';
                           const isSkipped = status === 'saltado';
                           const isMaintenanceMachine = Boolean(
@@ -8645,16 +8718,18 @@ export default function MemberPortalPage({
                             exerciseLoadSummary?.[normalizeExerciseLogKey(exName)] || null;
                           const sessionPrEntry = sessionPrBadges?.[key] || null;
                           const currentLoadDraft = loadDrafts?.[key] || { kg: '', reps: '' };
-                          const draftKgVal = Number(
-                            String(currentLoadDraft.kg ?? '').replace(',', '.').trim()
-                          );
+                          const rawDraftKg = String(currentLoadDraft.kg ?? '')
+                            .replace(',', '.')
+                            .trim();
+                          const draftKgVal =
+                            rawDraftKg === '' && isExBodyweight ? 0 : Number(rawDraftKg);
                           const draftRepsVal = parseInt(
                             String(currentLoadDraft.reps ?? '').trim(),
                             10
                           );
                           const isDraftLoadValid =
                             Number.isFinite(draftKgVal) &&
-                            draftKgVal > 0 &&
+                            (isExBodyweight ? draftKgVal >= 0 : draftKgVal > 0) &&
                             Number.isFinite(draftRepsVal) &&
                             draftRepsVal > 0;
                           const rawNote = String(ex?.notas || '').trim();
@@ -8755,6 +8830,11 @@ export default function MemberPortalPage({
                                     <span>{parsedExVs.partA || exName}</span>
                                   )}
                                 </div>
+                                {showMachineDetail && (
+                                  <div className="text-[11px] text-zinc-400 truncate">
+                                    {machineDetailLabel}
+                                  </div>
+                                )}
                                 <div className="text-xs text-zinc-300 whitespace-normal break-words leading-relaxed">
                                   <span className="font-mono font-bold text-white">{ex?.series ?? ex?.sets ?? 4} series</span>
                                   {' × '}
@@ -8804,16 +8884,21 @@ export default function MemberPortalPage({
                                         kg: '',
                                         reps: '',
                                       };
-                                      const pKg = Number(
-                                        String(partDraft.kg ?? '').replace(',', '.').trim()
-                                      );
+                                      const partIsBodyweight = isBodyweightExercise(ex, part.name);
+                                      const rawPartKg = String(partDraft.kg ?? '')
+                                        .replace(',', '.')
+                                        .trim();
+                                      const pKg =
+                                        rawPartKg === '' && partIsBodyweight
+                                          ? 0
+                                          : Number(rawPartKg);
                                       const pReps = parseInt(
                                         String(partDraft.reps ?? '').trim(),
                                         10
                                       );
                                       const isPartDraftValid =
                                         Number.isFinite(pKg) &&
-                                        pKg > 0 &&
+                                        (partIsBodyweight ? pKg >= 0 : pKg > 0) &&
                                         Number.isFinite(pReps) &&
                                         pReps > 0;
                                       return (
@@ -8833,20 +8918,28 @@ export default function MemberPortalPage({
                                           </div>
                                           {partSummary &&
                                             (Number(partSummary.last_weight_kg) > 0 ||
+                                              Number(partSummary.last_reps) > 0 ||
                                               Number(partSummary.pr_weight_kg) > 0) && (
                                               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
-                                                {Number(partSummary.last_weight_kg) > 0 && (
+                                                {(Number(partSummary.last_weight_kg) > 0 ||
+                                                  Number(partSummary.last_reps) > 0) && (
                                                   <span className="font-mono text-zinc-400">
                                                     Última vez:{' '}
                                                     <strong className="text-zinc-200">
-                                                      {partSummary.last_weight_kg} kg
+                                                      {Number(partSummary.last_weight_kg) === 0
+                                                        ? 'Peso corporal'
+                                                        : `${partSummary.last_weight_kg} kg`}
                                                     </strong>
                                                     {Number(partSummary.last_reps) > 0
-                                                      ? ` × ${partSummary.last_reps}`
+                                                      ? Number(partSummary.last_weight_kg) === 0
+                                                        ? ` × ${partSummary.last_reps} reps`
+                                                        : ` × ${partSummary.last_reps}`
                                                       : ''}
                                                   </span>
                                                 )}
-                                                {Number(partSummary.pr_weight_kg) > 0 && (
+                                                {(Number(partSummary.pr_weight_kg) > 0 ||
+                                                  (Number(partSummary.pr_weight_kg) === 0 &&
+                                                    Number(partSummary.pr_reps) > 0)) && (
                                                   <button
                                                     type="button"
                                                     onClick={() =>
@@ -8859,7 +8952,11 @@ export default function MemberPortalPage({
                                                     className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-300 font-mono hover:bg-amber-500/25 transition cursor-pointer"
                                                   >
                                                     <TrendingUp className="h-2.5 w-2.5 shrink-0" />
-                                                    <span>PR: {partSummary.pr_weight_kg} kg</span>
+                                                    <span>
+                                                      {Number(partSummary.pr_weight_kg) === 0
+                                                        ? `PR: ${partSummary.pr_reps} reps`
+                                                        : `PR: ${partSummary.pr_weight_kg} kg`}
+                                                    </span>
                                                   </button>
                                                 )}
                                               </div>
@@ -8875,6 +8972,8 @@ export default function MemberPortalPage({
                                                 placeholder={
                                                   Number(partSummary?.last_weight_kg) > 0
                                                     ? String(partSummary.last_weight_kg)
+                                                    : partIsBodyweight
+                                                    ? '0 kg'
                                                     : 'kg'
                                                 }
                                                 onChange={(e) => {
@@ -8949,20 +9048,28 @@ export default function MemberPortalPage({
                                   <>
                                     {loadSummaryEntry &&
                                       (Number(loadSummaryEntry.last_weight_kg) > 0 ||
+                                        Number(loadSummaryEntry.last_reps) > 0 ||
                                         Number(loadSummaryEntry.pr_weight_kg) > 0) && (
                                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300 pt-0.5">
-                                          {Number(loadSummaryEntry.last_weight_kg) > 0 && (
+                                          {(Number(loadSummaryEntry.last_weight_kg) > 0 ||
+                                            Number(loadSummaryEntry.last_reps) > 0) && (
                                             <span className="font-mono text-zinc-400">
                                               Última vez:{' '}
                                               <strong className="text-zinc-200">
-                                                {loadSummaryEntry.last_weight_kg} kg
+                                                {Number(loadSummaryEntry.last_weight_kg) === 0
+                                                  ? 'Peso corporal'
+                                                  : `${loadSummaryEntry.last_weight_kg} kg`}
                                               </strong>
                                               {Number(loadSummaryEntry.last_reps) > 0
-                                                ? ` × ${loadSummaryEntry.last_reps}`
+                                                ? Number(loadSummaryEntry.last_weight_kg) === 0
+                                                  ? ` × ${loadSummaryEntry.last_reps} reps`
+                                                  : ` × ${loadSummaryEntry.last_reps}`
                                                 : ''}
                                             </span>
                                           )}
-                                          {Number(loadSummaryEntry.pr_weight_kg) > 0 && (
+                                          {(Number(loadSummaryEntry.pr_weight_kg) > 0 ||
+                                            (Number(loadSummaryEntry.pr_weight_kg) === 0 &&
+                                              Number(loadSummaryEntry.pr_reps) > 0)) && (
                                             <button
                                               type="button"
                                               onClick={() =>
@@ -8972,7 +9079,11 @@ export default function MemberPortalPage({
                                               className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-300 font-mono hover:bg-amber-500/25 transition cursor-pointer"
                                             >
                                               <TrendingUp className="h-2.5 w-2.5 shrink-0" />
-                                              <span>PR: {loadSummaryEntry.pr_weight_kg} kg</span>
+                                              <span>
+                                                {Number(loadSummaryEntry.pr_weight_kg) === 0
+                                                  ? `PR: ${loadSummaryEntry.pr_reps} reps`
+                                                  : `PR: ${loadSummaryEntry.pr_weight_kg} kg`}
+                                              </span>
                                             </button>
                                           )}
                                         </div>
@@ -8988,6 +9099,8 @@ export default function MemberPortalPage({
                                           placeholder={
                                             Number(loadSummaryEntry?.last_weight_kg) > 0
                                               ? String(loadSummaryEntry.last_weight_kg)
+                                              : isExBodyweight
+                                              ? '0 kg'
                                               : 'kg'
                                           }
                                           onChange={(e) => {
@@ -9045,12 +9158,12 @@ export default function MemberPortalPage({
                                   </>
                                 )}
                               </div>
-                              <div className="grid grid-cols-[1.2fr_1fr_1fr_auto] items-center gap-1.5 w-full pt-0.5">
+                              <div className="grid grid-cols-[1.15fr_1fr_1fr_36px] gap-1.5 items-center w-full pt-0.5">
                                 <button
                                   type="button"
                                   disabled={exerciseButtonsDisabled}
                                   onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'hecho', idx)}
-                                  className={`inline-flex items-center justify-center gap-1 rounded-full py-2 px-2.5 text-xs font-semibold transition ${
+                                  className={`h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-full px-2 text-[11px] font-semibold transition ${
                                     exerciseButtonsDisabled
                                       ? 'opacity-45 cursor-not-allowed bg-white/[0.04] text-zinc-500 border border-white/[0.06]'
                                       : isDone
@@ -9077,7 +9190,7 @@ export default function MemberPortalPage({
                                       note: showCoachNote ? rawNote : '',
                                     });
                                   }}
-                                  className="inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.04] py-2 px-2 text-xs font-medium text-zinc-200 hover:bg-white/[0.08] hover:text-white cursor-pointer transition"
+                                  className="h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.08] hover:text-white cursor-pointer transition"
                                 >
                                   <Play className="h-3 w-3 text-[#DC2626] shrink-0" />
                                   <span>Técnica</span>
@@ -9086,16 +9199,17 @@ export default function MemberPortalPage({
                                   type="button"
                                   onClick={() => handleSwapExercise(ex, idx)}
                                   title="Sustituir por otro ejercicio del mismo músculo si está ocupada la máquina"
-                                  className="inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.04] py-2 px-2 text-xs font-medium text-zinc-200 hover:bg-white/[0.08] cursor-pointer transition"
+                                  className="h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.08] cursor-pointer transition"
                                 >
-                                  ↻ Cambiar
+                                  <span>↻</span>
+                                  <span>Cambiar</span>
                                 </button>
                                 <button
                                   type="button"
                                   aria-label="Saltar ejercicio"
                                   disabled={exerciseButtonsDisabled}
                                   onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'saltado', idx)}
-                                  className={`inline-flex items-center justify-center rounded-full border py-2 px-2.5 text-xs font-medium transition ${
+                                  className={`h-9 w-9 whitespace-nowrap inline-flex items-center justify-center rounded-full border px-2 text-[11px] font-medium transition ${
                                     exerciseButtonsDisabled
                                       ? 'opacity-45 cursor-not-allowed border-white/[0.06] bg-transparent text-zinc-500'
                                       : isSkipped
