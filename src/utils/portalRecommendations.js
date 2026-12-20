@@ -2,31 +2,31 @@ export const DEFAULT_MOTIVATIONAL_QUOTES = [
   {
     id: 'Q-1',
     texto: 'La disciplina vence al talento cuando el talento no es constante.',
-    autor: 'J$O',
+    autor: 'BLACK HORSE',
     activa: true,
   },
   {
     id: 'Q-2',
     texto: 'Un entrenamiento más te acerca a la versión más fuerte de ti.',
-    autor: 'J$O',
+    autor: 'BLACK HORSE',
     activa: true,
   },
   {
     id: 'Q-3',
     texto: 'No cuentes los días; haz que cada serie cuente hoy.',
-    autor: 'J$O',
+    autor: 'BLACK HORSE',
     activa: true,
   },
   {
     id: 'Q-4',
     texto: 'Tu único rival real es la persona que fuiste ayer.',
-    autor: 'J$O',
+    autor: 'BLACK HORSE',
     activa: true,
   },
   {
     id: 'Q-5',
     texto: 'La constancia silenciosa siempre termina haciendo ruido en resultados.',
-    autor: 'J$O',
+    autor: 'BLACK HORSE',
     activa: true,
   },
 ];
