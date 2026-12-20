@@ -21,7 +21,7 @@
     scroll-behavior: smooth;
     background-color: #f8fafc;
     color: #0f172a;
-    overflow-x: hidden;
+    overflow-x: clip;
     max-width: 100%;
     overscroll-behavior-y: none;
   }
@@ -33,7 +33,7 @@
     background-color: #f8fafc;
     color: #0f172a;
     min-height: 100vh;
-    overflow-x: hidden;
+    overflow-x: clip;
     max-width: 100%;
     overscroll-behavior-y: none;
   }
@@ -45,7 +45,7 @@
   }
 
   #root {
-    overflow-x: hidden;
+    overflow-x: clip;
     max-width: 100%;
   }
 }

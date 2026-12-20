@@ -285,6 +285,9 @@ const VIP_SKIN_THEME_MAP = {
     badgeClass: 'border-amber-400/60 bg-amber-500/20 text-amber-200',
     pillClass: 'border-amber-400/60 bg-amber-500/15 text-amber-300',
     cardClass: 'border-amber-400/60 bg-gradient-to-br from-[#191306] via-[#121215] to-[#121215] shadow-[0_0_25px_rgba(251,191,36,0.14)]',
+    dockGlassClass: 'border-amber-400/25 bg-[#120F07]/80 backdrop-blur-2xl shadow-[0_14px_40px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(251,191,36,0.16)]',
+    dockActiveTabClass: 'bg-amber-400/18 text-amber-200 shadow-[inset_0_1px_0_rgba(251,191,36,0.22)]',
+    dockQrBtnActiveClass: 'bg-gradient-to-br from-amber-300 to-amber-500 text-zinc-950 border-amber-200 shadow-[0_0_24px_rgba(251,191,36,0.38)]',
     showCrown: true,
   },
   obsidian_vip: {
@@ -298,6 +301,9 @@ const VIP_SKIN_THEME_MAP = {
     badgeClass: 'border-slate-300/50 bg-slate-500/20 text-slate-100',
     pillClass: 'border-slate-300/50 bg-slate-500/15 text-slate-200',
     cardClass: 'border-slate-300/45 bg-gradient-to-br from-[#17191F] via-[#101114] to-[#0B0B0D] shadow-[0_0_25px_rgba(226,232,240,0.12)]',
+    dockGlassClass: 'border-slate-300/22 bg-[#13151A]/80 backdrop-blur-2xl shadow-[0_14px_40px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(226,232,240,0.16)]',
+    dockActiveTabClass: 'bg-slate-200/16 text-white shadow-[inset_0_1px_0_rgba(226,232,240,0.2)]',
+    dockQrBtnActiveClass: 'bg-gradient-to-br from-slate-100 to-slate-300 text-zinc-950 border-white shadow-[0_0_24px_rgba(226,232,240,0.32)]',
     showCrown: false,
   },
   blood_crimson: {
@@ -311,6 +317,9 @@ const VIP_SKIN_THEME_MAP = {
     badgeClass: 'border-[#E10600]/60 bg-[#E10600]/25 text-red-100',
     pillClass: 'border-[#E10600]/55 bg-[#E10600]/20 text-red-200',
     cardClass: 'border-[#E10600]/55 bg-gradient-to-br from-[#1E0707] via-[#140A0B] to-[#0E0E11] shadow-[0_0_25px_rgba(225,6,0,0.18)]',
+    dockGlassClass: 'border-[#E10600]/35 bg-[#180708]/82 backdrop-blur-2xl shadow-[0_14px_40px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(225,6,0,0.2)]',
+    dockActiveTabClass: 'bg-[#E10600]/28 text-red-100 shadow-[inset_0_1px_0_rgba(255,100,100,0.22)]',
+    dockQrBtnActiveClass: 'bg-[#E10600] text-white border-red-400 shadow-[0_0_24px_rgba(225,6,0,0.45)]',
     showCrown: false,
   },
   black_horse_pro: {
@@ -324,6 +333,9 @@ const VIP_SKIN_THEME_MAP = {
     badgeClass: 'border-white/40 bg-zinc-800/80 text-white',
     pillClass: 'border-white/35 bg-zinc-800/70 text-white',
     cardClass: 'border-white/30 bg-gradient-to-br from-[#18181B] via-[#111114] to-[#1A0808] shadow-[0_0_25px_rgba(255,255,255,0.08)]',
+    dockGlassClass: 'border-white/22 bg-[#141418]/82 backdrop-blur-2xl shadow-[0_14px_40px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.16)]',
+    dockActiveTabClass: 'bg-white/16 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]',
+    dockQrBtnActiveClass: 'bg-white text-zinc-950 border-[#E10600]/70 shadow-[0_0_24px_rgba(255,255,255,0.28)]',
     showCrown: false,
   },
 };
@@ -349,6 +361,17 @@ function formatLocalDateDDMMYYYY(isoStr) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean || 'Sin fecha';
   const [y, m, d] = clean.split('-');
   return `${d}/${m}/${y}`;
+}
+
+const SHORT_MONTHS_ES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+
+function formatReadableDateEs(isoStr) {
+  const clean = String(isoStr || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean || '—';
+  const [y, m, d] = clean.split('-');
+  const monthIdx = Number(m) - 1;
+  const monthLabel = SHORT_MONTHS_ES[monthIdx] || m;
+  return `${d} ${monthLabel} ${y}`;
 }
 
 const AVATAR_CROP_VIEWPORT_PX = 260;
@@ -1620,7 +1643,9 @@ export default function MemberPortalPage({
   const [isCompletingRoutine, setIsCompletingRoutine] = useState(false);
   const [routineCompleteMessage, setRoutineCompleteMessage] = useState('');
   const [qrSubTab, setQrSubTab] = useState('escanear'); // 'escanear' | 'pase'
-  const [scannerRetryNonce, setScannerRetryNonce] = useState(0);
+  const [qrCameraStatus, setQrCameraStatus] = useState('idle'); // 'idle' | 'starting' | 'active' | 'error'
+  const qrScannerInstanceRef = useRef(null);
+  const qrScannerSessionRef = useRef(0);
   const [scannerStatus, setScannerStatus] = useState('');
   const [scannerError, setScannerError] = useState('');
   const [isSubmittingQrCheckin, setIsSubmittingQrCheckin] = useState(false);
@@ -2227,6 +2252,45 @@ export default function MemberPortalPage({
     [member, rawMember, gymId, todayISO, isSubmittingQrCheckin]
   );
 
+  const stopQrCamera = useCallback(async () => {
+    qrScannerSessionRef.current += 1;
+    const inst = qrScannerInstanceRef.current;
+    qrScannerInstanceRef.current = null;
+    if (inst) {
+      try {
+        await inst.stop();
+      } catch {
+        // ignore if already stopped
+      }
+      try {
+        inst.clear?.();
+      } catch {
+        // ignore clear error
+      }
+    }
+    if (typeof document !== 'undefined') {
+      const readerEl = document.getElementById('jso-member-qr-reader');
+      readerEl?.querySelectorAll('video').forEach((video) => {
+        const src = video.srcObject;
+        if (src && typeof src.getTracks === 'function') {
+          src.getTracks().forEach((t) => {
+            try {
+              t.stop();
+            } catch {
+              // ignore track stop error
+            }
+          });
+        }
+        try {
+          video.srcObject = null;
+        } catch {
+          // ignore
+        }
+      });
+    }
+    setQrCameraStatus('idle');
+  }, []);
+
   useEffect(() => {
     if (
       typeof window === 'undefined' ||
@@ -2234,106 +2298,184 @@ export default function MemberPortalPage({
       activeTab !== 'qr' ||
       qrSubTab !== 'escanear'
     ) {
-      return undefined;
+      stopQrCamera();
+    }
+    return () => {
+      stopQrCamera();
+    };
+  }, [member?.id, activeTab, qrSubTab, stopQrCamera]);
+
+  const handleStartQrCamera = useCallback(async () => {
+    if (typeof window === 'undefined' || !member?.id) return;
+
+    if (!window.isSecureContext || !navigator?.mediaDevices?.getUserMedia) {
+      setScannerError("La cámara requiere conexión segura (HTTPS). Puedes usar 'Mi Pase QR'.");
+      setScannerStatus('');
+      setQrCameraStatus('error');
+      return;
     }
 
-    let cancelled = false;
-    let html5Scanner = null;
-    let stream = null;
-    let rafTimer = null;
-
-    const startScanner = async () => {
-      setScannerError('');
-      setScannerStatus('Iniciando cámara trasera...');
+    const sessionId = ++qrScannerSessionRef.current;
+    const prevInst = qrScannerInstanceRef.current;
+    qrScannerInstanceRef.current = null;
+    if (prevInst) {
       try {
-        const { Html5Qrcode } = await import('html5-qrcode');
-        if (cancelled) return;
-        const container = document.getElementById('jso-member-qr-reader');
-        if (!container) return;
-        html5Scanner = new Html5Qrcode('jso-member-qr-reader');
-        await html5Scanner.start(
-          { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 220, height: 220 } },
-          (decodedText) => {
-            if (cancelled) return;
-            html5Scanner?.stop().catch(() => {});
-            setScannerStatus('QR detectado · Registrando entrada...');
-            handleProcessGymQrCode(decodedText);
-          },
-          () => {}
-        );
-        if (!cancelled) setScannerStatus('Apunta la cámara al código QR en el monitor del gimnasio.');
-      } catch (err) {
-        if (cancelled) return;
-        // Fallback ligero con BarcodeDetector si html5-qrcode falla o navegador soporta BarcodeDetector nativo
-        if (typeof window.BarcodeDetector !== 'undefined' && navigator?.mediaDevices?.getUserMedia) {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: 'environment' },
-            });
-            if (cancelled) {
-              stream.getTracks().forEach((t) => t.stop());
-              return;
+        await prevInst.stop();
+      } catch {
+        // ignore stop error
+      }
+      try {
+        prevInst.clear?.();
+      } catch {
+        // ignore clear error
+      }
+    }
+
+    setQrCameraStatus('starting');
+    setScannerError('');
+    setQrScanFeedback(null);
+    setScannerStatus('Iniciando cámara...');
+
+    const isPermissionError = (err) => {
+      const text = `${err?.name || ''} ${err?.message || ''} ${String(err || '')}`;
+      return /NotAllowed|PermissionDenied|Permission/i.test(text);
+    };
+
+    try {
+      await new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
+      if (qrScannerSessionRef.current !== sessionId) return;
+
+      const container = document.getElementById('jso-member-qr-reader');
+      if (!container) {
+        setScannerError("No se pudo preparar el visor de cámara. Toca Reintentar o usa 'Mi Pase QR'.");
+        setScannerStatus('');
+        setQrCameraStatus('error');
+        return;
+      }
+
+      const { Html5Qrcode } = await import('html5-qrcode');
+      if (qrScannerSessionRef.current !== sessionId) return;
+
+      const scanner = new Html5Qrcode('jso-member-qr-reader');
+      qrScannerInstanceRef.current = scanner;
+      const config = { fps: 10, qrbox: { width: 230, height: 230 }, aspectRatio: 1.0 };
+
+      const onScanSuccess = (decodedText) => {
+        if (qrScannerSessionRef.current !== sessionId) return;
+        stopQrCamera();
+        setScannerStatus('QR detectado · Registrando entrada...');
+        handleProcessGymQrCode(decodedText);
+      };
+
+      let started = false;
+      let lastErr = null;
+
+      // Intento 1: Cámara trasera vía facingMode
+      try {
+        await scanner.start({ facingMode: 'environment' }, config, onScanSuccess, () => {});
+        started = true;
+      } catch (err1) {
+        lastErr = err1;
+      }
+
+      // Intento 2: Enumerar cámaras disponibles con Html5Qrcode.getCameras()
+      if (!started && !isPermissionError(lastErr) && qrScannerSessionRef.current === sessionId) {
+        try {
+          const cameras = await Html5Qrcode.getCameras();
+          if (qrScannerSessionRef.current !== sessionId) {
+            try {
+              scanner.clear?.();
+            } catch {
+              // ignore
             }
-            const videoEl = document.getElementById('jso-member-qr-video-fallback');
-            if (videoEl) {
-              videoEl.srcObject = stream;
-              await videoEl.play().catch(() => {});
-              const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-              setScannerStatus('Apunta la cámara al QR del monitor del gimnasio.');
-              const scanFrame = async () => {
-                if (cancelled || !videoEl) return;
-                try {
-                  const codes = await detector.detect(videoEl);
-                  if (Array.isArray(codes) && codes.length > 0 && codes[0]?.rawValue) {
-                    stream?.getTracks().forEach((t) => t.stop());
-                    handleProcessGymQrCode(codes[0].rawValue);
-                    return;
-                  }
-                } catch {
-                  // ignore frame decode error
-                }
-                rafTimer = setTimeout(scanFrame, 350);
-              };
-              rafTimer = setTimeout(scanFrame, 350);
-              return;
-            }
-          } catch (camErr) {
-            setScannerError(
-              camErr?.name === 'NotAllowedError'
-                ? 'Permiso de cámara denegado. Habilita el acceso a la cámara en tu navegador o usa "Mi Pase QR".'
-                : 'No se pudo acceder a la cámara trasera en este dispositivo.'
-            );
-            setScannerStatus('');
             return;
           }
+          if (Array.isArray(cameras) && cameras.length > 0) {
+            const backCam =
+              cameras.find((c) => /back|rear|environment|trasera/i.test(String(c?.label || ''))) ||
+              cameras[0];
+            if (backCam?.id) {
+              await scanner.start(backCam.id, config, onScanSuccess, () => {});
+              started = true;
+            }
+          }
+        } catch (err2) {
+          lastErr = err2;
         }
-        const rawErr = String(err?.message || err?.name || '');
+      }
+
+      // Intento 3: Fallback cámara frontal si la trasera no respondió
+      if (!started && !isPermissionError(lastErr) && qrScannerSessionRef.current === sessionId) {
+        try {
+          await scanner.start({ facingMode: 'user' }, config, onScanSuccess, () => {});
+          started = true;
+        } catch (err3) {
+          lastErr = err3;
+        }
+      }
+
+      if (qrScannerSessionRef.current !== sessionId) {
+        if (started) {
+          try {
+            await scanner.stop();
+            scanner.clear?.();
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+
+      if (!started) {
+        qrScannerInstanceRef.current = null;
+        try {
+          await scanner.stop();
+        } catch {
+          // ignore
+        }
+        try {
+          scanner.clear?.();
+        } catch {
+          // ignore
+        }
+        throw lastErr || new Error('CameraStartFailed');
+      }
+
+      // Forzar atributos inline requeridos por iOS Safari/PWA para evitar pantalla negra
+      const readerEl = document.getElementById('jso-member-qr-reader');
+      readerEl?.querySelectorAll('video').forEach((video) => {
+        video.setAttribute('playsinline', 'true');
+        video.setAttribute('webkit-playsinline', 'true');
+        video.muted = true;
+        video.play?.().catch(() => {});
+      });
+
+      setQrCameraStatus('active');
+      setScannerStatus('Apunta la cámara al código QR en el monitor del gimnasio.');
+    } catch (err) {
+      if (qrScannerSessionRef.current !== sessionId) return;
+      const errText = `${err?.name || ''} ${err?.message || ''} ${String(err || '')}`;
+      if (isPermissionError(err)) {
         setScannerError(
-          rawErr.includes('NotAllowed') || rawErr.includes('Permission')
-            ? 'Permiso de cámara denegado. Autoriza la cámara o usa la pestaña "Mi Pase QR".'
-            : 'No se detectó cámara disponible en este dispositivo. Puedes usar "Mi Pase QR".'
+          'Permiso de cámara denegado. En iPhone ve a Configuración → Safari → Cámara, permite el acceso y toca Reintentar.'
         );
-        setScannerStatus('');
+      } else if (/NotReadable|TrackStart/i.test(errText)) {
+        setScannerError(
+          'La cámara está en uso por otra aplicación. Ciérrala y toca Reintentar.'
+        );
+      } else if (/NotFound|DevicesNotFound/i.test(errText)) {
+        setScannerError(
+          "No se encontró cámara disponible en este dispositivo. Usa 'Mi Pase QR'."
+        );
+      } else {
+        setScannerError(
+          `No se pudo iniciar la cámara (${err?.name || 'Error'}). Toca Reintentar o usa 'Mi Pase QR'.`
+        );
       }
-    };
-
-    startScanner();
-
-    return () => {
-      cancelled = true;
-      if (rafTimer) clearTimeout(rafTimer);
-      if (html5Scanner) {
-        html5Scanner
-          .stop()
-          .then(() => html5Scanner?.clear?.())
-          .catch(() => {});
-      }
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
-      }
-    };
-  }, [member?.id, activeTab, qrSubTab, scannerRetryNonce, handleProcessGymQrCode]);
+      setScannerStatus('');
+      setQrCameraStatus('error');
+    }
+  }, [member?.id, stopQrCamera, handleProcessGymQrCode]);
 
   const getExerciseStatus = (ex, dayKey, exIdx) => {
     const exName =
@@ -6657,17 +6799,23 @@ export default function MemberPortalPage({
   return (
     <div
       style={portalTheme.cssVars}
-      className="min-h-screen bg-[#0A0A0B] text-zinc-100 pb-28 overflow-x-hidden"
+      className="min-h-screen bg-[#08080A] text-zinc-100 pb-32 overflow-x-clip"
     >
       <MobileOfflineBanner />
       <audio ref={restAudioRef} playsInline preload="auto" className="hidden" />
+      {/* Escudo Safe-Area Superior iOS */}
+      <div
+        aria-hidden="true"
+        style={{ height: 'env(safe-area-inset-top, 0px)' }}
+        className="fixed top-0 inset-x-0 z-50 pointer-events-none bg-[#08080A]/90 backdrop-blur-xl"
+      />
       {/* Compact Sticky Top Bar */}
       <header
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-        className={`sticky top-0 z-30 border-b backdrop-blur-md ${
+        className={`sticky top-0 z-30 border-b backdrop-blur-xl ${
           activeVipSkinTheme
             ? activeVipSkinTheme.headerClass
-            : 'border-zinc-800/90 bg-[#0A0A0B]/95'
+            : 'border-white/[0.07] bg-[#08080A]/85'
         }`}
       >
         <div className="max-w-3xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
@@ -6792,7 +6940,10 @@ export default function MemberPortalPage({
         )}
       </header>
 
-      <main className="max-w-3xl mx-auto px-4 pt-4 pb-28 space-y-4">
+      <main
+        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 6.5rem)' }}
+        className="max-w-3xl mx-auto px-4 pt-4 space-y-4"
+      >
         {/* Selector rápido de Coach dentro de /mi-gym: Vista Socio vs Mis Alumnos */}
         {isCoachMember && (
           <div className="rounded-2xl border border-[#DC2626]/50 bg-[#141417] p-2 flex items-center justify-between gap-2">
@@ -9405,36 +9556,40 @@ export default function MemberPortalPage({
         {activeTab === 'qr' && (
           <div className="space-y-4">
             <div className="text-center space-y-1">
-              <h1 className="text-lg font-black text-white">Acceso QR del Gimnasio</h1>
+              <h1 className="text-lg font-black tracking-tight text-white">Acceso QR del Gimnasio</h1>
               <p className="text-xs text-zinc-400">
                 Escanea el QR de recepción para registrar tu entrada o muestra tu pase personal.
               </p>
             </div>
 
-            {/* Sub-pestañas QR */}
-            <div className="max-w-sm mx-auto grid grid-cols-2 gap-1.5 rounded-2xl border border-zinc-800 bg-[#121215] p-1">
+            {/* Sub-pestañas QR: píldora monocromática limpia */}
+            <div className="max-w-sm mx-auto grid grid-cols-2 gap-1 rounded-full border border-white/10 bg-[#121215]/90 p-1 backdrop-blur-xl">
               <button
                 type="button"
                 onClick={() => {
                   setQrScanFeedback(null);
+                  setScannerError('');
                   setQrSubTab('escanear');
                 }}
-                className={`rounded-xl py-2 px-2 text-xs font-extrabold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                className={`rounded-full py-2 px-3 text-xs transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                   qrSubTab === 'escanear'
-                    ? 'bg-[#DC2626] text-white shadow-xs'
-                    : 'text-zinc-400 hover:text-white'
+                    ? 'bg-white text-zinc-950 font-semibold shadow-sm'
+                    : 'text-zinc-400 font-medium hover:text-white'
                 }`}
               >
                 <Camera className="h-3.5 w-3.5" />
-                Escanear QR del Gym
+                Escanear QR
               </button>
               <button
                 type="button"
-                onClick={() => setQrSubTab('pase')}
-                className={`rounded-xl py-2 px-2 text-xs font-extrabold transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                onClick={() => {
+                  stopQrCamera();
+                  setQrSubTab('pase');
+                }}
+                className={`rounded-full py-2 px-3 text-xs transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                   qrSubTab === 'pase'
-                    ? 'bg-white text-zinc-950 shadow-xs'
-                    : 'text-zinc-400 hover:text-white'
+                    ? 'bg-white text-zinc-950 font-semibold shadow-sm'
+                    : 'text-zinc-400 font-medium hover:text-white'
                 }`}
               >
                 <QrCode className="h-3.5 w-3.5" />
@@ -9443,93 +9598,200 @@ export default function MemberPortalPage({
             </div>
 
             {qrSubTab === 'escanear' ? (
-              <section className="rounded-3xl border border-zinc-800 bg-gradient-to-b from-[#16161B] to-[#0E0E11] p-5 space-y-4 shadow-2xl max-w-sm mx-auto">
+              <section className="rounded-3xl border border-white/10 bg-gradient-to-b from-[#151519] to-[#0B0B0E] p-5 space-y-4 shadow-2xl max-w-sm mx-auto">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-white">
-                    Cámara de Check-in
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQrScanFeedback(null);
-                      setScannerRetryNonce((n) => n + 1);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer"
-                  >
-                    <RefreshCw className="h-3 w-3" /> Reiniciar cámara
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        qrCameraStatus === 'active'
+                          ? 'bg-emerald-400 animate-pulse'
+                          : qrCameraStatus === 'starting'
+                          ? 'bg-amber-400 animate-pulse'
+                          : qrCameraStatus === 'error'
+                          ? 'bg-red-400'
+                          : 'bg-zinc-600'
+                      }`}
+                    />
+                    <span className="text-xs font-bold tracking-tight text-white">
+                      Cámara de Check-in
+                    </span>
+                  </div>
+                  {qrCameraStatus === 'active' && !qrScanFeedback && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => stopQrCamera()}
+                        className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-white/10 cursor-pointer"
+                      >
+                        Detener
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleStartQrCamera}
+                        className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-white/10 cursor-pointer"
+                      >
+                        <RefreshCw className="h-3 w-3" /> Reiniciar
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {qrScanFeedback && (
-                  <div
-                    role="status"
-                    className={`rounded-2xl border p-3.5 text-xs font-bold text-center ${
-                      qrScanFeedback.ok
-                        ? 'border-[#DC2626]/60 bg-[#DC2626]/15 text-red-100'
-                        : 'border-red-500/60 bg-red-950/60 text-red-200'
-                    }`}
-                  >
-                    {qrScanFeedback.message}
-                  </div>
-                )}
-
-                {!qrScanFeedback && (
-                  <div className="rounded-2xl border border-zinc-800 bg-black overflow-hidden relative min-h-[240px] flex items-center justify-center">
-                    <div id="jso-member-qr-reader" className="w-full" />
-                    <video
-                      id="jso-member-qr-video-fallback"
-                      playsInline
-                      muted
-                      className="hidden w-full h-60 object-cover"
-                    />
-                  </div>
-                )}
-
-                {scannerStatus && !scannerError && !qrScanFeedback && (
-                  <p className="text-center text-xs text-zinc-400">{scannerStatus}</p>
-                )}
-
-                {scannerError && (
-                  <div className="rounded-xl border border-amber-500/50 bg-amber-950/40 p-3 text-xs text-amber-200 space-y-2">
-                    <p className="font-semibold">{scannerError}</p>
-                    <button
-                      type="button"
-                      onClick={() => setQrSubTab('pase')}
-                      className="w-full rounded-lg bg-white text-zinc-950 py-2 text-xs font-extrabold cursor-pointer"
+                {qrScanFeedback ? (
+                  <div className="space-y-3">
+                    <div
+                      role="status"
+                      className={`rounded-2xl border p-4 text-xs font-bold text-center ${
+                        qrScanFeedback.ok
+                          ? 'border-white/15 bg-white/5 text-white'
+                          : 'border-red-500/50 bg-red-950/50 text-red-200'
+                      }`}
                     >
-                      Mostrar Mi Pase QR en recepción
-                    </button>
+                      {qrScanFeedback.message}
+                    </div>
+                    <div className="flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQrScanFeedback(null);
+                          handleStartQrCamera();
+                        }}
+                        className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition cursor-pointer"
+                      >
+                        Escanear otro QR
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQrSubTab('pase')}
+                        className="rounded-full border border-white/12 bg-white/5 px-4 py-2 text-xs font-medium text-zinc-300 hover:text-white transition cursor-pointer"
+                      >
+                        Ver Mi Pase QR
+                      </button>
+                    </div>
                   </div>
+                ) : (
+                  <div className="aspect-square max-w-[290px] w-full mx-auto rounded-3xl border border-white/10 bg-[#08080A] overflow-hidden relative flex items-center justify-center">
+                    <div
+                      id="jso-member-qr-reader"
+                      className={
+                        qrCameraStatus === 'active' || qrCameraStatus === 'starting'
+                          ? 'w-full h-full [&_video]:w-full [&_video]:h-full [&_video]:object-cover'
+                          : 'hidden'
+                      }
+                    />
+
+                    {/* Esquinas sutiles de enfoque estilo escáner nativo */}
+                    <span aria-hidden="true" className="pointer-events-none absolute top-4 left-4 h-6 w-6 rounded-tl-xl border-t-2 border-l-2 border-white/45" />
+                    <span aria-hidden="true" className="pointer-events-none absolute top-4 right-4 h-6 w-6 rounded-tr-xl border-t-2 border-r-2 border-white/45" />
+                    <span aria-hidden="true" className="pointer-events-none absolute bottom-4 left-4 h-6 w-6 rounded-bl-xl border-b-2 border-l-2 border-white/45" />
+                    <span aria-hidden="true" className="pointer-events-none absolute bottom-4 right-4 h-6 w-6 rounded-br-xl border-b-2 border-r-2 border-white/45" />
+
+                    {qrCameraStatus === 'idle' && (
+                      <div className="relative z-10 flex flex-col items-center justify-center text-center px-6 space-y-4">
+                        <div className="h-14 w-14 rounded-2xl border border-white/12 bg-white/[0.04] flex items-center justify-center text-zinc-200">
+                          <Camera className="h-6 w-6" />
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-xs font-semibold text-white">
+                            Listo para escanear en recepción
+                          </p>
+                          <p className="text-[11px] text-zinc-400 leading-relaxed">
+                            Toca el botón para abrir la cámara trasera de tu dispositivo.
+                          </p>
+                        </div>
+                        <div className="flex flex-col items-center gap-2 w-full">
+                          <button
+                            type="button"
+                            onClick={handleStartQrCamera}
+                            className="inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-semibold text-zinc-950 shadow-lg hover:bg-zinc-200 active:scale-95 transition cursor-pointer"
+                          >
+                            <Camera className="h-3.5 w-3.5" />
+                            Activar cámara
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQrSubTab('pase')}
+                            className="text-[11px] font-medium text-zinc-400 hover:text-white transition py-1 cursor-pointer"
+                          >
+                            Ver Mi Pase QR
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {qrCameraStatus === 'starting' && (
+                      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-[#08080A]/85 backdrop-blur-sm">
+                        <RefreshCw className="h-6 w-6 text-white animate-spin" />
+                        <span className="text-xs font-semibold text-zinc-200">
+                          Iniciando cámara...
+                        </span>
+                      </div>
+                    )}
+
+                    {qrCameraStatus === 'error' && (
+                      <div className="relative z-10 flex flex-col items-center justify-center text-center px-5 space-y-3">
+                        <div className="h-11 w-11 rounded-2xl border border-red-500/35 bg-red-500/10 flex items-center justify-center text-red-300">
+                          <AlertTriangle className="h-5 w-5" />
+                        </div>
+                        <p className="text-xs font-medium text-zinc-200 leading-relaxed">
+                          {scannerError}
+                        </p>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleStartQrCamera}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition cursor-pointer"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" /> Reintentar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQrSubTab('pase')}
+                            className="rounded-full border border-white/12 bg-white/5 px-4 py-2 text-xs font-medium text-zinc-300 hover:text-white transition cursor-pointer"
+                          >
+                            Ver Mi Pase QR
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {scannerStatus && qrCameraStatus === 'active' && !scannerError && !qrScanFeedback && (
+                  <p className="text-center text-xs text-zinc-400">{scannerStatus}</p>
                 )}
               </section>
             ) : (
-              <section className="rounded-3xl border border-zinc-800 bg-gradient-to-b from-[#16161B] to-[#0E0E11] p-6 space-y-5 shadow-2xl max-w-sm mx-auto">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
+              <section className="rounded-3xl border border-white/10 bg-gradient-to-b from-[#151519] via-[#101013] to-[#0A0A0D] p-6 space-y-5 shadow-2xl max-w-sm mx-auto">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     {member?.fotoUrl ? (
                       <SafeImage
                         src={member.fotoUrl}
                         fallbackLabel={member?.nombre}
-                        className="h-11 w-11 rounded-full border border-zinc-700 shrink-0"
+                        className="h-11 w-11 rounded-full border border-white/15 shrink-0 object-cover"
                       />
                     ) : (
-                      <div className="h-11 w-11 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center font-black text-sm text-white shrink-0">
+                      <div className="h-11 w-11 rounded-full bg-zinc-800 border border-white/15 flex items-center justify-center font-black text-sm text-white shrink-0">
                         {firstName.slice(0, 2).toUpperCase()}
                       </div>
                     )}
                     <div className="min-w-0">
-                      <div className="text-sm font-black text-white truncate">{member?.nombre}</div>
-                      <div className="text-xs font-mono text-zinc-400">{memberCodeLabel}</div>
+                      <div className="text-sm font-extrabold tracking-tight text-white leading-snug line-clamp-2">
+                        {member?.nombre}
+                      </div>
+                      <div className="text-[11px] font-mono text-zinc-400 mt-0.5">
+                        {memberCodeLabel}
+                      </div>
                     </div>
                   </div>
 
                   <span
-                    className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase border shrink-0 ${
+                    className={`rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider border shrink-0 ${
                       isExpired
-                        ? 'border-red-500/60 bg-red-500/15 text-red-300'
+                        ? 'border-red-500/50 bg-red-500/15 text-red-300'
                         : isExpiring
-                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                        : 'border-[#DC2626]/60 bg-[#DC2626]/15 text-red-200'
+                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                        : 'border-white/15 bg-white/10 text-white'
                     }`}
                   >
                     {isExpired ? 'Vencido' : isExpiring ? 'Por vencer' : 'Activo'}
@@ -9572,23 +9834,23 @@ export default function MemberPortalPage({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3 text-xs">
+                <div className="grid grid-cols-2 gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-3 text-xs">
                   <div>
                     <div className="text-[10px] uppercase tracking-wider text-zinc-400">Plan</div>
-                    <div className="font-bold text-white mt-0.5">
+                    <div className="font-semibold text-white mt-0.5 leading-snug">
                       {activeMemberPlanName}
                     </div>
                   </div>
                   <div className="text-right">
                     <div className="text-[10px] uppercase tracking-wider text-zinc-400">Vigencia</div>
-                    <div className="font-mono font-bold text-white mt-0.5">
-                      {member?.fechaVencimiento || '—'}
+                    <div className="font-semibold text-white mt-0.5">
+                      {formatReadableDateEs(member?.fechaVencimiento)}
                     </div>
                   </div>
                 </div>
 
                 <div className="text-center text-[11px] text-zinc-400 flex items-center justify-center gap-1.5">
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-zinc-300 shrink-0" />
                   <span>Pase único vinculado a {effectiveGymName}</span>
                 </div>
               </section>
@@ -10992,62 +11254,67 @@ export default function MemberPortalPage({
         )}
       </main>
 
-      {/* Fixed Bottom 5-Tab Navigation Bar */}
+      {/* Floating Liquid Glass Bottom Dock */}
       <nav
         aria-label="Navegación Portal Móvil de Socios"
-        className="fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800 bg-[#09090B]/95 backdrop-blur-md"
+        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}
+        className="fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pt-6 bg-gradient-to-t from-[#08080A] via-[#08080A]/80 to-transparent"
       >
-        <div className="max-w-3xl mx-auto px-2 py-2 grid grid-cols-5 items-end gap-1">
-          {[
-            { id: 'inicio', label: 'Inicio', icon: Home },
-            { id: 'rutinas', label: 'Rutinas', icon: Dumbbell },
-            { id: 'qr', label: 'Acceso QR', icon: QrCode, center: true },
-            { id: 'comunidad', label: 'Comunidad', icon: Trophy },
-            { id: 'perfil', label: 'Perfil', icon: User },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            if (tab.center) {
+        <div className="max-w-md mx-auto flex items-center justify-center gap-2.5 pointer-events-auto">
+          <div
+            className={`flex-1 rounded-full p-1.5 grid grid-cols-4 items-center gap-1 border ${
+              activeVipSkinTheme
+                ? activeVipSkinTheme.dockGlassClass
+                : 'border-white/15 bg-zinc-900/75 backdrop-blur-2xl shadow-[0_14px_40px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)]'
+            }`}
+          >
+            {[
+              { id: 'inicio', label: 'Inicio', icon: Home },
+              { id: 'rutinas', label: 'Rutinas', icon: Dumbbell },
+              { id: 'comunidad', label: 'Comunidad', icon: Trophy },
+              { id: 'perfil', label: 'Perfil', icon: User },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab('qr')}
-                  className="flex flex-col items-center justify-center gap-1 -mt-5 cursor-pointer group"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`rounded-full py-2 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                    active
+                      ? `transition-all ${
+                          activeVipSkinTheme
+                            ? activeVipSkinTheme.dockActiveTabClass
+                            : 'bg-white/14 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+                        }`
+                      : 'text-zinc-400 hover:text-zinc-200 transition-colors'
+                  }`}
                 >
-                  <span
-                    className={`h-13 w-13 rounded-2xl flex items-center justify-center border shadow-lg transition ${
-                      active
-                        ? 'bg-[#DC2626] border-red-400 text-white scale-105 shadow-[#DC2626]/30'
-                        : 'bg-white border-zinc-200 text-zinc-950 group-hover:bg-[#DC2626] group-hover:text-white group-hover:border-red-400'
-                    }`}
-                  >
-                    <Icon className="h-6 w-6" />
-                  </span>
-                  <span
-                    className={`text-[10px] font-black tracking-tight ${
-                      active ? 'text-[#DC2626]' : 'text-zinc-300'
-                    }`}
-                  >
-                    {tab.label}
-                  </span>
+                  <Icon className="h-4 w-4" />
+                  <span className="text-[10px] font-semibold tracking-tight">{tab.label}</span>
                 </button>
               );
-            }
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
-                  active ? 'text-[#DC2626]' : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-                <span className="text-[10px] font-bold tracking-tight">{tab.label}</span>
-              </button>
-            );
-          })}
+            })}
+          </div>
+
+          <button
+            type="button"
+            aria-label="Acceso QR"
+            onClick={() => setActiveTab('qr')}
+            className={`h-[58px] w-[58px] shrink-0 rounded-full flex flex-col items-center justify-center gap-0.5 border backdrop-blur-2xl transition-all active:scale-95 cursor-pointer shadow-[0_14px_36px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.16)] ${
+              activeTab === 'qr'
+                ? activeVipSkinTheme
+                  ? activeVipSkinTheme.dockQrBtnActiveClass
+                  : 'bg-white text-zinc-950 border-white shadow-[0_0_24px_rgba(255,255,255,0.22)]'
+                : activeVipSkinTheme
+                ? `${activeVipSkinTheme.dockGlassClass} text-white hover:brightness-110`
+                : 'bg-zinc-900/80 border-white/18 text-white hover:bg-zinc-800/90'
+            }`}
+          >
+            <QrCode className="h-5 w-5" />
+            <span className="text-[9px] font-semibold tracking-wide">QR</span>
+          </button>
         </div>
       </nav>
 
