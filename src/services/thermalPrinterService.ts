@@ -1,5 +1,6 @@
 import { formatMXN } from '../utils/storage';
 import { toISODate } from '../utils/memberEnrich';
+import { resolveTenantBrandName } from '../utils/brandUtils';
 import { dispatchInDomThermalPrint } from '../components/ThermalReceiptPrint';
 import {
   loadHardwareConfig,
@@ -415,7 +416,7 @@ export function buildEscPosTicketBytes(
   pushBytes(0x1b, 0x40);
   // Center + Bold On
   pushBytes(0x1b, 0x61, 0x01, 0x1b, 0x45, 0x01);
-  pushText(ticket.gymName || 'J$O');
+  pushText(resolveTenantBrandName(ticket?.gymName));
   pushBytes(0x1b, 0x45, 0x00);
   if (ticket.subtitle) pushText(ticket.subtitle);
   pushText(
@@ -538,7 +539,7 @@ function buildThermalPrintHtml(
 ): string {
   const widthCss = paperWidth === '80mm' ? '80mm' : '58mm';
   const fontSize = paperWidth === '80mm' ? '12px' : '11px';
-  const gymName = escapeHtml(ticket.gymName || 'J$O');
+  const gymName = escapeHtml(resolveTenantBrandName(ticket?.gymName));
   const title =
     ticket.type === 'corte'
       ? 'CORTE DE CAJA'

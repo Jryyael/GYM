@@ -37,29 +37,33 @@ function diffDaysISO(fromISO: string, toISO: string): number {
 }
 
 const STREAK_MOTIVATION_TEMPLATES = [
-  (name: string, streak: number) =>
-    `🔥 ${name}, llevas ${streak} días de racha en BLACK HORSE. ¡Hoy toca entrenar para no perderla!`,
-  (name: string, streak: number) =>
-    `⚡ ¡No sueltes tu racha de ${streak} días, ${name}! El piso te espera hoy en BLACK HORSE.`,
+  (name: string, streak: number, gymName: string) =>
+    `🔥 ${name}, llevas ${streak} días de racha en ${gymName}. ¡Hoy toca entrenar para no perderla!`,
+  (name: string, streak: number, gymName: string) =>
+    `⚡ ¡No sueltes tu racha de ${streak} días, ${name}! El piso te espera hoy en ${gymName}.`,
   (name: string, streak: number) =>
     `💪 ${streak} días seguidos demostrándolo, ${name}. Registra tu huella hoy y sigue sumando.`,
   (name: string, streak: number) =>
     `🏆 ${name}, tu constancia va en ${streak} días. Un entreno hoy mantiene intacta tu racha.`,
-  (name: string, streak: number) =>
-    `🚀 ¡A defender esa racha de ${streak} días, ${name}! Nos vemos hoy en BLACK HORSE.`,
-  (name: string, streak: number) =>
-    `🔔 Recordatorio BLACK HORSE: llevas ${streak} días seguidos, ${name}. ¡Aún estás a tiempo de checar hoy!`,
+  (name: string, streak: number, gymName: string) =>
+    `🚀 ¡A defender esa racha de ${streak} días, ${name}! Nos vemos hoy en ${gymName}.`,
+  (name: string, streak: number, gymName: string) =>
+    `🔔 Recordatorio ${gymName}: llevas ${streak} días seguidos, ${name}. ¡Aún estás a tiempo de checar hoy!`,
   (name: string, streak: number) =>
     `🔥 La disciplina gana: ${streak} días en racha, ${name}. Haz que hoy también cuente.`,
-  (name: string, streak: number) =>
-    `⏱️ ${name}, falta tu asistencia de hoy para subir tu racha a ${streak + 1} días en BLACK HORSE.`,
+  (name: string, streak: number, gymName: string) =>
+    `⏱️ ${name}, falta tu asistencia de hoy para subir tu racha a ${streak + 1} días en ${gymName}.`,
 ];
 
-function buildMotivationalStreakMessage(memberName: string, streak: number) {
+function buildMotivationalStreakMessage(
+  memberName: string,
+  streak: number,
+  gymName = 'BLACK HORSE'
+) {
   const firstName = String(memberName || 'Atleta').trim().split(/\s+/)[0] || 'Atleta';
   const picker =
     STREAK_MOTIVATION_TEMPLATES[Math.floor(Math.random() * STREAK_MOTIVATION_TEMPLATES.length)];
-  return picker(firstName, streak);
+  return picker(firstName, streak, gymName);
 }
 
 export default async function handler(req: any, res: any) {
@@ -108,26 +112,29 @@ export default async function handler(req: any, res: any) {
   const dow = getMexicoDayOfWeek1To7(todayISO);
 
   try {
-    const [subsRes, membersRes, checkinsRes, announcementsRes, schedulesRes] = await Promise.all([
-      supabase.from('push_subscriptions').select('id, member_id, endpoint, p256dh, auth'),
-      supabase
-        .from('members')
-        .select('id, gym_id, name, streak, expiry_date, last_checkin, status'),
-      supabase
-        .from('checkins')
-        .select('member_id, gym_id, created_at')
-        .gte('created_at', startOfTodayUtc),
-      supabase
-        .from('announcements')
-        .select('id, gym_id, event_date, day_status, active')
-        .eq('active', true)
-        .eq('event_date', todayISO)
-        .eq('day_status', 'closed'),
-      supabase
-        .from('gym_schedules')
-        .select('gym_id, day_of_week, is_open')
-        .eq('day_of_week', dow),
-    ]);
+    const [subsRes, membersRes, checkinsRes, announcementsRes, schedulesRes, brandingRes, gymsRes] =
+      await Promise.all([
+        supabase.from('push_subscriptions').select('id, member_id, endpoint, p256dh, auth'),
+        supabase
+          .from('members')
+          .select('id, gym_id, name, streak, expiry_date, last_checkin, status'),
+        supabase
+          .from('checkins')
+          .select('member_id, gym_id, created_at')
+          .gte('created_at', startOfTodayUtc),
+        supabase
+          .from('announcements')
+          .select('id, gym_id, event_date, day_status, active')
+          .eq('active', true)
+          .eq('event_date', todayISO)
+          .eq('day_status', 'closed'),
+        supabase
+          .from('gym_schedules')
+          .select('gym_id, day_of_week, is_open')
+          .eq('day_of_week', dow),
+        supabase.from('gym_branding').select('gym_id, gym_name'),
+        supabase.from('gyms').select('id, name'),
+      ]);
 
     if (subsRes.error) {
       return res.status(500).json({ ok: false, error: subsRes.error.message });
@@ -138,6 +145,36 @@ export default async function handler(req: any, res: any) {
     const todayCheckins = Array.isArray(checkinsRes.data) ? checkinsRes.data : [];
     const closedAnnouncements = Array.isArray(announcementsRes.data) ? announcementsRes.data : [];
     const schedulesToday = Array.isArray(schedulesRes.data) ? schedulesRes.data : [];
+    const brandRows = Array.isArray(brandingRes?.data) ? brandingRes.data : [];
+    const gymRows = Array.isArray(gymsRes?.data) ? gymsRes.data : [];
+
+    const gymNameById = new Map<string, string>();
+    for (const g of gymRows) {
+      const gid = String(g?.id || '').trim();
+      const gname = String(g?.name || '').trim();
+      if (gid && gname && !/^j\$o$/i.test(gname)) {
+        gymNameById.set(gid, gname);
+      }
+    }
+    for (const b of brandRows) {
+      const bid = String(b?.gym_id || '').trim();
+      const bname = String(b?.gym_name || '').trim();
+      if (bid && bname && !/^j\$o$/i.test(bname)) {
+        gymNameById.set(bid, bname);
+      }
+    }
+    const resolvePushGymName = (rawGymId: string) => {
+      const cleanId = String(rawGymId || 'default').trim();
+      const direct = gymNameById.get(cleanId);
+      if (direct) return direct;
+      if (cleanId === 'gym-centro-01' || cleanId === 'black-horse') {
+        return gymNameById.get('default') || gymNameById.get('black-horse') || 'BLACK HORSE';
+      }
+      if (cleanId === 'default') {
+        return gymNameById.get('black-horse') || gymNameById.get('gym-centro-01') || 'BLACK HORSE';
+      }
+      return 'BLACK HORSE';
+    };
 
     const memberById = new Map<string, any>();
     for (const m of members) {
@@ -184,6 +221,7 @@ export default async function handler(req: any, res: any) {
       }
 
       const memberGymId = String(member.gym_id || 'default');
+      const memberGymName = resolvePushGymName(memberGymId);
       const isClosedForMemberGym =
         globalClosedToday ||
         closedGymIds.has(memberGymId) ||
@@ -210,15 +248,15 @@ export default async function handler(req: any, res: any) {
               : '⏳ Tu membresía vence en 3 días',
           body:
             daysUntilExpiry === 1
-              ? `${firstName}, mañana termina tu plan en BLACK HORSE. Renueva en recepción para seguir entrenando sin interrupción.`
-              : `${firstName}, te quedan 3 días de membresía en BLACK HORSE. ¡No dejes pasar tu renovación!`,
+              ? `${firstName}, mañana termina tu plan en ${memberGymName}. Renueva en recepción para seguir entrenando sin interrupción.`
+              : `${firstName}, te quedan 3 días de membresía en ${memberGymName}. ¡No dejes pasar tu renovación!`,
           url: '/mi-gym',
           tag: `expiry-${daysUntilExpiry}-${todayISO}`,
         };
       } else if (currentStreak > 0 && !hasCheckedInToday && !isClosedForMemberGym) {
         notificationPayload = {
-          title: `🔥 Racha de ${currentStreak} días · BLACK HORSE`,
-          body: buildMotivationalStreakMessage(member.name, currentStreak),
+          title: `🔥 Racha de ${currentStreak} días · ${memberGymName}`,
+          body: buildMotivationalStreakMessage(member.name, currentStreak, memberGymName),
           url: '/mi-gym',
           tag: `streak-${todayISO}`,
         };

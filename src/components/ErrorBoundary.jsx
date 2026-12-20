@@ -54,7 +54,7 @@ export default class ErrorBoundary extends React.Component {
               </div>
               <div className="space-y-1.5">
                 <p className="text-[11px] font-black uppercase tracking-[0.2em] text-red-400">
-                  BLACK HORSE · AISLAMIENTO DE VISTA
+                  Panel del Gimnasio · AISLAMIENTO DE VISTA
                 </p>
                 <h2 className="text-lg font-black text-white">{title}</h2>
                 <p className="text-xs text-zinc-400 leading-relaxed">{subtitle}</p>
@@ -95,7 +95,7 @@ export default class ErrorBoundary extends React.Component {
             </div>
             <div className="space-y-1.5">
               <p className="text-[11px] font-black uppercase tracking-[0.2em] text-red-400">
-                BLACK HORSE
+                Panel del Gimnasio
               </p>
               <h1 className="text-xl font-black text-white">{title}</h1>
               <p className="text-xs text-zinc-400 leading-relaxed">{subtitle}</p>

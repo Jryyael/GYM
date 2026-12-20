@@ -5,9 +5,23 @@ import {
 } from './attendanceUtils';
 import { buildCommunityStreakRanking } from './portalCommunity';
 
-const PROTEIN_TUB_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#141418"/><stop offset="100%" stop-color="#050507"/></linearGradient><linearGradient id="tub" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#09090B"/><stop offset="45%" stop-color="#27272A"/><stop offset="100%" stop-color="#09090B"/></linearGradient><linearGradient id="red" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#EF4444"/><stop offset="100%" stop-color="#991B1B"/></linearGradient></defs><rect width="180" height="180" rx="22" fill="url(#bg)"/><ellipse cx="90" cy="152" rx="46" ry="9" fill="#000" opacity="0.65"/><rect x="44" y="42" width="92" height="106" rx="14" fill="url(#tub)" stroke="#3F3F46" stroke-width="2"/><rect x="48" y="25" width="84" height="20" rx="6" fill="#E10600" stroke="#FCA5A5" stroke-width="1.2"/><rect x="52" y="29" width="76" height="5" rx="2" fill="#FFFFFF" opacity="0.22"/><rect x="44" y="66" width="92" height="52" fill="url(#red)"/><rect x="44" y="66" width="92" height="4" fill="#FBBF24"/><rect x="44" y="114" width="92" height="4" fill="#FBBF24"/><text x="90" y="88" text-anchor="middle" fill="#FFFFFF" font-family="Arial,sans-serif" font-weight="900" font-size="14" letter-spacing="1.5">WHEY PRO</text><text x="90" y="104" text-anchor="middle" fill="#FDE68A" font-family="Arial,sans-serif" font-weight="800" font-size="9" letter-spacing="2">BLACK HORSE</text><text x="90" y="135" text-anchor="middle" fill="#D4D4D8" font-family="Arial,sans-serif" font-weight="700" font-size="8" letter-spacing="1">100% ISOLATE · 5 LB</text></svg>`;
+import { resolveTenantBrandName } from './brandUtils';
 
-export const DEFAULT_PROTEIN_TUB_IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent(PROTEIN_TUB_SVG)}`;
+function escapeSvgText(txt = '') {
+  return String(txt || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function buildDefaultProteinTubImage(gymName = 'BLACK HORSE') {
+  const brandUpper = escapeSvgText(resolveTenantBrandName(gymName).toUpperCase().slice(0, 22));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#141418"/><stop offset="100%" stop-color="#050507"/></linearGradient><linearGradient id="tub" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#09090B"/><stop offset="45%" stop-color="#27272A"/><stop offset="100%" stop-color="#09090B"/></linearGradient><linearGradient id="red" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#EF4444"/><stop offset="100%" stop-color="#991B1B"/></linearGradient></defs><rect width="180" height="180" rx="22" fill="url(#bg)"/><ellipse cx="90" cy="152" rx="46" ry="9" fill="#000" opacity="0.65"/><rect x="44" y="42" width="92" height="106" rx="14" fill="url(#tub)" stroke="#3F3F46" stroke-width="2"/><rect x="48" y="25" width="84" height="20" rx="6" fill="#E10600" stroke="#FCA5A5" stroke-width="1.2"/><rect x="52" y="29" width="76" height="5" rx="2" fill="#FFFFFF" opacity="0.22"/><rect x="44" y="66" width="92" height="52" fill="url(#red)"/><rect x="44" y="66" width="92" height="4" fill="#FBBF24"/><rect x="44" y="114" width="92" height="4" fill="#FBBF24"/><text x="90" y="88" text-anchor="middle" fill="#FFFFFF" font-family="Arial,sans-serif" font-weight="900" font-size="14" letter-spacing="1.5">WHEY PRO</text><text x="90" y="104" text-anchor="middle" fill="#FDE68A" font-family="Arial,sans-serif" font-weight="800" font-size="9" letter-spacing="2">${brandUpper}</text><text x="90" y="135" text-anchor="middle" fill="#D4D4D8" font-family="Arial,sans-serif" font-weight="700" font-size="8" letter-spacing="1">100% ISOLATE · 5 LB</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export const DEFAULT_PROTEIN_TUB_IMAGE = buildDefaultProteinTubImage('BLACK HORSE');
 
 export function normalizeSeasonLabel(rawLabel, fallbackNumber = 1) {
   const clean = String(rawLabel || '').trim().toUpperCase();

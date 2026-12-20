@@ -369,11 +369,13 @@ export function resolveCanonicalMemberStreak(member, computedFallback = 0) {
 }
 
 /**
- * Rangos oficiales Black Horse según días de racha:
- * 1–6d: Iniciado | 7–14d: Constante | 15–29d: Bestia Black Horse | 30+d: Leyenda del Hierro
+ * Rangos oficiales del gimnasio según días de racha:
+ * 1–6d: Iniciado | 7–14d: Constante | 15–29d: Bestia {gymName} | 30+d: Leyenda del Hierro
  */
-export function getBlackHorseStreakRank(streakInput = 0) {
+export function getBlackHorseStreakRank(streakInput = 0, gymName = 'BLACK HORSE') {
   const streak = Math.max(0, Number(streakInput) || 0);
+  const cleanGym = String(gymName || 'BLACK HORSE').trim() || 'BLACK HORSE';
+  const beastTitle = `Bestia ${cleanGym}`;
   if (streak >= 30) {
     return {
       title: 'Leyenda del Hierro',
@@ -385,7 +387,7 @@ export function getBlackHorseStreakRank(streakInput = 0) {
   }
   if (streak >= 15) {
     return {
-      title: 'Bestia Black Horse',
+      title: beastTitle,
       nextTitle: 'Leyenda del Hierro',
       nextTarget: 30,
       daysToNext: Math.max(1, 30 - streak),
@@ -395,7 +397,7 @@ export function getBlackHorseStreakRank(streakInput = 0) {
   if (streak >= 7) {
     return {
       title: 'Constante',
-      nextTitle: 'Bestia Black Horse',
+      nextTitle: beastTitle,
       nextTarget: 15,
       daysToNext: Math.max(1, 15 - streak),
       progressPct: Math.min(99, Math.max(5, Math.round(((streak - 7) / 8) * 100))),

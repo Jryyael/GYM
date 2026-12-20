@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { formatMXN } from '../utils/storage';
 import { toISODate } from '../utils/memberEnrich';
+import { resolveTenantBrandName } from '../utils/brandUtils';
 
 export const THERMAL_PRINT_EVENT = 'jso:print-thermal-ticket';
 
@@ -41,7 +42,7 @@ export function ThermalReceiptSheet({ ticket, paperWidth = '58mm' }) {
       }}
     >
       <div className="text-center font-black uppercase text-sm tracking-tight">
-        {ticket.gymName || 'BLACK HORSE'}
+        {resolveTenantBrandName(ticket?.gymName)}
       </div>
       {ticket.subtitle && (
         <div className="text-center text-[10px]">{ticket.subtitle}</div>

@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { computeMembershipExpiryISO, normalizeText, toISODate } from './memberEnrich.js';
+import { resolveTenantBrandName } from './brandUtils.js';
 import {
   WEEKDAY_LABELS,
   WEEKDAY_ORDER,
@@ -106,8 +107,10 @@ export function buildMonthlyRoutinePdfData({
     });
   }
 
+  const resolvedGymName = resolveTenantBrandName(gymConfig?.nombreGym, gymConfig?.gym_name);
+
   return {
-    gymNombre: gymConfig?.nombreGym || 'BLACK HORSE',
+    gymNombre: resolvedGymName,
     gymLogoUrl: gymConfig?.logoUrl || '',
     memberNombre,
     memberId: member?.id || '',
@@ -124,11 +127,15 @@ export function buildMonthlyRoutinePdfData({
     coachNombre: manualResolved?.coachNombre || resolvedCoach,
     manualCoachRoutine: Array.isArray(customDays) && customDays.length > 0 ? null : manualResolved,
     days,
-    sello: `Powered by ${gymConfig?.nombreGym || 'BLACK HORSE'}`,
+    sello: `Powered by ${resolvedGymName}`,
   };
 }
 
-export function createRoutinePdfDoc(planData, scope = 'mensual') {
+export function createRoutinePdfDoc(planData, scope = 'mensual', options = {}) {
+  const resolvedBrandName = resolveTenantBrandName(
+    options?.gymName,
+    planData?.gymNombre
+  );
   const isWeekly = scope === 'semanal';
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -147,7 +154,7 @@ export function createRoutinePdfDoc(planData, scope = 'mensual') {
     doc.text(pdfText(`Rutina asignada por Coach: ${planData.coachNombre}`), marginX, footerY);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(110, 110, 110);
-    doc.text(pdfText(planData.sello || 'Powered by J$O'), pageWidth - marginX, footerY, {
+    doc.text(pdfText(planData.sello || `Powered by ${resolvedBrandName}`), pageWidth - marginX, footerY, {
       align: 'right',
     });
   };
@@ -175,7 +182,7 @@ export function createRoutinePdfDoc(planData, scope = 'mensual') {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(10, 10, 10);
-  doc.text(String(planData.gymNombre || 'J$O Centro'), textStartX, y + 12);
+  doc.text(resolvedBrandName, textStartX, y + 12);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
@@ -349,7 +356,7 @@ export function downloadWeeklyRoutinePdf(planData) {
 
 export function buildMonthlyPdfWhatsAppLink({ member, gymConfig }) {
   const firstName = String(member?.nombre || 'Socio').trim().split(/\s+/)[0] || 'Socio';
-  const gymName = gymConfig?.nombreGym || 'BLACK HORSE';
+  const gymName = resolveTenantBrandName(gymConfig?.nombreGym, gymConfig?.gym_name);
   const rawDigits = String(member?.telefono || '').replace(/\D/g, '');
   const phone = rawDigits.length === 10 ? `52${rawDigits}` : rawDigits;
   const message = `¡Hola ${firstName}! Aquí tienes tu rutina de ${gymName}. ¡A darle con todo!`;

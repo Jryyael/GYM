@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatMXN } from '../utils/storage';
+import { resolveTenantBrandName } from '../utils/brandUtils';
 import { loadHardwareConfig, playHardwareTone, saveHardwareConfig } from '../services/hardwareConfigStore';
 import { notifyNativeScannerActivity } from '../services/hardwareBridge';
 import { printThermalTicket } from '../services/thermalPrinterService';
@@ -398,7 +399,7 @@ export default function GlobalBarcodePOSListener({
         await printThermalTicket(
           {
             type: 'venta',
-            gymName: gymConfig?.nombreGym || 'J$O',
+            gymName: resolveTenantBrandName(gymConfig?.nombreGym),
             turno: currentShift,
             operador: activeUser?.nombre || 'Recepción',
             metodo: paymentMethod,

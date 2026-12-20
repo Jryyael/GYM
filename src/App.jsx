@@ -196,6 +196,7 @@ import {
 } from './utils/storage';
 import { initSessionPublicIp, setAuditCloudPublisher } from './utils/auditClient';
 import { resolveTenantRoute } from './utils/tenantRouting';
+import { resolveTenantBrandName } from './utils/brandUtils';
 import {
   bulkUpsertMembersToCloud,
   closeSeasonAndCrownChampionInCloud,
@@ -6594,7 +6595,7 @@ export default function App() {
                 </span>
                 <div className="min-w-0">
                   <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#E10600]">
-                    Black Horse · Membresía Activada
+                    {resolveTenantBrandName(gymState?.gymConfig?.nombreGym)} · Membresía Activada
                   </div>
                   <h2 className="text-base sm:text-lg font-black text-white truncate">
                     ¡Cobro Confirmado y Socio Listo!

@@ -77,6 +77,7 @@ import {
 import GuidedRoutineBuilder from './GuidedRoutineBuilder';
 import CoachRoutineBuilder from './CoachRoutineBuilder';
 import BlackHorseLogo from './BlackHorseLogo';
+import { resolveTenantBrandName } from '../utils/brandUtils';
 import {
   DISCIPLINE_OPTIONS,
   EXPERIENCE_LEVEL_OPTIONS,
@@ -455,7 +456,9 @@ export default function CoachPortalPage({
         selectedMember.diasPorSemana ||
         5,
       coachNombre:
-        selectedMemberCloudRoutine?.assigned_by_name || coachSession?.name || 'Coach Black Horse',
+        selectedMemberCloudRoutine?.assigned_by_name ||
+        coachSession?.name ||
+        `Coach ${resolveTenantBrandName(gymConfig?.nombreGym, gymState?.gymConfig?.nombreGym)}`,
       customDays,
     });
     const waBundle = buildWeeklyRoutineTextWhatsApp({
@@ -1176,7 +1179,11 @@ export default function CoachPortalPage({
                   {coachSession.name}
                 </div>
                 <div className="text-[11px] text-slate-500 truncate">
-                  {coachSession.specialty || 'Entrenamiento Black Horse'}
+                  {coachSession.specialty ||
+                    `Entrenamiento ${resolveTenantBrandName(
+                      gymConfig?.nombreGym,
+                      gymState?.gymConfig?.nombreGym
+                    )}`}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-2">
                   <button
@@ -1895,7 +1902,13 @@ export default function CoachPortalPage({
             <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
               <div>
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-900">
-                  <Wrench className="h-3 w-3" /> {isCoachRoleType ? 'Exclusivo Coaches' : 'Staff Black Horse'}
+                  <Wrench className="h-3 w-3" />{' '}
+                  {isCoachRoleType
+                    ? 'Exclusivo Coaches'
+                    : `Staff ${resolveTenantBrandName(
+                        gymConfig?.nombreGym,
+                        gymState?.gymConfig?.nombreGym
+                      )}`}
                 </div>
                 <h1 className="text-lg font-black text-[#0F172A] mt-1">
                   Reportar falla o mantenimiento de máquina

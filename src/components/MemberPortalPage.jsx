@@ -209,6 +209,7 @@ import CoachPortalPage from './CoachPortalPage';
 import SafeImage from './SafeImage';
 import BlackHorseLogo from './BlackHorseLogo';
 import { resolveZoneTheme } from '../utils/theme';
+import { resolveTenantBrandName, slugifyBrandForFile } from '../utils/brandUtils';
 
 const ADVISORY_GOALS = [
   'Ganar Masa Muscular (Hipertrofia)',
@@ -959,8 +960,12 @@ async function renderStravaSelfieToCanvas({
   totalCount = 0,
   streakDays = 0,
   dateDisplay = '',
+  brandName = 'BLACK HORSE',
+  slogan = 'WE MAKE PRO ATHLETES',
 }) {
   if (!canvas || !file) return null;
+  const resolvedBrandUpper = resolveTenantBrandName(brandName).toUpperCase();
+  const resolvedSloganUpper = String(slogan || '').trim().toUpperCase();
   const W = 1080;
   const H = 1920;
   canvas.width = W;
@@ -1003,21 +1008,32 @@ async function renderStravaSelfieToCanvas({
   ctx.fillStyle = botGrad;
   ctx.fillRect(0, H - 680, W, 680);
 
-  // Marca BLACK | HORSE arriba a la izquierda (estilo minimalista transparente)
+  // Marca dinámica arriba a la izquierda (estilo minimalista transparente)
   ctx.textBaseline = 'top';
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '900 58px Inter, Arial, sans-serif';
-  const blackTxt = 'BLACK';
-  ctx.fillText(blackTxt, 68, 74);
-  const blackWidth = ctx.measureText(blackTxt).width;
-  ctx.fillStyle = '#DC2626';
-  ctx.fillRect(68 + blackWidth + 22, 74, 10, 56);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillText('HORSE', 68 + blackWidth + 54, 74);
+  const brandWords = resolvedBrandUpper.split(/\s+/).filter(Boolean);
+  if (brandWords.length >= 2) {
+    const leftTxt = brandWords[0];
+    const rightTxt = brandWords.slice(1).join(' ');
+    ctx.fillText(leftTxt, 68, 74);
+    const leftW = ctx.measureText(leftTxt).width;
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(68 + leftW + 22, 74, 10, 56);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(rightTxt, 68 + leftW + 54, 74);
+  } else {
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(68, 74, 10, 56);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(resolvedBrandUpper, 94, 74);
+  }
 
-  ctx.fillStyle = 'rgba(255,255,255,0.76)';
-  ctx.font = '700 22px Inter, Arial, sans-serif';
-  ctx.fillText('WE MAKE PRO ATHLETES', 68, 148);
+  if (resolvedSloganUpper) {
+    ctx.fillStyle = 'rgba(255,255,255,0.76)';
+    ctx.font = '700 22px Inter, Arial, sans-serif';
+    ctx.fillText(resolvedSloganUpper, 68, 148);
+  }
 
   // Etiqueta del día / enfoque arriba de las métricas inferiores
   ctx.fillStyle = '#DC2626';
@@ -1050,7 +1066,7 @@ async function renderStravaSelfieToCanvas({
 
   ctx.fillStyle = 'rgba(255,255,255,0.55)';
   ctx.font = '700 22px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillText('RUTINA COMPLETADA · BLACK HORSE GYMFLOW', 68, H - 132);
+  ctx.fillText(`RUTINA COMPLETADA · ${resolvedBrandUpper} GYMFLOW`, 68, H - 132);
 
   return canvas.toDataURL('image/png');
 }
@@ -1692,6 +1708,12 @@ export default function MemberPortalPage({
   const [pushSuccessMsg, setPushSuccessMsg] = useState('');
   const [cloudBranding, setCloudBranding] = useState(() =>
     loadCachedGymBranding(tenantSlug || gymConfig?.gym_id || 'default')
+  );
+  const tenantBrandName = resolveTenantBrandName(
+    cloudBranding?.gym_name,
+    remoteGym?.nombreGym,
+    remoteGym?.name,
+    gymConfig?.nombreGym
   );
   const [selectedCoachId, setSelectedCoachId] = useState('');
   const [autoClosedIncompleteDate, setAutoClosedIncompleteDate] = useState('');
@@ -3584,7 +3606,7 @@ export default function MemberPortalPage({
       }
       setCoachStudentSaveMsg(
         resetToAuto
-          ? '✓ Rutina automática Black Horse reactivada para este alumno.'
+          ? `✓ Rutina automática ${tenantBrandName} reactivada para este alumno.`
           : '✓ Rutina personalizada guardada y activada en el celular del alumno.'
       );
     } finally {
@@ -3596,7 +3618,7 @@ export default function MemberPortalPage({
     if (selectedCoachId === '__general__') {
       return {
         id: '__general__',
-        name: 'Rutina General Black Horse',
+        name: `Rutina General ${tenantBrandName}`,
         phone: '5219711160394',
         specialty: 'Programa integral automatizado por objetivo',
       };
@@ -3611,7 +3633,7 @@ export default function MemberPortalPage({
       ) ||
       activeCoachesList[0]
     );
-  }, [activeCoachesList, selectedCoachId, rawMember?.coachAsignado]);
+  }, [activeCoachesList, selectedCoachId, rawMember?.coachAsignado, tenantBrandName]);
 
   const coachNombre =
     selectedCoachObj?.name || rawMember?.coachAsignado || gymConfig?.coachPrincipal || 'Osvaldo Sánchez';
@@ -3622,10 +3644,10 @@ export default function MemberPortalPage({
     const recipient =
       /osvaldo/i.test(coachNombre) || !formattedEnv ? '5219711160394' : formattedEnv;
     const text = `Hola ${coachNombre}, soy ${member?.nombre || 'socio'} (${
-      remoteGym?.nombreGym || gymConfig?.nombreGym || 'BLACK HORSE'
+      tenantBrandName
     }) y me gustaría pedir asesoría sobre mi rutina.`;
     return `https://wa.me/${recipient}?text=${encodeURIComponent(text)}`;
-  }, [gymConfig?.whatsappNumero, gymConfig?.nombreGym, remoteGym?.nombreGym, coachNombre, member?.nombre]);
+  }, [gymConfig?.whatsappNumero, tenantBrandName, coachNombre, member?.nombre]);
 
   const frequencyEvaluation = useMemo(
     () =>
@@ -3821,7 +3843,7 @@ export default function MemberPortalPage({
       return {
         isPersonalized: false,
         isLiveRpc: true,
-        label: `Plan Inteligente Black Horse · ${genderTag} ${levelTag}`,
+        label: `Plan Inteligente ${tenantBrandName} · ${genderTag} ${levelTag}`,
       };
     }
     if (
@@ -5635,9 +5657,7 @@ export default function MemberPortalPage({
     };
   }, [isSwapModalOpen]);
 
-  const effectiveGymName =
-    String(cloudBranding?.gym_name || remoteGym?.nombreGym || gymConfig?.nombreGym || '').trim() ||
-    'BLACK HORSE';
+  const effectiveGymName = tenantBrandName;
   const effectiveGymSlogan = String(
     cloudBranding?.tagline ?? remoteGym?.eslogan ?? gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'
   ).trim();
@@ -6016,7 +6036,7 @@ export default function MemberPortalPage({
             coach_name: effectiveMemberRoutine?.coach_name || coachNombre || 'Osvaldo Sánchez',
             goal: effectiveMemberRoutine?.goal || getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal),
             methodology: effectiveMemberRoutine?.methodology || 'Adaptada por socio',
-            title: `${effectiveMemberRoutine?.title || 'Rutina Black Horse'} (Personalizada)`,
+            title: `${effectiveMemberRoutine?.title || `Rutina ${tenantBrandName}`} (Personalizada)`,
             days_per_week: nextDaysConfig.length,
             days_config: nextDaysConfig,
             exercises: flatExercises,
@@ -6357,7 +6377,7 @@ export default function MemberPortalPage({
 
   const hasPendingNotice = memberPendingNotices.length > 0;
   const currentStreak = resolveCanonicalMemberStreak(member, attendanceStats?.rachaActual ?? 0);
-  const streakRank = getBlackHorseStreakRank(currentStreak);
+  const streakRank = getBlackHorseStreakRank(currentStreak, tenantBrandName);
   const currentWeekStrip = buildCurrentWeekStreakStrip({
     member,
     accessLogs: effectiveAccessLogsList,
@@ -6508,6 +6528,8 @@ export default function MemberPortalPage({
         totalCount: activeExercises.length,
         streakDays: currentStreak,
         dateDisplay: formatMexicoDisplayDate(),
+        brandName: tenantBrandName,
+        slogan: effectiveGymSlogan,
       });
       if (renderedUrl) {
         setSelfiePreviewDataUrl(renderedUrl);
@@ -6562,7 +6584,7 @@ export default function MemberPortalPage({
     const url = canvasEl.toDataURL('image/png');
     const a = document.createElement('a');
     a.href = url;
-    a.download = `BlackHorse_${todayISO}.png`;
+    a.download = `${slugifyBrandForFile(tenantBrandName)}_${todayISO}.png`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -6594,15 +6616,17 @@ export default function MemberPortalPage({
         setSelfieShareFeedback('Imagen descargada en PNG para compartir en tu historia.');
         return;
       }
-      const pngFile = new File([blob], `black-horse-${todayISO}.png`, { type: 'image/png' });
+      const pngFile = new File([blob], `${slugifyBrandForFile(tenantBrandName)}-${todayISO}.png`, {
+        type: 'image/png',
+      });
       if (typeof navigator !== 'undefined' && navigator.share) {
         const canShareFiles =
           typeof navigator.canShare === 'function' ? navigator.canShare({ files: [pngFile] }) : true;
         if (canShareFiles) {
           await navigator.share({
             files: [pngFile],
-            title: 'Entrenamiento BLACK HORSE',
-            text: `Rutina completada en BLACK HORSE (${activeDayPlan?.focusLabel || 'Gym'}) · Racha ${currentStreak} días`,
+            title: `Entrenamiento ${tenantBrandName}`,
+            text: `Rutina completada en ${tenantBrandName} (${activeDayPlan?.focusLabel || 'Gym'}) · Racha ${currentStreak} días`,
           });
           setWorkoutFinishModalOpen(false);
           return;
@@ -6775,6 +6799,7 @@ export default function MemberPortalPage({
   ).length;
 
   const streakRouletteWidgetProps = {
+    gymName: tenantBrandName,
     activeRoulette: rouletteSelection.activeRoulette,
     nextRoulette: rouletteSelection.nextRoulette,
     lastFinishedRoulette: rouletteSelection.lastFinishedRoulette,
@@ -6996,7 +7021,7 @@ export default function MemberPortalPage({
           <div className="rounded-2xl border border-[#E10600]/60 bg-gradient-to-r from-[#231012] via-[#171216] to-[#121215] p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-[#E10600] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
-                <Dumbbell className="h-3 w-3" /> Coach Black Horse · {matchedCoachProfile.name}
+                <Dumbbell className="h-3 w-3" /> Coach {tenantBrandName} · {matchedCoachProfile.name}
               </div>
               <div className="text-xs text-zinc-200 mt-1 font-semibold">
                 {coachPendingRequestsCount > 0
@@ -7225,8 +7250,8 @@ export default function MemberPortalPage({
             {/* Frase del día (bloque editorial discreto y fino) */}
             {dailyQuote && (() => {
               const rawAuthor = String(dailyQuote.autor || '').trim();
-              const cleanAuthor = /^j\$o$/i.test(rawAuthor)
-                ? effectiveGymName || 'BLACK HORSE'
+              const cleanAuthor = /^(?:j\$o|black\s*horse)$/i.test(rawAuthor)
+                ? tenantBrandName
                 : rawAuthor;
               return (
                 <section className="rounded-2xl border border-white/[0.06] bg-white/[0.025] px-4 py-3.5 flex items-start justify-between gap-3">
@@ -7256,7 +7281,7 @@ export default function MemberPortalPage({
 
             {/* Grid Central 2 Columnas: Racha + Aforo en Vivo */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {/* Columna Izquierda: Racha oficial Black Horse */}
+              {/* Columna Izquierda: Racha oficial */}
               <section className="rounded-3xl border border-white/[0.07] bg-[#101013] p-5 flex flex-col justify-between gap-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400 truncate">
@@ -7277,7 +7302,7 @@ export default function MemberPortalPage({
                   <p className="text-[11px] text-zinc-400 mt-1.5">
                     {streakRank.nextTitle
                       ? `Faltan ${streakRank.daysToNext}d para rango ${streakRank.nextTitle}.`
-                      : '¡Rango máximo Black Horse alcanzado!'}
+                      : `¡Rango máximo ${tenantBrandName} alcanzado!`}
                   </p>
                 </div>
 
@@ -7879,7 +7904,7 @@ export default function MemberPortalPage({
                       !(hasLiveAutoRpc || activeDayPlan?.fromLiveRpc) &&
                       generalFallbackTemplate?.title
                     ? generalFallbackTemplate.title
-                    : `Plan Inteligente Black Horse`;
+                    : `Plan Inteligente ${tenantBrandName}`;
                   return (
                 <section className="relative rounded-2xl border border-white/[0.07] bg-[#101013] overflow-hidden">
                   <button
@@ -8108,7 +8133,7 @@ export default function MemberPortalPage({
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-xs sm:text-sm font-black text-white truncate">
-                                    Rutina General Black Horse
+                                    Rutina General {tenantBrandName}
                                   </span>
                                   {selectedCoachObj?.id === '__general__' && (
                                     <span className="rounded-full bg-[#E10600] px-2 py-0.5 text-[10px] font-extrabold text-white shrink-0">
@@ -8205,7 +8230,7 @@ export default function MemberPortalPage({
                                   member?.telefono || ''
                                 }). Acabo de enviarte una solicitud de asesoría (${
                                   lastSubmittedCoachReq.request_type || advisoryGoal
-                                }) en ${remoteGym?.nombreGym || gymConfig?.nombreGym || 'BLACK HORSE'}.${
+                                }) en ${tenantBrandName}.${
                                   lastSubmittedCoachReq.nota ? ` Mensaje: ${lastSubmittedCoachReq.nota}` : ''
                                 }`;
                                 return `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`;
@@ -10068,7 +10093,7 @@ export default function MemberPortalPage({
                               )}
                               <div className="min-w-0">
                                 <div className="text-xs font-black text-white truncate">
-                                  {post.member_name || 'Atleta Black Horse'}
+                                  {post.member_name || `Atleta ${tenantBrandName}`}
                                 </div>
                                 <div className="text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                                   <span>
@@ -11479,7 +11504,7 @@ export default function MemberPortalPage({
                               onClick={() => handleSaveCoachStudentRoutine(true)}
                               className="w-full rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 text-xs font-bold text-zinc-300 hover:border-white cursor-pointer"
                             >
-                              Reactivar Motor Automático Black Horse
+                              Reactivar Motor Automático {tenantBrandName}
                             </button>
                           </div>
                         </div>
@@ -12711,7 +12736,7 @@ export default function MemberPortalPage({
                 <div className="grid grid-cols-2 gap-2">
                   <a
                     href={`https://wa.me/5219711160394?text=${encodeURIComponent(
-                      `Hola Lic. Osvaldo Sánchez, soy ${member?.nombre || 'socio'} en BLACK HORSE y me gustaría pedir asesoría sobre mi plan.`
+                      `Hola Lic. Osvaldo Sánchez, soy ${member?.nombre || 'socio'} en ${tenantBrandName} y me gustaría pedir asesoría sobre mi plan.`
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -12799,7 +12824,7 @@ export default function MemberPortalPage({
                     </h3>
                     <p className="text-xs text-zinc-400">
                       Toma o elige una selfie para generar al instante tu tarjeta estilo Strava con{' '}
-                      <strong className="text-white">BLACK HORSE</strong>, {doneCount > 0 ? doneCount : activeExercises.length}/{activeExercises.length} ejercicios y tu racha de{' '}
+                      <strong className="text-white">{tenantBrandName}</strong>, {doneCount > 0 ? doneCount : activeExercises.length}/{activeExercises.length} ejercicios y tu racha de{' '}
                       <strong className="text-[#DC2626]">{currentStreak} días</strong> (100% privada en tu celular).
                     </p>
                   </div>

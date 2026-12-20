@@ -12,12 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildDefaultProteinTubImage,
   formatCountdownParts,
   formatRouletteScheduleDate,
   formatSeasonPassTitle,
   normalizeSeasonLabel,
   resolveSeasonPrizeImage,
 } from '../utils/streakRoulette';
+import { resolveTenantBrandName } from '../utils/brandUtils';
 
 const CONFETTI_PIECES = Array.from({ length: 28 }, (_, idx) => ({
   id: idx,
@@ -81,11 +83,13 @@ export default function StreakRouletteWidget({
   currentMemberStreak = 0,
   currentMemberRank = 0,
   currentMemberInTop100 = false,
+  gymName = '',
   onAutoTriggerSpin,
   onSpinAnimationComplete,
   compactForMonitor = false,
   showNextPreview = true,
 }) {
+  const resolvedGymBrand = resolveTenantBrandName(gymName);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [reelOffsetPx, setReelOffsetPx] = useState(0);
@@ -111,7 +115,7 @@ export default function StreakRouletteWidget({
 
   const displayRoulette = activeRoulette || lastFinishedRoulette || {
     season_label: 'T01',
-    prize_name: 'Bote de Proteína BLACK HORSE',
+    prize_name: `Bote de Proteína ${resolvedGymBrand}`,
     prize_description: 'Sorteo 21 de diciembre entre clasificados Top 100 · #1 gana Mes Gratis',
     prize_image_url: '',
     min_streak_days: 1,
@@ -121,7 +125,9 @@ export default function StreakRouletteWidget({
 
   const seasonLabel = normalizeSeasonLabel(displayRoulette?.season_label, 1);
   const seasonTitle = formatSeasonPassTitle(seasonLabel);
-  const prizeImageSrc = resolveSeasonPrizeImage(displayRoulette?.prize_image_url);
+  const prizeImageSrc =
+    String(displayRoulette?.prize_image_url || '').trim() ||
+    buildDefaultProteinTubImage(resolvedGymBrand);
   const countdown = useMemo(
     () =>
       formatCountdownParts(
@@ -531,7 +537,7 @@ export default function StreakRouletteWidget({
             </div>
 
             <div className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-2">
-              {displayRoulette?.prize_name || 'Bote de Proteína BLACK HORSE'}
+              {displayRoulette?.prize_name || `Bote de Proteína ${resolvedGymBrand}`}
             </div>
 
             <div className="flex items-center gap-1.5 text-[11px] font-mono font-black text-amber-200/95 tabular-nums">
@@ -626,7 +632,7 @@ export default function StreakRouletteWidget({
                     {seasonTitle} · SORTEO TOP 100
                   </div>
                   <h3 className="text-base sm:text-lg font-black text-white truncate">
-                    {displayRoulette?.prize_name || 'Bote de Proteína BLACK HORSE'}
+                    {displayRoulette?.prize_name || `Bote de Proteína ${resolvedGymBrand}`}
                   </h3>
                   {displayRoulette?.prize_description && (
                     <p className="text-[11px] text-zinc-400 truncate">
