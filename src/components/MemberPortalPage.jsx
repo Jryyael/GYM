@@ -52,6 +52,8 @@ import {
   User,
   UserCheck,
   Users,
+  Volume2,
+  VolumeX,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -75,6 +77,7 @@ import {
   fetchLatestMeasurementsForMembers,
   fetchLatestMemberCoachRequestFromCloud,
   fetchLiveMemberPortalSnapshot,
+  fetchMemberExerciseSummaryRpc,
   fetchMemberEffectiveRoutineFromCloud,
   fetchMemberRecentWorkoutSessionsFromCloud,
   fetchMemberSeasonVouchersFromCloud,
@@ -88,6 +91,8 @@ import {
   getSupabaseClient,
   isSupabaseConfigured,
   loadCachedGymBranding,
+  logMemberExerciseSetRpc,
+  normalizeExerciseLogKey,
   registerMemberQrCheckinInCloud,
   resolveBrandingGymId,
   saveCoachAssignedRoutineToCloud,
@@ -436,54 +441,317 @@ async function compressWorkoutPhotoJpeg(file) {
   }
 }
 
-function buildExerciseTechniqueGuide(exName = '', muscle = '', equipment = '') {
-  const mNorm = String(muscle || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-  const nNorm = String(exName || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
+function playRestFinishedCue(audioCtxRef) {
+  try {
+    if (typeof window !== 'undefined') {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        let ctx = audioCtxRef?.current;
+        if (!ctx || ctx.state === 'closed') {
+          ctx = new AudioCtx();
+          if (audioCtxRef) audioCtxRef.current = ctx;
+        }
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        const scheduleTone = (freq, startOffset, durationSec) => {
+          const tStart = ctx.currentTime + startOffset;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, tStart);
+          gain.gain.setValueAtTime(0.001, tStart);
+          gain.gain.exponentialRampToValueAtTime(0.14, tStart + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, tStart + durationSec);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(tStart);
+          osc.stop(tStart + durationSec + 0.01);
+        };
+        scheduleTone(880, 0.01, 0.12);
+        scheduleTone(1174, 0.22, 0.18);
+      }
+    }
+  } catch {
+    // ignore Web Audio failure
+  }
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([180, 90, 180]);
+    }
+  } catch {
+    // ignore vibration failure
+  }
+}
 
-  if (/cardio|eliptica|caminadora|bici|remo/.test(mNorm) || /caminadora|bici|eliptica|escaladora/.test(nNorm)) {
+function buildExerciseTechniqueGuide(exName = '', muscle = '', equipment = '') {
+  const norm = (val) =>
+    String(val || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  const nNorm = norm(exName);
+  const mNorm = norm(muscle);
+  const eqNorm = norm(equipment);
+
+  // 1. Evaluar PRIMERO el nombre real del ejercicio
+  if (/(caminadora|bici|bicicleta|eliptica|escaladora|cardio)/.test(nNorm)) {
     return {
       cues: [
-        'Ajusta resistencia o inclinación para mantener un ritmo constante y controlado.',
-        'Mantén la postura erguida, abdomen firme y respiración nasal-bucal fluida.',
-        'Evita sujetarte con fuerza excesiva de las barras; acompaña con braceo natural.',
+        'Ajusta resistencia o inclinación para mantener un ritmo constante y sostenible.',
+        'Mantén postura erguida, abdomen firme y mirada al frente sin encorvarte.',
+        'Acompaña la zancada o pedaleo con respiración fluida sin colgarte de las barras.',
       ],
-      breath: 'Ritmo continuo y constante sin contener el aire.',
-      avoid: 'Encorvar la espalda lumbar o rebotar sobre la zancada.',
+      breath: 'Ritmo nasal-bucal continuo y parejo sin contener el aire.',
+      avoid: 'Encorvar la zona lumbar o recargar todo el peso sobre los barandales.',
     };
   }
-  if (/pierna|cuadricep|femoral|gluteo/.test(mNorm)) {
+  if (/(abdom|crunch|plancha|elevacion de piernas|core)/.test(nNorm)) {
     return {
       cues: [
-        'Alinea rodillas en dirección a las puntas de tus pies durante todo el recorrido.',
-        'Controla la fase excéntrica (bajada) en 2–3 segundos sin soltar la tensión abajo.',
-        'Empuja el suelo/plataforma con talón y planta completa, manteniendo zona media firme.',
+        'Contrae primero el abdomen llevando las costillas hacia la pelvis (retroversión pélvica).',
+        'Mantén el cuello neutro sin tirar de la cabeza con las manos en elevaciones o crunches.',
+        'Realiza cada repetición de forma lenta con 1 segundo de contracción máxima abajo/arriba.',
       ],
-      breath: 'Inhala antes de bajar y exhala al completar el empuje.',
-      avoid: 'Que las rodillas se metan hacia adentro (valgo) o despegar la cadera del respaldo.',
+      breath: 'Exhala fuerte al flexionar o sostener tensión; inhala al regresar sin soltar el core.',
+      avoid: 'Arquear la espalda baja o usar impulso de cadera/flexores para completar repeticiones.',
+    };
+  }
+  if (/(pantorrilla|gemelo|talon|soleo)/.test(nNorm)) {
+    return {
+      cues: [
+        'Apoya las puntas de los pies firmemente y baja los talones por completo para estirar el gemelo.',
+        'Haz una pausa de 1 segundo abajo para eliminar el rebote del tendón de Aquiles.',
+        'Empuja hacia arriba hasta elevar los talones al máximo con 1 segundo de contracción.',
+      ],
+      breath: 'Inhala al descender el talón y exhala al subir a punta máxima.',
+      avoid: 'Rebotar rápido en la parte baja o flexionar las rodillas si el ejercicio es de pie.',
+    };
+  }
+  if (/aductor/.test(nNorm)) {
+    return {
+      cues: [
+        'Ajusta el respaldo y la apertura inicial para sentir estiramiento cómodo en la cara interna del muslo.',
+        'Junta los cojines cerrando de forma controlada con enfoque en aductores sin golpear los topes.',
+        'Abre lentamente en 2–3 segundos manteniendo la espalda pegada al asiento.',
+      ],
+      breath: 'Exhala al cerrar las piernas e inhala durante la apertura controlada.',
+      avoid: 'Dar tirones rápidos para cerrar o despegar los glúteos del asiento.',
+    };
+  }
+  if (/abductor/.test(nNorm)) {
+    return {
+      cues: [
+        'Mantén la pelvis estable contra el respaldo y empuja los cojines hacia afuera desde las caderas.',
+        'Sostén 1 segundo en máxima apertura para activar el glúteo medio.',
+        'Regresa despacio en 2–3 segundos sin dejar que las placas choquen.',
+      ],
+      breath: 'Exhala al abrir las piernas e inhala al controlar el cierre.',
+      avoid: 'Inclinarte excesivamente con impulso del torso para ganar más apertura.',
+    };
+  }
+  if (/(femoral|isquio|peso muerto)/.test(nNorm)) {
+    const isHinge = /peso muerto/.test(nNorm);
+    return isHinge
+      ? {
+          cues: [
+            'Lleva la cadera hacia atrás como bisagra manteniendo la barra/mancuernas pegadas a las piernas.',
+            'Conserva la espalda neutra con pecho firme y rodillas ligeramente semiflexionadas (sin sentadilla).',
+            'Extiende la cadera contrayendo isquios y glúteos sin hiperextender la zona lumbar arriba.',
+          ],
+          breath: 'Inhala y bloquea el abdomen antes de bajar; exhala al subir y extender cadera.',
+          avoid: 'Redondear la espalda baja o alejar la carga del centro de gravedad.',
+        }
+      : {
+          cues: [
+            'Alinea la articulación de tu rodilla exactamente con el eje de giro de la máquina.',
+            'Mantén la cadera pegada al banco/asiento y jala los talones hacia los glúteos con control.',
+            'Extiende las rodillas en 2–3 segundos sin soltar la tensión de los isquiosurales.',
+          ],
+          breath: 'Exhala al flexionar las rodillas e inhala al extender con control.',
+          avoid: 'Levantar la cadera del banco o usar impulso lumbar en la salida.',
+        };
+  }
+  if (/(gluteo|hip thrust|elevacion de pelvis|patada|sumo)/.test(nNorm)) {
+    return {
+      cues: [
+        'Coloca las escápulas/pies estables y empuja desde los talones sin sobrecargar la espalda baja.',
+        'Bloquea arriba con retroversión pélvica y apretón firme de glúteos durante 1 segundo.',
+        'Desciende en 2–3 segundos manteniendo rodillas alineadas con las puntas de los pies.',
+      ],
+      breath: 'Inhala antes de iniciar y exhala con fuerza al extender la cadera arriba.',
+      avoid: 'Hiperextender la zona lumbar en la parte alta o dejar caer la cadera de golpe.',
+    };
+  }
+  if (/(cuadricep|extension de pierna|extensiones de pierna|extension a 1 pierna|extension de cuadricep|sentadilla|hack|prensa|desplante|bulgaro|sissy)/.test(nNorm)) {
+    return {
+      cues: [
+        'Alinea las rodillas en dirección a las puntas de los pies durante todo el recorrido.',
+        'Desciende en 2–3 segundos buscando profundidad segura sin despegar los talones ni el sacro.',
+        'Empuja el suelo o plataforma con planta completa manteniendo el torso y core estables.',
+      ],
+      breath: 'Inhala y estabiliza el abdomen al bajar; exhala al completar el empuje.',
+      avoid: 'Meter las rodillas hacia adentro (valgo) o bloquear de golpe las rodillas al extender.',
+    };
+  }
+  if (/(peck|pec fly|cristo|crossover|cross over|apertura)/.test(nNorm)) {
+    return {
+      cues: [
+        'Mantén escápulas retraídas atrás y codos ligeramente flexionados como ángulo fijo durante todo el arco.',
+        'Abre sintiendo estiramiento en el pectoral hasta alinear brazos con el torso sin forzar el hombro.',
+        'Cierra buscando juntar bíceps y codos frente al pecho (no solo las manos) apretando 1 segundo.',
+      ],
+      breath: 'Inhala profundo al abrir y exhala al juntar los brazos al frente.',
+      avoid: 'Doblar y estirar los codos como press o adelantar los hombros al cerrar.',
+    };
+  }
+  if (/(press inclinado|press horizontal|press declinado|press hammer|press de pecho|press banca|press con|lagartija)/.test(nNorm)) {
+    return {
+      cues: [
+        'Retrae y deprime escápulas contra el banco para proteger tus hombros durante el empuje.',
+        'Desciende la carga en 2–3 segundos llevando los codos a ~45° respecto al torso.',
+        'Empuja de forma firme hacia arriba sin perder el apoyo de glúteos ni hombros.',
+      ],
+      breath: 'Inhala en la bajada controlada y exhala al superar la fase más difícil del empuje.',
+      avoid: 'Rebotar la barra en el pecho, abrir codos a 90° o despegar la cadera del banco.',
+    };
+  }
+  if (/(jalon|dominada|pull over|pullover)/.test(nNorm)) {
+    return {
+      cues: [
+        'Inicia cada repetición bajando los hombros (depresión escapular) antes de flexionar los codos.',
+        'Dirige los codos hacia abajo y hacia tu costado buscando conectar los dorsales.',
+        'Extiende arriba en 2–3 segundos logrando estiramiento controlado sin encoger el cuello.',
+      ],
+      breath: 'Exhala al jalar hacia tu pecho/clavícula e inhala al subir con control.',
+      avoid: 'Columpiar el torso hacia atrás o tirar únicamente con bíceps y antebrazos.',
+    };
+  }
+  if (/remo/.test(nNorm)) {
+    return {
+      cues: [
+        'Mantén la espalda recta y el pecho firme; evita redondear los hombros al estirar adelante.',
+        'Lleva el agarre hacia el ombligo/cadera juntando las escápulas al final del tirón.',
+        'Regresa despacio en 2 segundos manteniendo la tensión constante en espalda media.',
+      ],
+      breath: 'Exhala al jalar el peso hacia tu abdomen e inhala al extender al frente.',
+      avoid: 'Dar tirones con la zona lumbar o encoger los trapecios hacia las orejas.',
+    };
+  }
+  if (/(militar|lateral|frontal|posterior|pajaro|encogimiento|trapecio|hombro)/.test(nNorm)) {
+    return {
+      cues: [
+        'Estabiliza el tronco apretando glúteos y abdomen para evitar balanceos al levantar.',
+        'Sube con codos guiando el movimiento hasta la altura del hombro (o extensión controlada en press).',
+        'Controla el descenso en 2–3 segundos evitando que el peso caiga por gravedad.',
+      ],
+      breath: 'Exhala al elevar la carga e inhala durante el descenso controlado.',
+      avoid: 'Usar impulso de rodillas/espalda o elevar los trapecios en elevaciones laterales.',
+    };
+  }
+  if (/(curl|predicador|martillo|bicep)/.test(nNorm)) {
+    return {
+      cues: [
+        'Mantén los codos pegados a los costados o firmes sobre el banco predicador sin moverlos.',
+        'Flexiona llevando la carga arriba con muñecas neutras y 1 segundo de contracción pico.',
+        'Baja en 2–3 segundos hasta casi extender por completo sin balancear la espalda.',
+      ],
+      breath: 'Exhala al flexionar el brazo e inhala al controlar la bajada.',
+      avoid: 'Adelantar los codos en exceso o impulsar el peso con la cadera.',
+    };
+  }
+  if (/(tricep|copa|frances|fondo|extension de cuerda|extension con cuerda|patada de tricep|patada para tricep)/.test(nNorm)) {
+    return {
+      cues: [
+        'Fija los brazos/codos pegados al torso o apuntando arriba para aislar el tríceps.',
+        'Extiende por completo los codos apretando 1 segundo al final de cada repetición.',
+        'Flexiona lentamente en 2–3 segundos manteniendo los codos inmóviles en su punto.',
+      ],
+      breath: 'Exhala al extender los codos e inhala al flexionar controladamente.',
+      avoid: 'Abrir los codos hacia los lados o usar el peso del cuerpo para empujar abajo.',
+    };
+  }
+
+  // 2. Fallback por grupo muscular (solo si el nombre no coincidió)
+  if (/core|abdom/.test(mNorm)) {
+    return {
+      cues: [
+        'Mantén la zona media contraída llevando el ombligo suavemente hacia la columna.',
+        'Controla el movimiento sin tirar del cuello ni usar impulso de piernas.',
+        'Haz una pausa breve en la contracción máxima en cada repetición.',
+      ],
+      breath: 'Exhala al contraer el abdomen e inhala al regresar.',
+      avoid: 'Arquear la zona lumbar o acelerar las repeticiones sin control.',
+    };
+  }
+  if (/pantorrilla|gemelo/.test(mNorm)) {
+    return {
+      cues: [
+        'Baja los talones al máximo para estirar bien y pausa 1 segundo abajo.',
+        'Sube en rango completo contrayendo arriba 1 segundo.',
+        'Mantén la rodilla estable durante todo el recorrido.',
+      ],
+      breath: 'Inhala al bajar e inhala/exhala parejo al elevar el talón.',
+      avoid: 'Rebotar rápido en la parte baja sin rango completo.',
+    };
+  }
+  if (/femoral|isquio/.test(mNorm)) {
+    return {
+      cues: [
+        'Controla el estiramiento en 2–3 segundos manteniendo la pelvis y espalda neutras.',
+        'Flexiona o extiende desde el músculo objetivo sin impulso lumbar.',
+        'Mantén tensión constante sin dejar caer la carga.',
+      ],
+      breath: 'Inhala al estirar y exhala al completar la contracción.',
+      avoid: 'Despegar la cadera del apoyo o redondear la zona lumbar.',
+    };
+  }
+  if (/gluteo/.test(mNorm)) {
+    return {
+      cues: [
+        'Empuja desde los talones y estabiliza el core para proteger la espalda baja.',
+        'Sostén 1 segundo de contracción firme en el punto de máxima extensión.',
+        'Desciende en 2–3 segundos manteniendo la alineación de rodillas.',
+      ],
+      breath: 'Exhala al contraer el glúteo e inhala al descender.',
+      avoid: 'Hiperextender la zona lumbar en lugar de completar con la cadera.',
+    };
+  }
+  if (/pierna|cuadricep|aductor|abductor/.test(mNorm)) {
+    return {
+      cues: [
+        'Alinea rodillas con las puntas de los pies durante todo el movimiento.',
+        'Controla la fase negativa en 2–3 segundos manteniendo el core firme.',
+        'Empuja de forma uniforme sin bloquear bruscamente las articulaciones.',
+      ],
+      breath: 'Inhala en el descenso y exhala al completar el empuje.',
+      avoid: 'Meter las rodillas hacia adentro (valgo) o recortar el rango.',
     };
   }
   if (/espalda/.test(mNorm)) {
     return {
       cues: [
-        'Inicia el tirón deprimiendo y retrayendo escápulas antes de flexionar los codos.',
-        'Lleva el agarre hacia el pecho alto/abdomen dirigiendo los codos hacia atrás, no hacia arriba.',
-        'Estira por completo en la fase negativa controlando 2 segundos el regreso.',
+        'Deprime y junta las escápulas al iniciar cada tirón antes de doblar los codos.',
+        'Dirige los codos hacia atrás o abajo buscando trabajo dorsal.',
+        'Controla la fase de estiramiento en 2–3 segundos.',
       ],
-      breath: 'Exhala al jalar hacia ti e inhala al extender lentamente.',
-      avoid: 'Balancear el torso hacia atrás o encoger los hombros hacia las orejas.',
+      breath: 'Exhala al jalar hacia ti e inhala al extender.',
+      avoid: 'Columpiar el torso o encoger los hombros hacia las orejas.',
+    };
+  }
+  if (/pecho/.test(mNorm)) {
+    return {
+      cues: [
+        'Fija los hombros hacia atrás y abajo para mantener estabilidad en el empuje o apertura.',
+        'Controla la fase excéntrica en 2–3 segundos hasta un estiramiento cómodo.',
+        'Completa la contracción al frente sin perder la postura escapular.',
+      ],
+      breath: 'Inhala al abrir o bajar e exhala al empujar o cerrar.',
+      avoid: 'Adelantar los hombros o rebotar la carga al fondo.',
     };
   }
   if (/hombro|bicep|tricep|brazo/.test(mNorm)) {
-    const eqNorm = String(equipment || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
     const controlPhrase = /mancuerna/.test(eqNorm)
       ? 'con mancuernas en cada repetición'
       : /polea/.test(eqNorm)
@@ -495,22 +763,24 @@ function buildExerciseTechniqueGuide(exName = '', muscle = '', equipment = '') {
       : 'en cada repetición';
     return {
       cues: [
-        'Fija los codos y evita compensar el peso con impulso de espalda baja o piernas.',
-        'Trabaja en rango completo con pausa de 1 segundo en el punto de máxima contracción.',
-        `Controla el retorno ${controlPhrase} para aislar el músculo objetivo.`,
+        'Mantén los codos estables sin compensar la carga con impulso de espalda.',
+        'Trabaja en rango completo con pausa breve en la contracción máxima.',
+        `Controla el regreso ${controlPhrase} para aislar el músculo.`,
       ],
-      breath: 'Exhala al subir o extender la carga; inhala al bajar con control.',
-      avoid: 'Balancear el cuerpo o recortar el recorrido a la mitad.',
+      breath: 'Exhala al vencer la carga e inhala al descender con control.',
+      avoid: 'Balancear el torso o acortar el recorrido.',
     };
   }
+
+  // 3. Fallback neutro general (nunca press de pecho para músculos desconocidos)
   return {
     cues: [
-      'Retrae y fija escápulas contra el banco para proteger tus hombros durante el empuje.',
-      'Desciende la carga con control (2–3 segundos) manteniendo codos a ~45° del torso.',
-      'Empuja de forma explosiva pero controlada sin bloquear bruscamente las articulaciones.',
+      'Colócate con postura estable, abdomen activo y alineación articular cómoda antes de mover la carga.',
+      'Controla la fase de regreso en 2–3 segundos sin dejar caer el peso por gravedad.',
+      'Completa el rango completo con ritmo fluido y pausa breve en el punto de máxima tensión.',
     ],
-    breath: 'Inhala en el descenso y exhala en la mitad final del empuje.',
-    avoid: 'Rebotar la barra o elevar los glúteos fuera del banco.',
+    breath: 'Exhala durante el esfuerzo principal e inhala de forma controlada al regresar.',
+    avoid: 'Usar balanceos de impulso o sacrificar la postura para mover más peso.',
   };
 }
 
@@ -974,6 +1244,34 @@ export default function MemberPortalPage({
   });
   const restTimerEndTs = activeTimerState?.endTs ?? null;
   const [restNowTs, setRestNowTs] = useState(() => Date.now());
+  const audioCtxRef = useRef(null);
+  const lastAlertedTimerEndTsRef = useRef(null);
+  const [restSoundMuted, setRestSoundMuted] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage?.getItem('bh_rest_sound_muted') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleRestSoundMuted = useCallback(() => {
+    setRestSoundMuted((prev) => {
+      const next = !prev;
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem('bh_rest_sound_muted', next ? '1' : '0');
+        }
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+  const [exerciseLoadSummary, setExerciseLoadSummary] = useState({});
+  const [loadDrafts, setLoadDrafts] = useState({});
+  const [savingLoadUid, setSavingLoadUid] = useState('');
+  const [sessionPrBadges, setSessionPrBadges] = useState({});
+  const [prCelebrationMsg, setPrCelebrationMsg] = useState('');
+  const prToastTimerRef = useRef(null);
   const [swappedDayExercises, setSwappedDayExercises] = useState({});
   const [coachTipsModalOpen, setCoachTipsModalOpen] = useState(false);
   const [selectedNoticeModal, setSelectedNoticeModal] = useState(null);
@@ -992,8 +1290,24 @@ export default function MemberPortalPage({
   const [workoutPhotoStatusMsg, setWorkoutPhotoStatusMsg] = useState('');
 
   const startRestTimer = useCallback((seconds, mode = 'rest', label = 'Descanso') => {
+    try {
+      if (typeof window !== 'undefined') {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+            audioCtxRef.current = new AudioCtx();
+          }
+          if (audioCtxRef.current.state === 'suspended') {
+            audioCtxRef.current.resume().catch(() => {});
+          }
+        }
+      }
+    } catch {
+      // ignore iOS Web Audio unlock errors
+    }
     const secs = Math.max(15, Number(seconds) || 90);
     const endTs = Date.now() + secs * 1000;
+    lastAlertedTimerEndTsRef.current = null;
     const nextTimer = {
       endTs,
       mode: mode === 'warmup' ? 'warmup' : 'rest',
@@ -1012,6 +1326,7 @@ export default function MemberPortalPage({
   }, []);
 
   const stopRestTimer = useCallback(() => {
+    lastAlertedTimerEndTsRef.current = null;
     setActiveTimerState(null);
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
@@ -1073,6 +1388,19 @@ export default function MemberPortalPage({
       }
     };
   }, [restTimerEndTs, stopRestTimer]);
+
+  useEffect(() => {
+    if (
+      restTimerEndTs !== null &&
+      restNowTs >= restTimerEndTs &&
+      lastAlertedTimerEndTsRef.current !== restTimerEndTs
+    ) {
+      lastAlertedTimerEndTsRef.current = restTimerEndTs;
+      if (!restSoundMuted) {
+        playRestFinishedCue(audioCtxRef);
+      }
+    }
+  }, [restTimerEndTs, restNowTs, restSoundMuted]);
 
   useEffect(() => {
     if (techniquePrepCountdown === null || techniquePrepCountdown <= 0) return undefined;
@@ -1526,6 +1854,43 @@ export default function MemberPortalPage({
 
   const todayISO = getMexicoDateString();
   useEffect(() => {
+    if (!member?.id) {
+      setExerciseLoadSummary({});
+      return undefined;
+    }
+    const cacheKey = `bh_ex_summary_${member.id}`;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const cachedRaw = window.localStorage.getItem(cacheKey);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (parsed && typeof parsed === 'object') {
+            setExerciseLoadSummary(parsed);
+          }
+        }
+      }
+    } catch {
+      // ignore corrupted local cache
+    }
+    if (!hasCloudPortal) return undefined;
+    let active = true;
+    fetchMemberExerciseSummaryRpc(member?.gym_id || gymId, member.id).then((res) => {
+      if (!active || !res?.ok || !res.summary) return;
+      setExerciseLoadSummary(res.summary);
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(cacheKey, JSON.stringify(res.summary));
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [member?.id, member?.gym_id, gymId, hasCloudPortal]);
+
+  useEffect(() => {
     if (!member?.id) return;
     if (typeof window !== 'undefined' && window.localStorage) {
       const doneKey = `gymflow_portal_done_${member.id}_${todayISO}`;
@@ -1845,6 +2210,96 @@ export default function MemberPortalPage({
     return 'pendiente';
   };
 
+  const handleSaveExerciseLoad = async (ex, uidKey, muscleGroup = null, overrideDraft = null) => {
+    if (!member?.id || !uidKey) return { ok: false };
+    const exName = String(
+      ex?.machine?.nombre || ex?.ejercicio || ex?.name || ''
+    ).trim();
+    if (!exName) return { ok: false };
+    const draft = overrideDraft || loadDrafts[uidKey] || {};
+    const weightKg = Number(String(draft.kg ?? '').replace(',', '.').trim());
+    const repsNum = parseInt(String(draft.reps ?? '').trim(), 10);
+    if (!Number.isFinite(weightKg) || weightKg <= 0 || !Number.isFinite(repsNum) || repsNum <= 0) {
+      return { ok: false, invalid: true };
+    }
+    if (savingLoadUid === uidKey) return { ok: false };
+
+    setSavingLoadUid(uidKey);
+    try {
+      const setsNum = Math.max(1, parseInt(String(ex?.series ?? ex?.sets ?? 1), 10) || 1);
+      const res = await logMemberExerciseSetRpc({
+        gymId: member?.gym_id || gymId,
+        memberId: member.id,
+        exerciseName: exName,
+        weightKg,
+        reps: repsNum,
+        setsDone: setsNum,
+        muscleGroup: muscleGroup || null,
+      });
+
+      if (!res?.ok) {
+        return { ok: false, message: res?.message };
+      }
+
+      const exKey = String(res.exercise_key || normalizeExerciseLogKey(exName)).trim();
+      const savedWeight = Number(res.weight_kg ?? weightKg);
+      const savedReps = Number(res.reps ?? repsNum);
+      const nextPrWeight = Number(res.pr_weight_kg ?? savedWeight);
+      const nextPrReps = Number(res.pr_reps ?? savedReps);
+
+      setExerciseLoadSummary((prev) => {
+        const nextMap = {
+          ...(prev && typeof prev === 'object' ? prev : {}),
+          [exKey]: {
+            ...(prev?.[exKey] || {}),
+            exercise_key: exKey,
+            exercise_name: exName,
+            last_weight_kg: savedWeight,
+            last_reps: savedReps,
+            pr_weight_kg: nextPrWeight,
+            pr_reps: nextPrReps,
+          },
+        };
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(`bh_ex_summary_${member.id}`, JSON.stringify(nextMap));
+          }
+        } catch {
+          // ignore
+        }
+        return nextMap;
+      });
+
+      setLoadDrafts((prev) => {
+        const copy = { ...(prev || {}) };
+        delete copy[uidKey];
+        return copy;
+      });
+
+      if (res.is_pr === true) {
+        setSessionPrBadges((prev) => ({
+          ...(prev || {}),
+          [uidKey]: { weightKg: nextPrWeight, reps: nextPrReps },
+        }));
+        setPrCelebrationMsg(
+          `🏆 ¡NUEVO PR en ${exName}! ${nextPrWeight} kg × ${nextPrReps} reps`
+        );
+        if (prToastTimerRef.current) clearTimeout(prToastTimerRef.current);
+        prToastTimerRef.current = setTimeout(() => setPrCelebrationMsg(''), 4500);
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate([80, 50, 120]);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: true, isPr: Boolean(res.is_pr) };
+    } finally {
+      setSavingLoadUid((curr) => (curr === uidKey ? '' : curr));
+    }
+  };
+
   const handleLogExerciseStatus = async (ex, dayPlan, desiredStatus, exIdx) => {
     if (!member?.id || !dayPlan) return;
     const dayKey = dayPlan?.dayKey || 'lunes';
@@ -1875,6 +2330,14 @@ export default function MemberPortalPage({
       ex?.muscle_group || ex?.grupoMuscular || ex?.machine?.zonaMuscular || dayPlan?.focusLabel || '',
       exName
     );
+    if (nextStatus === 'hecho') {
+      const pendingDraft = loadDrafts[uidKey];
+      const draftKg = Number(String(pendingDraft?.kg ?? '').replace(',', '.').trim());
+      const draftReps = parseInt(String(pendingDraft?.reps ?? '').trim(), 10);
+      if (Number.isFinite(draftKg) && draftKg > 0 && Number.isFinite(draftReps) && draftReps > 0) {
+        void handleSaveExerciseLoad(ex, uidKey, grupoMuscular, pendingDraft);
+      }
+    }
 
     const legacyKeysToClear = [
       ex?.machine?.id && ex.machine.id !== uidKey ? ex.machine.id : '',
@@ -7431,6 +7894,15 @@ export default function MemberPortalPage({
                       {swapFeedbackMsg}
                     </div>
                   )}
+                  {prCelebrationMsg && (
+                    <div
+                      role="status"
+                      className="rounded-xl border border-amber-400/70 bg-gradient-to-r from-amber-950/80 via-amber-900/40 to-zinc-900 px-3 py-2.5 text-xs font-black text-amber-200 flex items-center gap-2 shadow-sm"
+                    >
+                      <Trophy className="h-4 w-4 text-amber-300 shrink-0" />
+                      <span>{prCelebrationMsg}</span>
+                    </div>
+                  )}
 
                   <div
                     className="grid gap-1.5"
@@ -7608,13 +8080,28 @@ export default function MemberPortalPage({
                               : `${activeLabel}: ${mm}:${ss}`}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={stopRestTimer}
-                          className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-white cursor-pointer shrink-0"
-                        >
-                          {isOvertime ? 'Listo' : 'Omitir'}
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={toggleRestSoundMuted}
+                            aria-label={restSoundMuted ? 'Activar sonido del temporizador' : 'Silenciar sonido del temporizador'}
+                            title={restSoundMuted ? 'Sonido silenciado (clic para activar)' : 'Sonido activado (clic para silenciar)'}
+                            className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-200 hover:border-white cursor-pointer inline-flex items-center justify-center"
+                          >
+                            {restSoundMuted ? (
+                              <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
+                            ) : (
+                              <Volume2 className="h-3.5 w-3.5 text-amber-300" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={stopRestTimer}
+                            className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-white cursor-pointer shrink-0"
+                          >
+                            {isOvertime ? 'Listo' : 'Omitir'}
+                          </button>
+                        </div>
                       </div>
                     );
                   })()}
@@ -7696,6 +8183,22 @@ export default function MemberPortalPage({
                               ex?.machine?.is_active === false ||
                               (ex?.machine?.estado && ex.machine.estado !== 'activa')
                           );
+                          const loadSummaryEntry =
+                            exerciseLoadSummary?.[normalizeExerciseLogKey(exName)] || null;
+                          const sessionPrEntry = sessionPrBadges?.[key] || null;
+                          const currentLoadDraft = loadDrafts?.[key] || { kg: '', reps: '' };
+                          const draftKgVal = Number(
+                            String(currentLoadDraft.kg ?? '').replace(',', '.').trim()
+                          );
+                          const draftRepsVal = parseInt(
+                            String(currentLoadDraft.reps ?? '').trim(),
+                            10
+                          );
+                          const isDraftLoadValid =
+                            Number.isFinite(draftKgVal) &&
+                            draftKgVal > 0 &&
+                            Number.isFinite(draftRepsVal) &&
+                            draftRepsVal > 0;
                           const rawNote = String(ex?.notas || '').trim();
                           const showCoachNote =
                             Boolean(rawNote) &&
@@ -7769,6 +8272,11 @@ export default function MemberPortalPage({
                                       Equipo en mantenimiento
                                     </span>
                                   )}
+                                  {sessionPrEntry && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-400/70 bg-amber-500/20 text-amber-200">
+                                      🏆 NUEVO PR
+                                    </span>
+                                  )}
                                 </div>
                                 <div className={`text-sm font-bold whitespace-normal break-words leading-snug ${isDone ? 'line-through text-zinc-300' : 'text-white'}`}>
                                   {idx + 1}.{' '}
@@ -7819,6 +8327,91 @@ export default function MemberPortalPage({
                                 {showCoachNote && (
                                   <div className="text-[11px] text-zinc-400 whitespace-normal break-words leading-relaxed">
                                     {rawNote}
+                                  </div>
+                                )}
+                                {loadSummaryEntry &&
+                                  (Number(loadSummaryEntry.last_weight_kg) > 0 ||
+                                    Number(loadSummaryEntry.pr_weight_kg) > 0) && (
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300 pt-0.5">
+                                      {Number(loadSummaryEntry.last_weight_kg) > 0 && (
+                                        <span className="font-mono text-zinc-300">
+                                          Última vez:{' '}
+                                          <strong className="text-white">
+                                            {loadSummaryEntry.last_weight_kg} kg
+                                          </strong>
+                                          {Number(loadSummaryEntry.last_reps) > 0
+                                            ? ` × ${loadSummaryEntry.last_reps}`
+                                            : ''}
+                                        </span>
+                                      )}
+                                      {Number(loadSummaryEntry.pr_weight_kg) > 0 && (
+                                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 font-mono">
+                                          PR: {loadSummaryEntry.pr_weight_kg} kg
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                {isViewingToday && (
+                                  <div className="flex items-center gap-1.5 pt-1 min-w-0">
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      aria-label={`Peso en kg para ${exName}`}
+                                      disabled={exerciseButtonsDisabled}
+                                      value={currentLoadDraft.kg}
+                                      placeholder={
+                                        Number(loadSummaryEntry?.last_weight_kg) > 0
+                                          ? String(loadSummaryEntry.last_weight_kg)
+                                          : 'kg'
+                                      }
+                                      onChange={(e) => {
+                                        const clean = e.target.value
+                                          .replace(/,/g, '.')
+                                          .replace(/[^\d.]/g, '');
+                                        setLoadDrafts((prev) => ({
+                                          ...(prev || {}),
+                                          [key]: { ...(prev?.[key] || { reps: '' }), kg: clean },
+                                        }));
+                                      }}
+                                      className="w-[72px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
+                                    />
+                                    <span className="text-xs font-black text-zinc-400 shrink-0">
+                                      ×
+                                    </span>
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      aria-label={`Repeticiones para ${exName}`}
+                                      disabled={exerciseButtonsDisabled}
+                                      value={currentLoadDraft.reps}
+                                      placeholder={
+                                        Number(loadSummaryEntry?.last_reps) > 0
+                                          ? String(loadSummaryEntry.last_reps)
+                                          : 'reps'
+                                      }
+                                      onChange={(e) => {
+                                        const clean = e.target.value.replace(/\D/g, '').slice(0, 3);
+                                        setLoadDrafts((prev) => ({
+                                          ...(prev || {}),
+                                          [key]: { ...(prev?.[key] || { kg: '' }), reps: clean },
+                                        }));
+                                      }}
+                                      className="w-[62px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-950 px-2 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        exerciseButtonsDisabled ||
+                                        !isDraftLoadValid ||
+                                        savingLoadUid === key
+                                      }
+                                      onClick={() =>
+                                        handleSaveExerciseLoad(ex, key, canonicalMuscle)
+                                      }
+                                      className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-black text-white hover:border-[#DC2626] hover:bg-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                    >
+                                      {savingLoadUid === key ? '...' : 'Guardar'}
+                                    </button>
                                   </div>
                                 )}
                               </div>

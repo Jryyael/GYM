@@ -10521,3 +10521,108 @@ export async function triggerCheckinRoutineBackgroundRpc({
     return { data: null, error };
   }
 }
+
+export function normalizeExerciseLogKey(name?: unknown): string {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+export async function fetchMemberExerciseSummaryRpc(
+  gymId?: string | null,
+  memberId?: string | null
+): Promise<{ ok: boolean; summary: Record<string, any> }> {
+  const client = getSupabaseClient();
+  if (!client || !memberId || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return { ok: false, summary: {} };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_get_member_exercise_summary', {
+      p_gym_id: resolveCanonicalGymId(gymId),
+      p_member_id: String(memberId).trim(),
+    });
+    if (error) {
+      return { ok: false, summary: {} };
+    }
+    if (Array.isArray(data)) {
+      const mapped: Record<string, any> = {};
+      data.forEach((row) => {
+        if (!row) return;
+        const k = String(
+          row.exercise_key || normalizeExerciseLogKey(row.exercise_name || '')
+        ).trim();
+        if (k) mapped[k] = row;
+      });
+      return { ok: true, summary: mapped };
+    }
+    return {
+      ok: true,
+      summary: data && typeof data === 'object' ? data : {},
+    };
+  } catch {
+    return { ok: false, summary: {} };
+  }
+}
+
+export async function logMemberExerciseSetRpc({
+  gymId,
+  memberId,
+  exerciseName,
+  weightKg,
+  reps,
+  setsDone = 1,
+  muscleGroup = null,
+}: {
+  gymId?: string | null;
+  memberId: string;
+  exerciseName: string;
+  weightKg: number | string;
+  reps: number | string;
+  setsDone?: number | string;
+  muscleGroup?: string | null;
+}): Promise<{
+  ok: boolean;
+  is_pr?: boolean;
+  weight_kg?: number;
+  reps?: number;
+  pr_weight_kg?: number;
+  pr_reps?: number;
+  exercise_key?: string;
+  message?: string;
+  error?: any;
+}> {
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return { ok: false, message: 'Supabase no configurado o socio sin ID.' };
+  }
+  try {
+    const { data, error } = await client.rpc('rpc_log_exercise_set', {
+      p_gym_id: resolveCanonicalGymId(gymId),
+      p_member_id: String(memberId).trim(),
+      p_exercise_name: String(exerciseName || '').trim(),
+      p_weight_kg: Number(weightKg),
+      p_reps: parseInt(String(reps), 10),
+      p_sets_done: parseInt(String(setsDone), 10) || 1,
+      p_muscle_group: muscleGroup ? String(muscleGroup).trim() : null,
+    });
+    if (error) {
+      return { ok: false, error, message: error.message || 'No se pudo registrar la carga.' };
+    }
+    if (data && typeof data === 'object') {
+      return {
+        ok: data.ok !== false,
+        ...data,
+      };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err,
+      message: err instanceof Error ? err.message : 'Error de red al guardar carga.',
+    };
+  }
+}
