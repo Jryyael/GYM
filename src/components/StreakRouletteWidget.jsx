@@ -516,10 +516,10 @@ export default function StreakRouletteWidget({
             </span>
           </div>
 
-          {/* Derecha: Título corto + contador vivo DD:HH:MM:SS + pills en tiempo real */}
+          {/* Derecha: Título + premio en línea propia + contador dedicado + pills con wrap */}
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs sm:text-sm font-black tracking-wide uppercase text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-white truncate">
+              <div className="text-[11px] font-black tracking-wider uppercase text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-white truncate">
                 {seasonTitle}
               </div>
               {hasActiveRoulette && (
@@ -530,38 +530,40 @@ export default function StreakRouletteWidget({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-bold text-zinc-300 truncate">
-                {displayRoulette?.prize_name || 'Bote de Proteína BLACK HORSE'}
-              </span>
-              <span className="font-mono font-black text-white tabular-nums shrink-0">
+            <div className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-2">
+              {displayRoulette?.prize_name || 'Bote de Proteína BLACK HORSE'}
+            </div>
+
+            <div className="flex items-center gap-1.5 text-[11px] font-mono font-black text-amber-200/95 tabular-nums">
+              <Clock className="h-3 w-3 text-[#E10600] shrink-0" />
+              <span>
                 {pad2(countdown.days)}D : {pad2(countdown.hours)}H : {pad2(countdown.minutes)}M : {pad2(countdown.seconds)}S
               </span>
             </div>
 
-            {/* Pills compactas: #1 + estado del socio + participantes/boletos en vivo */}
-            <div className="flex items-center gap-1.5 flex-nowrap overflow-hidden">
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 whitespace-nowrap shrink-0">
+            {/* Pills compactas sin recorte: #1 + estado del socio + participantes */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200 whitespace-nowrap">
                 <Crown className="h-2.5 w-2.5 text-amber-400 shrink-0" />
                 #1: MES GRATIS
               </span>
 
               {currentMember ? (
                 memberInTop100 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#DC2626]/65 bg-[#DC2626]/20 px-2 py-0.5 text-[10px] font-black text-red-200 whitespace-nowrap shrink-0">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#DC2626]/55 bg-[#DC2626]/20 px-2.5 py-0.5 text-[10px] font-bold text-red-200 whitespace-nowrap">
                     <CheckCircle2 className="h-2.5 w-2.5 text-[#DC2626] shrink-0" />
                     TOP 100 · {currentMemberStreak}D
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/55 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 whitespace-nowrap shrink-0">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200 whitespace-nowrap">
                     #{resolvedRank || '—'} · FUERA TOP 100
                   </span>
                 )
               ) : null}
 
-              <span className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-zinc-200 whitespace-nowrap truncate">
+              <span className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300 whitespace-nowrap">
                 <Users className="h-2.5 w-2.5 text-amber-400 shrink-0" />
-                {top100Pool.length} · {liveTicketCount} {liveTicketCount === 1 ? 'check-in' : 'check-ins'}
+                {top100Pool.length} participantes · {liveTicketCount} {liveTicketCount === 1 ? 'check-in' : 'check-ins'}
               </span>
             </div>
           </div>

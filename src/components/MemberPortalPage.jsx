@@ -1674,6 +1674,7 @@ export default function MemberPortalPage({
   const [isSubmittingFreq, setIsSubmittingFreq] = useState(false);
   const [lastSubmittedCoachReq, setLastSubmittedCoachReq] = useState(null);
   const [isCoachRequestExpanded, setIsCoachRequestExpanded] = useState(false);
+  const [isPlanCardExpanded, setIsPlanCardExpanded] = useState(false);
   const [latestCloudCoachReq, setLatestCloudCoachReq] = useState(null);
   const [remoteCoaches, setRemoteCoaches] = useState([]);
   const [remoteAnnouncements, setRemoteAnnouncements] = useState([]);
@@ -7723,7 +7724,7 @@ export default function MemberPortalPage({
             </div>
 
             {/* Navegación Segmentada de 2 Pestañas: Hoy | Mi Progreso */}
-            <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-zinc-800 bg-[#141417] p-1">
+            <div className="grid grid-cols-2 gap-1 rounded-full bg-white/[0.05] border border-white/[0.08] p-1">
               {[
                 { id: 'hoy', label: 'Hoy' },
                 { id: 'progreso', label: 'Mi Progreso' },
@@ -7737,10 +7738,10 @@ export default function MemberPortalPage({
                     key={st.id}
                     type="button"
                     onClick={() => setRoutineSubTab(st.id)}
-                    className={`rounded-xl py-2 px-3 text-xs font-black transition cursor-pointer ${
+                    className={`rounded-full py-2 px-3 text-xs transition cursor-pointer ${
                       active
-                        ? 'bg-[#DC2626] text-white shadow-xs'
-                        : 'text-zinc-400 hover:text-white'
+                        ? 'bg-white text-zinc-950 font-semibold shadow-sm'
+                        : 'font-medium text-zinc-400 hover:text-white'
                     }`}
                   >
                     {st.label}
@@ -7859,129 +7860,138 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                {/* Tarjeta Unificada PLAN ASIGNADO + Objetivo editable / Nivel y Enfoque solo lectura */}
-                <section className="relative rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
-                  {/* Arriba a ancho completo: etiqueta sutil PLAN ASIGNADO + nombre coherente con perfil */}
-                  <div className="space-y-2">
-                    <div>
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                        PLAN ASIGNADO
+                {/* Tarjeta Unificada Colapsable PLAN ASIGNADO */}
+                {(() => {
+                  const enfoqueLabelDisplay = /mujer|fem|^\s*f\s*$/i.test(
+                    String(rawMember?.gender || member?.sexo || '')
+                  )
+                    ? 'Mujer'
+                    : 'Hombre';
+                  const nivelLabelDisplay =
+                    athleticProfile.experienceLevel === 'beginner'
+                      ? 'Principiante'
+                      : athleticProfile.experienceLevel === 'advanced'
+                      ? 'Avanzado'
+                      : 'Intermedio';
+                  const planTitleDisplay = personalCoachRoutine
+                    ? personalCoachRoutine.title || `Rutina Coach ${coachNombre}`
+                    : activeDayPlan?.fromMemberRoutines &&
+                      !(hasLiveAutoRpc || activeDayPlan?.fromLiveRpc) &&
+                      generalFallbackTemplate?.title
+                    ? generalFallbackTemplate.title
+                    : `Plan Inteligente Black Horse`;
+                  return (
+                <section className="relative rounded-2xl border border-white/[0.07] bg-[#101013] overflow-hidden">
+                  <button
+                    type="button"
+                    aria-expanded={isPlanCardExpanded}
+                    onClick={() => setIsPlanCardExpanded((prev) => !prev)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold text-white truncate">
+                        {planTitleDisplay}
                       </div>
-                      <div className="text-sm sm:text-base font-black text-white truncate">
-                        {(() => {
-                          if (personalCoachRoutine) {
-                            return personalCoachRoutine.title || `Rutina Coach ${coachNombre}`;
-                          }
-                          const enfoqueLabel = /mujer|fem|^\s*f\s*$/i.test(
-                            String(rawMember?.gender || member?.sexo || '')
-                          )
-                            ? 'Mujer'
-                            : 'Hombre';
-                          const nivelLabel =
-                            athleticProfile.experienceLevel === 'beginner'
-                              ? 'Principiante'
-                              : athleticProfile.experienceLevel === 'advanced'
-                              ? 'Avanzado'
-                              : 'Intermedio';
-                          if (hasLiveAutoRpc || activeDayPlan?.fromLiveRpc) {
-                            return `Plan Inteligente Black Horse · ${enfoqueLabel} ${nivelLabel}`;
-                          }
-                          if (activeDayPlan?.fromMemberRoutines && generalFallbackTemplate?.title) {
-                            return generalFallbackTemplate.title;
-                          }
-                          return `Plan Inteligente Black Horse · ${enfoqueLabel} ${nivelLabel}`;
-                        })()}
-                      </div>
-                    </div>
-
-                    {/* En medio: Objetivo editable; Nivel y Enfoque en solo lectura (solo Coach/Admin) */}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAthleticStep(1);
-                          setAthleticWizardOpen(true);
-                        }}
-                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-zinc-200 hover:border-zinc-500 transition cursor-pointer"
-                      >
-                        <span className="text-zinc-400 font-bold">Objetivo:</span>
-                        <span>{getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal)}</span>
-                        <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
-                      </button>
-                      <div
-                        title="Nivel asignado por Coach o Recepción"
-                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-1.5 text-xs font-extrabold text-zinc-300 select-none"
-                      >
-                        <span className="text-zinc-500 font-bold">Nivel:</span>
-                        <span>
-                          {athleticProfile.experienceLevel === 'beginner'
-                            ? 'Principiante'
-                            : athleticProfile.experienceLevel === 'advanced'
-                            ? 'Avanzado'
-                            : 'Intermedio'}
-                        </span>
-                        <Lock className="h-3 w-3 text-zinc-500 shrink-0" />
-                      </div>
-                      <div
-                        title="Enfoque asignado por Coach o Recepción"
-                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-1.5 text-xs font-extrabold text-zinc-300 select-none"
-                      >
-                        <span className="text-zinc-500 font-bold">Enfoque:</span>
-                        <span>
-                          {/mujer|fem|^\s*f\s*$/i.test(String(rawMember?.gender || member?.sexo || ''))
-                            ? 'Mujer'
-                            : 'Hombre'}
-                        </span>
-                        <Lock className="h-3 w-3 text-zinc-500 shrink-0" />
+                      <div className="text-[11px] text-zinc-400 truncate">
+                        {nivelLabelDisplay} · {enfoqueLabelDisplay}
+                        {coachRequestCooldown.isLocked ? ' · Solicitud activa' : ''}
                       </div>
                     </div>
+                    <div className="shrink-0 flex items-center gap-1.5 text-zinc-400">
+                      <span className="text-[11px] font-medium">Detalles</span>
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform duration-200 ${
+                          isPlanCardExpanded ? 'rotate-180 text-white' : ''
+                        }`}
+                      />
+                    </div>
+                  </button>
 
-                    {coachRequestCooldown.isLocked && (
-                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-950/50 px-2.5 py-1 text-[11px] font-extrabold text-amber-200">
-                        <Lock className="h-3 w-3 shrink-0 text-amber-400" />
-                        <span>
-                          Coach solicitado · Podrás pedir un nuevo cambio en{' '}
-                          {coachRequestCooldown.daysRemaining}{' '}
-                          {coachRequestCooldown.daysRemaining === 1 ? 'día' : 'días'}
-                        </span>
+                  {isPlanCardExpanded && (
+                    <div className="px-4 pb-4 pt-3 border-t border-white/[0.07] space-y-3">
+                      <div className="space-y-2">
+                        <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                          PLAN ASIGNADO
+                        </div>
+
+                        {/* En medio: Objetivo editable; Nivel y Enfoque en solo lectura (solo Coach/Admin) */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAthleticStep(1);
+                              setAthleticWizardOpen(true);
+                            }}
+                            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-white/30 transition cursor-pointer"
+                          >
+                            <span className="text-zinc-400">Objetivo:</span>
+                            <span>{getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal)}</span>
+                            <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
+                          </button>
+                          <div
+                            title="Nivel asignado por Coach o Recepción"
+                            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full border border-white/[0.07] bg-white/[0.02] px-3 py-1.5 text-xs font-semibold text-zinc-300 select-none"
+                          >
+                            <span className="text-zinc-500">Nivel:</span>
+                            <span>{nivelLabelDisplay}</span>
+                            <Lock className="h-3 w-3 text-zinc-500 shrink-0" />
+                          </div>
+                          <div
+                            title="Enfoque asignado por Coach o Recepción"
+                            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full border border-white/[0.07] bg-white/[0.02] px-3 py-1.5 text-xs font-semibold text-zinc-300 select-none"
+                          >
+                            <span className="text-zinc-500">Enfoque:</span>
+                            <span>{enfoqueLabelDisplay}</span>
+                            <Lock className="h-3 w-3 text-zinc-500 shrink-0" />
+                          </div>
+                        </div>
+
+                        {coachRequestCooldown.isLocked && (
+                          <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-950/40 px-2.5 py-1 text-[11px] font-semibold text-amber-200">
+                            <Lock className="h-3 w-3 shrink-0 text-amber-400" />
+                            <span>
+                              Coach solicitado · Podrás pedir un nuevo cambio en{' '}
+                              {coachRequestCooldown.daysRemaining}{' '}
+                              {coachRequestCooldown.daysRemaining === 1 ? 'día' : 'días'}
+                            </span>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
 
-                  {/* Abajo: 2 botones simétricos (Conoce a tu Coach y Cambiar Coach) */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOsvaldoRequestFeedback('');
-                        setOsvaldoCoachModalOpen(true);
-                      }}
-                      className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-extrabold text-zinc-200 hover:border-[#DC2626] hover:text-white transition cursor-pointer"
-                    >
-                      <UserCheck className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
-                      <span className="truncate">Conoce a tu Coach</span>
-                    </button>
+                      {/* Abajo: 2 botones simétricos (Conoce a tu Coach y Cambiar Coach) */}
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOsvaldoRequestFeedback('');
+                            setOsvaldoCoachModalOpen(true);
+                          }}
+                          className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 hover:border-[#DC2626] hover:text-white transition cursor-pointer"
+                        >
+                          <UserCheck className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
+                          <span className="truncate">Conoce a tu Coach</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setIsCoachRequestExpanded((prev) => !prev)}
-                      className={`min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
-                        isCoachRequestExpanded
-                          ? 'border-zinc-500 bg-zinc-700 text-white'
-                          : 'border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
-                      }`}
-                    >
-                      {coachRequestCooldown.isLocked ? (
-                        <Lock className="h-3.5 w-3.5 shrink-0" />
-                      ) : null}
-                      <span className="truncate">Cambiar Coach</span>
-                      {isCoachRequestExpanded ? (
-                        <ChevronUp className="h-3.5 w-3.5 shrink-0" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                      )}
-                    </button>
-                  </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsCoachRequestExpanded((prev) => !prev)}
+                          className={`min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                            isCoachRequestExpanded
+                              ? 'border-white/30 bg-white/12 text-white'
+                              : 'border-white/15 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          {coachRequestCooldown.isLocked ? (
+                            <Lock className="h-3.5 w-3.5 shrink-0" />
+                          ) : null}
+                          <span className="truncate">Cambiar Coach</span>
+                          {isCoachRequestExpanded ? (
+                            <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                        </button>
+                      </div>
 
                   {isCoachRequestExpanded && (
                     <div className="relative z-40 pt-3 border-t border-zinc-800 space-y-3.5">
@@ -8241,7 +8251,11 @@ export default function MemberPortalPage({
                       )}
                     </div>
                   )}
+                    </div>
+                  )}
                 </section>
+                  );
+                })()}
 
                 {attendanceStats?.missedLastWorkout && (
                   <div className="rounded-2xl border border-amber-500/40 bg-amber-950/30 p-4 space-y-2.5">
@@ -8324,18 +8338,10 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
-                  <div
-                    className="grid gap-1.5"
-                    style={{
-                      gridTemplateColumns: `repeat(${Math.min(
-                        6,
-                        Math.max(1, monthlyDays.length || 1)
-                      )}, minmax(0, 1fr))`,
-                    }}
-                  >
+                  <div className="grid grid-cols-7 gap-1">
                     {monthlyDays.map((d) => {
                       const active = d.dayKey === activeDayPlan?.dayKey;
-                      const { shortLabel, fullLabel } = formatRoutineDayPillLabels(d);
+                      const { shortLabel } = formatRoutineDayPillLabels(d);
                       return (
                         <button
                           key={d.dayKey}
@@ -8344,14 +8350,13 @@ export default function MemberPortalPage({
                             userPickedDayRef.current = true;
                             setSelectedDayKey(d.dayKey);
                           }}
-                          className={`w-full rounded-xl px-1.5 py-1.5 text-center text-[11px] font-bold border transition cursor-pointer whitespace-nowrap leading-tight ${
+                          className={`w-full rounded-full py-2 px-0.5 text-center text-[11px] font-semibold transition cursor-pointer whitespace-nowrap leading-tight ${
                             active
-                              ? 'border-[#DC2626] bg-[#DC2626] text-white'
-                              : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600'
+                              ? 'bg-white text-zinc-950 shadow-sm'
+                              : 'bg-white/[0.04] text-zinc-400 hover:text-white'
                           }`}
                         >
-                          <span className="sm:hidden">{shortLabel}</span>
-                          <span className="hidden sm:inline">{fullLabel}</span>
+                          {shortLabel}
                         </button>
                       );
                     })}
@@ -8359,14 +8364,14 @@ export default function MemberPortalPage({
 
                   {/* Barra de progreso del entrenamiento de hoy */}
                   {activeExercises.length > 0 && (
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] text-zinc-400">
                         <span>Progreso de la sesión</span>
-                        <span className="font-bold text-white">
+                        <span className="font-semibold text-white tabular-nums">
                           {doneCount}/{activeExercises.length}
                         </span>
                       </div>
-                      <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
+                      <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
                         <div
                           className="h-full rounded-full bg-[#DC2626] transition-all"
                           style={{
@@ -8380,7 +8385,7 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
-                  {/* Temporizador de descanso recomendado del coach + Personalizar */}
+                  {/* Temporizador de descanso recomendado del coach + Personalizar en 1 fila */}
                   {(() => {
                     const nextPendingEx =
                       activeExercises.find(
@@ -8397,27 +8402,29 @@ export default function MemberPortalPage({
                         : `${recommendedRestSecs}s`;
                     return (
                       <div className="space-y-2 pt-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() => startRestTimer(recommendedRestSecs, 'rest', 'Descanso')}
-                            className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-2xl bg-[#DC2626] px-3.5 py-2.5 text-xs font-black text-white hover:bg-red-700 transition cursor-pointer shadow-sm"
+                            className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full bg-[#DC2626] px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-red-700 transition cursor-pointer shadow-sm"
                           >
                             <Play className="h-3.5 w-3.5 shrink-0 fill-white" />
-                            <span>Descanso recomendado ({recLabel} del coach)</span>
+                            <span className="truncate">Descanso recomendado ({recLabel})</span>
                           </button>
 
                           <button
                             type="button"
+                            aria-label={`Personalizar descanso (${restDurationSecs}s)`}
                             onClick={() => {
                               setCustomRestMin(Math.floor((restDurationSecs || 90) / 60));
                               setCustomRestSec((restDurationSecs || 90) % 60);
                               setCustomTimerOpen((prev) => !prev);
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-2xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-xs font-bold text-zinc-200 hover:border-zinc-400 cursor-pointer shrink-0"
+                            className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3.5 py-2.5 text-xs font-semibold text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                           >
-                            <Pencil className="h-3.5 w-3.5" />
-                            <span>Personalizar ({restDurationSecs}s)</span>
+                            <Clock className="h-3.5 w-3.5 text-zinc-400" />
+                            <span className="tabular-nums">{restDurationSecs}s</span>
+                            <Pencil className="h-3 w-3 text-zinc-400" />
                           </button>
                         </div>
 
@@ -8662,18 +8669,23 @@ export default function MemberPortalPage({
                           return (
                             <div
                               key={key}
-                              className={`w-full rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition ${
+                              className={`w-full rounded-2xl border p-3.5 flex flex-col gap-3 transition ${
                                 hasVsSeries ? 'border-l-4 border-l-[#DC2626]' : ''
                               } ${
                                 isDone
-                                  ? 'border-[#DC2626]/70 bg-[#DC2626]/15 text-white'
+                                  ? 'border-emerald-500/35 bg-[#0E1412] opacity-85 text-white'
                                   : isSkipped
-                                  ? 'border-amber-500/50 bg-amber-950/30 text-zinc-100'
-                                  : 'border-zinc-800 bg-zinc-900/75 text-zinc-100'
+                                  ? 'border-amber-500/40 bg-amber-950/20 text-zinc-100'
+                                  : 'border-white/[0.07] bg-[#101013] text-zinc-100'
                               }`}
                             >
                               <div className="min-w-0 flex-1 space-y-1.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
+                                  {isDone && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
+                                      ✓ Completado
+                                    </span>
+                                  )}
                                   {effectiveBadgeLabel && (
                                     <span
                                       className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
@@ -8687,10 +8699,10 @@ export default function MemberPortalPage({
                                       {effectiveBadgeLabel}
                                     </span>
                                   )}
-                                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-950 text-zinc-300">
+                                  <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border border-white/10 bg-white/[0.03] text-zinc-300">
                                     {canonicalMuscle}
                                   </span>
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-zinc-700 bg-zinc-900 text-amber-300">
+                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-white/10 bg-white/[0.03] text-amber-300">
                                     {shortEquipment}
                                   </span>
                                   {isMaintenanceMachine && (
@@ -8704,7 +8716,7 @@ export default function MemberPortalPage({
                                     </span>
                                   )}
                                 </div>
-                                <div className={`text-sm font-bold whitespace-normal break-words leading-snug ${isDone ? 'line-through text-zinc-300' : 'text-white'}`}>
+                                <div className="text-sm font-bold whitespace-normal break-words leading-snug text-white">
                                   {idx + 1}.{' '}
                                   {hasVsSeries ? (
                                     <>
@@ -8756,7 +8768,7 @@ export default function MemberPortalPage({
                                   </div>
                                 )}
                                 {isMultiPartSuperset ? (
-                                  <div className="space-y-2 pt-1">
+                                  <div className="rounded-2xl bg-white/[0.025] border border-white/[0.07] divide-y divide-white/[0.07] mt-1.5 overflow-hidden">
                                     {supersetLoadParts.map((part, partIdx) => {
                                       const partUidKey = `${key}__p${partIdx}`;
                                       const partSummary =
@@ -8782,10 +8794,10 @@ export default function MemberPortalPage({
                                       return (
                                         <div
                                           key={partUidKey}
-                                          className="rounded-xl border border-zinc-800 bg-zinc-950/75 px-2.5 py-2 space-y-1.5"
+                                          className="px-3 py-2.5 space-y-1.5"
                                         >
                                           <div className="flex items-center justify-between gap-2 min-w-0">
-                                            <span className="text-[11px] font-extrabold text-zinc-200 truncate min-w-0">
+                                            <span className="text-[11px] font-bold text-zinc-200 truncate min-w-0">
                                               A{partIdx + 1} · {part.name}
                                             </span>
                                             {partPrBadge && (
@@ -8799,9 +8811,9 @@ export default function MemberPortalPage({
                                               Number(partSummary.pr_weight_kg) > 0) && (
                                               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
                                                 {Number(partSummary.last_weight_kg) > 0 && (
-                                                  <span className="font-mono text-zinc-300">
+                                                  <span className="font-mono text-zinc-400">
                                                     Última vez:{' '}
-                                                    <strong className="text-white">
+                                                    <strong className="text-zinc-200">
                                                       {partSummary.last_weight_kg} kg
                                                     </strong>
                                                     {Number(partSummary.last_reps) > 0
@@ -8819,7 +8831,7 @@ export default function MemberPortalPage({
                                                       )
                                                     }
                                                     title={`Ver curva de progreso y 1RM de ${part.name}`}
-                                                    className="inline-flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 font-mono hover:bg-amber-500/30 transition cursor-pointer"
+                                                    className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-300 font-mono hover:bg-amber-500/25 transition cursor-pointer"
                                                   >
                                                     <TrendingUp className="h-2.5 w-2.5 shrink-0" />
                                                     <span>PR: {partSummary.pr_weight_kg} kg</span>
@@ -8852,9 +8864,9 @@ export default function MemberPortalPage({
                                                     },
                                                   }));
                                                 }}
-                                                className="w-[72px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
+                                                className="w-[72px] min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-2.5 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
                                               />
-                                              <span className="text-xs font-black text-zinc-400 shrink-0">
+                                              <span className="text-xs font-black text-zinc-500 shrink-0">
                                                 ×
                                               </span>
                                               <input
@@ -8880,7 +8892,7 @@ export default function MemberPortalPage({
                                                     },
                                                   }));
                                                 }}
-                                                className="w-[62px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
+                                                className="w-[62px] min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-2 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
                                               />
                                               <button
                                                 type="button"
@@ -8898,7 +8910,7 @@ export default function MemberPortalPage({
                                                     part.name
                                                   )
                                                 }
-                                                className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-black text-white hover:border-[#DC2626] hover:bg-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                                className="shrink-0 rounded-full border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-semibold text-white hover:border-[#DC2626] hover:bg-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
                                               >
                                                 {savingLoadUid === partUidKey ? '...' : 'Guardar'}
                                               </button>
@@ -8915,9 +8927,9 @@ export default function MemberPortalPage({
                                         Number(loadSummaryEntry.pr_weight_kg) > 0) && (
                                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300 pt-0.5">
                                           {Number(loadSummaryEntry.last_weight_kg) > 0 && (
-                                            <span className="font-mono text-zinc-300">
+                                            <span className="font-mono text-zinc-400">
                                               Última vez:{' '}
-                                              <strong className="text-white">
+                                              <strong className="text-zinc-200">
                                                 {loadSummaryEntry.last_weight_kg} kg
                                               </strong>
                                               {Number(loadSummaryEntry.last_reps) > 0
@@ -8932,7 +8944,7 @@ export default function MemberPortalPage({
                                                 openExerciseProgressModal(exName, canonicalMuscle)
                                               }
                                               title={`Ver curva de progreso y 1RM de ${exName}`}
-                                              className="inline-flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300 font-mono hover:bg-amber-500/30 transition cursor-pointer"
+                                              className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-300 font-mono hover:bg-amber-500/25 transition cursor-pointer"
                                             >
                                               <TrendingUp className="h-2.5 w-2.5 shrink-0" />
                                               <span>PR: {loadSummaryEntry.pr_weight_kg} kg</span>
@@ -8962,9 +8974,9 @@ export default function MemberPortalPage({
                                               [key]: { ...(prev?.[key] || { reps: '' }), kg: clean },
                                             }));
                                           }}
-                                          className="w-[72px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
+                                          className="w-[72px] min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-2.5 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
                                         />
-                                        <span className="text-xs font-black text-zinc-400 shrink-0">
+                                        <span className="text-xs font-black text-zinc-500 shrink-0">
                                           ×
                                         </span>
                                         <input
@@ -8987,7 +8999,7 @@ export default function MemberPortalPage({
                                               [key]: { ...(prev?.[key] || { kg: '' }), reps: clean },
                                             }));
                                           }}
-                                          className="w-[62px] min-w-0 rounded-xl border border-zinc-700 bg-zinc-950 px-2 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
+                                          className="w-[62px] min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-2 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
                                         />
                                         <button
                                           type="button"
@@ -8999,7 +9011,7 @@ export default function MemberPortalPage({
                                           onClick={() =>
                                             handleSaveExerciseLoad(ex, key, canonicalMuscle)
                                           }
-                                          className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-black text-white hover:border-[#DC2626] hover:bg-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                          className="shrink-0 rounded-full border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-semibold text-white hover:border-[#DC2626] hover:bg-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
                                         >
                                           {savingLoadUid === key ? '...' : 'Guardar'}
                                         </button>
@@ -9008,34 +9020,20 @@ export default function MemberPortalPage({
                                   </>
                                 )}
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <div className="grid grid-cols-[1.2fr_1fr_1fr_auto] items-center gap-1.5 w-full pt-0.5">
                                 <button
                                   type="button"
                                   disabled={exerciseButtonsDisabled}
                                   onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'hecho', idx)}
-                                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                                  className={`inline-flex items-center justify-center gap-1 rounded-full py-2 px-2.5 text-xs font-semibold transition ${
                                     exerciseButtonsDisabled
-                                      ? 'opacity-45 cursor-not-allowed border-zinc-800 bg-zinc-950 text-zinc-500'
+                                      ? 'opacity-45 cursor-not-allowed bg-white/[0.04] text-zinc-500 border border-white/[0.06]'
                                       : isDone
-                                      ? 'border-[#DC2626] bg-[#DC2626] text-white cursor-pointer'
-                                      : 'border-zinc-700 bg-zinc-950 text-white hover:border-[#DC2626] cursor-pointer'
+                                      ? 'bg-[#DC2626] text-white cursor-pointer'
+                                      : 'bg-white text-zinc-950 hover:bg-zinc-200 cursor-pointer'
                                   }`}
                                 >
                                   ✓ Hecho
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={exerciseButtonsDisabled}
-                                  onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'saltado', idx)}
-                                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                                    exerciseButtonsDisabled
-                                      ? 'opacity-45 cursor-not-allowed border-zinc-800 bg-zinc-950 text-zinc-500'
-                                      : isSkipped
-                                      ? 'border-amber-400 bg-amber-500 text-zinc-950 cursor-pointer'
-                                      : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-amber-500 cursor-pointer'
-                                  }`}
-                                >
-                                  ✕ Saltar
                                 </button>
                                 <button
                                   type="button"
@@ -9054,17 +9052,33 @@ export default function MemberPortalPage({
                                       note: showCoachNote ? rawNote : '',
                                     });
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs font-bold text-zinc-200 hover:border-[#DC2626] hover:text-white cursor-pointer transition"
+                                  className="inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.04] py-2 px-2 text-xs font-medium text-zinc-200 hover:bg-white/[0.08] hover:text-white cursor-pointer transition"
                                 >
-                                  <Play className="h-3 w-3 text-[#DC2626]" /> Técnica
+                                  <Play className="h-3 w-3 text-[#DC2626] shrink-0" />
+                                  <span>Técnica</span>
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleSwapExercise(ex, idx)}
                                   title="Sustituir por otro ejercicio del mismo músculo si está ocupada la máquina"
-                                  className="inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs font-bold text-zinc-200 hover:border-zinc-400 cursor-pointer transition"
+                                  className="inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.04] py-2 px-2 text-xs font-medium text-zinc-200 hover:bg-white/[0.08] cursor-pointer transition"
                                 >
                                   ↻ Cambiar
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Saltar ejercicio"
+                                  disabled={exerciseButtonsDisabled}
+                                  onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'saltado', idx)}
+                                  className={`inline-flex items-center justify-center rounded-full border py-2 px-2.5 text-xs font-medium transition ${
+                                    exerciseButtonsDisabled
+                                      ? 'opacity-45 cursor-not-allowed border-white/[0.06] bg-transparent text-zinc-500'
+                                      : isSkipped
+                                      ? 'border-amber-400 bg-amber-500 text-zinc-950 cursor-pointer'
+                                      : 'border-white/10 bg-transparent text-zinc-400 hover:text-zinc-200 cursor-pointer'
+                                  }`}
+                                >
+                                  ✕
                                 </button>
                               </div>
                             </div>
@@ -9105,11 +9119,11 @@ export default function MemberPortalPage({
                                 if (file) handleDirectWorkoutPhotoSelect(file);
                               }}
                             />
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                               {isRoutineDone ? (
-                                <div className="w-full rounded-2xl border border-emerald-600/40 bg-emerald-950/35 py-3 px-4 text-center text-xs sm:text-sm font-black text-emerald-200 inline-flex items-center justify-center gap-2">
+                                <div className="w-full rounded-full border border-emerald-500/35 bg-emerald-500/12 py-3 px-4 text-center text-xs sm:text-sm font-semibold text-emerald-200 inline-flex items-center justify-center gap-2">
                                   <Check className="h-4 w-4 shrink-0" />
-                                  <span>Rutina finalizada hoy ✓</span>
+                                  <span>Rutina finalizada hoy</span>
                                 </div>
                               ) : (
                                 <button
@@ -9119,25 +9133,25 @@ export default function MemberPortalPage({
                                     if (!canFinishRoutine) return;
                                     handleFinishDailyRoutine(activeDayPlan);
                                   }}
-                                  className={`w-full rounded-2xl py-3.5 px-4 text-sm font-black transition inline-flex items-center justify-center gap-2 ${
+                                  className={`w-full rounded-full py-3.5 px-4 text-sm font-semibold transition inline-flex items-center justify-center gap-2 ${
                                     canFinishRoutine
-                                      ? 'bg-[#DC2626] text-white hover:bg-red-700 cursor-pointer shadow-lg shadow-[#DC2626]/25'
-                                      : 'bg-zinc-900 border border-zinc-800 text-zinc-500 cursor-not-allowed opacity-75'
+                                      ? 'bg-white text-zinc-950 hover:bg-zinc-200 cursor-pointer shadow-lg'
+                                      : 'bg-white/[0.05] border border-white/[0.07] text-zinc-500 cursor-not-allowed opacity-75'
                                   }`}
                                 >
                                   <Check className="h-4 w-4 shrink-0" />
                                   <span>
                                     {isCompletingRoutine
                                       ? 'Guardando rutina...'
-                                      : '✓ Finalizar rutina'}
+                                      : 'Finalizar rutina'}
                                   </span>
                                 </button>
                               )}
 
                               {hasPostedToday ? (
-                                <div className="w-full rounded-2xl border border-[#DC2626]/50 bg-[#DC2626]/15 py-3 px-4 text-center text-xs sm:text-sm font-black text-red-100 inline-flex items-center justify-center gap-2">
+                                <div className="w-full rounded-full border border-[#DC2626]/45 bg-[#DC2626]/15 py-3 px-4 text-center text-xs sm:text-sm font-semibold text-red-100 inline-flex items-center justify-center gap-2">
                                   <Camera className="h-4 w-4 shrink-0" />
-                                  <span>¡Foto publicada en el Muro! ✓</span>
+                                  <span>¡Foto publicada en el Muro!</span>
                                 </div>
                               ) : (
                                 <button
@@ -9147,17 +9161,17 @@ export default function MemberPortalPage({
                                     if (!canSubmitWorkoutPhoto) return;
                                     directWorkoutPhotoInputRef.current?.click();
                                   }}
-                                  className={`w-full rounded-2xl border py-3.5 px-4 text-xs sm:text-sm font-bold transition inline-flex items-center justify-center gap-2 ${
+                                  className={`w-full rounded-full border py-3.5 px-4 text-xs sm:text-sm font-semibold transition inline-flex items-center justify-center gap-2 ${
                                     canSubmitWorkoutPhoto
-                                      ? 'border-zinc-700 bg-zinc-900 text-zinc-100 hover:border-zinc-500 hover:bg-zinc-800 cursor-pointer'
-                                      : 'border-zinc-800 bg-zinc-900/60 text-zinc-500 cursor-not-allowed opacity-70'
+                                      ? 'border-white/15 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.08] cursor-pointer'
+                                      : 'border-white/[0.07] bg-white/[0.03] text-zinc-500 cursor-not-allowed opacity-70'
                                   }`}
                                 >
                                   <Camera className="h-4 w-4 shrink-0" />
                                   <span>
                                     {isUploadingWorkoutPhoto
                                       ? 'Subiendo foto...'
-                                      : '📷 Subir foto al Muro (Opcional)'}
+                                      : 'Subir foto al Muro (Opcional)'}
                                   </span>
                                 </button>
                               )}
@@ -9928,17 +9942,17 @@ export default function MemberPortalPage({
 
         {/* ==================== TAB 4: COMUNIDAD (RANKING DE RACHAS + MURO SOCIAL) ==================== */}
         {activeTab === 'comunidad' && (
-          <div className="space-y-3.5 pb-28">
-            {/* Switch Comunidad: Salón de la Fama | Muro de Logros 🔥 */}
+          <div className="space-y-4">
+            {/* Switch Comunidad: Salón de la Fama | Muro del Día */}
             <div className="flex justify-center">
-              <div className="inline-flex rounded-2xl border border-zinc-800 bg-[#121215] p-1 text-xs font-black">
+              <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.05] p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setCommunityTabMode('ranking')}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 transition cursor-pointer ${
                     communityTabMode === 'ranking'
-                      ? 'bg-[#DC2626] text-white'
-                      : 'text-zinc-400 hover:text-white'
+                      ? 'bg-white text-zinc-950 font-semibold shadow-sm'
+                      : 'font-medium text-zinc-400 hover:text-white'
                   }`}
                 >
                   <Trophy className="h-3.5 w-3.5" /> Salón de la Fama
@@ -9949,10 +9963,10 @@ export default function MemberPortalPage({
                     setCommunityTabMode('muro');
                     loadWorkoutWall();
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 transition cursor-pointer ${
                     communityTabMode === 'muro'
-                      ? 'bg-[#DC2626] text-white'
-                      : 'text-zinc-400 hover:text-white'
+                      ? 'bg-white text-zinc-950 font-semibold shadow-sm'
+                      : 'font-medium text-zinc-400 hover:text-white'
                   }`}
                 >
                   <Flame className="h-3.5 w-3.5" /> Muro del Día ({workoutWallSessions.filter((s) => getMexicoDateString(s.completed_at) === todayISO).length})
@@ -9979,14 +9993,15 @@ export default function MemberPortalPage({
                       <Flame className="h-4 w-4 text-[#DC2626]" /> Muro Social Post-Entreno
                     </h2>
                     <p className="text-[11px] text-zinc-400">
-                      Fotos y rutinas completadas en {effectiveGymName || 'BLACK HORSE'} ({todayISO}).
+                      Fotos y rutinas completadas en {effectiveGymName || 'BLACK HORSE'} ·{' '}
+                      {formatEditorialDateEs(todayISO) || formatReadableDateEs(todayISO)}.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={loadWorkoutWall}
                     disabled={isLoadingWorkoutWall}
-                    className="rounded-xl border border-zinc-800 bg-[#141417] p-2 text-zinc-300 hover:text-white cursor-pointer"
+                    className="rounded-full border border-white/12 bg-white/[0.04] p-2 text-zinc-300 hover:text-white cursor-pointer"
                     aria-label="Actualizar muro social"
                   >
                     <RefreshCw className={`h-4 w-4 ${isLoadingWorkoutWall ? 'animate-spin text-[#DC2626]' : ''}`} />
@@ -9994,14 +10009,24 @@ export default function MemberPortalPage({
                 </div>
 
                 {displayPosts.length === 0 ? (
-                  <div className="rounded-3xl border border-zinc-800 bg-[#141417] p-6 text-center space-y-2">
+                  <div className="rounded-3xl border border-white/[0.07] bg-[#101013] p-6 text-center space-y-3">
                     <Camera className="h-8 w-8 text-zinc-600 mx-auto" />
-                    <div className="text-sm font-black text-white">
-                      Aún no hay fotos publicadas hoy.
+                    <div className="space-y-1">
+                      <div className="text-sm font-bold text-white">
+                        Aún no hay fotos publicadas hoy.
+                      </div>
+                      <p className="text-xs text-zinc-400">
+                        ¡Sé el primero al terminar tu rutina!
+                      </p>
                     </div>
-                    <p className="text-xs text-zinc-400">
-                      ¡Sé el primero al terminar tu rutina!
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('rutinas')}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 active:scale-95 transition cursor-pointer"
+                    >
+                      <span>Ir a entrenar</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -10026,7 +10051,7 @@ export default function MemberPortalPage({
                       return (
                         <article
                           key={post.id}
-                          className="rounded-3xl border border-zinc-800 bg-[#141417] overflow-hidden shadow-lg"
+                          className="rounded-3xl border border-white/[0.07] bg-[#101013] overflow-hidden shadow-lg"
                         >
                           <div className="px-4 py-3 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2.5 min-w-0">
@@ -10034,10 +10059,10 @@ export default function MemberPortalPage({
                                 <SafeImage
                                   src={postAuthor.fotoUrl || postAuthor.photo_url}
                                   fallbackLabel={post.member_name}
-                                  className="h-9 w-9 rounded-full border border-zinc-700 object-cover shrink-0"
+                                  className="h-9 w-9 rounded-full border border-white/15 object-cover shrink-0"
                                 />
                               ) : (
-                                <div className="h-9 w-9 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
+                                <div className="h-9 w-9 rounded-full border border-white/15 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
                                   {String(post.member_name || 'AT').slice(0, 2).toUpperCase()}
                                 </div>
                               )}
@@ -10047,7 +10072,9 @@ export default function MemberPortalPage({
                                 </div>
                                 <div className="text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                                   <span>
-                                    {isTodayPost ? `Hoy · ${timeLabel}` : `${postDate} · ${timeLabel}`}
+                                    {isTodayPost
+                                      ? `Hoy · ${timeLabel}`
+                                      : `${formatReadableDateEs(postDate)} · ${timeLabel}`}
                                   </span>
                                   {post.day_label && (
                                     <span>· {post.day_label}</span>
@@ -10066,19 +10093,19 @@ export default function MemberPortalPage({
                             <button
                               type="button"
                               onClick={() => handleToggleWorkoutWallFire(post)}
-                              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-black transition cursor-pointer ${
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                                 reactedByMe
                                   ? 'border-[#DC2626] bg-[#DC2626] text-white shadow-sm'
-                                  : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-[#DC2626]'
+                                  : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:border-[#DC2626]'
                               }`}
                             >
                               <Flame className={`h-3.5 w-3.5 ${reactedByMe ? 'text-amber-300' : 'text-orange-400'}`} />
-                              <span className="font-mono">{fireTotal}</span>
+                              <span className="tabular-nums">{fireTotal}</span>
                             </button>
                           </div>
 
                           {post.photo_url && (
-                            <div className="bg-black border-t border-zinc-800">
+                            <div className="bg-black border-t border-white/[0.07]">
                               <img
                                 src={post.photo_url}
                                 alt={`Entreno de ${post.member_name || 'Atleta'}`}
@@ -10110,12 +10137,12 @@ export default function MemberPortalPage({
             <StreakRouletteWidget {...streakRouletteWidgetProps} />
 
             {pendingSeasonVouchers.length > 0 && (
-              <div className="rounded-2xl border border-amber-400/60 bg-gradient-to-r from-amber-950/60 via-[#16120A] to-[#141417] p-3.5 space-y-1.5">
+              <div className="rounded-2xl border border-amber-400/50 bg-gradient-to-r from-amber-950/55 via-[#16120A] to-[#101013] p-3.5 space-y-1.5">
                 {pendingSeasonVouchers.map((v) => (
                   <div key={v.id} className="flex items-start gap-2.5 text-xs">
                     <Gift className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
                     <div className="min-w-0">
-                      <div className="font-black text-amber-200">
+                      <div className="font-bold text-amber-200">
                         Vale de Proteína Top 10 pendiente — preséntalo en recepción
                       </div>
                       <div className="text-[11px] text-amber-100/80">
@@ -10130,14 +10157,14 @@ export default function MemberPortalPage({
 
             {/* Selector Este Mes | Histórico debajo del Pase de Temporada y encima del Podio */}
             <div className="flex justify-center">
-              <div className="inline-flex rounded-xl border border-zinc-800 bg-[#121215] p-1 text-xs font-bold">
+              <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.05] p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setCommunityScope('mes')}
-                  className={`rounded-lg px-4 py-1.5 transition cursor-pointer ${
+                  className={`rounded-full px-4 py-1.5 transition cursor-pointer ${
                     communityScope === 'mes'
-                      ? 'bg-white text-zinc-950'
-                      : 'text-zinc-400 hover:text-white'
+                      ? 'bg-white text-zinc-950 font-semibold'
+                      : 'font-medium text-zinc-400 hover:text-white'
                   }`}
                 >
                   Este Mes
@@ -10145,10 +10172,10 @@ export default function MemberPortalPage({
                 <button
                   type="button"
                   onClick={() => setCommunityScope('historico')}
-                  className={`rounded-lg px-4 py-1.5 transition cursor-pointer ${
+                  className={`rounded-full px-4 py-1.5 transition cursor-pointer ${
                     communityScope === 'historico'
-                      ? 'bg-white text-zinc-950'
-                      : 'text-zinc-400 hover:text-white'
+                      ? 'bg-white text-zinc-950 font-semibold'
+                      : 'font-medium text-zinc-400 hover:text-white'
                   }`}
                 >
                   Histórico
@@ -10158,18 +10185,42 @@ export default function MemberPortalPage({
 
             {/* Podio Top 3: #2 Plata | #1 Oro | #3 Bronce */}
             {top3.length > 0 && (
-              <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-4 sm:p-5">
+              <section className="rounded-3xl border border-white/[0.07] bg-[#101013] p-4 sm:p-5">
                 <div className="grid grid-cols-3 gap-2 items-end pt-3">
                   {[
-                    { entry: top3[1], rank: 2, medal: 'Plata', ring: 'border-zinc-300', badge: 'bg-zinc-300 text-zinc-950', heightCls: 'h-24' },
-                    { entry: top3[0], rank: 1, medal: 'Oro', ring: 'border-amber-400', badge: 'bg-amber-400 text-zinc-950', heightCls: 'h-32' },
-                    { entry: top3[2], rank: 3, medal: 'Bronce', ring: 'border-amber-700', badge: 'bg-amber-700 text-white', heightCls: 'h-20' },
+                    {
+                      entry: top3[1],
+                      rank: 2,
+                      medal: 'Plata',
+                      ring: 'border-slate-300',
+                      badge: 'bg-slate-200 text-zinc-950',
+                      topAccent: 'border-t-2 border-t-slate-300/75',
+                      heightCls: 'h-24',
+                    },
+                    {
+                      entry: top3[0],
+                      rank: 1,
+                      medal: 'Oro',
+                      ring: 'border-amber-400',
+                      badge: 'bg-amber-400 text-zinc-950',
+                      topAccent: 'border-t-2 border-t-amber-400/85',
+                      heightCls: 'h-32',
+                    },
+                    {
+                      entry: top3[2],
+                      rank: 3,
+                      medal: 'Bronce',
+                      ring: 'border-amber-600',
+                      badge: 'bg-amber-700 text-white',
+                      topAccent: 'border-t-2 border-t-amber-600/75',
+                      heightCls: 'h-20',
+                    },
                   ].map((slot) => {
                     const item = slot.entry;
                     if (!item) {
                       return (
                         <div key={`podium-empty-${slot.rank}`} className="text-center opacity-30">
-                          <div className={`rounded-t-2xl border border-zinc-800 bg-zinc-900 ${slot.heightCls}`} />
+                          <div className={`rounded-t-2xl border border-white/[0.06] bg-white/[0.02] ${slot.heightCls}`} />
                         </div>
                       );
                     }
@@ -10184,7 +10235,7 @@ export default function MemberPortalPage({
                             <SafeImage
                               src={item.fotoUrl}
                               fallbackLabel={item.nombre}
-                              className={`h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring}`}
+                              className={`h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} object-cover`}
                             />
                           ) : (
                             <div
@@ -10199,16 +10250,24 @@ export default function MemberPortalPage({
                             #{slot.rank}
                           </span>
                         </div>
-                        <div className="text-xs font-extrabold text-white truncate max-w-full px-1">
+                        <div className="text-xs font-bold text-white truncate max-w-full px-1">
                           {item.isCurrentMember ? `${shortName} (Tú)` : shortName}
                         </div>
-                        <div className="text-[11px] font-mono font-black text-orange-400 mb-2">
+                        <div className="text-[11px] font-semibold text-orange-400 mb-2 tabular-nums">
                           🔥 {item.streakDays}d
                         </div>
                         <div
-                          className={`w-full rounded-t-2xl border border-zinc-800 bg-gradient-to-b from-zinc-800/80 to-zinc-900/90 flex items-center justify-center text-[10px] font-black uppercase tracking-wider text-zinc-400 ${slot.heightCls}`}
+                          className={`relative w-full overflow-hidden rounded-t-2xl border border-white/[0.07] ${slot.topAccent} bg-gradient-to-b from-white/[0.07] to-transparent flex flex-col items-center justify-center gap-0.5 ${slot.heightCls}`}
                         >
-                          {slot.medal}
+                          <span
+                            aria-hidden="true"
+                            className="text-4xl font-black text-white/[0.08] leading-none select-none"
+                          >
+                            {slot.rank}
+                          </span>
+                          <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
+                            {slot.medal}
+                          </span>
                         </div>
                       </div>
                     );
@@ -10217,65 +10276,69 @@ export default function MemberPortalPage({
               </section>
             )}
 
-            {/* Tabla de Clasificación #4 en adelante */}
-            <section className="rounded-3xl border border-zinc-800 bg-[#121215] p-4 space-y-2.5">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-xs font-black uppercase tracking-wider text-zinc-400">
+            {/* Tabla de Clasificación #4 en adelante (filas limpias con separadores finos) */}
+            <section className="rounded-3xl border border-white/[0.07] bg-[#101013] overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.06]">
+                <span className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-400">
                   Tabla de Clasificación
                 </span>
-                <span className="text-[11px] font-mono text-zinc-500">
+                <span className="text-[11px] text-zinc-500 tabular-nums">
                   {communityRanking?.ranking?.length ?? 0} socios
                 </span>
               </div>
 
               {restRanking.length === 0 ? (
-                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs text-zinc-400 text-center">
+                <div className="px-4 py-5 text-xs text-zinc-400 text-center">
                   Todos los participantes activos están actualmente en el Podio Top 3.
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="divide-y divide-white/[0.06]">
                   {restRanking.map((row) => (
                     <div
                       key={row.memberId}
-                      className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 ${
-                        row.isCurrentMember
-                          ? 'border-[#DC2626]/60 bg-[#DC2626]/15'
-                          : 'border-zinc-800/80 bg-zinc-900/60'
+                      className={`px-4 py-3 flex items-center justify-between gap-2 ${
+                        row.isCurrentMember ? 'bg-[#DC2626]/[0.09]' : ''
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="font-mono text-xs font-black text-zinc-400 w-6 text-center shrink-0">
+                        <span className="font-mono text-xs font-bold text-zinc-400 w-6 text-center shrink-0 tabular-nums">
                           #{row.rank}
                         </span>
                         {row.fotoUrl ? (
                           <SafeImage
                             src={row.fotoUrl}
                             fallbackLabel={row.nombre}
-                            className="h-9 w-9 rounded-full border border-zinc-700 shrink-0"
+                            className="h-9 w-9 rounded-full border border-white/12 shrink-0 object-cover"
                           />
                         ) : (
-                          <div className="h-9 w-9 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center font-bold text-xs text-white shrink-0">
+                          <div className="h-9 w-9 rounded-full bg-zinc-800 border border-white/12 flex items-center justify-center font-bold text-xs text-white shrink-0">
                             {getFirstName(row.nombre).slice(0, 2).toUpperCase()}
                           </div>
                         )}
                         <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-bold text-white truncate">
+                          <div className="text-xs sm:text-sm font-semibold text-white truncate">
                             {row.nombre}
                             {row.isCurrentMember && (
-                              <span className="ml-1.5 text-[10px] font-black text-red-400 uppercase">
+                              <span className="ml-1.5 text-[10px] font-bold text-red-400 uppercase">
                                 (Tú)
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-zinc-400">
+                          <div className="text-[11px] text-zinc-500 tabular-nums">
                             {row.diasMes} entrenos este mes
                           </div>
                         </div>
                       </div>
 
-                      <div className="rounded-xl border border-orange-500/30 bg-orange-500/15 px-2.5 py-1 font-mono text-xs font-black text-orange-300 shrink-0">
-                        🔥 {row.streakDays} días
-                      </div>
+                      {Number(row.streakDays) >= 1 ? (
+                        <div className="rounded-full border border-orange-500/35 bg-orange-500/15 px-2.5 py-1 text-xs font-bold text-orange-300 shrink-0 tabular-nums">
+                          🔥 {row.streakDays} {Number(row.streakDays) === 1 ? 'día' : 'días'}
+                        </div>
+                      ) : (
+                        <div className="rounded-full bg-white/[0.04] border border-white/[0.06] px-2.5 py-1 text-xs font-medium text-zinc-500 shrink-0 tabular-nums">
+                          0 días
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -10283,13 +10346,13 @@ export default function MemberPortalPage({
             </section>
 
             {/* Tarjeta fija de Tu Posición */}
-            <section className="rounded-3xl border border-[#DC2626]/60 bg-gradient-to-r from-[#DC2626]/20 via-[#141417] to-zinc-900 p-4 flex items-center justify-between gap-3 shadow-lg">
+            <section className="rounded-3xl border border-[#DC2626]/45 bg-gradient-to-r from-[#DC2626]/15 via-[#101013] to-[#101013] p-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="h-11 w-11 rounded-2xl bg-[#DC2626] text-white font-mono font-black text-sm flex items-center justify-center shrink-0">
+                <div className="h-11 w-11 rounded-2xl bg-[#DC2626] text-white font-mono font-black text-sm flex items-center justify-center shrink-0 tabular-nums">
                   #{myPosition.rank}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-black uppercase tracking-wider text-red-400">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-red-400">
                     Tu posición en {effectiveGymName}
                   </div>
                   <div className="text-xs text-zinc-200 mt-0.5">
@@ -10302,10 +10365,10 @@ export default function MemberPortalPage({
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <div className="font-mono text-base font-black text-[#DC2626]">
+                <div className="font-mono text-base font-black text-[#DC2626] tabular-nums">
                   🔥 {myPosition.streakDays ?? currentStreak}d
                 </div>
-                <div className="text-[10px] text-zinc-400">de {myPosition.totalMembers}</div>
+                <div className="text-[10px] text-zinc-400 tabular-nums">de {myPosition.totalMembers}</div>
               </div>
             </section>
               </>
