@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, KeyRound, Loader2, RefreshCw, UserPlus, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Check, Copy, ExternalLink, KeyRound, Loader2, RefreshCw, UserPlus, X } from 'lucide-react';
 import { MEMBERSHIP_RATES, PAYMENT_METHODS } from '../data/mockData';
 import {
   buildPortalAccessWhatsApp,
@@ -16,6 +16,16 @@ import {
   normalizeCloudExperienceLevel,
   normalizeCloudGoalFields,
 } from '../services/syncEngine';
+
+function normalizeNameForDuplicateCheck(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function createDraftMemberUuid() {
   try {
@@ -101,9 +111,63 @@ export default function MemberFormModal({
   const submitLockRef = useRef(false);
   const [savedMemberAccess, setSavedMemberAccess] = useState(null);
   const [copiedAccess, setCopiedAccess] = useState(false);
+  const [confirmHomonym, setConfirmHomonym] = useState(false);
 
   const phoneDigits = normalizarTelefono(telefono);
   const canUseLast4FromPhone = phoneDigits.length >= 4;
+
+  const duplicateMatchInfo = useMemo(() => {
+    const activeGymId = gymConfig?.gym_id || member?.gym_id || 'gym-centro-01';
+    const activePool = (existingMembers || []).filter(
+      (m) => m && !m.deleted_at && m.id !== member?.id && (m.gym_id || activeGymId) === activeGymId
+    );
+    const cleanPhone = normalizarTelefono(telefono);
+    const phoneDuplicate =
+      cleanPhone.length >= 10
+        ? activePool.find((m) => normalizarTelefono(m.telefono || m.phone) === cleanPhone) || null
+        : null;
+
+    let nameDuplicates = [];
+    if (!isEditing) {
+      const normInput = normalizeNameForDuplicateCheck(nombre);
+      const inputTokens = normInput.split(' ').filter((w) => w.length >= 3);
+      if (normInput.length >= 4) {
+        nameDuplicates = activePool
+          .filter((m) => {
+            const candNorm = normalizeNameForDuplicateCheck(m.nombre || m.name);
+            if (!candNorm) return false;
+            if (candNorm === normInput) return true;
+            if (
+              Math.min(candNorm.length, normInput.length) >= 6 &&
+              (candNorm.includes(normInput) || normInput.includes(candNorm))
+            ) {
+              return true;
+            }
+            const candTokens = candNorm.split(' ').filter((w) => w.length >= 3);
+            if (inputTokens.length >= 2 && candTokens.length >= 2) {
+              const candSet = new Set(candTokens);
+              const sharedCount = inputTokens.filter((w) => candSet.has(w)).length;
+              const shortestCount = Math.min(inputTokens.length, candTokens.length);
+              if (sharedCount >= 2 && sharedCount / shortestCount >= 0.75) {
+                return true;
+              }
+            }
+            return false;
+          })
+          .slice(0, 3);
+      }
+    }
+
+    return {
+      phoneDuplicate,
+      nameDuplicates,
+      sig: nameDuplicates.map((d) => String(d.id || d.nombre || '')).join('|'),
+    };
+  }, [existingMembers, gymConfig?.gym_id, member?.gym_id, member?.id, telefono, nombre, isEditing]);
+
+  useEffect(() => {
+    setConfirmHomonym(false);
+  }, [nombre, duplicateMatchInfo.sig]);
 
   const savedWhatsApp = useMemo(() => {
     if (!savedMemberAccess) return null;
@@ -146,14 +210,22 @@ export default function MemberFormModal({
       const gymId = gymConfig?.gym_id || member?.gym_id || 'gym-centro-01';
       const dupPhone = (existingMembers || []).find(
         (m) =>
+          !m?.deleted_at &&
           m.id !== member?.id &&
           (m.gym_id || gymId) === gymId &&
-          normalizarTelefono(m.telefono) === cleanPhone
+          normalizarTelefono(m.telefono || m.phone) === cleanPhone
       );
       if (dupPhone) {
-        setError(`El teléfono ${cleanPhone} ya pertenece a ${dupPhone.nombre} en este gimnasio.`);
+        setError(`El teléfono ${cleanPhone} ya pertenece a ${dupPhone.nombre} (${dupPhone.id}) en este gimnasio.`);
         return;
       }
+    }
+
+    if (!isEditing && duplicateMatchInfo.nameDuplicates.length > 0 && !confirmHomonym) {
+      setError(
+        `Ya existe un socio con nombre similar (${duplicateMatchInfo.nameDuplicates[0].nombre}). Marca la casilla de homónimo si confirmas que es otra persona.`
+      );
+      return;
     }
 
     const cleanPin = pinPortal.replace(/\D/g, '').trim();
@@ -430,6 +502,55 @@ export default function MemberFormModal({
               </select>
             </div>
           </div>
+
+          {duplicateMatchInfo.phoneDuplicate && (
+            <div className="rounded-xl border border-red-400 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 space-y-1">
+              <div className="font-extrabold flex items-center gap-1.5 text-red-900">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+                <span>Teléfono duplicado detectado</span>
+              </div>
+              <p className="font-semibold">
+                Este teléfono ya está registrado con{' '}
+                <strong>{duplicateMatchInfo.phoneDuplicate.nombre}</strong> (
+                <span className="font-mono">{duplicateMatchInfo.phoneDuplicate.id}</span>). Edita su
+                ficha existente en lugar de duplicarlo.
+              </p>
+            </div>
+          )}
+
+          {!isEditing && duplicateMatchInfo.nameDuplicates.length > 0 && (
+            <div className="rounded-xl border border-amber-400 bg-amber-50 px-3.5 py-3 text-xs text-amber-950 space-y-2">
+              <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>Posible socio duplicado por nombre</span>
+              </div>
+              <ul className="space-y-1 text-[11px] text-amber-900">
+                {duplicateMatchInfo.nameDuplicates.map((dup) => (
+                  <li
+                    key={`dup-name-${dup.id}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white/80 px-2.5 py-1.5"
+                  >
+                    <span className="font-bold">
+                      {dup.nombre} <span className="font-mono text-amber-700">({dup.id})</span>
+                    </span>
+                    <span className="font-mono text-amber-800">
+                      {dup.telefono || 'Sin tel.'} · Vence:{' '}
+                      {String(dup.fechaVencimiento || dup.expiry_date || '—').slice(0, 10)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <label className="flex items-start gap-2 pt-1 cursor-pointer select-none font-bold text-amber-950">
+                <input
+                  type="checkbox"
+                  checked={confirmHomonym}
+                  onChange={(e) => setConfirmHomonym(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[#E10600] shrink-0"
+                />
+                <span>Confirmo que es una persona distinta (homónimo, no duplicado)</span>
+              </label>
+            </div>
+          )}
 
           {/* PIN de 4 dígitos para el Portal /mi-gym */}
           <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 space-y-2">

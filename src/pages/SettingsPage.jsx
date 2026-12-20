@@ -382,6 +382,9 @@ export default function SettingsPage({
 
   const [modoSalida, setModoSalida] = useState(gymConfig.modoSalida || 'boton');
   const [whatsappNumero, setWhatsappNumero] = useState(gymConfig.whatsappNumero || '');
+  const [ownerWhatsappNumero, setOwnerWhatsappNumero] = useState(
+    gymConfig.ownerWhatsappNumero || ''
+  );
   const [modoEnvioWhatsapp, setModoEnvioWhatsapp] = useState(
     gymConfig.modoEnvioWhatsapp || 'manual_link'
   );
@@ -470,6 +473,7 @@ export default function SettingsPage({
     setMonitor2Config({ ...DEFAULT_MONITOR2_CONFIG, ...(gymConfig.monitor2Config || {}) });
     setModoSalida(gymConfig.modoSalida || 'boton');
     setWhatsappNumero(gymConfig.whatsappNumero || '');
+    setOwnerWhatsappNumero(gymConfig.ownerWhatsappNumero || '');
     setModoEnvioWhatsapp(gymConfig.modoEnvioWhatsapp || 'manual_link');
     setCapacidadMaxima(gymConfig.capacidadMaxima || 120);
     setMostrarPantallazo(gymConfig.mostrarPantallazo !== false);
@@ -773,6 +777,7 @@ export default function SettingsPage({
         monitor2Config,
         modoSalida,
         whatsappNumero: whatsappNumero.trim(),
+        ownerWhatsappNumero: ownerWhatsappNumero.trim(),
         modoEnvioWhatsapp,
         capacidadMaxima: Math.max(10, Number(capacidadMaxima) || 120),
         mostrarPantallazo,
@@ -1596,6 +1601,21 @@ export default function SettingsPage({
                 <option value="manual_link">Link manual</option>
                 <option value="auto_api">Auto API</option>
               </select>
+            </div>
+            <div className="mt-3">
+              <label className="block text-sm font-semibold text-zinc-700 mb-1.5">
+                WhatsApp del Dueño (para recibir Cortes de Caja)
+              </label>
+              <input
+                type="text"
+                value={ownerWhatsappNumero}
+                onChange={(e) => setOwnerWhatsappNumero(e.target.value)}
+                placeholder="Ej. 9711234567"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm font-mono text-zinc-900 focus:border-[#E10600] focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-zinc-500">
+                Si se deja vacío, los cortes usarán el WhatsApp del gimnasio o te dejarán elegir contacto.
+              </p>
             </div>
           </div>
         </div>

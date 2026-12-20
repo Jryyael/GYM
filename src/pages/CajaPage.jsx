@@ -14,6 +14,7 @@ import {
   Landmark,
   Loader2,
   Lock,
+  MessageCircle,
   MinusCircle,
   Printer,
   Scissors,
@@ -29,6 +30,10 @@ import { exportCashRegisterToCSV } from '../utils/exportData';
 import { addDaysISO, toISODate } from '../utils/memberEnrich';
 import { PNL_EXPENSE_CATEGORY_ITEMS, PNL_PAYMENT_METHODS } from '../utils/pnlUtils';
 import { formatMXN } from '../utils/storage';
+import {
+  buildShiftCutWhatsappUrl,
+  buildThermalCorteTicketPayload,
+} from '../utils/whatsappUtils';
 import ProductCategoryBadge, {
   resolveProductCategoryKey,
 } from '../components/ProductCategoryBadge';
@@ -132,6 +137,7 @@ export default function CajaPage({
   const [isClosingCut, setIsClosingCut] = useState(false);
   const closeCutLockRef = useRef(false);
   const [adminCloseWithoutCount, setAdminCloseWithoutCount] = useState(false);
+  const [lastClosedCut, setLastClosedCut] = useState(null);
   const [showTotalTurnoDetails, setShowTotalTurnoDetails] = useState(false);
   const [editingCutId, setEditingCutId] = useState(null);
   const [cutNetoDraft, setCutNetoDraft] = useState('');
@@ -218,6 +224,14 @@ export default function CajaPage({
         .reduce((sum, e) => sum + (Number(e.montoMXN) || 0), 0),
     [visibleExpenses]
   );
+
+  const voidedShiftStats = useMemo(() => {
+    const voided = (visibleTransactions || []).filter((t) => Boolean(t?.anulada));
+    return {
+      count: voided.length,
+      total: Math.round(voided.reduce((s, t) => s + (Number(t?.montoMXN) || 0), 0) * 100) / 100,
+    };
+  }, [visibleTransactions]);
 
   const activeProducts = useMemo(
     () => (products || []).filter((p) => p && p.is_active !== false && p.activo !== false),
@@ -436,6 +450,44 @@ export default function CajaPage({
         showTempMessage('No se pudo cerrar el turno. Verifica los conteos finales.', true);
         return;
       }
+      const closedCutFromRes =
+        ok && typeof ok === 'object' && Array.isArray(ok.shiftHistory)
+          ? ok.shiftHistory[0] || null
+          : null;
+      const fallbackCutSnapshot = {
+        id: `COR-${Date.now().toString().slice(-4)}`,
+        fechaISO: todayISO,
+        horaCierre: new Date().toLocaleTimeString('es-MX', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        }),
+        turno: resolvedShift,
+        trabajadorNombre: activeUser?.nombre || 'Recepción',
+        fondoInicialMXN: effectiveFondoInicialMXN,
+        membresiasMXN: cashSummary.membershipsMXN,
+        mostradorMXN: cashSummary.counterMXN,
+        gastosMXN: cashSummary.totalExpenses,
+        netoMXN: cashSummary.netTotal,
+        porMetodo: cashSummary.byMethod,
+        efectivoMembresiasMXN: cashSummary.efectivoMembershipsMXN,
+        efectivoMostradorMXN: cashSummary.efectivoCounterMXN,
+        efectivoIngresosMXN: efectivoIngresosTotal,
+        efectivoEgresosMXN: cashExpensesEfectivo,
+        efectivoEsperadoMXN: expectedCashInDrawer,
+        efectivoContadoMXN:
+          String(physicalCashInput).trim() === '' ? null : countedCashNum,
+        diferenciaEfectivoMXN:
+          String(physicalCashInput).trim() === '' ? null : cashDifference,
+        fondoSiguienteTurnoMXN: effectiveNextShiftFloatMXN,
+        efectivoRetirarMXN: cashToWithdrawMXN,
+        aguasFisicasCierre:
+          String(waterCountInput).trim() === '' ? null : countedWaterNum,
+        ventasAnuladasCount: voidedShiftStats.count,
+        ventasAnuladasMXN: voidedShiftStats.total,
+        cierreSinConteoFinal: closedWithoutCount,
+      };
+      setLastClosedCut(closedCutFromRes || fallbackCutSnapshot);
       setPhysicalCashInput('');
       setWaterCountInput('');
       setInitialFloatOverrideInput(null);
@@ -1171,6 +1223,17 @@ export default function CajaPage({
                     </span>
                   </div>
 
+                  {voidedShiftStats.count > 0 && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-900">
+                      <span>
+                        Ventas anuladas del turno: {voidedShiftStats.count}
+                      </span>
+                      <span className="font-mono">
+                        {formatMXN(voidedShiftStats.total)}
+                      </span>
+                    </div>
+                  )}
+
                   {/* 4. = Efectivo Total Esperado en Cajón */}
                   <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-950 bg-zinc-950 text-white px-3.5 py-2.5">
                     <span className="text-xs font-extrabold uppercase tracking-wider">
@@ -1357,6 +1420,50 @@ export default function CajaPage({
                 </div>
               </div>
 
+              {lastClosedCut && (
+                <div className="rounded-2xl border border-emerald-300 bg-emerald-50/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-800">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                      <span>Turno cerrado correctamente</span>
+                    </div>
+                    <div className="text-xs font-semibold text-emerald-900">
+                      Corte {lastClosedCut.turno || resolvedShift} · Neto{' '}
+                      <span className="font-mono font-black">
+                        {formatMXN(lastClosedCut.netoMXN || 0)}
+                      </span>
+                      {lastClosedCut.cierreSinConteoFinal ? ' · Sin conteo final' : ''}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <a
+                      href={buildShiftCutWhatsappUrl(lastClosedCut, gymConfig)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-black text-white hover:bg-emerald-500 transition"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>Enviar Corte por WhatsApp</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printThermalTicket(
+                          buildThermalCorteTicketPayload(lastClosedCut, gymConfig),
+                          gymConfig?.hardwareConfig?.printer
+                        ).then((res) => {
+                          if (res?.message) showTempMessage(res.message);
+                        })
+                      }
+                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-900 bg-white px-3.5 py-2 text-xs font-black text-zinc-900 hover:bg-zinc-900 hover:text-white transition cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5 shrink-0" />
+                      <span>Imprimir Ticket de Corte</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Historial de Cortes Anteriores */}
               <div className="space-y-2.5">
                 <h2 className="text-sm font-extrabold text-zinc-900">
@@ -1411,10 +1518,34 @@ export default function CajaPage({
                                   : ''}
                               </div>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-base font-black text-zinc-900">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-base font-black text-zinc-900 mr-1">
                                 {formatMXN(cut.netoMXN)}
                               </span>
+                              <a
+                                href={buildShiftCutWhatsappUrl(cut, gymConfig)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-500 transition"
+                                title="Enviar este corte por WhatsApp"
+                              >
+                                <MessageCircle className="h-3 w-3" /> WhatsApp
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  printThermalTicket(
+                                    buildThermalCorteTicketPayload(cut, gymConfig),
+                                    gymConfig?.hardwareConfig?.printer
+                                  ).then((res) => {
+                                    if (res?.message) showTempMessage(res.message);
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-[11px] font-bold text-zinc-800 hover:border-zinc-950 cursor-pointer"
+                                title="Reimprimir ticket térmico de este corte"
+                              >
+                                <Printer className="h-3 w-3" /> Reimprimir
+                              </button>
                               {canDeleteHistory && onUpdateClosedCut && (
                                 <button
                                   type="button"

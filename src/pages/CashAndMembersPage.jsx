@@ -70,6 +70,7 @@ import {
   normalizePhone,
 } from '../utils/storage';
 import { buildGymTenantLinks } from '../utils/tenantRouting';
+import { buildCollectionReminderWhatsappUrl } from '../utils/whatsappUtils';
 import { parseMembersExcelBuffer } from '../utils/excelMemberImporter';
 import MemberFormModal from '../components/MemberFormModal';
 import MemberDetailModal from '../components/MemberDetailModal';
@@ -185,6 +186,36 @@ export default function CashAndMembersPage({
   const [mainLeftTab, setMainLeftTab] = useState(
     initialCashTab === 'avisos' ? 'avisos' : 'socios'
   ); // 'socios' | 'avisos'
+  const activeGymId = gymConfig?.gym_id || 'default';
+  const todayISO = toISODate();
+  const [collectionRadarTab, setCollectionRadarTab] = useState('expiring'); // 'expiring' | 'overdue'
+  const [sentWaTodayMap, setSentWaTodayMap] = useState(() => {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return {};
+      const raw = window.localStorage.getItem(`bh_wa_reminders_${activeGymId}_${todayISO}`);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const markRadarWaSent = (memberId) => {
+    if (!memberId) return;
+    setSentWaTodayMap((prev) => {
+      const next = { ...(prev || {}), [String(memberId)]: true };
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(
+            `bh_wa_reminders_${activeGymId}_${todayISO}`,
+            JSON.stringify(next)
+          );
+        }
+      } catch {
+        // ignore storage failure
+      }
+      return next;
+    });
+  };
 
   const [chargingMemberId, setChargingMemberId] = useState(null);
   const [feeType, setFeeType] = useState('Mensualidad');
@@ -520,8 +551,6 @@ export default function CashAndMembersPage({
     }
   };
 
-  const todayISO = toISODate();
-
   const enrichedMembers = useMemo(
     () => sortMembersByUrgency(members.map((m) => enrichMember(m))),
     [members]
@@ -543,13 +572,35 @@ export default function CashAndMembersPage({
     [enrichedMembers, todayISO]
   );
 
-  const expiringSoon1Day = useMemo(
+  const radarExpiringMembers = useMemo(
     () =>
-      enrichedMembers.filter(
-        (m) => m.estadoVencimiento !== 'vencido' && m.diasRestantes >= 0 && m.diasRestantes <= 1
-      ),
+      enrichedMembers
+        .filter(
+          (m) =>
+            !m?.deleted_at &&
+            m.estadoVencimiento !== 'vencido' &&
+            Number(m.diasRestantes) >= 0 &&
+            Number(m.diasRestantes) <= 3
+        )
+        .sort((a, b) => (Number(a.diasRestantes) || 0) - (Number(b.diasRestantes) || 0)),
     [enrichedMembers]
   );
+
+  const radarOverdueMembers = useMemo(
+    () =>
+      enrichedMembers
+        .filter(
+          (m) =>
+            !m?.deleted_at &&
+            m.estadoVencimiento === 'vencido' &&
+            Number(m.diasVencido) >= 1 &&
+            Number(m.diasVencido) <= 15
+        )
+        .sort((a, b) => (Number(a.diasVencido) || 0) - (Number(b.diasVencido) || 0)),
+    [enrichedMembers]
+  );
+
+  const expiringSoon1Day = radarExpiringMembers;
 
   const overdueOrDebtMembers = useMemo(
     () =>
@@ -1681,81 +1732,161 @@ export default function CashAndMembersPage({
               </div>
             </div>
 
-            {/* Bloque 1: Vencen Hoy / Mañana con botón directo de WhatsApp */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-700">
-                  Vencen Hoy / Mañana ({expiringSoon1Day.length})
-                </span>
-                {expiringSoon1Day.length > 0 && (
-                  <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
-                    Recordatorio rápido
-                  </span>
-                )}
-              </div>
-
-              {expiringSoon1Day.length === 0 ? (
-                <div className="rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-4 text-center text-xs text-zinc-500">
-                  Ningún socio vence hoy ni mañana.
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {expiringSoon1Day.slice(0, 8).map((m) => {
-                    const clean10 = normalizarTelefono(m.telefono || m.phone || '');
-                    const waDigits = clean10.length === 10 ? `52${clean10}` : '';
-                    const dueWord = m.diasRestantes === 0 ? 'hoy' : 'mañana';
-                    const waText = `Hola ${m.nombre}, te recordamos desde ${
-                      gymConfig?.nombreGym || 'BLACK HORSE'
-                    } que tu membresía (${m.plan || m.tarifaHabitual || 'Mensualidad'}) vence ${dueWord} (${
-                      m.fechaVencimiento || ''
-                    }). ¡Te esperamos para renovar y seguir tu racha!`;
-                    const waUrl = waDigits
-                      ? `https://wa.me/${waDigits}?text=${encodeURIComponent(waText)}`
-                      : `https://wa.me/?text=${encodeURIComponent(waText)}`;
-
-                    return (
-                      <div
-                        key={`soon-${m.id}`}
-                        className="flex items-center justify-between gap-2.5 rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-2.5"
+            {/* Bloque 1: Radar de Cobranza (Por vencer ≤3d / Recién vencidos ≤15d) */}
+            {(() => {
+              const radarList =
+                collectionRadarTab === 'overdue' ? radarOverdueMembers : radarExpiringMembers;
+              return (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-700">
+                      Radar de Cobranza
+                    </span>
+                    <div className="inline-flex rounded-xl border border-zinc-200 bg-slate-100 p-0.5 gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setCollectionRadarTab('expiring')}
+                        className={`whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
+                          collectionRadarTab === 'expiring'
+                            ? 'bg-[#E10600] text-white shadow-xs'
+                            : 'text-zinc-600 hover:text-zinc-900'
+                        }`}
                       >
-                        <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-black text-zinc-900 truncate">
-                            {m.nombre}
-                          </div>
-                          <div className="text-[11px] font-semibold text-amber-700">
-                            {urgencyLabel(m)} · {m.fechaVencimiento}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <a
-                            href={waUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={clean10 ? `Enviar WhatsApp a ${clean10}` : 'Abrir WhatsApp'}
-                            className="whitespace-nowrap inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-black text-white hover:bg-emerald-500 transition"
+                        <span>Por vencer (≤3d)</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
+                            collectionRadarTab === 'expiring'
+                              ? 'bg-white text-[#E10600]'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {radarExpiringMembers.length}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCollectionRadarTab('overdue')}
+                        className={`whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
+                          collectionRadarTab === 'overdue'
+                            ? 'bg-[#E10600] text-white shadow-xs'
+                            : 'text-zinc-600 hover:text-zinc-900'
+                        }`}
+                      >
+                        <span>Recién vencidos (≤15d)</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
+                            collectionRadarTab === 'overdue'
+                              ? 'bg-white text-[#E10600]'
+                              : 'bg-red-100 text-red-700'
+                          }`}
+                        >
+                          {radarOverdueMembers.length}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {radarList.length === 0 ? (
+                    <div className="rounded-xl border border-zinc-200 bg-slate-50 px-3.5 py-4 text-center text-xs text-zinc-500">
+                      {collectionRadarTab === 'overdue'
+                        ? 'Sin socios vencidos en los últimos 15 días.'
+                        : 'Ningún socio vence en los próximos 3 días.'}
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                      {radarList.slice(0, 12).map((m) => {
+                        const waUrl = buildCollectionReminderWhatsappUrl(
+                          m,
+                          gymConfig,
+                          collectionRadarTab
+                        );
+                        const sentToday = Boolean(sentWaTodayMap?.[String(m.id)]);
+                        const badgeText =
+                          collectionRadarTab === 'overdue'
+                            ? `Venció hace ${m.diasVencido}d`
+                            : Number(m.diasRestantes) === 0
+                            ? 'Vence hoy'
+                            : Number(m.diasRestantes) === 1
+                            ? 'Vence mañana'
+                            : `Vence en ${m.diasRestantes}d`;
+                        return (
+                          <div
+                            key={`radar-${collectionRadarTab}-${m.id}`}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-slate-50 px-3 py-2.5"
                           >
-                            <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-                            <span>WhatsApp</span>
-                          </a>
-                          <button
-                            type="button"
-                            disabled={!isCashOpen}
-                            onClick={() => {
-                              setMainLeftTab('socios');
-                              setSearch(m.nombre);
-                              openInlineCharge(m);
-                            }}
-                            className="whitespace-nowrap rounded-lg bg-zinc-950 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
-                          >
-                            Cobrar
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs sm:text-sm font-black text-zinc-900 truncate">
+                                  {m.nombre}
+                                </span>
+                                <span className="font-mono text-[10px] font-bold text-zinc-500">
+                                  {m.id}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                <span
+                                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                    collectionRadarTab === 'overdue'
+                                      ? 'bg-red-100 text-red-700'
+                                      : Number(m.diasRestantes) === 0
+                                      ? 'bg-red-100 text-[#E10600]'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {badgeText}
+                                </span>
+                                <span className="text-[11px] font-mono text-zinc-500">
+                                  {m.fechaVencimiento || ''}
+                                </span>
+                                {sentToday && (
+                                  <span className="rounded-full border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                                    Enviado hoy ✓
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {waUrl ? (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => markRadarWaSent(m.id)}
+                                  title="Enviar recordatorio por WhatsApp"
+                                  className="whitespace-nowrap inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-black text-white hover:bg-emerald-500 transition"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                                  <span>WhatsApp</span>
+                                </a>
+                              ) : (
+                                <span
+                                  title="El socio no tiene teléfono válido de 10 dígitos"
+                                  className="whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100 px-2 py-1.5 text-[11px] font-bold text-zinc-400 cursor-not-allowed"
+                                >
+                                  Sin tel.
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                disabled={!isCashOpen}
+                                onClick={() => {
+                                  setMainLeftTab('socios');
+                                  setSearch(m.nombre);
+                                  openInlineCharge(m);
+                                }}
+                                className="whitespace-nowrap rounded-lg bg-zinc-950 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                              >
+                                Cobrar
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              );
+            })()}
 
             {/* Bloque 2: Últimos Accesos en Puerta (en vivo) */}
             <div className="space-y-2 pt-3 border-t border-zinc-200">

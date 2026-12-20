@@ -1088,6 +1088,10 @@ export function closeShiftCut(state, options = {}) {
   const efectivoRetirarMXN = Math.max(0, efectivoBaseRetiro - fondoSiguienteTurnoMXN);
 
   const activeTrx = (state.transactions || []).filter((t) => !t.anulada);
+  const voidedTrx = (state.transactions || []).filter((t) => Boolean(t?.anulada));
+  const ventasAnuladasCount = voidedTrx.length;
+  const ventasAnuladasMXN =
+    Math.round(voidedTrx.reduce((sum, t) => sum + (Number(t?.montoMXN) || 0), 0) * 100) / 100;
   const detalles = [
     ...activeTrx.map((t) => ({
       id: t.id,
@@ -1152,6 +1156,8 @@ export function closeShiftCut(state, options = {}) {
       waterCounted !== null && waterCounted !== undefined && waterCounted !== ''
         ? Math.max(0, Number(waterCounted) || 0)
         : null,
+    ventasAnuladasCount,
+    ventasAnuladasMXN,
     cierreSinConteoFinal: isClosedWithoutCount,
     ...(cutNote ? { notaAjuste: cutNote } : {}),
   };

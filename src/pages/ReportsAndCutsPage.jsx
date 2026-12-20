@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, BarChart3, Clock, FileDown, Laptop, ShieldCheck, Smartphone, TrendingUp, UserCheck, Users, X } from 'lucide-react';
+import { Award, BarChart3, Clock, FileDown, Laptop, MessageCircle, Printer, ShieldCheck, Smartphone, TrendingUp, UserCheck, Users, X } from 'lucide-react';
 import MembershipCalendar from '../components/MembershipCalendar';
 import DataMigrationWizard from '../components/DataMigrationWizard';
 import ProfitAndLossSection from '../components/ProfitAndLossSection';
 import RevenueMembersChart from '../components/RevenueMembersChart';
 import { computeCashSummary } from '../services/gymApi';
 import { fetchAuditLogFromCloud, fetchGymTransactionsFromCloud } from '../services/syncEngine';
+import { printThermalTicket } from '../services/thermalPrinterService';
 import { loadLocalAuditBackup } from '../utils/auditClient';
 import { exportCashRegisterToCSV, exportMembersToCSV } from '../utils/exportData';
 import { addDaysISO, enrichMember, getMexicoDateString, getMexicoDateTimeParts, toISODate } from '../utils/memberEnrich';
 import { formatMXN } from '../utils/storage';
+import {
+  buildShiftCutWhatsappUrl,
+  buildThermalCorteTicketPayload,
+} from '../utils/whatsappUtils';
 
 function formatLargeCutDate(fechaISO) {
   if (!fechaISO) return 'Sin fecha';
@@ -520,6 +525,7 @@ export default function ReportsAndCutsPage({
           notaAjuste: cut.notaAjuste || '',
           detalles: Array.isArray(cut.detalles) ? cut.detalles : [],
           movimientosCount: cut.movimientos ?? cut.cantidadMovimientos ?? 0,
+          rawCut: cut,
         };
       })
       .sort((a, b) => (b.fechaISO || '').localeCompare(a.fechaISO || ''));
@@ -1058,21 +1064,52 @@ export default function ReportsAndCutsPage({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setExpandedCorteId((prev) => (prev === row.id ? null : row.id));
-                  }}
-                  className={`mt-auto w-full rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
-                    isSelected
-                      ? 'border-[#E10600] bg-[#E10600] text-white'
-                      : 'border-zinc-300 bg-white text-zinc-900 hover:border-zinc-950'
-                  }`}
-                >
-                  {isSelected ? 'Ocultar detalles' : `Ver detalles (${detailCount})`}
-                </button>
+                <div className="mt-auto space-y-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setExpandedCorteId((prev) => (prev === row.id ? null : row.id));
+                    }}
+                    className={`w-full rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                      isSelected
+                        ? 'border-[#E10600] bg-[#E10600] text-white'
+                        : 'border-zinc-300 bg-white text-zinc-900 hover:border-zinc-950'
+                    }`}
+                  >
+                    {isSelected ? 'Ocultar detalles' : `Ver detalles (${detailCount})`}
+                  </button>
+                  {!row.isOpen && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <a
+                        href={buildShiftCutWhatsappUrl(row.rawCut || row, gymConfig)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 transition"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                        <span>Enviar por WhatsApp</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          printThermalTicket(
+                            buildThermalCorteTicketPayload(row.rawCut || row, gymConfig),
+                            gymConfig?.hardwareConfig?.printer
+                          );
+                        }}
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-zinc-900 hover:border-zinc-950 cursor-pointer"
+                      >
+                        <Printer className="h-3.5 w-3.5 shrink-0" />
+                        <span>Reimprimir</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })}
@@ -1212,7 +1249,38 @@ export default function ReportsAndCutsPage({
                 </div>
               </div>
 
-              <div className="border-t border-zinc-200 bg-slate-50 px-5 py-3 flex justify-end">
+              <div className="border-t border-zinc-200 bg-slate-50 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                {!selectedCorte.isOpen ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={buildShiftCutWhatsappUrl(selectedCorte.rawCut || selectedCorte, gymConfig)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-500 transition"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>Enviar por WhatsApp</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printThermalTicket(
+                          buildThermalCorteTicketPayload(
+                            selectedCorte.rawCut || selectedCorte,
+                            gymConfig
+                          ),
+                          gymConfig?.hardwareConfig?.printer
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-extrabold text-zinc-900 hover:border-zinc-950 cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5 shrink-0" />
+                      <span>Reimprimir</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div />
+                )}
                 <button
                   type="button"
                   onClick={() => setExpandedCorteId(null)}
