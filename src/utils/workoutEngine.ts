@@ -1315,9 +1315,13 @@ export function adaptTemplateDaysForLevel({
       ? day._forcedWeekdays
       : extractDayWeekdayKeys(rawDayLabel, dIdx);
     const dayKey = `dia-${dIdx + 1}`;
-    const focusAfterDot = rawDayLabel.includes('·')
+    const hasDotSeparator = rawDayLabel.includes('·');
+    const cleanDayTitle = hasDotSeparator
+      ? rawDayLabel.split('·')[0].trim()
+      : rawDayLabel;
+    const focusAfterDot = hasDotSeparator
       ? rawDayLabel.split('·').slice(1).join('·').trim()
-      : day?.focus || template?.title || 'Entrenamiento';
+      : String(day?.focus || template?.title || 'Entrenamiento').trim();
 
     const adaptedList: any[] = [];
     const usedDayUids = new Set<string>();
@@ -1453,7 +1457,7 @@ export function adaptTemplateDaysForLevel({
     return {
       dayKey,
       matchedWeekdays,
-      dayLabel: rawDayLabel,
+      dayLabel: cleanDayTitle,
       focusLabel: focusAfterDot,
       grupos: [focusAfterDot],
       fromMemberRoutines: true,

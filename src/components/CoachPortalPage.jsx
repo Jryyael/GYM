@@ -45,6 +45,7 @@ import {
   recordPosSaleAtomicInCloud,
   reportMachineFaultInCloud,
   resolveCoachRequestInCloud,
+  saveMemberAthleticProfileToCloud,
   touchCoachFirstLoginInCloud,
   uploadCoachAvatarToStorageAndCloud,
   upsertGymTransactionToCloud,
@@ -75,6 +76,11 @@ import {
 import GuidedRoutineBuilder from './GuidedRoutineBuilder';
 import CoachRoutineBuilder from './CoachRoutineBuilder';
 import BlackHorseLogo from './BlackHorseLogo';
+import {
+  DISCIPLINE_OPTIONS,
+  EXPERIENCE_LEVEL_OPTIONS,
+  resolveSafeAthleticProfile,
+} from '../utils/workoutEngine';
 
 export default function CoachPortalPage({
   gymState,
@@ -366,6 +372,36 @@ export default function CoachPortalPage({
     [membersList, selectedMemberId, filteredMembers]
   );
 
+  const [coachMemberGender, setCoachMemberGender] = useState('hombre');
+  const [coachMemberExpLevel, setCoachMemberExpLevel] = useState('intermediate');
+  const [coachMemberDiscipline, setCoachMemberDiscipline] = useState('bodybuilding');
+  const [coachMemberSubGoal, setCoachMemberSubGoal] = useState('hypertrophy');
+  const [isSavingCoachMemberProfile, setIsSavingCoachMemberProfile] = useState(false);
+  const [coachMemberProfileMsg, setCoachMemberProfileMsg] = useState('');
+
+  useEffect(() => {
+    if (!selectedMember?.id) return;
+    const prof = resolveSafeAthleticProfile(selectedMember);
+    setCoachMemberGender(
+      /mujer|fem|^\s*f\s*$/i.test(String(selectedMember?.gender || selectedMember?.sexo || ''))
+        ? 'mujer'
+        : 'hombre'
+    );
+    setCoachMemberExpLevel(prof.experienceLevel);
+    setCoachMemberDiscipline(prof.discipline);
+    setCoachMemberSubGoal(prof.subGoal);
+    setCoachMemberProfileMsg('');
+  }, [
+    selectedMember?.id,
+    selectedMember?.gender,
+    selectedMember?.sexo,
+    selectedMember?.experience_level,
+    selectedMember?.nivel,
+    selectedMember?.discipline,
+    selectedMember?.sub_goal,
+    selectedMember?.objetivo,
+  ]);
+
   const reportableMachines = useMemo(
     () =>
       allMachines.filter(
@@ -462,6 +498,40 @@ export default function CoachPortalPage({
       setFaultErrorMsg(err?.message || 'No se pudo enviar el reporte de máquina.');
     } finally {
       setIsSubmittingFault(false);
+    }
+  };
+
+  const handleSaveSelectedMemberAthletic = async () => {
+    if (!selectedMember?.id || isSavingCoachMemberProfile) return;
+    setIsSavingCoachMemberProfile(true);
+    setCoachMemberProfileMsg('');
+    try {
+      const res = await saveMemberAthleticProfileToCloud({
+        memberId: selectedMember.id,
+        gymId: selectedMember.gym_id || gymId,
+        gender: coachMemberGender === 'mujer' ? 'mujer' : 'hombre',
+        experience_level: coachMemberExpLevel,
+        discipline: coachMemberDiscipline,
+        sub_goal: coachMemberSubGoal,
+        coach_id: coachSession?.id || undefined,
+      });
+      if (!res?.ok) {
+        setCoachMemberProfileMsg(res?.message || 'No se pudo actualizar el perfil del alumno.');
+        return;
+      }
+      if (res.updatedMember) {
+        setRemoteMembers((prev) => {
+          const baseList = prev.length > 0 ? prev : membersList;
+          return baseList.map((m) =>
+            m.id === selectedMember.id ? { ...m, ...res.updatedMember } : m
+          );
+        });
+      }
+      setCoachMemberProfileMsg('✓ Enfoque, nivel y objetivo actualizados en la nube.');
+    } catch (err) {
+      setCoachMemberProfileMsg(err?.message || 'Error al guardar perfil del alumno.');
+    } finally {
+      setIsSavingCoachMemberProfile(false);
     }
   };
 
@@ -1459,6 +1529,90 @@ export default function CoachPortalPage({
                       <ExternalLink className="h-3.5 w-3.5" /> WhatsApp
                     </a>
                   </div>
+                </div>
+
+                {/* Bloque compacto para ajustar Enfoque, Nivel y Objetivo del alumno */}
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+                      Perfil de Entrenamiento del Alumno
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isSavingCoachMemberProfile}
+                      onClick={handleSaveSelectedMemberAthletic}
+                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-[#E10600] disabled:opacity-50 transition cursor-pointer"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {isSavingCoachMemberProfile ? 'Guardando...' : 'Guardar Enfoque / Nivel'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Enfoque
+                      </label>
+                      <select
+                        value={coachMemberGender}
+                        onChange={(e) =>
+                          setCoachMemberGender(e.target.value === 'mujer' ? 'mujer' : 'hombre')
+                        }
+                        className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+                      >
+                        <option value="hombre">Hombre</option>
+                        <option value="mujer">Mujer</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Nivel
+                      </label>
+                      <select
+                        value={coachMemberExpLevel}
+                        onChange={(e) => setCoachMemberExpLevel(e.target.value)}
+                        className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+                      >
+                        {EXPERIENCE_LEVEL_OPTIONS.map((lv) => (
+                          <option key={lv.id} value={lv.id}>
+                            {lv.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                        Objetivo
+                      </label>
+                      <select
+                        value={`${coachMemberDiscipline}:${coachMemberSubGoal}`}
+                        onChange={(e) => {
+                          const [dId, sgId] = String(e.target.value || '').split(':');
+                          if (dId) setCoachMemberDiscipline(dId);
+                          if (sgId) setCoachMemberSubGoal(sgId);
+                        }}
+                        className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+                      >
+                        {DISCIPLINE_OPTIONS.flatMap((disc) =>
+                          disc.subGoals.map((sg) => (
+                            <option key={`${disc.id}:${sg.id}`} value={`${disc.id}:${sg.id}`}>
+                              {sg.label} ({disc.label.split(' ')[0]})
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+                  </div>
+                  {coachMemberProfileMsg && (
+                    <div
+                      className={`text-[11px] font-bold ${
+                        coachMemberProfileMsg.startsWith('✓')
+                          ? 'text-emerald-700'
+                          : 'text-red-600'
+                      }`}
+                    >
+                      {coachMemberProfileMsg}
+                    </div>
+                  )}
                 </div>
 
                 {selectedMemberCloudRoutine?.days?.length > 0 && (

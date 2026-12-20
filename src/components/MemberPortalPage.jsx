@@ -212,6 +212,34 @@ const ADVISORY_GOALS = [
 const BH_ACTIVE_TIMER_KEY = 'bh_active_timer';
 const BH_REST_TIMER_KEY = 'bh_rest_timer_end';
 const BH_REST_DURATION_KEY = 'bh_rest_timer_duration_sec';
+function formatRoutineDayPillLabels(day) {
+  const raw = String(day?.dayLabel || '')
+    .split('·')[0]
+    .replace(/^\d+\s+/, '')
+    .replace(/D[ií]a\s+\d+\s*\(([^)]+)\)/i, '$1')
+    .trim();
+  const key = String(day?.dayKey || '').toLowerCase();
+  const norm = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (norm.startsWith('lun') || key === 'lunes') return { shortLabel: 'Lun', fullLabel: 'Lunes' };
+  if (norm.startsWith('mar') || key === 'martes') return { shortLabel: 'Mar', fullLabel: 'Martes' };
+  if (norm.startsWith('mie') || key === 'miercoles') return { shortLabel: 'Mié', fullLabel: 'Miércoles' };
+  if (norm.startsWith('jue') || key === 'jueves') return { shortLabel: 'Jue', fullLabel: 'Jueves' };
+  if (norm.startsWith('vie') || key === 'viernes') return { shortLabel: 'Vie', fullLabel: 'Viernes' };
+  if (norm.startsWith('sab') || key === 'sabado') return { shortLabel: 'Sáb', fullLabel: 'Sábado' };
+  if (norm.startsWith('dom') || key === 'domingo') return { shortLabel: 'Dom', fullLabel: 'Domingo' };
+  const dayNumMatch = raw.match(/^d[ií]a\s*(\d+)/i) || key.match(/^dia-(\d+)$/i);
+  if (dayNumMatch) {
+    return { shortLabel: `D${dayNumMatch[1]}`, fullLabel: `Día ${dayNumMatch[1]}` };
+  }
+  return {
+    shortLabel: raw.slice(0, 3) || 'Día',
+    fullLabel: raw || 'Día',
+  };
+}
+
 const BH_REST_MAX_EXPIRED_MS = 15 * 60 * 1000;
 const BH_WORKOUT_DONE_PREFIX = 'bh_workout_done_';
 
@@ -2532,54 +2560,37 @@ export default function MemberPortalPage({
     };
   }, [isCoachMember, activeTab, coachStudentsList]);
 
-  const handleToggleEnfoqueGender = async () => {
-    if (!member?.id || isSavingAthleticProfile) return;
-    const currentIsMujer = /mujer|fem|^\s*f\s*$/i.test(
-      String(rawMember?.gender || member?.sexo || formGender || '')
-    );
-    const nextGender = currentIsMujer ? 'hombre' : 'mujer';
-    setFormGender(nextGender);
-    setIsSavingAthleticProfile(true);
-    try {
-      const res = isSupabaseConfigured()
-        ? await saveMemberAthleticProfileToCloud({
-            memberId: member.id,
-            gymId: member.gym_id || gymId,
-            gender: nextGender,
-          })
-        : { ok: true };
-      const nextMember = sanitizeMemberForClientPortal({
-        ...(res?.updatedMember || rawMember || member),
-        gender: nextGender,
-        sexo: nextGender,
-      });
-      setRemoteMember(nextMember);
-      if (portalSession && nextMember) {
-        savePortalSession({ ...portalSession, memberSnapshot: nextMember });
-      }
-      setSwappedDayExercises({});
-    } finally {
-      setIsSavingAthleticProfile(false);
-    }
-  };
-
   const handleSaveAthleticProfile = async (e) => {
     if (e?.preventDefault) e.preventDefault();
     if (!member?.id || isSavingAthleticProfile) return;
     setIsSavingAthleticProfile(true);
     setAthleticSaveFeedback('');
     const effectiveSeverity = formInjuryZone === 'none' ? 'none' : formInjurySeverity === 'none' ? 'mild' : formInjurySeverity;
-    const normalizedGender = /mujer|fem|^\s*f\s*$/i.test(String(formGender || rawMember?.gender || member?.sexo || ''))
+    const immutableGender = /mujer|fem|^\s*f\s*$/i.test(
+      String(rawMember?.gender || member?.sexo || '')
+    )
       ? 'mujer'
       : 'hombre';
+    const immutableExperienceLevel =
+      athleticProfile.experienceLevel === 'beginner'
+        ? 'principiante'
+        : athleticProfile.experienceLevel === 'advanced'
+        ? 'avanzado'
+        : 'intermedio';
+    const immutableDisplayNivel =
+      athleticProfile.experienceLevel === 'beginner'
+        ? 'Principiante'
+        : athleticProfile.experienceLevel === 'advanced'
+        ? 'Avanzado'
+        : 'Intermedio';
     try {
       const res = isSupabaseConfigured()
         ? await saveMemberAthleticProfileToCloud({
             memberId: member.id,
             gymId: member.gym_id || gymId,
             birth_date: formBirthDate || null,
-            gender: normalizedGender,
-            experience_level: formExpLevel,
+            gender: immutableGender,
+            experience_level: immutableExperienceLevel,
             discipline: formDiscipline,
             sub_goal: formSubGoal,
             injury_zone: formInjuryZone,
@@ -2595,20 +2606,15 @@ export default function MemberPortalPage({
       const nextMember = sanitizeMemberForClientPortal({
         ...(res?.updatedMember || rawMember),
         birth_date: formBirthDate || null,
-        gender: normalizedGender,
-        sexo: normalizedGender,
-        experience_level: formExpLevel,
+        gender: immutableGender,
+        sexo: immutableGender,
+        experience_level: immutableExperienceLevel,
         discipline: formDiscipline,
         sub_goal: formSubGoal,
         injury_zone: formInjuryZone,
         injury_severity: effectiveSeverity,
         objetivo: getDisciplineLabel(formDiscipline, formSubGoal),
-        nivel:
-          formExpLevel === 'beginner'
-            ? 'Principiante'
-            : formExpLevel === 'advanced'
-            ? 'Avanzado'
-            : 'Intermedio',
+        nivel: immutableDisplayNivel,
       });
       setRemoteMember(nextMember);
       if (portalSession && nextMember) {
@@ -2654,6 +2660,9 @@ export default function MemberPortalPage({
     setCoachEditTab('perfil');
     setCoachStudentSaveMsg('');
     setCoachStudentForm({
+      gender: /mujer|fem|^\s*f\s*$/i.test(String(student?.gender || student?.sexo || ''))
+        ? 'mujer'
+        : 'hombre',
       birth_date: prof.birthDate || '',
       experience_level: prof.experienceLevel,
       discipline: prof.discipline,
@@ -2694,6 +2703,7 @@ export default function MemberPortalPage({
       const res = await saveMemberAthleticProfileToCloud({
         memberId: coachSelectedStudentId,
         gymId,
+        gender: coachStudentForm.gender === 'mujer' ? 'mujer' : 'hombre',
         birth_date: coachStudentForm.birth_date || null,
         experience_level: coachStudentForm.experience_level,
         discipline: coachStudentForm.discipline,
@@ -2871,7 +2881,7 @@ export default function MemberPortalPage({
     return Array.from(byId.values()).slice(0, maxAllowed);
   }, [remoteMemberRoutinesList, remoteMemberRoutine, gymState?.memberRoutines, gymId, member?.id, member?.max_routines]);
 
-  const effectiveMemberRoutine = useMemo(() => {
+  const personalCoachRoutine = useMemo(() => {
     if (personalMemberRoutines.length > 0) {
       const picked = selectedMemberRoutineId
         ? personalMemberRoutines.find((r) => String(r.id) === String(selectedMemberRoutineId))
@@ -2892,8 +2902,15 @@ export default function MemberPortalPage({
               rawMember.routine.assignedByCoachName || rawMember.coachAsignado || 'Coach',
           }
         : null;
-    if (memberDirectRoutine) return memberDirectRoutine;
+    return memberDirectRoutine;
+  }, [
+    personalMemberRoutines,
+    selectedMemberRoutineId,
+    rawMember?.routine,
+    rawMember?.coachAsignado,
+  ]);
 
+  const generalFallbackTemplate = useMemo(() => {
     const localList = filterCollectionByGymId(gymState?.memberRoutines || [], gymId);
     const generalById = new Map();
     [
@@ -2904,7 +2921,7 @@ export default function MemberPortalPage({
       if (r && r.is_general && r.id) generalById.set(String(r.id), r);
     });
     const resolvedGender = /mujer|fem|^\s*f\s*$/i.test(
-      String(rawMember?.gender || member?.sexo || formGender || '')
+      String(rawMember?.gender || member?.sexo || '')
     )
       ? 'mujer'
       : 'hombre';
@@ -2918,47 +2935,51 @@ export default function MemberPortalPage({
     if (matchedMaster) return matchedMaster;
 
     const localGeneral = localList.find((r) => Boolean(r?.is_general)) || null;
-    if (remoteMemberRoutine) return remoteMemberRoutine;
+    if (remoteMemberRoutine?.is_general) return remoteMemberRoutine;
     return localGeneral;
   }, [
-    personalMemberRoutines,
-    selectedMemberRoutineId,
-    rawMember?.routine,
-    rawMember?.coachAsignado,
-    rawMember?.gender,
-    rawMember?.diasPorSemana,
-    member?.sexo,
-    formGender,
-    athleticProfile.experienceLevel,
-    athleticProfile.subGoal,
     remoteMemberRoutinesList,
     remoteMemberRoutine,
     gymState?.memberRoutines,
     gymId,
+    rawMember?.gender,
+    rawMember?.diasPorSemana,
+    member?.sexo,
+    athleticProfile.experienceLevel,
+    athleticProfile.subGoal,
   ]);
 
+  const effectiveMemberRoutine = useMemo(
+    () => personalCoachRoutine || generalFallbackTemplate || null,
+    [personalCoachRoutine, generalFallbackTemplate]
+  );
+
+  const hasLiveAutoRpcData = Boolean(
+    !personalCoachRoutine &&
+      rawMember?.id &&
+      rpcAutoRoutineState.memberId === rawMember.id &&
+      rpcAutoRoutineState.dateISO === todayISO &&
+      Array.isArray(rpcAutoRoutineState.slots) &&
+      rpcAutoRoutineState.slots.length > 0
+  );
+
   const routineOriginBadge = useMemo(() => {
-    if (effectiveMemberRoutine && Array.isArray(effectiveMemberRoutine.days) && effectiveMemberRoutine.days.length > 0) {
-      if (!effectiveMemberRoutine.is_general) {
-        const isAssignedByAdmin =
-          effectiveMemberRoutine.assigned_by_role === 'Admin' ||
-          /^admin$/i.test(String(effectiveMemberRoutine.assigned_by_name || '').trim());
-        const cleanCoachName = String(effectiveMemberRoutine.assigned_by_name || 'Coach')
-          .replace(/^coach\s+/i, '')
-          .trim();
-        return {
-          isPersonalized: true,
-          label: isAssignedByAdmin
-            ? 'Rutina personalizada · Asignada por Admin'
-            : `Rutina personalizada · Asignada por Coach ${cleanCoachName}`,
-        };
-      }
+    if (
+      personalCoachRoutine &&
+      Array.isArray(personalCoachRoutine.days) &&
+      personalCoachRoutine.days.length > 0
+    ) {
+      const isAssignedByAdmin =
+        personalCoachRoutine.assigned_by_role === 'Admin' ||
+        /^admin$/i.test(String(personalCoachRoutine.assigned_by_name || '').trim());
+      const cleanCoachName = String(personalCoachRoutine.assigned_by_name || 'Coach')
+        .replace(/^coach\s+/i, '')
+        .trim();
       return {
-        isPersonalized: false,
-        label: `Rutina Experta · ${getDisciplineLabel(
-          athleticProfile.discipline,
-          athleticProfile.subGoal
-        )}`,
+        isPersonalized: true,
+        label: isAssignedByAdmin
+          ? 'Rutina personalizada · Asignada por Admin'
+          : `Rutina personalizada · Asignada por Coach ${cleanCoachName}`,
       };
     }
     if (rawMember?.rutinaManual && Array.isArray(rawMember.rutinaManual.bloques) && rawMember.rutinaManual.bloques.length > 0) {
@@ -2970,6 +2991,35 @@ export default function MemberPortalPage({
         label: `Rutina personalizada · Asignada por Coach ${cleanCoach}`,
       };
     }
+    if (hasLiveAutoRpcData) {
+      const genderTag = /mujer|fem|^\s*f\s*$/i.test(String(rawMember?.gender || member?.sexo || ''))
+        ? 'Mujer'
+        : 'Hombre';
+      const levelTag =
+        athleticProfile.experienceLevel === 'beginner'
+          ? 'Principiante'
+          : athleticProfile.experienceLevel === 'advanced'
+          ? 'Avanzado'
+          : 'Intermedio';
+      return {
+        isPersonalized: false,
+        isLiveRpc: true,
+        label: `Plan Inteligente Black Horse · ${genderTag} ${levelTag}`,
+      };
+    }
+    if (
+      generalFallbackTemplate &&
+      Array.isArray(generalFallbackTemplate.days) &&
+      generalFallbackTemplate.days.length > 0
+    ) {
+      return {
+        isPersonalized: false,
+        label: `Rutina Experta · ${getDisciplineLabel(
+          athleticProfile.discipline,
+          athleticProfile.subGoal
+        )}`,
+      };
+    }
     return {
       isPersonalized: false,
       label: `Rutina Inteligente · ${getDisciplineLabel(
@@ -2978,34 +3028,32 @@ export default function MemberPortalPage({
       )}`,
     };
   }, [
-    effectiveMemberRoutine,
+    personalCoachRoutine,
+    generalFallbackTemplate,
+    hasLiveAutoRpcData,
     rawMember?.rutinaManual,
     rawMember?.coachAsignado,
+    rawMember?.gender,
+    member?.sexo,
     coachNombre,
     athleticProfile.discipline,
     athleticProfile.subGoal,
+    athleticProfile.experienceLevel,
   ]);
 
   const todayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
   const baseMonthlyDays = useMemo(() => {
     if (!rawMember) return [];
-    const hasCloudOrMasterRoutine =
-      effectiveMemberRoutine &&
-      Array.isArray(effectiveMemberRoutine.days) &&
-      effectiveMemberRoutine.days.length > 0;
 
-    if (hasCloudOrMasterRoutine && effectiveMemberRoutine.is_general) {
-      return adaptTemplateDaysForLevel({
-        template: effectiveMemberRoutine,
-        athleticProfile,
-        machines: machinesList,
-      });
-    }
-
-    const hasPersonalCoachRoutine = Boolean(hasCloudOrMasterRoutine && !effectiveMemberRoutine.is_general);
+    // Prioridad 1: Rutina asignada personalmente por Coach/Admin (is_general = false o manualCoachRoutine)
+    const hasPersonalCoachRoutine = Boolean(
+      personalCoachRoutine &&
+        Array.isArray(personalCoachRoutine.days) &&
+        personalCoachRoutine.days.length > 0
+    );
 
     if (hasPersonalCoachRoutine) {
-      return effectiveMemberRoutine.days.map((day, dIdx) => {
+      return personalCoachRoutine.days.map((day, dIdx) => {
         const dayKey = `dia-${dIdx + 1}`;
         const dayLabel = day?.label || day?.day || `Día ${dIdx + 1}`;
         const usedDayUids = new Set();
@@ -3072,7 +3120,7 @@ export default function MemberPortalPage({
         return {
           dayKey,
           dayLabel,
-          focusLabel: day?.focus || effectiveMemberRoutine.title || 'Entrenamiento',
+          focusLabel: day?.focus || personalCoachRoutine.title || 'Entrenamiento',
           fromMemberRoutines: true,
           profileSummary: `Asignada por Coach · ${getDisciplineLabel(
             athleticProfile.discipline,
@@ -3089,6 +3137,12 @@ export default function MemberPortalPage({
       });
     }
 
+    const hasGeneralFallback = Boolean(
+      generalFallbackTemplate &&
+        Array.isArray(generalFallbackTemplate.days) &&
+        generalFallbackTemplate.days.length > 0
+    );
+
     const daysCount = Math.min(7, Math.max(1, Number(rawMember.diasPorSemana) || 5));
     const expertPool =
       remoteExercises.length > 0
@@ -3101,6 +3155,65 @@ export default function MemberPortalPage({
             machine_name: mc.name || mc.nombre || '',
             is_active: mc.is_active !== false && mc.estado !== 'mantenimiento',
           }));
+
+    // Prioridad 2: Motor vivo de 3 capas (`rpc_generate_daily_routine` con `fromLiveRpc: true`)
+    if (hasLiveAutoRpcData) {
+      const adaptedFallbackDays = hasGeneralFallback
+        ? adaptTemplateDaysForLevel({
+            template: generalFallbackTemplate,
+            athleticProfile,
+            machines: machinesList,
+          })
+        : [];
+      return WEEKDAY_ORDER.map((dayKey, dayIdx) => {
+        if (dayKey === todayKey) {
+          return {
+            dayKey,
+            dayLabel: WEEKDAY_LABELS[dayKey],
+            focusLabel: rpcAutoRoutineState.splitDayName || 'Rutina del día',
+            fromLiveRpc: true,
+            exercises: annotateManualRoutineWithInjuryWarning(
+              rpcAutoRoutineState.slots,
+              athleticProfile
+            ),
+          };
+        }
+        const tplPreviewDay = adaptedFallbackDays.find(
+          (td) => Array.isArray(td?.matchedWeekdays) && td.matchedWeekdays.includes(dayKey)
+        );
+        if (tplPreviewDay) {
+          return {
+            ...tplPreviewDay,
+            dayKey,
+            dayLabel: WEEKDAY_LABELS[dayKey],
+            fromMemberRoutines: false,
+          };
+        }
+        if (dayIdx >= daysCount) {
+          return {
+            dayKey,
+            dayLabel: WEEKDAY_LABELS[dayKey],
+            focusLabel: 'Recuperación / Descanso activo',
+            exercises: [],
+          };
+        }
+        return generateExpertWorkoutDay({
+          dayKey,
+          sexo: rawMember.sexo === 'mujer' ? 'mujer' : 'hombre',
+          gymExercises: expertPool,
+          athleticProfile,
+        });
+      });
+    }
+
+    // Prioridad 3 (solo fallback offline/error): plantilla general (`is_general = true`) o motor local
+    if (hasGeneralFallback) {
+      return adaptTemplateDaysForLevel({
+        template: generalFallbackTemplate,
+        athleticProfile,
+        machines: machinesList,
+      });
+    }
 
     return WEEKDAY_ORDER.map((dayKey, dayIdx) => {
       const customDay = rawMember?.rutinaSemanal?.[dayKey];
@@ -3139,20 +3252,6 @@ export default function MemberPortalPage({
           dayLabel: WEEKDAY_LABELS[dayKey],
           focusLabel: customDay.label || 'Rutina personalizada',
           exercises: annotateManualRoutineWithInjuryWarning(mappedCustom, athleticProfile),
-        };
-      }
-      if (dayKey === todayKey &&
-        rpcAutoRoutineState.memberId === rawMember.id &&
-        rpcAutoRoutineState.dateISO === todayISO &&
-        Array.isArray(rpcAutoRoutineState.slots) &&
-        rpcAutoRoutineState.slots.length > 0
-      ) {
-        return {
-          dayKey,
-          dayLabel: WEEKDAY_LABELS[dayKey],
-          focusLabel: rpcAutoRoutineState.splitDayName || 'Rutina del día',
-          fromLiveRpc: true,
-          exercises: annotateManualRoutineWithInjuryWarning(rpcAutoRoutineState.slots, athleticProfile),
         };
       }
       if (dayIdx >= daysCount) {
@@ -3196,15 +3295,30 @@ export default function MemberPortalPage({
       }
       return expertDay;
     });
-  }, [rawMember, machinesList, remoteExercises, gymState?.timeSlot, gymConfig, effectiveMemberRoutine, athleticProfile, rpcAutoRoutineState, todayKey, todayISO]);
+  }, [
+    rawMember,
+    machinesList,
+    remoteExercises,
+    gymState?.timeSlot,
+    gymConfig,
+    personalCoachRoutine,
+    generalFallbackTemplate,
+    hasLiveAutoRpcData,
+    athleticProfile,
+    rpcAutoRoutineState,
+    todayKey,
+  ]);
 
   const hasLiveAutoRpc = baseMonthlyDays.some((d) => Boolean(d?.fromLiveRpc));
   const monthlyDays = useMemo(
     () =>
-      (effectiveMemberRoutine &&
-      Array.isArray(effectiveMemberRoutine.days) &&
-      effectiveMemberRoutine.days.length > 0) ||
-      hasLiveAutoRpc
+      (personalCoachRoutine &&
+      Array.isArray(personalCoachRoutine.days) &&
+      personalCoachRoutine.days.length > 0) ||
+      hasLiveAutoRpc ||
+      (generalFallbackTemplate &&
+        Array.isArray(generalFallbackTemplate.days) &&
+        generalFallbackTemplate.days.length > 0)
         ? baseMonthlyDays
         : applyMissedWorkoutAdjustment({
             days: baseMonthlyDays,
@@ -3212,7 +3326,15 @@ export default function MemberPortalPage({
             missedLastWorkout: attendanceStats?.missedLastWorkout || null,
             mode: routineAdjustmentMode,
           }),
-    [effectiveMemberRoutine, hasLiveAutoRpc, baseMonthlyDays, todayKey, attendanceStats?.missedLastWorkout, routineAdjustmentMode]
+    [
+      personalCoachRoutine,
+      generalFallbackTemplate,
+      hasLiveAutoRpc,
+      baseMonthlyDays,
+      todayKey,
+      attendanceStats?.missedLastWorkout,
+      routineAdjustmentMode,
+    ]
   );
 
   const consecutiveWorkoutDays = useMemo(
@@ -3225,8 +3347,10 @@ export default function MemberPortalPage({
     [memberRecentWorkoutSessions, todayISO]
   );
 
+  const liveRpcDayKey = monthlyDays.find((d) => Boolean(d?.fromLiveRpc))?.dayKey || '';
   const sequentialDefaultDayKey = useMemo(
     () =>
+      liveRpcDayKey ||
       resolveSequentialRotationDayKey({
         monthlyDays,
         recentSessions: memberRecentWorkoutSessions,
@@ -3234,7 +3358,13 @@ export default function MemberPortalPage({
         todayISO,
         getDateFn: getMexicoDateString,
       }),
-    [monthlyDays, memberRecentWorkoutSessions, rawMember?.routine?.completedDays, todayISO]
+    [
+      liveRpcDayKey,
+      monthlyDays,
+      memberRecentWorkoutSessions,
+      rawMember?.routine?.completedDays,
+      todayISO,
+    ]
   );
 
   useEffect(() => {
@@ -4194,29 +4324,41 @@ export default function MemberPortalPage({
     (ex, idx) => getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho'
   ).length;
 
-  // Capa 1 (Rama fallback 5): Generación automática diaria desde RPC (`rpc_generate_daily_routine`)
+  // Capa 1: Generación automática diaria desde Motor Vivo de 3 Capas (`rpc_generate_daily_routine`)
   useEffect(() => {
     if (!hasCloudPortal || !member?.id || isLoadingPortalData || !cloudRoutinesLoaded) {
       return undefined;
     }
-    const hasCustomMemberWeek = Boolean(
-      Array.isArray(rawMember?.rutinaSemanal?.[todayKey]?.ejercicios) &&
-        rawMember.rutinaSemanal[todayKey].ejercicios.length > 0
-    );
     const hasManualFallback = Boolean(
       Array.isArray(rawMember?.rutinaManual?.bloques) && rawMember.rutinaManual.bloques.length > 0
     );
-    if (effectiveMemberRoutine || hasCustomMemberWeek || hasManualFallback) {
+    if (personalCoachRoutine || hasManualFallback) {
       return undefined;
     }
-    const reqKey = `${member.id}:${todayISO}`;
+    const genderKey = /mujer|fem|^\s*f\s*$/i.test(String(rawMember?.gender || member?.sexo || ''))
+      ? 'mujer'
+      : 'hombre';
+    const profileSignature = [
+      genderKey,
+      athleticProfile.experienceLevel,
+      athleticProfile.discipline,
+      athleticProfile.subGoal,
+      athleticProfile.injuryZone,
+      athleticProfile.injurySeverity,
+    ].join('|');
+    const reqKey = `${member.id}:${todayISO}:${profileSignature}`;
     if (rpcAutoRequestedRef.current === reqKey) return undefined;
+    const prevPrefix = `${member.id}:${todayISO}:`;
+    const isProfileChangeRegen =
+      typeof rpcAutoRequestedRef.current === 'string' &&
+      rpcAutoRequestedRef.current.startsWith(prevPrefix);
     rpcAutoRequestedRef.current = reqKey;
 
     let active = true;
     generateDailyRoutineRpc({
       gymId,
       memberId: member.id,
+      forceRegenerate: isProfileChangeRegen,
     })
       .then(({ data, error }) => {
         if (!active || error || !data) return;
@@ -4280,12 +4422,18 @@ export default function MemberPortalPage({
     todayKey,
     isLoadingPortalData,
     cloudRoutinesLoaded,
-    effectiveMemberRoutine,
-    rawMember?.rutinaSemanal,
+    personalCoachRoutine,
     rawMember?.rutinaManual,
+    rawMember?.gender,
+    member?.sexo,
+    athleticProfile.experienceLevel,
+    athleticProfile.discipline,
+    athleticProfile.subGoal,
+    athleticProfile.injuryZone,
+    athleticProfile.injurySeverity,
   ]);
 
-  // Capa 2: Sincronización silenciosa de rutinas de Coach y Plantillas hacia el Radar en Vivo (`rpc_sync_member_active_slots`)
+  // Capa 2: Sincronización silenciosa de rutinas de Coach y Plantillas (solo si no corre RPC 3 capas)
   useEffect(() => {
     if (
       !hasCloudPortal ||
@@ -4297,8 +4445,10 @@ export default function MemberPortalPage({
     ) {
       return undefined;
     }
-    const isCoachRoutine = Boolean(routineOriginBadge?.isPersonalized);
-    const isGeneralTemplate = Boolean(effectiveMemberRoutine?.is_general);
+    const isCoachRoutine = Boolean(personalCoachRoutine);
+    const isGeneralTemplate = Boolean(
+      !hasLiveAutoRpc && !personalCoachRoutine && generalFallbackTemplate?.is_general
+    );
     if (!isCoachRoutine && !isGeneralTemplate) {
       return undefined;
     }
@@ -4380,8 +4530,9 @@ export default function MemberPortalPage({
     cloudRoutinesLoaded,
     activeDayPlan?.dayKey,
     baseActiveExercises,
-    routineOriginBadge?.isPersonalized,
-    effectiveMemberRoutine?.is_general,
+    personalCoachRoutine,
+    hasLiveAutoRpc,
+    generalFallbackTemplate?.is_general,
     remoteExercises,
   ]);
 
@@ -5261,9 +5412,11 @@ export default function MemberPortalPage({
 
     // Actualizar Radar en Vivo en Supabase (`rpc_swap_active_exercise`) tanto para 'today' como para 'persist'
     if (hasCloudPortal && member?.id && chosenExerciseId) {
-      const rpcSource = routineOriginBadge?.isPersonalized
+      const rpcSource = personalCoachRoutine
         ? 'coach'
-        : effectiveMemberRoutine?.is_general
+        : hasLiveAutoRpc
+        ? 'auto'
+        : generalFallbackTemplate?.is_general
         ? 'template'
         : 'auto';
       swapActiveExerciseRpc({
@@ -6823,24 +6976,42 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                {/* Tarjeta Unificada PLAN ASIGNADO + Pastillas de Objetivo/Nivel + Coach 2 columnas simétricas */}
+                {/* Tarjeta Unificada PLAN ASIGNADO + Objetivo editable / Nivel y Enfoque solo lectura */}
                 <section className="relative rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
-                  {/* Arriba a ancho completo: etiqueta sutil PLAN ASIGNADO + nombre completo de rutina en una línea limpia */}
+                  {/* Arriba a ancho completo: etiqueta sutil PLAN ASIGNADO + nombre coherente con perfil */}
                   <div className="space-y-2">
                     <div>
                       <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                         PLAN ASIGNADO
                       </div>
                       <div className="text-sm sm:text-base font-black text-white truncate">
-                        {activeDayPlan?.fromMemberRoutines && effectiveMemberRoutine?.title
-                          ? effectiveMemberRoutine.title
-                          : routineOriginBadge.isPersonalized || rawMember?.coachAsignado
-                          ? coachNombre
-                          : 'Rutina General Black Horse'}
+                        {(() => {
+                          if (personalCoachRoutine) {
+                            return personalCoachRoutine.title || `Rutina Coach ${coachNombre}`;
+                          }
+                          const enfoqueLabel = /mujer|fem|^\s*f\s*$/i.test(
+                            String(rawMember?.gender || member?.sexo || '')
+                          )
+                            ? 'Mujer'
+                            : 'Hombre';
+                          const nivelLabel =
+                            athleticProfile.experienceLevel === 'beginner'
+                              ? 'Principiante'
+                              : athleticProfile.experienceLevel === 'advanced'
+                              ? 'Avanzado'
+                              : 'Intermedio';
+                          if (hasLiveAutoRpc || activeDayPlan?.fromLiveRpc) {
+                            return `Plan Inteligente Black Horse · ${enfoqueLabel} ${nivelLabel}`;
+                          }
+                          if (activeDayPlan?.fromMemberRoutines && generalFallbackTemplate?.title) {
+                            return generalFallbackTemplate.title;
+                          }
+                          return `Plan Inteligente Black Horse · ${enfoqueLabel} ${nivelLabel}`;
+                        })()}
                       </div>
                     </div>
 
-                    {/* En medio: 3 chips editables (Objetivo, Nivel y Enfoque Hombre/Mujer) */}
+                    {/* En medio: Objetivo editable; Nivel y Enfoque en solo lectura (solo Coach/Admin) */}
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -6854,15 +7025,11 @@ export default function MemberPortalPage({
                         <span>{getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal)}</span>
                         <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAthleticStep(2);
-                          setAthleticWizardOpen(true);
-                        }}
-                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-zinc-200 hover:border-zinc-500 transition cursor-pointer"
+                      <div
+                        title="Nivel asignado por Coach o Recepción"
+                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-1.5 text-xs font-extrabold text-zinc-300 select-none"
                       >
-                        <span className="text-zinc-400 font-bold">Nivel:</span>
+                        <span className="text-zinc-500 font-bold">Nivel:</span>
                         <span>
                           {athleticProfile.experienceLevel === 'beginner'
                             ? 'Principiante'
@@ -6870,22 +7037,20 @@ export default function MemberPortalPage({
                             ? 'Avanzado'
                             : 'Intermedio'}
                         </span>
-                        <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isSavingAthleticProfile}
-                        onClick={handleToggleEnfoqueGender}
-                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-extrabold text-zinc-200 hover:border-[#DC2626] transition cursor-pointer disabled:opacity-50"
+                        <Lock className="h-3 w-3 text-zinc-500 shrink-0" />
+                      </div>
+                      <div
+                        title="Enfoque asignado por Coach o Recepción"
+                        className="min-h-[34px] inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-1.5 text-xs font-extrabold text-zinc-300 select-none"
                       >
-                        <span className="text-zinc-400 font-bold">Enfoque:</span>
+                        <span className="text-zinc-500 font-bold">Enfoque:</span>
                         <span>
-                          {/mujer|fem|^\s*f\s*$/i.test(String(rawMember?.gender || member?.sexo || formGender || ''))
+                          {/mujer|fem|^\s*f\s*$/i.test(String(rawMember?.gender || member?.sexo || ''))
                             ? 'Mujer'
                             : 'Hombre'}
                         </span>
-                        <RefreshCw className="h-3 w-3 text-[#DC2626] shrink-0" />
-                      </button>
+                        <Lock className="h-3 w-3 text-zinc-500 shrink-0" />
+                      </div>
                     </div>
 
                     {coachRequestCooldown.isLocked && (
@@ -7278,13 +7443,7 @@ export default function MemberPortalPage({
                   >
                     {monthlyDays.map((d) => {
                       const active = d.dayKey === activeDayPlan?.dayKey;
-                      const shortDayPill = d.fromMemberRoutines
-                        ? String(d.dayLabel || '')
-                            .split('·')[0]
-                            .replace(/^\d+\s+/, '')
-                            .replace(/D[ií]a\s+\d+\s*\(([^)]+)\)/i, '$1')
-                            .trim()
-                        : d.dayLabel.slice(0, 3);
+                      const { shortLabel, fullLabel } = formatRoutineDayPillLabels(d);
                       return (
                         <button
                           key={d.dayKey}
@@ -7293,13 +7452,14 @@ export default function MemberPortalPage({
                             userPickedDayRef.current = true;
                             setSelectedDayKey(d.dayKey);
                           }}
-                          className={`w-full rounded-xl px-1.5 py-1.5 text-center text-[11px] font-bold border transition cursor-pointer whitespace-normal leading-tight ${
+                          className={`w-full rounded-xl px-1.5 py-1.5 text-center text-[11px] font-bold border transition cursor-pointer whitespace-nowrap leading-tight ${
                             active
                               ? 'border-[#DC2626] bg-[#DC2626] text-white'
                               : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600'
                           }`}
                         >
-                          {shortDayPill}
+                          <span className="sm:hidden">{shortLabel}</span>
+                          <span className="hidden sm:inline">{fullLabel}</span>
                         </button>
                       );
                     })}
@@ -7463,7 +7623,13 @@ export default function MemberPortalPage({
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs font-bold uppercase tracking-wider text-zinc-400 whitespace-normal break-words">
-                          {activeDayPlan.dayLabel} — {activeDayPlan.focusLabel}
+                          {(() => {
+                            const dl = String(activeDayPlan.dayLabel || '').trim();
+                            const fl = String(activeDayPlan.focusLabel || '').trim();
+                            const showFocus =
+                              Boolean(fl) && !dl.toLowerCase().includes(fl.toLowerCase());
+                            return showFocus ? `${dl} — ${fl}` : dl;
+                          })()}
                           {activeDayPlan.adjustedFrom ? ` (Recuperado: ${activeDayPlan.adjustedFrom})` : ''}
                         </div>
                         {activeDayPlan.rotationLabel && (
@@ -9541,6 +9707,25 @@ export default function MemberPortalPage({
                         <div className="space-y-3 pt-1">
                           <div>
                             <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                              Enfoque / Sexo
+                            </label>
+                            <select
+                              value={coachStudentForm.gender || 'hombre'}
+                              onChange={(e) =>
+                                setCoachStudentForm((p) => ({
+                                  ...p,
+                                  gender: e.target.value === 'mujer' ? 'mujer' : 'hombre',
+                                }))
+                              }
+                              className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                            >
+                              <option value="hombre">Hombre</option>
+                              <option value="mujer">Mujer</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-zinc-400 mb-1">
                               Disciplina
                             </label>
                             <select
@@ -10935,34 +11120,6 @@ export default function MemberPortalPage({
                   <>
                     <div className="space-y-2">
                       <div className="text-xs font-black uppercase tracking-wider text-zinc-400">
-                        Enfoque de Rutina
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        {[
-                          { id: 'hombre', label: 'Hombre' },
-                          { id: 'mujer', label: 'Mujer' },
-                        ].map((g) => {
-                          const active = formGender === g.id;
-                          return (
-                            <button
-                              key={g.id}
-                              type="button"
-                              onClick={() => setFormGender(g.id)}
-                              className={`rounded-2xl border py-2.5 px-3 text-xs font-black transition cursor-pointer ${
-                                active
-                                  ? 'border-[#DC2626] bg-[#DC2626] text-white'
-                                  : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600'
-                              }`}
-                            >
-                              {g.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="text-xs font-black uppercase tracking-wider text-zinc-400">
                         1. Elige tu Disciplina
                       </div>
                       <div className="space-y-2">
@@ -11042,32 +11199,6 @@ export default function MemberPortalPage({
                         onChange={(e) => setFormBirthDate(e.target.value)}
                         className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-sm text-white"
                       />
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="text-xs font-black uppercase tracking-wider text-zinc-400">
-                        Nivel de experiencia
-                      </div>
-                      <div className="grid grid-cols-1 gap-2">
-                        {EXPERIENCE_LEVEL_OPTIONS.map((lv) => {
-                          const active = formExpLevel === lv.id;
-                          return (
-                            <button
-                              key={lv.id}
-                              type="button"
-                              onClick={() => setFormExpLevel(lv.id)}
-                              className={`text-left rounded-2xl border px-3.5 py-2.5 transition cursor-pointer ${
-                                active
-                                  ? 'border-[#DC2626] bg-[#DC2626]/20'
-                                  : 'border-zinc-800 bg-zinc-900 hover:border-zinc-600'
-                              }`}
-                            >
-                              <div className="text-xs font-black text-white">{lv.label}</div>
-                              <div className="text-[11px] text-zinc-400">{lv.hint}</div>
-                            </button>
-                          );
-                        })}
-                      </div>
                     </div>
 
                     <div className="space-y-2">

@@ -141,6 +141,103 @@ export function getSyncEngineStatus() {
   };
 }
 
+export function normalizeCloudExperienceLevel(
+  rawExp?: unknown,
+  rawNivel?: unknown
+): 'principiante' | 'intermedio' | 'avanzado' | null {
+  const raw = String(rawExp ?? rawNivel ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  if (!raw) return null;
+  if (raw === 'beginner' || raw.includes('princip')) return 'principiante';
+  if (raw === 'advanced' || raw.includes('avanz')) return 'avanzado';
+  if (raw === 'intermediate' || raw.includes('interm')) return 'intermedio';
+  return null;
+}
+
+export function experienceLevelToDisplayNivel(rawExp?: unknown): string {
+  const norm = normalizeCloudExperienceLevel(rawExp);
+  if (norm === 'principiante') return 'Principiante';
+  if (norm === 'avanzado') return 'Avanzado';
+  return 'Intermedio';
+}
+
+export function normalizeCloudGoalFields(
+  rawSubGoal?: unknown,
+  rawDiscipline?: unknown,
+  rawObjetivo?: unknown
+): { discipline?: string; sub_goal?: string } {
+  const norm = (val: unknown) =>
+    String(val ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+  const sg = norm(rawSubGoal);
+  const disc = norm(rawDiscipline);
+  const obj = norm(rawObjetivo);
+
+  const knownSubGoals = new Set([
+    'hypertrophy',
+    'fat_loss',
+    'recomposition',
+    'max_strength',
+    'explosive_strength',
+    'team_sports',
+    'endurance_cardio',
+  ]);
+
+  let resolvedSubGoal = knownSubGoals.has(sg) ? sg : '';
+  if (!resolvedSubGoal && obj) {
+    if (obj.includes('grasa') || obj.includes('defin')) resolvedSubGoal = 'fat_loss';
+    else if (obj.includes('recomp')) resolvedSubGoal = 'recomposition';
+    else if (obj.includes('explos')) resolvedSubGoal = 'explosive_strength';
+    else if (obj.includes('fuerza')) resolvedSubGoal = 'max_strength';
+    else if (obj.includes('futbol') || obj.includes('basquet') || obj.includes('voley') || obj.includes('deport')) {
+      resolvedSubGoal = 'team_sports';
+    } else if (obj.includes('resist') || obj.includes('acondicion') || obj.includes('cardio')) {
+      resolvedSubGoal = 'endurance_cardio';
+    } else if (obj.includes('masa') || obj.includes('hipertrof') || obj.includes('muscul')) {
+      resolvedSubGoal = 'hypertrophy';
+    }
+  }
+
+  let resolvedDiscipline = ['bodybuilding', 'strength', 'sports_endurance'].includes(disc)
+    ? disc
+    : '';
+  if (!resolvedDiscipline && resolvedSubGoal) {
+    if (resolvedSubGoal === 'max_strength' || resolvedSubGoal === 'explosive_strength') {
+      resolvedDiscipline = 'strength';
+    } else if (resolvedSubGoal === 'team_sports' || resolvedSubGoal === 'endurance_cardio') {
+      resolvedDiscipline = 'sports_endurance';
+    } else {
+      resolvedDiscipline = 'bodybuilding';
+    }
+  }
+
+  return {
+    ...(resolvedDiscipline ? { discipline: resolvedDiscipline } : {}),
+    ...(resolvedSubGoal ? { sub_goal: resolvedSubGoal } : {}),
+  };
+}
+
+export function subGoalToDisplayObjetivo(rawSubGoal?: unknown, rawDiscipline?: unknown): string {
+  const sg = String(rawSubGoal || '').trim().toLowerCase();
+  if (sg === 'fat_loss') return 'Pérdida de grasa';
+  if (sg === 'recomposition') return 'Recomposición';
+  if (sg === 'max_strength' || sg === 'explosive_strength') return 'Fuerza';
+  if (sg === 'team_sports' || sg === 'endurance_cardio') return 'Resistencia / Acondicionamiento';
+  if (sg === 'hypertrophy') return 'Ganar masa muscular';
+  const disc = String(rawDiscipline || '').trim().toLowerCase();
+  if (disc === 'strength') return 'Fuerza';
+  if (disc === 'sports_endurance') return 'Resistencia / Acondicionamiento';
+  if (disc === 'bodybuilding') return 'Ganar masa muscular';
+  return '';
+}
+
 /**
  * Construye exactamente las 21 columnas reales de `public.members` en Supabase.
  */
@@ -233,9 +330,36 @@ export function buildMemberCloudRow(
     created_at: createdISO,
     updated_at: nowIso,
     ...(member.birth_date !== undefined ? { birth_date: member.birth_date || null } : {}),
-    ...(member.experience_level !== undefined ? { experience_level: member.experience_level || null } : {}),
-    ...(member.discipline !== undefined ? { discipline: member.discipline || null } : {}),
-    ...(member.sub_goal !== undefined ? { sub_goal: member.sub_goal || null } : {}),
+    ...(() => {
+      const hasExpInput = member.experience_level !== undefined || member.nivel !== undefined;
+      if (!hasExpInput) return {};
+      const normExp = normalizeCloudExperienceLevel(member.experience_level, member.nivel);
+      return { experience_level: normExp };
+    })(),
+    ...(() => {
+      const hasGoalInput =
+        member.discipline !== undefined ||
+        member.sub_goal !== undefined ||
+        member.objetivo !== undefined;
+      if (!hasGoalInput) return {};
+      const goalFields = normalizeCloudGoalFields(
+        member.sub_goal,
+        member.discipline,
+        member.objetivo
+      );
+      return {
+        ...(goalFields.discipline
+          ? { discipline: goalFields.discipline }
+          : member.discipline !== undefined
+          ? { discipline: member.discipline || null }
+          : {}),
+        ...(goalFields.sub_goal
+          ? { sub_goal: goalFields.sub_goal }
+          : member.sub_goal !== undefined
+          ? { sub_goal: member.sub_goal || null }
+          : {}),
+      };
+    })(),
     ...(member.injury_zone !== undefined ? { injury_zone: member.injury_zone || null } : {}),
     ...(member.injury_severity !== undefined ? { injury_severity: member.injury_severity || null } : {}),
     ...(member.gender || member.sexo
@@ -354,9 +478,12 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     birth_date: row.birth_date ? String(row.birth_date).slice(0, 10) : null,
     gender: row.gender || null,
     sexo: /mujer|fem|^\s*f\s*$/i.test(String(row.gender || row.sexo || '')) ? 'mujer' : 'hombre',
-    experience_level: row.experience_level || null,
+    experience_level: normalizeCloudExperienceLevel(row.experience_level) || row.experience_level || null,
+    nivel: row.experience_level ? experienceLevelToDisplayNivel(row.experience_level) : 'Intermedio',
     discipline: row.discipline || null,
     sub_goal: row.sub_goal || null,
+    objetivo:
+      subGoalToDisplayObjetivo(row.sub_goal, row.discipline) || 'Ganar masa muscular',
     injury_zone: row.injury_zone || null,
     injury_severity: row.injury_severity || null,
     coach_id: row.coach_id || null,
@@ -9678,7 +9805,12 @@ export async function saveMemberAthleticProfileToCloud({
   const patchPayload: Record<string, any> = {
     updated_at: nowIso,
     ...(birth_date !== undefined ? { birth_date: birth_date ? String(birth_date).slice(0, 10) : null } : {}),
-    ...(experience_level !== undefined ? { experience_level: experience_level || null } : {}),
+    ...(experience_level !== undefined
+      ? {
+          experience_level:
+            normalizeCloudExperienceLevel(experience_level) || experience_level || null,
+        }
+      : {}),
     ...(discipline !== undefined ? { discipline: discipline || null } : {}),
     ...(sub_goal !== undefined ? { sub_goal: sub_goal || null } : {}),
     ...(injury_zone !== undefined ? { injury_zone: injury_zone || 'none' } : {}),

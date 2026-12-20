@@ -12,6 +12,10 @@ import { normalizeMembershipPlans } from '../utils/memberEnrich';
 import ImagePickerField from './ImagePickerField';
 import FingerprintCaptureBox from './FingerprintCaptureBox';
 import { deleteNativeMemberFingerprint } from '../services/hardwareBridge';
+import {
+  normalizeCloudExperienceLevel,
+  normalizeCloudGoalFields,
+} from '../services/syncEngine';
 
 function createDraftMemberUuid() {
   try {
@@ -196,8 +200,11 @@ export default function MemberFormModal({
         huellaFormat,
         huellaPuertoUsb,
         sexo,
+        gender: sexo === 'mujer' ? 'mujer' : 'hombre',
         objetivo,
+        ...normalizeCloudGoalFields(undefined, undefined, objetivo),
         nivel,
+        experience_level: normalizeCloudExperienceLevel(undefined, nivel) || 'intermedio',
         estaturaCm:
           estaturaCm.trim() !== ''
             ? Math.min(250, Math.max(100, Math.round(Number(estaturaCm))))
@@ -387,6 +394,7 @@ export default function MemberFormModal({
               >
                 <option value="Ganar masa muscular">Ganar masa muscular</option>
                 <option value="Hipertrofia">Hipertrofia</option>
+                <option value="Recomposición">Recomposición</option>
                 <option value="Pérdida de grasa">Pérdida de grasa</option>
                 <option value="Fuerza">Fuerza</option>
                 <option value="Resistencia / Acondicionamiento">Resistencia / Acondicionamiento</option>

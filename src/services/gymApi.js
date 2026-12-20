@@ -571,6 +571,8 @@ export function saveMemberProfile(state, payload) {
             ? configuredPrices[payload.tarifaHabitual]
             : m.montoHabitualMXN,
         objetivo: payload.objetivo || m.objetivo,
+        ...(payload.discipline !== undefined ? { discipline: payload.discipline } : {}),
+        ...(payload.sub_goal !== undefined ? { sub_goal: payload.sub_goal } : {}),
         notasRecomendacion:
           typeof payload.notasRecomendacion === 'string'
             ? payload.notasRecomendacion.trim().slice(0, 300)
@@ -579,6 +581,12 @@ export function saveMemberProfile(state, payload) {
           payload.sexo === 'mujer' || payload.sexo === 'hombre'
             ? payload.sexo
             : m.sexo || 'hombre',
+        gender:
+          payload.gender === 'mujer' || payload.gender === 'hombre'
+            ? payload.gender
+            : payload.sexo === 'mujer' || payload.sexo === 'hombre'
+            ? payload.sexo
+            : m.gender || m.sexo || 'hombre',
         rutinaSemanal:
           payload.rutinaSemanal === null
             ? undefined
@@ -599,6 +607,9 @@ export function saveMemberProfile(state, payload) {
           ? appendRoutineHistoryEntry(m, payload.objetivo)
           : m.historialRutinas,
         nivel: payload.nivel || m.nivel,
+        ...(payload.experience_level !== undefined
+          ? { experience_level: payload.experience_level }
+          : {}),
         diasPorSemana:
           payload.diasPorSemana !== undefined
             ? Math.min(7, Math.max(1, Number(payload.diasPorSemana) || 5))
@@ -779,7 +790,10 @@ export function saveMemberProfile(state, payload) {
     ultimaVisita: 'Recién registrado',
     enPiso: false,
     objetivo: payload.objetivo || 'Ganar masa muscular',
+    ...(payload.discipline !== undefined ? { discipline: payload.discipline } : {}),
+    ...(payload.sub_goal !== undefined ? { sub_goal: payload.sub_goal } : {}),
     sexo: payload.sexo === 'mujer' ? 'mujer' : 'hombre',
+    gender: payload.sexo === 'mujer' ? 'mujer' : 'hombre',
     historialRutinas: [
       {
         mesNumero: 1,
@@ -788,6 +802,9 @@ export function saveMemberProfile(state, payload) {
       },
     ],
     nivel: payload.nivel || 'Intermedio',
+    ...(payload.experience_level !== undefined
+      ? { experience_level: payload.experience_level }
+      : {}),
     estaturaCm:
       payload.estaturaCm !== undefined && payload.estaturaCm !== '' && payload.estaturaCm !== null
         ? Math.min(250, Math.max(100, Math.round(Number(payload.estaturaCm))))

@@ -507,29 +507,122 @@ export function buildCurrentWeekStreakStrip({
 }
 
 export function normalizeCanonicalMuscleGroup(rawGroup = '', exerciseName = '') {
-  const txt = `${rawGroup} ${exerciseName}`
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-  if (txt.includes('pecho') || txt.includes('press banca') || txt.includes('peck')) return 'Pecho';
-  if (txt.includes('espalda') || txt.includes('jalon') || txt.includes('remo')) return 'Espalda';
-  if (txt.includes('pantorrilla') || txt.includes('gemelo')) return 'Pantorrilla';
-  if (txt.includes('gluteo') || txt.includes('hip thrust')) return 'Glúteo';
-  if (
-    txt.includes('pierna') ||
-    txt.includes('cuadricep') ||
-    txt.includes('femoral') ||
-    txt.includes('sentadilla') ||
-    txt.includes('hack') ||
-    txt.includes('prensa')
-  ) {
-    return 'Pierna';
-  }
-  if (txt.includes('hombro') || txt.includes('deltoide') || txt.includes('lateral')) return 'Hombro';
-  if (txt.includes('tricep')) return 'Tríceps';
-  if (txt.includes('bicep') || txt.includes('curl')) return 'Bíceps';
-  if (txt.includes('abdom') || txt.includes('crunch') || txt.includes('plancha')) return 'Abdomen';
-  if (txt.includes('brazo')) return 'Bíceps';
+  const norm = (val) =>
+    String(val || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+
+  const matchMuscle = (txt) => {
+    if (!txt) return '';
+    if (
+      txt.includes('femoral') ||
+      txt.includes('isquio') ||
+      txt.includes('curl femoral') ||
+      txt.includes('peso muerto rumano') ||
+      txt.includes('peso muerto para femoral')
+    ) {
+      return 'Femoral';
+    }
+    if (
+      txt.includes('cuadricep') ||
+      txt.includes('extension de cuadricep') ||
+      txt.includes('extensiones de pierna') ||
+      txt.includes('extension a 1 pierna') ||
+      txt.includes('sentadilla') ||
+      txt.includes('hack') ||
+      txt.includes('prensa') ||
+      txt.includes('desplante') ||
+      txt.includes('bulgaro') ||
+      txt.includes('sissy')
+    ) {
+      return 'Cuádriceps';
+    }
+    if (
+      txt.includes('hip thrust') ||
+      txt.includes('elevacion de pelvis') ||
+      txt.includes('patada para gluteo') ||
+      txt.includes('patada gluteo') ||
+      txt.includes('abductor') ||
+      txt.includes('gluteo')
+    ) {
+      return 'Glúteo';
+    }
+    if (txt.includes('aductor')) return 'Aductor';
+    if (txt.includes('pantorrilla') || txt.includes('gemelo') || txt.includes('talon')) {
+      return 'Pantorrilla';
+    }
+    if (
+      txt.includes('pecho') ||
+      txt.includes('press inclinado') ||
+      txt.includes('press horizontal') ||
+      txt.includes('press declinado') ||
+      txt.includes('press hammer') ||
+      txt.includes('press banca') ||
+      txt.includes('peck') ||
+      txt.includes('pec fly') ||
+      txt.includes('crossover') ||
+      txt.includes('cross over') ||
+      txt.includes('cristo') ||
+      txt.includes('lagartija')
+    ) {
+      return 'Pecho';
+    }
+    if (
+      txt.includes('espalda') ||
+      txt.includes('jalon') ||
+      txt.includes('remo') ||
+      txt.includes('dominada') ||
+      txt.includes('pull over') ||
+      txt.includes('pullover') ||
+      txt.includes('dorsal')
+    ) {
+      return 'Espalda';
+    }
+    if (
+      txt.includes('hombro') ||
+      txt.includes('militar') ||
+      txt.includes('lateral') ||
+      txt.includes('frontal') ||
+      txt.includes('posterior') ||
+      txt.includes('pajaro') ||
+      txt.includes('encogimiento') ||
+      txt.includes('trapecio') ||
+      txt.includes('deltoide')
+    ) {
+      return 'Hombro';
+    }
+    if (txt.includes('bicep') || txt.includes('curl') || txt.includes('predicador') || txt.includes('martillo')) {
+      return 'Bíceps';
+    }
+    if (
+      txt.includes('tricep') ||
+      txt.includes('copa') ||
+      txt.includes('frances') ||
+      txt.includes('fondo') ||
+      txt.includes('patada de tricep') ||
+      txt.includes('patada para tricep') ||
+      txt.includes('extension de cuerda') ||
+      txt.includes('extension con cuerda')
+    ) {
+      return 'Tríceps';
+    }
+    if (txt.includes('abdom') || txt.includes('crunch') || txt.includes('plancha') || txt.includes('core')) {
+      return 'Core';
+    }
+    return '';
+  };
+
+  const cleanEx = norm(exerciseName);
+  const fromExercise = matchMuscle(cleanEx);
+  if (fromExercise) return fromExercise;
+
+  const cleanGroup = norm(rawGroup);
+  if (cleanGroup.includes('pierna')) return 'Pierna';
+  const fromGroup = matchMuscle(cleanGroup);
+  if (fromGroup) return fromGroup;
+  if (cleanGroup.includes('brazo')) return 'Bíceps';
   return rawGroup || 'General';
 }
 
