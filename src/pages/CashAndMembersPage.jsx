@@ -1084,34 +1084,34 @@ export default function CashAndMembersPage({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
             <button
               type="button"
               onClick={() => {
                 setEditingMember(null);
                 setShowMemberModal(true);
               }}
-              className="min-h-[58px] w-full flex items-center justify-center gap-2.5 rounded-xl bg-[#E10600] px-5 py-3.5 text-sm sm:text-base font-black text-white shadow-sm hover:bg-red-700 active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[46px] w-full flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary,#E10600)] px-4 py-2.5 text-xs sm:text-sm font-black text-white shadow-sm hover:brightness-110 active:scale-[0.99] transition cursor-pointer"
             >
-              <UserPlus className="h-5 w-5 shrink-0" />
-              <span>+ Nuevo Socio (Alta Rápida)</span>
+              <UserPlus className="h-4 w-4 shrink-0" />
+              <span>Nuevo Socio (Alta Rápida)</span>
             </button>
 
             <button
               type="button"
               onClick={() => onGoToCash?.()}
-              className="min-h-[58px] w-full flex items-center justify-center gap-2.5 rounded-xl bg-zinc-950 px-5 py-3.5 text-sm sm:text-base font-black text-white hover:bg-zinc-800 active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[46px] w-full flex items-center justify-center gap-2 rounded-xl bg-zinc-950 px-4 py-2.5 text-xs sm:text-sm font-black text-white hover:bg-zinc-800 active:scale-[0.99] transition cursor-pointer"
             >
-              <DollarSign className="h-5 w-5 text-[#E10600] shrink-0" />
-              <span>$ Cobrar Membresía / Producto</span>
+              <DollarSign className="h-4 w-4 text-zinc-300 shrink-0" />
+              <span>Cobrar Membresía / Producto</span>
             </button>
 
             <button
               type="button"
               onClick={() => onQuickOpenDoor?.()}
-              className="min-h-[58px] w-full flex items-center justify-center gap-2.5 rounded-xl border border-zinc-300 bg-white px-5 py-3.5 text-sm sm:text-base font-black text-zinc-900 hover:border-zinc-950 hover:bg-slate-50 active:scale-[0.99] transition cursor-pointer"
+              className="min-h-[46px] w-full flex items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs sm:text-sm font-black text-zinc-900 hover:border-zinc-950 hover:bg-slate-50 active:scale-[0.99] transition cursor-pointer"
             >
-              <DoorOpen className="h-5 w-5 text-[#E10600] shrink-0" />
+              <DoorOpen className="h-4 w-4 text-zinc-700 shrink-0" />
               <span>Abrir Torniquete (Paso Manual)</span>
             </button>
           </div>
@@ -1584,10 +1584,10 @@ export default function CashAndMembersPage({
                                 e.stopPropagation();
                                 openInlineCharge(m);
                               }}
-                              className={`flex-1 sm:flex-initial min-h-[40px] whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black transition cursor-pointer disabled:opacity-40 ${
+                              className={`flex-1 sm:flex-initial min-h-[40px] whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-40 ${
                                 isChargingThis
-                                  ? 'bg-zinc-950 text-white'
-                                  : 'bg-[#E10600] text-white hover:bg-red-700'
+                                  ? 'border-zinc-950 bg-zinc-950 text-white'
+                                  : 'border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-900 hover:text-white hover:border-zinc-900'
                               }`}
                             >
                               <CreditCard className="h-3.5 w-3.5" />
@@ -1809,6 +1809,12 @@ export default function CashAndMembersPage({
                             : Number(m.diasRestantes) === 1
                             ? 'Vence mañana'
                             : `Vence en ${m.diasRestantes}d`;
+                        const radarMeta = [
+                          m.plan || m.tarifaHabitual || m.tipoPlan,
+                          m.telefono || m.phone,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
                         return (
                           <div
                             key={`radar-${collectionRadarTab}-${m.id}`}
@@ -1819,9 +1825,11 @@ export default function CashAndMembersPage({
                                 <span className="text-xs sm:text-sm font-black text-zinc-900 truncate">
                                   {m.nombre}
                                 </span>
-                                <span className="font-mono text-[10px] font-bold text-zinc-500">
-                                  {m.id}
-                                </span>
+                                {radarMeta && (
+                                  <span className="text-[11px] font-semibold text-zinc-500 truncate">
+                                    · {radarMeta}
+                                  </span>
+                                )}
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                                 <span
@@ -1914,7 +1922,10 @@ export default function CashAndMembersPage({
                     const timeStr =
                       log?.hora ||
                       (log?.timestamp ? getMexicoDateTimeParts(log.timestamp).hora : '');
-                    const methodStr = log?.metodo || log?.method || 'Puerta';
+                    const rawMethod = String(log?.metodo || log?.method || 'Puerta');
+                    const methodStr = /DigitalPersona|U\.are\.U|4500/i.test(rawMethod)
+                      ? 'Huella · Biométrico'
+                      : rawMethod;
                     return (
                       <div
                         key={log?.id || `live-acc-${idx}`}

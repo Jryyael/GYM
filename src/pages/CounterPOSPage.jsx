@@ -57,6 +57,7 @@ export default function CounterPOSPage({
 }) {
   const [confirmDeleteProdId, setConfirmDeleteProdId] = useState(null);
   const [deletingProdId, setDeletingProdId] = useState(null);
+  const [editCatalogMode, setEditCatalogMode] = useState(false);
   const [posTab, setPosTab] = useState(initialPosTab || 'ventas');
   const [movFilter, setMovFilter] = useState('Todos');
   const [movSearch, setMovSearch] = useState('');
@@ -579,17 +580,34 @@ export default function CounterPOSPage({
 
           <div className="flex flex-wrap items-center gap-1.5">
             {isAdmin && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingProduct(null);
-                  setShowProductModal(true);
-                }}
-                className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg bg-[#E10600] px-2.5 py-1 text-xs font-bold text-white hover:bg-red-700 cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Nuevo Producto
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditCatalogMode((prev) => !prev);
+                    setConfirmDeleteProdId(null);
+                  }}
+                  className={`w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                    editCatalogMode
+                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-500 hover:text-zinc-900'
+                  }`}
+                >
+                  <Pencil className="h-3 w-3" />
+                  {editCatalogMode ? 'Listo' : 'Editar catálogo'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProduct(null);
+                    setShowProductModal(true);
+                  }}
+                  className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg bg-[#E10600] px-2.5 py-1 text-xs font-bold text-white hover:bg-red-700 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Nuevo Producto
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1237,17 +1255,34 @@ export default function CounterPOSPage({
               )}
             </div>
             {isAdmin && hideSubTabs && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingProduct(null);
-                  setShowProductModal(true);
-                }}
-                className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-xs font-bold text-zinc-900 hover:border-zinc-950 transition cursor-pointer shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5 text-[#E10600]" />
-                <span>Nuevo Producto</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditCatalogMode((prev) => !prev);
+                    setConfirmDeleteProdId(null);
+                  }}
+                  className={`whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-bold transition cursor-pointer shrink-0 ${
+                    editCatalogMode
+                      ? 'border-zinc-900 bg-zinc-900 text-white'
+                      : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-500 hover:text-zinc-900'
+                  }`}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span>{editCatalogMode ? 'Listo' : 'Editar catálogo'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProduct(null);
+                    setShowProductModal(true);
+                  }}
+                  className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-xs font-bold text-zinc-900 hover:border-zinc-950 transition cursor-pointer shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5 text-[#E10600]" />
+                  <span>Nuevo Producto</span>
+                </button>
+              </div>
             )}
             {scanFlashMsg && (
               <div
@@ -1288,11 +1323,11 @@ export default function CounterPOSPage({
                     outOfStock
                       ? 'border-zinc-200 opacity-55'
                       : isLow
-                      ? 'border-amber-400 hover:border-[#E10600]'
-                      : 'border-zinc-200 hover:border-[#E10600]'
+                      ? 'border-amber-400 hover:border-zinc-400'
+                      : 'border-zinc-200 hover:border-zinc-400'
                   }`}
                 >
-                  {isAdmin && (
+                  {isAdmin && editCatalogMode && (
                     <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1">
                       <button
                         type="button"
@@ -1358,7 +1393,7 @@ export default function CounterPOSPage({
                       e.stopPropagation();
                       addToCart(p);
                     }}
-                    className={`w-full h-full p-2.5 flex flex-col justify-between gap-2 text-left rounded-xl ${
+                    className={`group w-full h-full p-2.5 flex flex-col justify-between gap-2 text-left rounded-xl ${
                       outOfStock ? 'cursor-not-allowed' : 'cursor-pointer'
                     }`}
                   >
@@ -1399,7 +1434,7 @@ export default function CounterPOSPage({
                         </div>
                       </div>
 
-                      <span className="inline-flex items-center justify-center rounded-xl bg-[#E10600] px-3 py-1.5 text-xs font-black text-white">
+                      <span className="inline-flex items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-bold text-zinc-900 transition group-hover:border-[var(--brand-primary,#E10600)] group-hover:bg-[var(--brand-primary,#E10600)] group-hover:text-white">
                         <Plus className="h-3.5 w-3.5 mr-1" /> Agregar
                       </span>
                     </div>
