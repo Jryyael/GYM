@@ -1785,6 +1785,7 @@ export default function MemberPortalPage({
   const [weightMessage, setWeightMessage] = useState('');
   const [weightError, setWeightError] = useState('');
   const [isSavingWeight, setIsSavingWeight] = useState(false);
+  const [showMeasurementsForm, setShowMeasurementsForm] = useState(false);
 
   // Buzón de Quejas y Sugerencias (solo socios, sin reporte de máquinas)
   const [feedbackCategory, setFeedbackCategory] = useState('Sugerencia');
@@ -7313,27 +7314,31 @@ export default function MemberPortalPage({
                   className={`rounded-3xl border p-5 sm:p-6 space-y-4 shadow-xl relative overflow-hidden ${
                     activeVipSkinTheme
                       ? activeVipSkinTheme.cardClass
-                      : 'border-white/[0.08] bg-gradient-to-br from-zinc-900 via-[#111114] to-[#0A0A0C]'
+                      : 'border-white/10 bg-zinc-950/90'
                   }`}
                 >
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -top-16 -right-16 h-44 w-44 rounded-full bg-[#E10600]/[0.08] blur-3xl"
+                    className="pointer-events-none absolute -top-12 -right-12 h-48 w-48 rounded-full opacity-20 blur-3xl"
+                    style={{
+                      background:
+                        'radial-gradient(circle at center, var(--brand-primary, #E10600) 0%, transparent 70%)',
+                    }}
                   />
                   <div className="relative space-y-1.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+                    <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-400">
                       ENTRENAMIENTO DE HOY · {todayReadable}
                     </div>
-                    <h1 className="text-2xl sm:text-[26px] font-black tracking-tight text-white leading-tight">
+                    <h1 className="text-[26px] sm:text-[30px] font-black tracking-tight text-white leading-[1.08]">
                       {heroFocusTitle}
                     </h1>
-                    <p className="text-xs font-medium text-zinc-400">{heroProgressText}</p>
+                    <p className="text-xs font-medium text-zinc-400/90">{heroProgressText}</p>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => setActiveTab('rutinas')}
-                    className="relative w-full rounded-full bg-white text-zinc-950 font-semibold py-3.5 text-sm tracking-tight active:scale-[0.98] transition-all inline-flex items-center justify-center gap-2 hover:bg-zinc-100 shadow-lg cursor-pointer"
+                    className="relative w-full rounded-full bg-white text-zinc-950 font-bold py-3.5 text-sm tracking-tight active:scale-[0.98] transition-transform inline-flex items-center justify-center gap-2 hover:bg-zinc-100 shadow-lg cursor-pointer"
                   >
                     <span>Mi entrenamiento</span>
                     <ArrowRight className="h-4 w-4 shrink-0" />
@@ -7449,33 +7454,35 @@ export default function MemberPortalPage({
               </section>
             )}
 
-            {/* Frase del día (bloque editorial discreto y fino) */}
+            {/* Frase del día (bloque editorial discreto y compacto) */}
             {dailyQuote && (() => {
               const rawAuthor = String(dailyQuote.autor || '').trim();
               const cleanAuthor = /^(?:j\$o|black\s*horse)$/i.test(rawAuthor)
                 ? tenantBrandName
                 : rawAuthor;
               return (
-                <section className="rounded-2xl border border-white/[0.06] bg-white/[0.025] px-4 py-3.5 flex items-start justify-between gap-3">
-                  <div className="space-y-1 min-w-0">
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+                <section className="rounded-xl border border-white/[0.06] border-l-2 border-l-[var(--brand-primary,#E10600)] bg-white/[0.025] px-3.5 py-2 flex items-center justify-between gap-2.5">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-[9px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
                       Frase del día
                     </div>
-                    <p className="text-sm font-medium leading-snug text-zinc-100">
+                    <p className="text-xs sm:text-sm font-medium leading-snug text-zinc-100">
                       &ldquo;{dailyQuote.texto}&rdquo;
+                      {cleanAuthor && (
+                        <span className="ml-1.5 text-[10px] font-normal text-zinc-500">
+                          — {cleanAuthor}
+                        </span>
+                      )}
                     </p>
-                    {cleanAuthor && (
-                      <div className="text-[11px] text-zinc-500">— {cleanAuthor}</div>
-                    )}
                   </div>
                   <button
                     type="button"
                     aria-label="Cambiar frase motivacional"
                     onClick={() => setQuoteOffset((prev) => prev + 1)}
-                    className="shrink-0 h-8 w-8 inline-flex items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
+                    className="shrink-0 h-7 w-7 inline-flex items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white transition cursor-pointer"
                     title="Ver otra frase"
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
+                    <RefreshCw className="h-3 w-3" />
                   </button>
                 </section>
               );
@@ -8046,21 +8053,21 @@ export default function MemberPortalPage({
                     type="button"
                     aria-expanded={isPlanCardExpanded}
                     onClick={() => setIsPlanCardExpanded((prev) => !prev)}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition cursor-pointer"
+                    className="w-full py-2.5 px-3.5 flex items-center justify-between gap-2.5 text-left hover:bg-white/[0.02] transition cursor-pointer"
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-bold text-white truncate">
+                    <div className="min-w-0 flex items-center gap-2 truncate">
+                      <span className="text-xs font-bold text-white truncate">
                         {planTitleDisplay}
-                      </div>
-                      <div className="text-[11px] text-zinc-400 truncate">
-                        {nivelLabelDisplay} · {enfoqueLabelDisplay}
+                      </span>
+                      <span className="text-[11px] text-zinc-400 truncate shrink-0">
+                        · {nivelLabelDisplay} · {enfoqueLabelDisplay}
                         {coachRequestCooldown.isLocked ? ' · Solicitud activa' : ''}
-                      </div>
+                      </span>
                     </div>
-                    <div className="shrink-0 flex items-center gap-1.5 text-zinc-400">
+                    <div className="shrink-0 flex items-center gap-1 text-zinc-400">
                       <span className="text-[11px] font-medium">Detalles</span>
                       <ChevronDown
-                        className={`h-4 w-4 transition-transform duration-200 ${
+                        className={`h-3.5 w-3.5 transition-transform duration-200 ${
                           isPlanCardExpanded ? 'rotate-180 text-white' : ''
                         }`}
                       />
@@ -8595,7 +8602,7 @@ export default function MemberPortalPage({
                         onClick={() => setMissedWorkoutChoice('seguir')}
                         className={`rounded-full border py-2 px-3 text-xs text-center truncate transition cursor-pointer ${
                           missedWorkoutChoice === 'seguir'
-                            ? 'bg-white/12 border-white/30 text-white font-semibold'
+                            ? 'bg-[var(--brand-primary,#DC2626)] border-[var(--brand-primary,#DC2626)] text-white font-semibold shadow-sm'
                             : 'bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
@@ -8656,26 +8663,25 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
-                  {/* Barra de progreso del entrenamiento de hoy */}
+                  {/* Barra de progreso integrada del entrenamiento de hoy */}
                   {activeExercises.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                        <span>Progreso de la sesión</span>
-                        <span className="font-semibold text-white tabular-nums">
-                          {doneCount}/{activeExercises.length}
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-[#DC2626] transition-all"
-                          style={{
-                            width: `${Math.min(
-                              100,
-                              Math.round((doneCount / Math.max(1, activeExercises.length)) * 100)
-                            )}%`,
-                          }}
-                        />
-                      </div>
+                    <div
+                      role="progressbar"
+                      aria-label="Progreso de la sesión"
+                      aria-valuenow={doneCount}
+                      aria-valuemin={0}
+                      aria-valuemax={activeExercises.length}
+                      className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden"
+                    >
+                      <div
+                        className="h-full rounded-full bg-[var(--brand-primary,#DC2626)] transition-all duration-300"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round((doneCount / Math.max(1, activeExercises.length)) * 100)
+                          )}%`,
+                        }}
+                      />
                     </div>
                   )}
 
@@ -8694,15 +8700,27 @@ export default function MemberPortalPage({
                       recommendedRestSecs >= 60 && recommendedRestSecs % 60 === 0
                         ? `${recommendedRestSecs / 60} min`
                         : `${recommendedRestSecs}s`;
+                    const isRestRunning =
+                      restTimerEndTs !== null && activeTimerState?.mode !== 'warmup';
                     return (
                       <div className="space-y-2 pt-0.5">
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() => startRestTimer(recommendedRestSecs, 'rest', 'Descanso')}
-                            className="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full bg-[#DC2626] px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-red-700 transition cursor-pointer shadow-sm"
+                            className={`flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs font-semibold text-white transition cursor-pointer shadow-sm active:scale-[0.98] ${
+                              isRestRunning
+                                ? 'bg-[var(--brand-primary,#DC2626)] border border-[var(--brand-primary,#DC2626)] hover:opacity-95'
+                                : 'bg-zinc-900/90 border border-[var(--brand-primary,#DC2626)]/40 hover:bg-zinc-800/90'
+                            }`}
                           >
-                            <Play className="h-3.5 w-3.5 shrink-0 fill-white" />
+                            <Play
+                              className={`h-3.5 w-3.5 shrink-0 fill-current ${
+                                isRestRunning
+                                  ? 'text-white'
+                                  : 'text-[var(--brand-primary,#DC2626)]'
+                              }`}
+                            />
                             <span className="truncate">Descanso recomendado ({recLabel})</span>
                           </button>
 
@@ -8974,6 +8992,13 @@ export default function MemberPortalPage({
                               </React.Fragment>
                             ));
                           };
+                          const shortInjuryWarning = (() => {
+                            const rawWarn = String(ex?.injuryWarning || '').trim();
+                            if (!rawWarn) return '';
+                            const m = rawWarn.match(/Precauci[oó]n\s+por\s+lesi[oó]n\s+en\s+([^·]+)/i);
+                            if (m?.[1]) return `⚠ Precaución · ${m[1].trim()}`;
+                            return rawWarn.replace(/^[🔴🟠🟡⚠\s]+/, '⚠ ');
+                          })();
                           return (
                             <div
                               key={key}
@@ -8981,7 +9006,7 @@ export default function MemberPortalPage({
                                 hasVsSeries ? 'border-l-4 border-l-[#DC2626]' : ''
                               } ${
                                 isDone
-                                  ? 'border-emerald-500/35 bg-[#0E1412] opacity-85 text-white'
+                                  ? 'border-emerald-500/35 bg-[#0D1311]/90 opacity-80 text-zinc-200'
                                   : isSkipped
                                   ? 'border-amber-500/40 bg-amber-950/20 text-zinc-100'
                                   : 'border-white/[0.07] bg-[#101013] text-zinc-100'
@@ -9013,6 +9038,14 @@ export default function MemberPortalPage({
                                   <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-white/10 bg-white/[0.03] text-amber-300">
                                     {shortEquipment}
                                   </span>
+                                  {shortInjuryWarning && (
+                                    <span
+                                      title={ex.injuryWarning}
+                                      className="max-w-[200px] truncate inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full border border-red-500/40 bg-red-500/10 text-red-300"
+                                    >
+                                      {shortInjuryWarning}
+                                    </span>
+                                  )}
                                   {isMaintenanceMachine && (
                                     <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-500/50 bg-amber-950/60 text-amber-300">
                                       Equipo en mantenimiento
@@ -9066,13 +9099,11 @@ export default function MemberPortalPage({
                                   {displayRest > 0 ? ` · ${displayRest}s desc.` : ''}
                                 </div>
                                 {ex?.injuryBadge && (
-                                  <div className="text-[11px] font-semibold text-amber-300 whitespace-normal">
+                                  <div
+                                    title={ex.injuryBadge}
+                                    className="text-[11px] font-semibold text-amber-300 truncate"
+                                  >
                                     {ex.injuryBadge}
-                                  </div>
-                                )}
-                                {ex?.injuryWarning && (
-                                  <div className="text-[11px] font-bold text-red-300 whitespace-normal">
-                                    {ex.injuryWarning}
                                   </div>
                                 )}
                                 {showCoachNote && (
@@ -9242,7 +9273,7 @@ export default function MemberPortalPage({
                                                     part.name
                                                   )
                                                 }
-                                                className="shrink-0 rounded-full border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-semibold text-white hover:border-[#DC2626] hover:bg-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                                className="shrink-0 rounded-lg border border-white/10 bg-transparent px-2.5 py-1 text-[10px] font-semibold text-zinc-400 hover:border-white/25 hover:bg-white/[0.05] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
                                               >
                                                 {savingLoadUid === partUidKey ? '...' : 'Guardar'}
                                               </button>
@@ -9357,7 +9388,7 @@ export default function MemberPortalPage({
                                           onClick={() =>
                                             handleSaveExerciseLoad(ex, key, canonicalMuscle)
                                           }
-                                          className="shrink-0 rounded-full border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-semibold text-white hover:border-[#DC2626] hover:bg-[#DC2626] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                                          className="shrink-0 rounded-lg border border-white/10 bg-transparent px-2.5 py-1 text-[10px] font-semibold text-zinc-400 hover:border-white/25 hover:bg-white/[0.05] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
                                         >
                                           {savingLoadUid === key ? '...' : 'Guardar'}
                                         </button>
@@ -9375,8 +9406,8 @@ export default function MemberPortalPage({
                                     exerciseButtonsDisabled
                                       ? 'opacity-45 cursor-not-allowed bg-white/[0.04] text-zinc-500 border border-white/[0.06]'
                                       : isDone
-                                      ? 'bg-[#DC2626] text-white cursor-pointer'
-                                      : 'bg-white text-zinc-950 hover:bg-zinc-200 cursor-pointer'
+                                      ? 'border border-emerald-500/45 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 cursor-pointer'
+                                      : 'bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] cursor-pointer shadow-xs'
                                   }`}
                                 >
                                   ✓ Hecho
@@ -9717,6 +9748,22 @@ export default function MemberPortalPage({
                     )}
                   </div>
 
+                  <button
+                    type="button"
+                    aria-expanded={showMeasurementsForm}
+                    onClick={() => setShowMeasurementsForm((prev) => !prev)}
+                    className="w-full inline-flex items-center justify-between gap-2 rounded-2xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-2.5 text-xs font-bold text-white transition cursor-pointer"
+                  >
+                    <span>
+                      {showMeasurementsForm ? 'Cerrar' : '+ Actualizar medidas'}
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 text-zinc-400 transition-transform duration-200 ${
+                        showMeasurementsForm ? 'rotate-180 text-white' : ''
+                      }`}
+                    />
+                  </button>
+
                   {weightError && (
                     <div className="rounded-xl border border-red-500/60 bg-red-950/60 p-2.5 text-xs font-semibold text-red-200">
                       {weightError}
@@ -9728,6 +9775,7 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
+                  {showMeasurementsForm && (
                   <form onSubmit={handleSaveWeight} className="space-y-3">
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                       <div>
@@ -9910,6 +9958,7 @@ export default function MemberPortalPage({
                       {isSavingWeight ? 'Guardando medidas...' : 'Guardar medidas'}
                     </button>
                   </form>
+                  )}
 
                   {/* Gráfica de evolución de peso (#DC2626) */}
                   <div className="pt-2 border-t border-zinc-800 space-y-2">

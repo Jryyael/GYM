@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, RotateCcw, Timer } from 'lucide-react';
+import { Flame, Play, RotateCcw, Timer } from 'lucide-react';
 import { COACH_OSVALDO_WARMUP_NOTICE } from '../utils/exerciseCatalog';
 
 function resolveContextualWarmupText(
@@ -120,9 +120,10 @@ export default function CoachWarmupBanner({
             <button
               type="button"
               onClick={() => onStartWarmupTimer(180)}
-              className="shrink-0 whitespace-nowrap rounded-xl bg-[#DC2626] px-3 py-2 text-xs font-black text-white hover:bg-red-700 shadow-xs transition cursor-pointer"
+              className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 border border-white/15 px-3 py-2 text-xs font-bold text-white hover:bg-zinc-800 active:scale-[0.98] shadow-xs transition cursor-pointer"
             >
-              Iniciar 3:00
+              <Play className="h-3 w-3 shrink-0 text-[var(--brand-primary,#DC2626)] fill-current" />
+              <span>Iniciar 3:00</span>
             </button>
           )}
         </div>
