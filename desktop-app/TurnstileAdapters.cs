@@ -28,11 +28,8 @@ namespace JsoRecepcion
         public Task<SerialPulseResult> OpenGateAsync(string portOverride, int baudRate, int pulseMs, string serialCommand)
         {
             string targetPortCfg = string.IsNullOrWhiteSpace(portOverride) ? defaultConfiguredPort : portOverride;
-            return Task.Run(() =>
-            {
-                string resolvedPort = TurnstileSerialService.ResolveComPort(targetPortCfg);
-                return TurnstileSerialService.OpenTurnstile(resolvedPort, baudRate, pulseMs, serialCommand);
-            });
+            string resolvedPort = TurnstileSerialService.ResolveComPort(targetPortCfg);
+            return TurnstileSerialService.OpenTurnstileAsync(resolvedPort, baudRate, pulseMs, serialCommand);
         }
 
         public object ProbeHealth()

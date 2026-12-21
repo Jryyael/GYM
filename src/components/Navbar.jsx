@@ -260,6 +260,9 @@ export default function Navbar({
   const hasWebViewBridge = isNativeWebView2() || Boolean(liveNativeHw?.nativeApp);
   const hasHardwareBridgeActive = hasWebViewBridge || (canUseHardwareBridge && localBridgeOnline);
 
+  const nativeFpState = String(liveNativeHw?.fingerprintState || '').toUpperCase();
+  const nativeTurnState = String(liveNativeHw?.turnstileState || '').toUpperCase();
+
   const usbReader = gymConfig?.usbReader || {
     puerto: 'DigitalPersona U.are.U 4500',
     conectado: false,
@@ -268,8 +271,10 @@ export default function Navbar({
     canUseHardwareBridge &&
     hasHardwareBridgeActive &&
     (hasWebViewBridge
-      ? liveNativeHw && typeof liveNativeHw.fingerprintConnected === 'boolean'
-        ? liveNativeHw.fingerprintConnected || Boolean(liveNativeHw.nativeApp)
+      ? nativeFpState
+        ? nativeFpState === 'ONLINE'
+        : liveNativeHw && typeof liveNativeHw.fingerprintConnected === 'boolean'
+        ? liveNativeHw.fingerprintConnected
         : true
       : Boolean(usbReader.conectado));
 
@@ -286,15 +291,23 @@ export default function Navbar({
     return () => clearTimeout(timer);
   }, [rawFpOccupied]);
 
+  const isFpRecovering = Boolean(
+    canUseHardwareBridge &&
+      hasHardwareBridgeActive &&
+      (nativeFpState === 'RECOVERING' ||
+        fingerprintState?.reconnecting ||
+        fingerprintState?.restartPending)
+  );
+
   const [debouncedFpDisconnected, setDebouncedFpDisconnected] = useState(false);
   useEffect(() => {
-    if (!canUseHardwareBridge || usbConnected) {
+    if (!canUseHardwareBridge || usbConnected || isFpRecovering) {
       setDebouncedFpDisconnected(false);
       return undefined;
     }
     const timer = setTimeout(() => setDebouncedFpDisconnected(true), 1500);
     return () => clearTimeout(timer);
-  }, [canUseHardwareBridge, usbConnected]);
+  }, [canUseHardwareBridge, usbConnected, isFpRecovering]);
 
   const [debouncedTurnDisconnected, setDebouncedTurnDisconnected] = useState(false);
   const turnstileUsb = gymConfig?.turnstileUsb || {};
@@ -302,26 +315,35 @@ export default function Navbar({
   const turnConnected =
     canUseHardwareBridge &&
     hasHardwareBridgeActive &&
-    (liveNativeHw && typeof liveNativeHw.turnstileConnected === 'boolean'
+    (nativeTurnState
+      ? nativeTurnState === 'ONLINE'
+      : liveNativeHw && typeof liveNativeHw.turnstileConnected === 'boolean'
       ? liveNativeHw.turnstileConnected
       : rawTurnConnected);
+  const isTurnRecovering = Boolean(
+    canUseHardwareBridge && hasHardwareBridgeActive && nativeTurnState === 'RECOVERING'
+  );
   useEffect(() => {
-    if (!canUseHardwareBridge || turnConnected) {
+    if (!canUseHardwareBridge || turnConnected || isTurnRecovering) {
       setDebouncedTurnDisconnected(false);
       return undefined;
     }
     const timer = setTimeout(() => setDebouncedTurnDisconnected(true), 1500);
     return () => clearTimeout(timer);
-  }, [canUseHardwareBridge, turnConnected]);
+  }, [canUseHardwareBridge, turnConnected, isTurnRecovering]);
   const hardwareNotDetected = canUseHardwareBridge && !hasHardwareBridgeActive;
   const usbLabel = hardwareNotDetected
     ? 'Hardware local no detectado en este equipo'
+    : isFpRecovering
+    ? 'USB: Reconectando...'
     : usbConnected
     ? `USB: ${liveNativeHw?.readerLabel || 'DigitalPersona U.are.U 4500'} ✓`
     : 'USB: Desconectado';
 
   const turnLabel = hardwareNotDetected
     ? 'Hardware local no detectado en este equipo'
+    : isTurnRecovering
+    ? `Torniquete: ${liveNativeHw?.detectedComPort || liveNativeHw?.defaultPort || 'COM'} reconectando...`
     : liveNativeHw && typeof liveNativeHw.turnstileConnected === 'boolean'
     ? liveNativeHw.turnstileConnected
       ? `Torniquete: ${liveNativeHw.detectedComPort || liveNativeHw.defaultPort || turnstileUsb.puerto || 'USB CH340'} ✓`
@@ -362,24 +384,32 @@ export default function Navbar({
       id: 'fingerprint',
       label: 'Lector de Huella',
       connected: usbConnected,
+      recovering: isFpRecovering,
+      disconnectedAlert: nativeFpState === 'DISCONNECTED' || debouncedFpDisconnected,
       icon: Fingerprint,
     },
     {
       id: 'turnstile',
       label: 'Torniquete COM',
       connected: turnConnected,
+      recovering: isTurnRecovering,
+      disconnectedAlert: nativeTurnState === 'DISCONNECTED' || debouncedTurnDisconnected,
       icon: DoorOpen,
     },
     {
       id: 'scanner',
       label: 'Pistola Escáner',
       connected: scannerConnected,
+      recovering: false,
+      disconnectedAlert: false,
       icon: Barcode,
     },
     {
       id: 'printer',
       label: 'Impresora de Tickets',
       connected: printerConnected,
+      recovering: false,
+      disconnectedAlert: false,
       icon: Printer,
     },
   ];
@@ -638,7 +668,15 @@ export default function Navbar({
                   setShowSystemMenu((prev) => !prev);
                 }}
                 title={`${peripheralItems
-                  .map((hw) => `${hw.label}: ${hw.connected ? 'Conectado' : 'Desconectado'}`)
+                  .map((hw) =>
+                    `${hw.label}: ${
+                      hw.recovering
+                        ? 'Reconectando...'
+                        : hw.connected
+                        ? 'Conectado'
+                        : 'Desconectado'
+                    }`
+                  )
                   .join(' · ')} · ${syncStatusLabel} (Clic para diagnóstico)`}
                 className={`whitespace-nowrap inline-flex items-center gap-2 rounded-xl border px-2.5 h-9 text-[11px] font-bold transition cursor-pointer ${
                   debouncedFpOccupied
@@ -658,29 +696,46 @@ export default function Navbar({
                         ? 'Escáner'
                         : 'Ticket';
                     const isOcc = hw.id === 'fingerprint' && debouncedFpOccupied;
+                    const isRec = !isOcc && Boolean(hw.recovering);
+                    const isDiscAlert = !isOcc && !isRec && !hw.connected && Boolean(hw.disconnectedAlert);
                     const dotColor = isOcc
                       ? 'bg-[#E10600] animate-pulse'
+                      : isRec
+                      ? 'bg-amber-400 animate-pulse'
                       : hw.connected
                       ? 'bg-emerald-400'
+                      : isDiscAlert
+                      ? 'bg-[#E10600]'
                       : 'bg-zinc-500';
+                    const statusTooltip = isOcc
+                      ? 'Ocupado'
+                      : isRec
+                      ? 'Reconectando...'
+                      : hw.connected
+                      ? 'Conectado'
+                      : 'Desconectado';
                     return (
                       <span
                         key={`top-hw-${hw.id}`}
                         className="inline-flex items-center gap-1"
-                        title={`${hw.label}: ${isOcc ? 'Ocupado' : hw.connected ? 'Conectado' : 'Desconectado'}`}
+                        title={`${hw.label}: ${statusTooltip}`}
                       >
                         <HwIcon
                           className={`h-3.5 w-3.5 shrink-0 ${
                             isOcc
                               ? 'text-[#E10600]'
+                              : isRec
+                              ? 'text-amber-300'
                               : hw.connected
                               ? 'text-zinc-100'
+                              : isDiscAlert
+                              ? 'text-red-400'
                               : 'text-zinc-500'
                           }`}
                         />
                         <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${dotColor}`} />
                         <span className="hidden 2xl:inline text-[10px] font-bold text-zinc-300">
-                          {shortLabel}
+                          {isRec ? 'Reconectando...' : shortLabel}
                         </span>
                       </span>
                     );
@@ -832,6 +887,8 @@ export default function Navbar({
                                       ? usbLabel
                                       : hw.id === 'turnstile'
                                       ? turnLabel
+                                      : hw.recovering
+                                      ? 'Reconectando...'
                                       : hw.connected
                                       ? 'Conectado'
                                       : 'Desconectado';
@@ -846,7 +903,9 @@ export default function Navbar({
                                       </span>
                                       <span
                                         className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
-                                          hw.connected
+                                          hw.recovering
+                                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                            : hw.connected
                                             ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                             : 'bg-red-50 text-red-700 border-red-200'
                                         }`}

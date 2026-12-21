@@ -5,6 +5,7 @@ using System.Linq;
 using System.Management;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace JsoRecepcion
 {
@@ -215,6 +216,11 @@ namespace JsoRecepcion
 
         public static SerialPulseResult OpenTurnstile(string portName, int baudRate = 9600, int pulseMs = 350, string command = "OPEN")
         {
+            return OpenTurnstileAsync(portName, baudRate, pulseMs, command).GetAwaiter().GetResult();
+        }
+
+        public static async Task<SerialPulseResult> OpenTurnstileAsync(string portName, int baudRate = 9600, int pulseMs = 350, string command = "OPEN")
+        {
             string targetPort = ResolveComPort(portName);
             if (string.IsNullOrWhiteSpace(targetPort))
             {
@@ -256,7 +262,7 @@ namespace JsoRecepcion
                         port.Write(safeCmd + "\r\n");
                     }
 
-                    Thread.Sleep(safePulse);
+                    await Task.Delay(safePulse).ConfigureAwait(false);
                     port.DtrEnable = false;
                     port.RtsEnable = false;
                     if (port.IsOpen)

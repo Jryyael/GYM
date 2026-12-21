@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -31,6 +32,22 @@ namespace JsoRecepcion
         private bool hidBarcodeActivityDetected;
         private bool turnstilePortBusy;
         private string turnstileBusyMessage = "";
+        private volatile bool turnstileRecovering;
+        private int _turnstileProbeRunningFlag;
+        private const int MaxTurnstileQueueDepth = 4;
+
+        private sealed class TurnstilePulseRequest
+        {
+            public string Port { get; set; } = "";
+            public int Baud { get; set; }
+            public int PulseMs { get; set; }
+            public string Command { get; set; } = "OPEN";
+            public string RequestId { get; set; } = "";
+        }
+
+        private readonly ConcurrentQueue<TurnstilePulseRequest> _turnstileQueue =
+            new ConcurrentQueue<TurnstilePulseRequest>();
+        private readonly SemaphoreSlim _turnstileWorkerSemaphore = new SemaphoreSlim(1, 1);
 
         public MainForm()
         {
@@ -89,6 +106,10 @@ namespace JsoRecepcion
             hardwareStatusTimer.Tick += (_, _) =>
             {
                 fingerprint.RefreshReaderPresence();
+                if (turnstilePortBusy && _turnstileQueue.IsEmpty && _turnstileWorkerSemaphore.CurrentCount > 0)
+                {
+                    TryClearTurnstileBusyInBackground();
+                }
                 PostHardwareStatus();
             };
 
@@ -329,7 +350,7 @@ namespace JsoRecepcion
                             int baud = root.TryGetProperty("baudRate", out JsonElement bEl) && bEl.TryGetInt32(out int bv) ? bv : config.baudRate;
                             int pulse = root.TryGetProperty("pulseMs", out JsonElement psEl) && psEl.TryGetInt32(out int pv) ? pv : config.pulseMs;
                             string cmd = root.TryGetProperty("command", out JsonElement cEl) ? (cEl.GetString() ?? config.serialCommand) : config.serialCommand;
-                            _ = ExecuteTurnstileAsync(port, baud, pulse, cmd, reqId);
+                            EnqueueTurnstileOpen(port, baud, pulse, cmd, reqId);
                         }
                         break;
 
@@ -556,14 +577,105 @@ namespace JsoRecepcion
             }
         }
 
-        private async Task ExecuteTurnstileAsync(string port, int baud, int pulse, string cmd, string reqId)
+        private void TryClearTurnstileBusyInBackground()
+        {
+            if (Interlocked.CompareExchange(ref _turnstileProbeRunningFlag, 1, 0) != 0)
+            {
+                return;
+            }
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (!_turnstileQueue.IsEmpty || _turnstileWorkerSemaphore.CurrentCount == 0)
+                    {
+                        return;
+                    }
+                    SerialPulseResult probe = TurnstileSerialService.ProbePortAvailability(config.comPort);
+                    if (probe.Ok)
+                    {
+                        turnstilePortBusy = false;
+                        turnstileBusyMessage = "";
+                        turnstileRecovering = false;
+                        PostHardwareStatus();
+                    }
+                }
+                catch { }
+                finally
+                {
+                    Interlocked.Exchange(ref _turnstileProbeRunningFlag, 0);
+                }
+            });
+        }
+
+        private void EnqueueTurnstileOpen(string port, int baud, int pulse, string cmd, string reqId)
+        {
+            if (_turnstileQueue.Count >= MaxTurnstileQueueDepth)
+            {
+                PostMessageToWeb(new
+                {
+                    type = "TURNSTILE_RESULT",
+                    requestId = reqId,
+                    ok = false,
+                    opened = false,
+                    busy = true,
+                    port = string.IsNullOrWhiteSpace(port) ? config.comPort : port,
+                    error = "Cola de pulsos de torniquete llena (máx. 4 en espera).",
+                    message = "Cola de pulsos de torniquete llena (máx. 4 en espera)."
+                });
+                return;
+            }
+
+            _turnstileQueue.Enqueue(new TurnstilePulseRequest
+            {
+                Port = port,
+                Baud = baud,
+                PulseMs = pulse,
+                Command = cmd,
+                RequestId = reqId
+            });
+
+            _ = ProcessTurnstileQueueAsync();
+        }
+
+        private async Task ProcessTurnstileQueueAsync()
+        {
+            await _turnstileWorkerSemaphore.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                while (_turnstileQueue.TryDequeue(out TurnstilePulseRequest req))
+                {
+                    await ExecuteTurnstilePulseInternalAsync(
+                        req.Port,
+                        req.Baud,
+                        req.PulseMs,
+                        req.Command,
+                        req.RequestId
+                    ).ConfigureAwait(false);
+
+                    // Respiro de 200ms tras cerrar el puerto COM antes del siguiente pulso
+                    await Task.Delay(200).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _turnstileWorkerSemaphore.Release();
+                if (!_turnstileQueue.IsEmpty)
+                {
+                    _ = ProcessTurnstileQueueAsync();
+                }
+            }
+        }
+
+        private async Task ExecuteTurnstilePulseInternalAsync(string port, int baud, int pulse, string cmd, string reqId)
         {
             string targetPortCfg = string.IsNullOrWhiteSpace(port) ? config.comPort : port;
-            SerialPulseResult res = await turnstileAdapter.OpenGateAsync(targetPortCfg, baud, pulse, cmd);
+            SerialPulseResult res = await turnstileAdapter.OpenGateAsync(targetPortCfg, baud, pulse, cmd).ConfigureAwait(false);
             if (res.Ok)
             {
                 turnstilePortBusy = false;
                 turnstileBusyMessage = "";
+                turnstileRecovering = false;
                 PostMessageToWeb(new
                 {
                     type = "TURNSTILE_RESULT",
@@ -578,6 +690,7 @@ namespace JsoRecepcion
             {
                 bool isComBusy = FingerprintService.IsAcquisitionBusyMessage(res.Message);
                 turnstilePortBusy = isComBusy;
+                turnstileRecovering = isComBusy;
                 turnstileBusyMessage = isComBusy ? res.Message : "";
                 PostHardwareStatus();
                 PostMessageToWeb(new
@@ -615,10 +728,10 @@ namespace JsoRecepcion
 
                 string checkinUuid = isActive ? Guid.NewGuid().ToString() : "";
 
-                // 1) Disparar relevador y bienvenida a WebView2 / 2do Monitor al instante (< 150ms)
+                // 1) Encolar apertura del relevador (Fire-and-Forget serializado) y enviar bienvenida al instante (< 150ms)
                 if (isActive)
                 {
-                    _ = ExecuteTurnstileAsync(config.comPort, config.baudRate, config.pulseMs, config.serialCommand, "");
+                    EnqueueTurnstileOpen(config.comPort, config.baudRate, config.pulseMs, config.serialCommand, "");
                 }
 
                 PostMessageToWeb(new
@@ -749,6 +862,16 @@ namespace JsoRecepcion
             string resolvedPort = TurnstileSerialService.ResolveComPort(config.comPort);
             bool turnstileConnected = !string.IsNullOrWhiteSpace(resolvedPort) &&
                 ports.Any(p => string.Equals(p, resolvedPort, StringComparison.OrdinalIgnoreCase));
+            bool isIpTurnstile = string.Equals(config.TurnstileMode, "ip_facial", StringComparison.OrdinalIgnoreCase);
+            bool effectiveTurnstileOnline = isIpTurnstile
+                ? !string.IsNullOrWhiteSpace(config.TurnstileIp)
+                : turnstileConnected;
+            string fpHardwareState = fingerprint.ReaderHardwareState;
+            string turnstileHardwareState = !effectiveTurnstileOnline
+                ? "DISCONNECTED"
+                : (turnstilePortBusy || turnstileRecovering)
+                ? "RECOVERING"
+                : "ONLINE";
 
             List<string> allPrinters = TicketPrinterService.GetInstalledPrinters();
             List<string> physicalPrinters = TicketPrinterService.GetPhysicalTicketPrinters();
@@ -768,9 +891,11 @@ namespace JsoRecepcion
                 connected = fingerprint.IsReaderConnected,
                 capturing = fingerprint.IsCapturing,
                 fingerprintConnected = fingerprint.IsReaderConnected,
+                fingerprintState = fpHardwareState,
                 readerBusy = fingerprint.IsReaderBusyConflict,
                 readerConflictMessage = fingerprint.ConflictDetail,
                 turnstileConnected,
+                turnstileState = turnstileHardwareState,
                 turnstileBusy = turnstilePortBusy,
                 turnstileConflictMessage = turnstileBusyMessage,
                 scannerConnected,
@@ -966,7 +1091,7 @@ namespace JsoRecepcion
                     int baud = root.TryGetProperty("baudRate", out JsonElement bEl) && bEl.TryGetInt32(out int bv) ? bv : config.baudRate;
                     int pulse = root.TryGetProperty("pulseMs", out JsonElement psEl) && psEl.TryGetInt32(out int pv) ? pv : config.pulseMs;
                     string cmd = root.TryGetProperty("command", out JsonElement cEl) ? (cEl.GetString() ?? config.serialCommand) : config.serialCommand;
-                    _ = ExecuteTurnstileAsync(port, baud, pulse, cmd, "");
+                    EnqueueTurnstileOpen(port, baud, pulse, cmd, "");
                 }
             }
             catch { }

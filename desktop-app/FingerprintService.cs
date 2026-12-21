@@ -7,6 +7,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using DPFP;
 using DPFP.Capture;
 using DPFP.Processing;
@@ -49,7 +50,7 @@ namespace JsoRecepcion
     {
         // PROBABILITY_ONE / 10000 (0x7FFFFFFF / 10000 ≈ 0.01% FAR): umbral equilibrado para gimnasio
         private const int TargetFarRequested = 214748;
-        private const int PerMemberCooldownSeconds = 1;
+        private const int PerMemberCooldownSeconds = 3;
         private const int EnrollmentRequiredTouches = 4;
 
         private sealed class IndexedTemplateEntry
@@ -75,6 +76,8 @@ namespace JsoRecepcion
         private bool isEnrolling;
         private int _enrollmentPausedFlag = 0;
         private int _isProcessingFlag = 0;
+        private int _isRecoveringFlag = 0;
+        private volatile string _readerHardwareState = "DISCONNECTED";
         private string enrollingMemberId = "";
         private readonly ConcurrentDictionary<string, DateTime> _memberCooldownUntil =
             new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
@@ -85,6 +88,7 @@ namespace JsoRecepcion
             new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private List<IndexedTemplateEntry> _ramTemplatesPool = new List<IndexedTemplateEntry>();
 
+        public string ReaderHardwareState => _readerHardwareState;
         public bool IsEnrollmentPaused => Interlocked.CompareExchange(ref _enrollmentPausedFlag, 0, 0) == 1;
         public string HuellasFolder { get; private set; }
         public int EnrolledTemplatesCount
@@ -508,24 +512,86 @@ namespace JsoRecepcion
                         }
                         break;
                     }
-                    if (!IsReaderConnected && IsCapturing)
+                    if (IsCapturing && IsReaderConnected)
                     {
-                        IsReaderConnected = true;
-                        LastStatusMessage = "Lector conectado (" + ReaderProductName + ")";
+                        _readerHardwareState = "ONLINE";
+                        return;
+                    }
+                    // Lector físico presente pero captura detenida/desconectada: lanzar auto-recuperación sin borrar RAM
+                    IsReaderConnected = false;
+                    _readerHardwareState = "RECOVERING";
+                    TriggerAutoRecoveryAsync();
+                }
+                else
+                {
+                    bool wasConnectedOrCapturing = IsReaderConnected || IsCapturing;
+                    if (IsCapturing || capturer != null)
+                    {
+                        StopCapture();
+                    }
+                    IsReaderConnected = false;
+                    if (_isRecoveringFlag == 0)
+                    {
+                        _readerHardwareState = "DISCONNECTED";
+                    }
+                    if (wasConnectedOrCapturing)
+                    {
+                        LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado (USB).";
                         ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                     }
-                }
-                else if (IsReaderConnected)
-                {
-                    IsReaderConnected = false;
-                    LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado (USB).";
-                    ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                 }
             }
             catch
             {
-                // No reiniciar capturer ni servicios de Windows por consultas periódicas de presencia
+                // No bloquear timer de presencia
             }
+        }
+
+        private void TriggerAutoRecoveryAsync()
+        {
+            if (IsEnrollmentPaused || isEnrolling) return;
+            if (Interlocked.CompareExchange(ref _isRecoveringFlag, 1, 0) != 0)
+            {
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    _readerHardwareState = "RECOVERING";
+                    LastStatusMessage = "Reconectando lector biométrico U.are.U 4500...";
+                    ReaderStatusChanged?.Invoke(this, LastStatusMessage);
+
+                    // Cerrar y liberar limpiamente handle previo de Capture SIN tocar _ramTemplatesPool
+                    StopCapture();
+                    await Task.Delay(1000).ConfigureAwait(false);
+
+                    if (IsEnrollmentPaused || isEnrolling) return;
+
+                    ReadersCollection readers = new ReadersCollection();
+                    if (readers == null || readers.Count <= 0)
+                    {
+                        IsReaderConnected = false;
+                        _readerHardwareState = "DISCONNECTED";
+                        LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado (USB).";
+                        ReaderStatusChanged?.Invoke(this, LastStatusMessage);
+                        return;
+                    }
+
+                    bool started = StartContinuousCapture(forceRestart: true);
+                    _readerHardwareState = started ? "ONLINE" : "DISCONNECTED";
+                }
+                catch
+                {
+                    IsReaderConnected = false;
+                    _readerHardwareState = "DISCONNECTED";
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _isRecoveringFlag, 0);
+                }
+            });
         }
 
         public bool StartContinuousCapture(bool forceRestart = false)
@@ -535,6 +601,7 @@ namespace JsoRecepcion
                 if (!forceRestart && _isCapturing && capturer != null)
                 {
                     IsReaderConnected = true;
+                    _readerHardwareState = "ONLINE";
                     return true;
                 }
             }
@@ -550,6 +617,7 @@ namespace JsoRecepcion
                 if (readers.Count <= 0)
                 {
                     IsReaderConnected = false;
+                    _readerHardwareState = "DISCONNECTED";
                     LastStatusMessage = "Lector DigitalPersona U.are.U 4500 desconectado.";
                     ReaderStatusChanged?.Invoke(this, LastStatusMessage);
                     return false;
@@ -575,6 +643,7 @@ namespace JsoRecepcion
                     _isCapturing = true;
                 }
                 IsReaderConnected = true;
+                _readerHardwareState = "ONLINE";
                 IsReaderBusyConflict = false;
                 ConflictDetail = "";
                 LastStatusMessage = "Lector conectado (" + ReaderProductName + ")";
@@ -584,6 +653,7 @@ namespace JsoRecepcion
             catch (Exception ex)
             {
                 IsReaderConnected = false;
+                _readerHardwareState = "DISCONNECTED";
                 bool isBusy = IsAcquisitionBusyMessage(ex.Message);
                 IsReaderBusyConflict = isBusy;
                 ConflictDetail = isBusy
@@ -1131,10 +1201,11 @@ namespace JsoRecepcion
 
         public void OnReaderDisconnect(object CaptureObj, string ReaderSerialNumber)
         {
-            // No destruir ni reiniciar automáticamente el capturer por eventos USB
             IsReaderConnected = false;
-            LastStatusMessage = "Lector DigitalPersona desconectado (USB).";
+            _readerHardwareState = "RECOVERING";
+            LastStatusMessage = "Lector DigitalPersona desconectado (USB). Reconectando...";
             ReaderStatusChanged?.Invoke(this, LastStatusMessage);
+            TriggerAutoRecoveryAsync();
         }
 
         public void OnSampleQuality(object CaptureObj, string ReaderSerialNumber, CaptureFeedback CaptureFeedback)

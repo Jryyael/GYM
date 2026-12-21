@@ -225,6 +225,7 @@ export default function SecondMonitorView({
   const [doorBusy, setDoorBusy] = useState(false);
   const [doorFeedback, setDoorFeedback] = useState('');
   const [liveSpinRoulette, setLiveSpinRoulette] = useState(null);
+  const [liveRecentCheckins, setLiveRecentCheckins] = useState([]);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -340,6 +341,32 @@ export default function SecondMonitorView({
       }
       if (rawMemberId) {
         lastShownMemberHitRef.current = { memberId: rawMemberId, at: nowMs };
+      }
+
+      if (converted.member) {
+        const liveEntry = {
+          id: eventId || `live-${rawMemberId || 'm'}-${evtTs || nowMs}`,
+          memberId: converted.member.id || rawMemberId,
+          memberNombre: converted.member.nombre || 'Socio',
+          nombre: converted.member.nombre || 'Socio',
+          allowed: Boolean(converted.allowed),
+          timestamp: converted.timestamp || nowMs,
+        };
+        setLiveRecentCheckins((prev) => {
+          const cleanPrev = Array.isArray(prev) ? prev : [];
+          const withoutDup = cleanPrev.filter((item) => {
+            if (liveEntry.id && item.id === liveEntry.id) return false;
+            if (
+              liveEntry.memberId &&
+              item.memberId === liveEntry.memberId &&
+              Math.abs((Number(liveEntry.timestamp) || 0) - (Number(item.timestamp) || 0)) < 3000
+            ) {
+              return false;
+            }
+            return true;
+          });
+          return [liveEntry, ...withoutDup].slice(0, 5);
+        });
       }
 
       setState((prev) => ({
@@ -779,10 +806,31 @@ export default function SecondMonitorView({
     todayKey,
   ]);
 
-  const recentCheckins = useMemo(
-    () => (state?.checkins || []).slice(0, 6),
-    [state?.checkins]
-  );
+  const recentCheckins = useMemo(() => {
+    const combined = [
+      ...(Array.isArray(liveRecentCheckins) ? liveRecentCheckins : []),
+      ...(Array.isArray(state?.checkins) ? state.checkins : []),
+    ];
+    const seenIds = new Set();
+    const deduped = [];
+    for (const item of combined) {
+      if (!item) continue;
+      const itemId = String(item.id || '').trim();
+      if (itemId && seenIds.has(itemId)) continue;
+      const itemMemberId = String(item.memberId || item.member_id || '').trim();
+      const itemTs = Number(item.timestamp) || 0;
+      const isNearDup = deduped.some((existing) => {
+        if (!itemMemberId || !existing.memberId) return false;
+        if (existing.memberId !== itemMemberId) return false;
+        return Math.abs((Number(existing.timestamp) || 0) - itemTs) < 3000;
+      });
+      if (isNearDup) continue;
+      if (itemId) seenIds.add(itemId);
+      deduped.push(item);
+      if (deduped.length >= 6) break;
+    }
+    return deduped;
+  }, [liveRecentCheckins, state?.checkins]);
 
   const memberKeyDisplay = display
     ? matchedMember?.id || matchedMember?.pinPortal || '—'
