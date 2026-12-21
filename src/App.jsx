@@ -1705,7 +1705,7 @@ export default function App() {
       active = false;
       unsubRealtime();
     };
-  }, [portalMode, activeGymId, activeTenantSlug, jriCommandMode, tenantLookupDone, tenantNotFound, isOfflineEffective, commitGymState, mergeCloudDataIntoState]);
+  }, [bootEpochChecked, portalMode, activeGymId, activeTenantSlug, jriCommandMode, tenantLookupDone, tenantNotFound, isOfflineEffective, commitGymState, mergeCloudDataIntoState]);
 
   // Listen to enrollment-active event so verification pauses cleanly during 4-touch enrollment
   useEffect(() => {
