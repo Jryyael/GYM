@@ -2750,6 +2750,27 @@ export default function App() {
     }
   };
 
+  const handleCancelPortalPaymentNotice = async (noticeId) => {
+    try {
+      const hasInState = (gymStateRef.current?.paymentNotices || []).some(
+        (n) => n.id === noticeId
+      );
+      let nextState = gymStateRef.current;
+      if (hasInState) {
+        const res = cancelMemberPaymentNotice(gymStateRef.current, { noticeId });
+        commitGymState(res.state);
+        nextState = res.state;
+      }
+      await syncOrQueueOperation('CANCEL_PAYMENT_NOTICE', { id: noticeId }, () =>
+        backendSync.cancelPaymentNotice(noticeId)
+      );
+      return { ok: true, state: nextState };
+    } catch (err) {
+      const errMsg = err?.message || 'No se pudo cancelar el aviso de pago.';
+      return { ok: false, error: errMsg };
+    }
+  };
+
   const handleSavePortalWeight = async (payload, portalToken = '') => {
     try {
       const res = recordMemberDailyWeight(gymStateRef.current, payload);
@@ -5224,6 +5245,7 @@ export default function App() {
             liveOccupancy={liveOccupancy}
             isOfflineEffective={isOfflineEffective}
             onSubmitPaymentNotice={handleSubmitPortalPaymentNotice}
+            onCancelPaymentNotice={handleCancelPortalPaymentNotice}
             onSaveWeight={handleSavePortalWeight}
             onLogExercise={handleLogPortalExercise}
             onSubmitFrequencyRequest={handleSubmitPortalFrequencyRequest}

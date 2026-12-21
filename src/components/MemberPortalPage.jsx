@@ -1168,6 +1168,7 @@ export default function MemberPortalPage({
   initialTab = 'inicio',
   initialRoutineSubTab = 'hoy',
   onSubmitPaymentNotice,
+  onCancelPaymentNotice,
   onSaveWeight,
   onLogExercise,
   onSubmitFrequencyRequest,
@@ -1767,6 +1768,11 @@ export default function MemberPortalPage({
   const [noticeMessage, setNoticeMessage] = useState('');
   const [noticeError, setNoticeError] = useState('');
   const [isSendingNotice, setIsSendingNotice] = useState(false);
+  const [confirmingCancelNoticeId, setConfirmingCancelNoticeId] = useState(null);
+  const [isCancellingNotice, setIsCancellingNotice] = useState(false);
+  const [missedWorkoutChoice, setMissedWorkoutChoice] = useState('seguir');
+  const [missedWorkoutConfirmedDate, setMissedWorkoutConfirmedDate] = useState('');
+  const [missedConfirmFeedback, setMissedConfirmFeedback] = useState('');
 
   // Daily weight & body measurements state (public.member_measurements)
   const [remoteMeasurements, setRemoteMeasurements] = useState([]);
@@ -2136,6 +2142,19 @@ export default function MemberPortalPage({
   }, [member?.id, member?.gym_id, gymId, hasCloudPortal]);
 
   useEffect(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const confirmed = window.localStorage.getItem(
+          `bh_missed_confirmed_${member?.id || 'guest'}`
+        );
+        setMissedWorkoutConfirmedDate(confirmed || '');
+      }
+    } catch {
+      setMissedWorkoutConfirmedDate('');
+    }
+  }, [member?.id]);
+
+  useEffect(() => {
     if (!member?.id) return;
     if (typeof window !== 'undefined' && window.localStorage) {
       const doneKey = `gymflow_portal_done_${member.id}_${todayISO}`;
@@ -2152,8 +2171,10 @@ export default function MemberPortalPage({
       try {
         const savedAdj = window.localStorage.getItem(adjKey);
         setRoutineAdjustmentMode(savedAdj === 'recuperar' ? 'recuperar' : 'normal');
+        setMissedWorkoutChoice(savedAdj === 'recuperar' ? 'recuperar' : 'seguir');
       } catch {
         setRoutineAdjustmentMode('normal');
+        setMissedWorkoutChoice('seguir');
       }
     }
     const histArr = Array.isArray(member?.pesoHistorial ?? member?.weight_history)
@@ -4196,32 +4217,43 @@ export default function MemberPortalPage({
   ]);
 
   const hasLiveAutoRpc = baseMonthlyDays.some((d) => Boolean(d?.fromLiveRpc));
-  const monthlyDays = useMemo(
-    () =>
-      (personalCoachRoutine &&
+  const monthlyDays = useMemo(() => {
+    const missedDayKey = attendanceStats?.missedLastWorkout?.dayKey;
+    const missedDayHasExercises = Boolean(
+      missedDayKey &&
+        baseMonthlyDays.find((d) => d.dayKey === missedDayKey)?.exercises?.length > 0
+    );
+    if (routineAdjustmentMode === 'recuperar' && missedDayHasExercises) {
+      return applyMissedWorkoutAdjustment({
+        days: baseMonthlyDays,
+        todayKey,
+        missedLastWorkout: attendanceStats?.missedLastWorkout || null,
+        mode: routineAdjustmentMode,
+      });
+    }
+    return (personalCoachRoutine &&
       Array.isArray(personalCoachRoutine.days) &&
       personalCoachRoutine.days.length > 0) ||
       hasLiveAutoRpc ||
       (generalFallbackTemplate &&
         Array.isArray(generalFallbackTemplate.days) &&
         generalFallbackTemplate.days.length > 0)
-        ? baseMonthlyDays
-        : applyMissedWorkoutAdjustment({
-            days: baseMonthlyDays,
-            todayKey,
-            missedLastWorkout: attendanceStats?.missedLastWorkout || null,
-            mode: routineAdjustmentMode,
-          }),
-    [
-      personalCoachRoutine,
-      generalFallbackTemplate,
-      hasLiveAutoRpc,
-      baseMonthlyDays,
-      todayKey,
-      attendanceStats?.missedLastWorkout,
-      routineAdjustmentMode,
-    ]
-  );
+      ? baseMonthlyDays
+      : applyMissedWorkoutAdjustment({
+          days: baseMonthlyDays,
+          todayKey,
+          missedLastWorkout: attendanceStats?.missedLastWorkout || null,
+          mode: routineAdjustmentMode,
+        });
+  }, [
+    personalCoachRoutine,
+    generalFallbackTemplate,
+    hasLiveAutoRpc,
+    baseMonthlyDays,
+    todayKey,
+    attendanceStats?.missedLastWorkout,
+    routineAdjustmentMode,
+  ]);
 
   const consecutiveWorkoutDays = useMemo(
     () =>
@@ -4793,6 +4825,30 @@ export default function MemberPortalPage({
     }
   };
 
+  const handleConfirmMissedWorkoutChoice = () => {
+    const mode = missedWorkoutChoice === 'recuperar' ? 'recuperar' : 'normal';
+    const dayLabel = attendanceStats?.missedLastWorkout?.dayLabel || '';
+    handleSelectRoutineAdjustment(mode);
+    userPickedDayRef.current = true;
+    setSelectedDayKey(todayKey);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(`bh_missed_confirmed_${member?.id || 'guest'}`, todayISO);
+      }
+    } catch {
+      // ignore
+    }
+    setMissedWorkoutConfirmedDate(todayISO);
+    setMissedConfirmFeedback(
+      mode === 'recuperar' && dayLabel
+        ? `✓ Rutina del ${dayLabel} cargada para entrenar hoy.`
+        : '✓ Continuarás con tu rutina de hoy.'
+    );
+    setTimeout(() => {
+      setMissedConfirmFeedback('');
+    }, 3500);
+  };
+
   const handleSubmitNotice = async (e) => {
     e.preventDefault();
     if (!member || isSendingNotice) return;
@@ -4839,8 +4895,12 @@ export default function MemberPortalPage({
           ? [createdNotice, ...baseNotices.filter((n) => n.id !== createdNotice.id)]
           : [createdNotice, ...baseNotices];
         setRemoteNotices(nextRemoteNotices);
-        if (portalSession) {
-          savePortalSession({ ...portalSession, paymentNotices: nextRemoteNotices });
+        try {
+          if (portalSession) {
+            savePortalSession({ ...portalSession, paymentNotices: nextRemoteNotices });
+          }
+        } catch {
+          // ignore
         }
       }
       setNoticeMessage(
@@ -4851,6 +4911,68 @@ export default function MemberPortalPage({
     } finally {
       setIsSendingNotice(false);
     }
+  };
+
+  const handleConfirmCancelPaymentNotice = async (notice) => {
+    if (!notice?.id || isCancellingNotice) return;
+    setNoticeError('');
+    setNoticeMessage('');
+    setIsCancellingNotice(true);
+    try {
+      const res = await onCancelPaymentNotice?.(notice.id);
+      if (res && res.ok === false) {
+        setNoticeError(res.error || 'No se pudo cancelar el aviso de pago.');
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const baseNotices = Array.isArray(remoteNotices) ? remoteNotices : [];
+      const nextRemoteNotices = baseNotices.map((n) =>
+        n?.id === notice.id ? { ...n, estado: 'cancelado', cancelledAt: nowIso } : n
+      );
+      setRemoteNotices(nextRemoteNotices);
+      try {
+        if (portalSession) {
+          savePortalSession({ ...portalSession, paymentNotices: nextRemoteNotices });
+        } else if (typeof window !== 'undefined' && window.localStorage) {
+          const rawSess = window.localStorage.getItem('jso_member_session');
+          if (rawSess) {
+            const parsed = JSON.parse(rawSess);
+            if (parsed && typeof parsed === 'object') {
+              const updatedList = Array.isArray(parsed.paymentNotices)
+                ? parsed.paymentNotices.map((n) =>
+                    n?.id === notice.id ? { ...n, estado: 'cancelado', cancelledAt: nowIso } : n
+                  )
+                : nextRemoteNotices;
+              window.localStorage.setItem(
+                'jso_member_session',
+                JSON.stringify({ ...parsed, paymentNotices: updatedList })
+              );
+            }
+          }
+        }
+      } catch {
+        // ignore localStorage errors
+      }
+      setConfirmingCancelNoticeId(null);
+      setNoticeMessage('Aviso de pago cancelado. Ya puedes enviar uno nuevo si lo necesitas.');
+    } catch (err) {
+      setNoticeError(err?.message || 'No se pudo cancelar el aviso de pago.');
+    } finally {
+      setIsCancellingNotice(false);
+    }
+  };
+
+  const sanitizeMeasurementInput = (raw) => {
+    let cleaned = String(raw ?? '')
+      .replace(/,/g, '.')
+      .replace(/[^0-9.]/g, '');
+    const dotIdx = cleaned.indexOf('.');
+    if (dotIdx !== -1) {
+      const intPart = cleaned.slice(0, dotIdx);
+      const decPart = cleaned.slice(dotIdx + 1).replace(/\./g, '').slice(0, 1);
+      cleaned = `${intPart}.${decPart}`;
+    }
+    return cleaned.slice(0, 5);
   };
 
   const handleSaveWeight = async (e) => {
@@ -4864,17 +4986,55 @@ export default function MemberPortalPage({
     const parsedKg = rawW !== '' ? Number(rawW) : Number.NaN;
     const parsedHeight = rawH !== '' ? Number(rawH) : Number.NaN;
 
-    if (!Number.isFinite(parsedKg) || parsedKg < 30 || parsedKg > 250) {
-      setWeightError('Ingresa un peso válido entre 30 kg y 250 kg.');
+    if (!Number.isFinite(parsedKg) || parsedKg < 25 || parsedKg > 250) {
+      setWeightError('El peso debe estar entre 25 y 250 kg.');
       return;
     }
-    if (!Number.isFinite(parsedHeight) || parsedHeight < 120 || parsedHeight > 220) {
-      setWeightError('Ingresa una estatura válida entre 120 cm y 220 cm.');
+    if (!Number.isFinite(parsedHeight) || parsedHeight < 100 || parsedHeight > 230) {
+      setWeightError('La estatura debe estar entre 100 y 230 cm.');
+      return;
+    }
+
+    const validateOptionalCm = (rawVal, label, min, max) => {
+      const cleaned = String(rawVal ?? '').trim();
+      if (!cleaned) return { ok: true, value: null };
+      const n = Number(cleaned);
+      if (!Number.isFinite(n) || n < min || n > max) {
+        return {
+          ok: false,
+          error: `${label} debe estar entre ${min} y ${max} cm.`,
+        };
+      }
+      return { ok: true, value: Math.round(n * 10) / 10 };
+    };
+
+    const bicepsCheck = validateOptionalCm(bicepsInput, 'El bíceps', 15, 180);
+    if (!bicepsCheck.ok) {
+      setWeightError(bicepsCheck.error);
+      return;
+    }
+    const chestCheck = validateOptionalCm(chestInput, 'El pecho', 15, 180);
+    if (!chestCheck.ok) {
+      setWeightError(chestCheck.error);
+      return;
+    }
+    const waistCheck = validateOptionalCm(waistInput, 'La cintura', 40, 180);
+    if (!waistCheck.ok) {
+      setWeightError(waistCheck.error);
+      return;
+    }
+    const thighCheck = validateOptionalCm(thighInput, 'El muslo', 15, 180);
+    if (!thighCheck.ok) {
+      setWeightError(thighCheck.error);
       return;
     }
 
     const roundedKg = Math.round(parsedKg * 10) / 10;
     const roundedCm = Math.round(parsedHeight);
+    const bicepsCm = bicepsCheck.value;
+    const chestCm = chestCheck.value;
+    const waistCm = waistCheck.value;
+    const thighCm = thighCheck.value;
 
     setIsSavingWeight(true);
     try {
@@ -4903,17 +5063,6 @@ export default function MemberPortalPage({
         },
         portalSession?.portalToken || ''
       );
-
-      const parseOptionalCm = (rawVal) => {
-        const cleaned = String(rawVal ?? '').trim();
-        if (!cleaned) return null;
-        const n = Number(cleaned);
-        return Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : null;
-      };
-      const bicepsCm = parseOptionalCm(bicepsInput);
-      const chestCm = parseOptionalCm(chestInput);
-      const waistCm = parseOptionalCm(waistInput);
-      const thighCm = parseOptionalCm(thighInput);
 
       if (isSupabaseConfigured()) {
         const measRes = await saveMemberMeasurementInCloud({
@@ -7564,18 +7713,58 @@ export default function MemberPortalPage({
                 </div>
               )}
 
-              {hasPendingNotice && !showNoticeForm && (
-                <div className="rounded-2xl border border-white/10 border-dashed bg-white/[0.02] p-3.5 space-y-1">
-                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5 text-amber-400" /> Aviso pendiente en recepción
+              {hasPendingNotice && !showNoticeForm && (() => {
+                const pendingNotice = memberPendingNotices[0];
+                const isConfirmingCancel = confirmingCancelNoticeId === pendingNotice?.id;
+                return (
+                  <div className="rounded-2xl border border-white/10 border-dashed bg-white/[0.02] p-3.5 space-y-2.5">
+                    <div className="space-y-1">
+                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Clock className="h-3.5 w-3.5 text-amber-400" /> Aviso pendiente en recepción
+                      </div>
+                      <div className="text-xs text-zinc-300">
+                        {pendingNotice?.tarifa} ({formatMXN(pendingNotice?.montoMXN)}) ·{' '}
+                        <strong>{pendingNotice?.cuandoPaga}</strong> a las{' '}
+                        <strong>{pendingNotice?.horaLlegada}</strong> ({pendingNotice?.metodoPago}).
+                      </div>
+                    </div>
+
+                    {isConfirmingCancel ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+                        <span className="text-[11px] font-semibold text-zinc-300">
+                          ¿Cancelar este aviso?
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isCancellingNotice}
+                            onClick={() => handleConfirmCancelPaymentNotice(pendingNotice)}
+                            className="rounded-full bg-[#DC2626] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-red-700 disabled:opacity-50 transition cursor-pointer"
+                          >
+                            {isCancellingNotice ? 'Cancelando...' : 'Sí, cancelar'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isCancellingNotice}
+                            onClick={() => setConfirmingCancelNoticeId(null)}
+                            className="rounded-full border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[11px] font-semibold text-zinc-300 hover:text-white disabled:opacity-50 transition cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingCancelNoticeId(pendingNotice?.id || null)}
+                        className="w-full rounded-full border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] py-2 px-3 text-xs font-semibold text-zinc-300 hover:text-white transition cursor-pointer"
+                      >
+                        Cancelar aviso
+                      </button>
+                    )}
                   </div>
-                  <div className="text-xs text-zinc-300">
-                    {memberPendingNotices[0]?.tarifa} ({formatMXN(memberPendingNotices[0]?.montoMXN)}) ·{' '}
-                    <strong>{memberPendingNotices[0]?.cuandoPaga}</strong> a las{' '}
-                    <strong>{memberPendingNotices[0]?.horaLlegada}</strong> ({memberPendingNotices[0]?.metodoPago}).
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {showNoticeForm && !hasPendingNotice && (
                 <form
@@ -8369,38 +8558,57 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                {attendanceStats?.missedLastWorkout && (
-                  <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 space-y-2">
-                    <div className="text-xs font-semibold text-amber-200 flex items-center gap-1.5">
-                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                      <span className="truncate">
-                        Faltaste el {attendanceStats.missedLastWorkout.dayLabel} · ¿Qué prefieres?
+                {missedConfirmFeedback && (
+                  <div
+                    role="status"
+                    className="rounded-2xl bg-[#101013] border border-white/[0.08] px-3.5 py-2.5 text-xs font-medium text-zinc-200"
+                  >
+                    {missedConfirmFeedback}
+                  </div>
+                )}
+
+                {attendanceStats?.missedLastWorkout &&
+                  missedWorkoutConfirmedDate !== todayISO && (
+                  <div className="rounded-2xl bg-[#101013] border border-white/[0.08] p-3.5 space-y-3">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm font-semibold text-white truncate">
+                        Faltaste el {attendanceStats.missedLastWorkout.dayLabel}
+                      </span>
+                      <span className="text-xs text-zinc-400 shrink-0">
+                        Elige cómo entrenar hoy
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => handleSelectRoutineAdjustment('recuperar')}
-                        className={`rounded-full border py-2 px-3 text-xs font-semibold text-center truncate transition cursor-pointer ${
-                          routineAdjustmentMode === 'recuperar'
-                            ? 'border-[#DC2626] bg-[#DC2626] text-white'
-                            : 'border-white/15 bg-white/[0.04] text-zinc-200 hover:text-white'
+                        onClick={() => setMissedWorkoutChoice('recuperar')}
+                        className={`rounded-full border py-2 px-3 text-xs text-center truncate transition cursor-pointer ${
+                          missedWorkoutChoice === 'recuperar'
+                            ? 'bg-white/12 border-white/30 text-white font-semibold'
+                            : 'bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
                         Recuperar {attendanceStats.missedLastWorkout.dayLabel}
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleSelectRoutineAdjustment('normal')}
-                        className={`rounded-full border py-2 px-3 text-xs font-semibold text-center truncate transition cursor-pointer ${
-                          routineAdjustmentMode !== 'recuperar'
-                            ? 'border-[#DC2626] bg-[#DC2626] text-white'
-                            : 'border-white/15 bg-white/[0.04] text-zinc-200 hover:text-white'
+                        onClick={() => setMissedWorkoutChoice('seguir')}
+                        className={`rounded-full border py-2 px-3 text-xs text-center truncate transition cursor-pointer ${
+                          missedWorkoutChoice === 'seguir'
+                            ? 'bg-white/12 border-white/30 text-white font-semibold'
+                            : 'bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
                         Seguir hoy
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={handleConfirmMissedWorkoutChoice}
+                      className="w-full rounded-full bg-white text-zinc-950 font-semibold py-2.5 text-xs active:scale-[0.98] transition-all cursor-pointer"
+                    >
+                      Confirmar
+                    </button>
                   </div>
                 )}
 
@@ -9529,17 +9737,22 @@ export default function MemberPortalPage({
                         <div className="relative">
                           <input
                             type="number"
+                            inputMode="decimal"
                             step="0.1"
-                            min={30}
+                            min={25}
                             max={250}
+                            maxLength={5}
                             required
                             value={weightInput}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
                             onChange={(e) => {
                               setWeightError('');
-                              setWeightInput(e.target.value);
+                              setWeightInput(sanitizeMeasurementInput(e.target.value));
                             }}
                             placeholder="Ej. 75"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono font-bold text-white placeholder-zinc-600"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono font-bold text-white placeholder-zinc-600"
                           />
                           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
                             kg
@@ -9553,16 +9766,22 @@ export default function MemberPortalPage({
                         <div className="relative">
                           <input
                             type="number"
-                            min={120}
-                            max={220}
+                            inputMode="decimal"
+                            step="0.1"
+                            min={100}
+                            max={230}
+                            maxLength={5}
                             required
                             value={heightInput}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
                             onChange={(e) => {
                               setWeightError('');
-                              setHeightInput(e.target.value);
+                              setHeightInput(sanitizeMeasurementInput(e.target.value));
                             }}
                             placeholder="Ej. 175"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono text-white placeholder-zinc-600"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
                           />
                           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
                             cm
@@ -9576,11 +9795,21 @@ export default function MemberPortalPage({
                         <div className="relative">
                           <input
                             type="number"
+                            inputMode="decimal"
                             step="0.1"
+                            min={15}
+                            max={180}
+                            maxLength={5}
                             value={bicepsInput}
-                            onChange={(e) => setBicepsInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setBicepsInput(sanitizeMeasurementInput(e.target.value));
+                            }}
                             placeholder="Ej. 36"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono text-white placeholder-zinc-600"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
                           />
                           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
                             cm
@@ -9594,11 +9823,21 @@ export default function MemberPortalPage({
                         <div className="relative">
                           <input
                             type="number"
+                            inputMode="decimal"
                             step="0.1"
+                            min={15}
+                            max={180}
+                            maxLength={5}
                             value={chestInput}
-                            onChange={(e) => setChestInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setChestInput(sanitizeMeasurementInput(e.target.value));
+                            }}
                             placeholder="Ej. 102"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono text-white placeholder-zinc-600"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
                           />
                           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
                             cm
@@ -9612,11 +9851,21 @@ export default function MemberPortalPage({
                         <div className="relative">
                           <input
                             type="number"
+                            inputMode="decimal"
                             step="0.1"
+                            min={40}
+                            max={180}
+                            maxLength={5}
                             value={waistInput}
-                            onChange={(e) => setWaistInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setWaistInput(sanitizeMeasurementInput(e.target.value));
+                            }}
                             placeholder="Ej. 82"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono text-white placeholder-zinc-600"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
                           />
                           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
                             cm
@@ -9630,11 +9879,21 @@ export default function MemberPortalPage({
                         <div className="relative">
                           <input
                             type="number"
+                            inputMode="decimal"
                             step="0.1"
+                            min={15}
+                            max={180}
+                            maxLength={5}
                             value={thighInput}
-                            onChange={(e) => setThighInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setThighInput(sanitizeMeasurementInput(e.target.value));
+                            }}
                             placeholder="Ej. 58"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-sm font-mono text-white placeholder-zinc-600"
+                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
                           />
                           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
                             cm

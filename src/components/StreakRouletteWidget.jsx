@@ -493,84 +493,48 @@ export default function StreakRouletteWidget({
   }
 
   const CardContainer = canOpenRouletteModal ? 'button' : 'div';
-  const liveTicketCount = Math.max(top100Pool.length, Number(liveCheckinsCount) || 0);
+  const seasonNumberText = String(seasonLabel || 'T01').replace(/^T/i, '') || '01';
+  const seasonHeaderLabel = `TEMPORADA ${seasonNumberText}`;
+  const countdownCompactText = isSpinningLive
+    ? 'EN VIVO'
+    : `${pad2(countdown.days)}d ${pad2(countdown.hours)}h ${pad2(countdown.minutes)}m`;
+  const rankSummaryLabel = currentMember
+    ? memberInTop100
+      ? 'Top 100'
+      : `#${resolvedRank || '—'} fuera Top 100`
+    : 'Top 100';
+  const membersSummaryLabel = `${top100Pool.length} ${top100Pool.length === 1 ? 'socio' : 'socios'}`;
 
   return (
     <>
-      {/* Tarjeta Horizontal Compacta de Pase de Temporada */}
+      {/* Tarjeta Horizontal Minimalista de Pase de Temporada */}
       <CardContainer
         {...(canOpenRouletteModal ? { type: 'button', onClick: () => setIsModalOpen(true) } : {})}
-        className={`w-full text-left group relative overflow-hidden rounded-2xl border border-amber-500/50 bg-gradient-to-r from-[#09090B] via-[#121216] to-[#1C0809] p-2.5 sm:p-3 shadow-lg transition ${
-          canOpenRouletteModal ? 'hover:border-amber-400 cursor-pointer' : ''
+        className={`w-full text-left group rounded-3xl bg-[#101013] border border-white/[0.08] p-4 space-y-3 transition ${
+          canOpenRouletteModal ? 'hover:border-white/20 cursor-pointer' : ''
         }`}
       >
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-amber-400 via-[#E10600] to-amber-500"
-        />
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
+            {seasonHeaderLabel}
+          </span>
+          <span className="tabular-nums text-xs font-medium text-zinc-300">
+            {countdownCompactText}
+          </span>
+        </div>
 
-        <div className="flex items-center gap-3 pl-1">
-          {/* Izquierda: Mini-carta cuadrada con marco metálico dorado + etiqueta T01 + foto del premio */}
-          <div className="relative h-16 w-16 sm:h-[72px] sm:w-[72px] rounded-xl border-2 border-amber-400/80 bg-black overflow-hidden shrink-0 shadow-[0_0_16px_rgba(251,191,36,0.22)]">
-            <img
-              src={prizeImageSrc}
-              alt={displayRoulette?.prize_name || seasonTitle}
-              className="h-full w-full object-cover"
-            />
-            <span className="absolute top-0 left-0 rounded-br-lg bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 px-1.5 py-0.5 font-mono text-[9px] font-black text-zinc-950 shadow">
-              {seasonLabel}
-            </span>
-          </div>
-
-          {/* Derecha: Título + premio en línea propia + contador dedicado + pills con wrap */}
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-[11px] font-black tracking-wider uppercase text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-white truncate">
-                {seasonTitle}
-              </div>
-              {hasActiveRoulette && (
-                <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-zinc-300 group-hover:text-amber-300 shrink-0">
-                  <span>{isSpinningLive ? 'EN VIVO' : 'Ruleta'}</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </span>
-              )}
-            </div>
-
-            <div className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-2">
+        <div className="flex items-center gap-3.5">
+          <img
+            src={prizeImageSrc}
+            alt={displayRoulette?.prize_name || seasonTitle}
+            className="h-14 w-14 rounded-2xl object-cover border border-white/[0.08] shrink-0 bg-black"
+          />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-[15px] font-semibold text-white line-clamp-1">
               {displayRoulette?.prize_name || `Bote de Proteína ${resolvedGymBrand}`}
             </div>
-
-            <div className="flex items-center gap-1.5 text-[11px] font-mono font-black text-amber-200/95 tabular-nums">
-              <Clock className="h-3 w-3 text-[#E10600] shrink-0" />
-              <span>
-                {pad2(countdown.days)}D : {pad2(countdown.hours)}H : {pad2(countdown.minutes)}M : {pad2(countdown.seconds)}S
-              </span>
-            </div>
-
-            {/* Pills compactas sin recorte: #1 + estado del socio + participantes */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200 whitespace-nowrap">
-                <Crown className="h-2.5 w-2.5 text-amber-400 shrink-0" />
-                #1: MES GRATIS
-              </span>
-
-              {currentMember ? (
-                memberInTop100 ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#DC2626]/55 bg-[#DC2626]/20 px-2.5 py-0.5 text-[10px] font-bold text-red-200 whitespace-nowrap">
-                    <CheckCircle2 className="h-2.5 w-2.5 text-[#DC2626] shrink-0" />
-                    TOP 100 · {currentMemberStreak}D
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200 whitespace-nowrap">
-                    #{resolvedRank || '—'} · FUERA TOP 100
-                  </span>
-                )
-              ) : null}
-
-              <span className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300 whitespace-nowrap">
-                <Users className="h-2.5 w-2.5 text-amber-400 shrink-0" />
-                {top100Pool.length} participantes · {liveTicketCount} {liveTicketCount === 1 ? 'check-in' : 'check-ins'}
-              </span>
+            <div className="text-xs text-zinc-400 truncate">
+              #1: Mes gratis · {rankSummaryLabel} · {membersSummaryLabel}
             </div>
           </div>
         </div>
