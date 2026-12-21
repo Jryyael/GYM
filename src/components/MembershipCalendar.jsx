@@ -256,6 +256,7 @@ export default function MembershipCalendar({
               const dayTotal = info?.totalMXN || 0;
               const isToday = cell.dateStr === todayStr;
               const isSelected = cell.dateStr === selectedDate;
+              const useSolidSelected = isSelected && !isToday;
               const hasOverdue = expList.length > 0 && cell.dateStr < todayStr;
               const hasUpcoming = expList.length > 0 && cell.dateStr >= todayStr;
               const special = getSpecialCalendarDay(cell.dateStr);
@@ -267,22 +268,28 @@ export default function MembershipCalendar({
                   type="button"
                   onClick={() => setSelectedDate(cell.dateStr)}
                   className={`min-h-[82px] sm:min-h-[104px] rounded-xl border p-2 flex flex-col justify-between text-left transition cursor-pointer overflow-hidden ${
-                    isSelected
+                    isToday
+                      ? 'border-transparent bg-red-50/40 text-zinc-900 ring-2 ring-[var(--brand-primary)]'
+                      : isSelected
                       ? 'border-[#E10600] bg-[#E10600] text-white shadow-sm'
-                      : isToday
-                      ? 'border-zinc-400 bg-red-50/40 text-zinc-900 ring-1 ring-[#E10600]/40'
                       : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-1 w-full">
-                    <span className="font-mono text-xs sm:text-sm font-black leading-none">
+                    <span
+                      className={
+                        isToday
+                          ? 'inline-flex h-6 w-6 items-center justify-center rounded-full bg-[var(--brand-primary)] text-white font-mono text-xs font-black leading-none shrink-0'
+                          : 'font-mono text-xs sm:text-sm font-black leading-none'
+                      }
+                    >
                       {cell.day}
                     </span>
                     {SpecialIcon && (
                       <span
                         title={special.label}
                         className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[9px] font-bold leading-none ${
-                          isSelected
+                          useSolidSelected
                             ? 'bg-white/20 text-white border-white/30'
                             : special.pillClass
                         }`}
@@ -299,7 +306,7 @@ export default function MembershipCalendar({
                     {expList.length > 0 && (
                       <div
                         className={`truncate rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
-                          isSelected
+                          useSolidSelected
                             ? 'bg-white/20 text-white'
                             : hasOverdue
                             ? 'bg-red-50 text-red-700 border border-red-200'
@@ -315,7 +322,7 @@ export default function MembershipCalendar({
                     {(renCount > 0 || (isAdmin && dayTotal > 0)) && (
                       <div
                         className={`truncate rounded-md px-1.5 py-0.5 text-[10px] font-mono font-bold ${
-                          isSelected
+                          useSolidSelected
                             ? 'bg-white/20 text-white'
                             : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         }`}

@@ -6082,7 +6082,6 @@ export default function App() {
                 activeUser={activeUser}
                 isAdmin={isAdmin}
                 isCashOpen={isHeaderCashOpen}
-                onImportMembersBulk={handleImportMembersBulk}
                 onQuickChargeMember={(member) => {
                   if (!member?.id) return;
                   setPreselectedMemberId(member.id);
@@ -6105,6 +6104,7 @@ export default function App() {
               <SettingsPage
                 gymState={gymState}
             gymConfig={gymState.gymConfig}
+            members={scopedMembers}
             products={gymState.products}
             theme={theme}
             backendOnline={backendOnline}
@@ -6213,6 +6213,8 @@ export default function App() {
             onSaveTurnstileUsbConfig={handleSaveTurnstileUsbConfig}
             onTestTurnstileUsb={handleTestTurnstileUsb}
             onImportMembersBulk={handleImportMembersBulk}
+            onResetDemo={handleResetDemo}
+            isResetting={isResetting}
             onResetSystemToZero={handleResetSystemToZero}
             onClearLocalCache={handleClearLocalBrowserCache}
             onResetDatabaseCloudAndLocal={handleResetDatabaseCloudAndLocal}

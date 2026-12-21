@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, BarChart3, Clock, FileDown, Laptop, MessageCircle, Printer, ShieldCheck, Smartphone, TrendingUp, UserCheck, Users, X } from 'lucide-react';
+import { Award, BarChart3, CalendarDays, Clock, FileDown, Laptop, MessageCircle, Printer, ShieldCheck, Smartphone, TrendingUp, UserCheck, Users, X } from 'lucide-react';
 import MembershipCalendar from '../components/MembershipCalendar';
-import DataMigrationWizard from '../components/DataMigrationWizard';
 import ProfitAndLossSection from '../components/ProfitAndLossSection';
 import RevenueMembersChart from '../components/RevenueMembersChart';
 import { computeCashSummary } from '../services/gymApi';
@@ -100,12 +99,12 @@ export default function ReportsAndCutsPage({
   onSaveGymExpense,
   onCloneRecurringExpenses,
   onDeleteGymExpense,
-  onImportMembersBulk,
 }) {
   const [periodFilter, setPeriodFilter] = useState('todos'); // 'todos' | 'este_mes' | 'mes_pasado'
   const [dateFilter, setDateFilter] = useState('');
   const [workerFilter, setWorkerFilter] = useState('Todos');
   const [expandedCorteId, setExpandedCorteId] = useState(null);
+  const [activeReportTab, setActiveReportTab] = useState('resumen');
 
   const mexicoTodayISO = useMemo(() => getMexicoDateString(), []);
   const [cloudTodayTransactions, setCloudTodayTransactions] = useState([]);
@@ -603,518 +602,689 @@ export default function ReportsAndCutsPage({
         </div>
       </div>
 
-      {/* Resumen Global del Día (Todos los Turnos de Hoy — Exclusivo Admin) */}
-      {isAdmin && (
-        <section className="w-full rounded-2xl border border-amber-500/40 bg-[#09090B] p-4 sm:p-5 shadow-sm space-y-3 text-white">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">
-                Resumen Global del Día (Todos los turnos de hoy · {mexicoTodayISO})
-              </div>
-              <h2 className="text-sm sm:text-base font-black text-white">
-                Corte Global del Día · Efectivo vs. Transferencia
-              </h2>
-            </div>
-            <span className="rounded-full border border-amber-500/40 bg-[#141417] px-3 py-1 font-mono text-xs font-extrabold text-amber-300">
-              {dailyCutSummary.count} cobro{dailyCutSummary.count === 1 ? '' : 's'} hoy · Total {formatMXN(dailyCutSummary.total)}
-            </span>
-          </div>
+      {/* Barra de 4 Sub-Pestañas */}
+      <nav
+        aria-label="Vistas de Reportes y Cortes"
+        className="flex items-center gap-2 overflow-x-auto pb-1 [&::-webkit-scrollbar]:hidden"
+      >
+        {[
+          { id: 'resumen', label: 'Resumen y Analítica', icon: BarChart3 },
+          { id: 'pnl', label: 'Estado de Resultados (P&L)', icon: TrendingUp },
+          { id: 'cortes', label: 'Cortes de Caja', icon: Printer },
+          { id: 'calendario', label: 'Calendario y Auditoría', icon: CalendarDays },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeReportTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveReportTab(tab.id)}
+              className={`shrink-0 inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                isActive
+                  ? 'border-[#E10600] bg-[#E10600] text-white shadow-sm'
+                  : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:text-zinc-900'
+              }`}
+            >
+              <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-zinc-500'}`} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="rounded-xl border border-emerald-500/35 bg-[#121215] p-3">
-              <div className="text-[10px] font-extrabold uppercase text-emerald-400">Efectivo Hoy</div>
-              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
-                {formatMXN(dailyCutSummary.cashTotal)}
-              </div>
-              <div className="text-[10px] text-emerald-400 font-mono">
-                Neto caja: {formatMXN(dailyCutSummary.cashNetDrawer)}
-              </div>
-            </div>
-            <div className="rounded-xl border border-sky-500/35 bg-[#121215] p-3">
-              <div className="text-[10px] font-extrabold uppercase text-sky-400">Transferencia Hoy</div>
-              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
-                {formatMXN(dailyCutSummary.transferTotal)}
-              </div>
-              <div className="text-[10px] text-zinc-400 font-mono">
-                Banco / SPEI directo
-              </div>
-            </div>
-            <div className="rounded-xl border border-zinc-800 bg-[#121215] p-3">
-              <div className="text-[10px] font-extrabold uppercase text-zinc-400">Membresías</div>
-              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
-                {formatMXN(dailyCutSummary.membershipTotal)}
-              </div>
-              <div className="text-[10px] text-zinc-400 font-mono">
-                Tarjeta: {formatMXN(dailyCutSummary.cardTotal)}
-              </div>
-            </div>
-            <div className="rounded-xl border border-zinc-800 bg-[#121215] p-3">
-              <div className="text-[10px] font-extrabold uppercase text-zinc-400">POS / Tienda</div>
-              <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
-                {formatMXN(dailyCutSummary.posTotal)}
-              </div>
-              <div className="text-[10px] text-zinc-400 font-mono">
-                Gastos efec.: -{formatMXN(dailyCutSummary.cashExpensesToday)}
-              </div>
-            </div>
-          </div>
-
-          {dailyCutSummary.recentCollectors.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
-              <span className="font-bold text-amber-300">Últimos cobros de hoy:</span>
-              {dailyCutSummary.recentCollectors.map((r) => (
-                <span
-                  key={`cut-rec-${r.id}`}
-                  className="rounded-lg border border-zinc-800 bg-[#141417] px-2 py-0.5 font-mono text-zinc-200"
-                >
-                  {r.concept.slice(0, 26)} ({formatMXN(r.amount)} · {r.payment_method}
-                  {r.collected_by_name ? ` · ${r.collected_by_name}` : ''})
+      {/* SUB-PESTAÑA 1: RESUMEN Y ANALÍTICA */}
+      {activeReportTab === 'resumen' && (
+        <>
+          {/* Resumen Global del Día (Todos los Turnos de Hoy — Exclusivo Admin) */}
+          {isAdmin && (
+            <section className="w-full rounded-2xl border border-amber-500/40 bg-[#09090B] p-4 sm:p-5 shadow-sm space-y-3 text-white">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-400">
+                    Resumen Global del Día (Todos los turnos de hoy · {mexicoTodayISO})
+                  </div>
+                  <h2 className="text-sm sm:text-base font-black text-white">
+                    Corte Global del Día · Efectivo vs. Transferencia
+                  </h2>
+                </div>
+                <span className="rounded-full border border-amber-500/40 bg-[#141417] px-3 py-1 font-mono text-xs font-extrabold text-amber-300">
+                  {dailyCutSummary.count} cobro{dailyCutSummary.count === 1 ? '' : 's'} hoy · Total {formatMXN(dailyCutSummary.total)}
                 </span>
-              ))}
-            </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="rounded-xl border border-emerald-500/35 bg-[#121215] p-3">
+                  <div className="text-[10px] font-extrabold uppercase text-emerald-400">Efectivo Hoy</div>
+                  <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
+                    {formatMXN(dailyCutSummary.cashTotal)}
+                  </div>
+                  <div className="text-[10px] text-emerald-400 font-mono">
+                    Neto caja: {formatMXN(dailyCutSummary.cashNetDrawer)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-sky-500/35 bg-[#121215] p-3">
+                  <div className="text-[10px] font-extrabold uppercase text-sky-400">Transferencia Hoy</div>
+                  <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
+                    {formatMXN(dailyCutSummary.transferTotal)}
+                  </div>
+                  <div className="text-[10px] text-zinc-400 font-mono">
+                    Banco / SPEI directo
+                  </div>
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-[#121215] p-3">
+                  <div className="text-[10px] font-extrabold uppercase text-zinc-400">Membresías</div>
+                  <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
+                    {formatMXN(dailyCutSummary.membershipTotal)}
+                  </div>
+                  <div className="text-[10px] text-zinc-400 font-mono">
+                    Tarjeta: {formatMXN(dailyCutSummary.cardTotal)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-zinc-800 bg-[#121215] p-3">
+                  <div className="text-[10px] font-extrabold uppercase text-zinc-400">POS / Tienda</div>
+                  <div className="font-mono text-lg sm:text-xl font-black text-white mt-0.5">
+                    {formatMXN(dailyCutSummary.posTotal)}
+                  </div>
+                  <div className="text-[10px] text-zinc-400 font-mono">
+                    Gastos efec.: -{formatMXN(dailyCutSummary.cashExpensesToday)}
+                  </div>
+                </div>
+              </div>
+
+              {dailyCutSummary.recentCollectors.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
+                  <span className="font-bold text-amber-300">Últimos cobros de hoy:</span>
+                  {dailyCutSummary.recentCollectors.map((r) => (
+                    <span
+                      key={`cut-rec-${r.id}`}
+                      className="rounded-lg border border-zinc-800 bg-[#141417] px-2 py-0.5 font-mono text-zinc-200"
+                    >
+                      {r.concept.slice(0, 26)} ({formatMXN(r.amount)} · {r.payment_method}
+                      {r.collected_by_name ? ` · ${r.collected_by_name}` : ''})
+                    </span>
+                  ))}
+                </div>
+              )}
+            </section>
           )}
+
+          {/* 4 Protagonist Top KPI Cards */}
+          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
+                <span>NETO DEL MES (CAJA)</span>
+                <TrendingUp className="h-4 w-4 text-emerald-600 shrink-0" />
+              </div>
+              <div className="font-mono text-2xl sm:text-3xl font-black text-zinc-900 tracking-tight leading-none">
+                {formatMXN(monthlyRevenueMXN)} <span className="text-xs font-bold text-zinc-500">MXN</span>
+              </div>
+              <div className="text-[11px] font-medium text-zinc-500">
+                Ingresos menos gastos del mes
+              </div>
+              <div className="inline-flex items-center rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                Día {currentDayOfMonth} de {totalDaysInMonth} · Faltan {remainingDaysInMonth} días
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
+                <span>Socios activos</span>
+                <Users className="h-4 w-4 text-sky-600 shrink-0" />
+              </div>
+              <div className="flex items-baseline gap-2 leading-none">
+                <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-700">
+                  {retentionStats.active}
+                </span>
+                <span className="text-xs font-bold text-zinc-600">
+                  de {retentionStats.total} ({retentionStats.rate}%)
+                </span>
+              </div>
+              <div className="text-xs font-semibold text-zinc-600">
+                {retentionStats.expired} con membresía vencida
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
+                <span>Producto más vendido</span>
+                <Award className="h-4 w-4 text-amber-600 shrink-0" />
+              </div>
+              <div
+                className="text-xl sm:text-2xl font-black text-zinc-900 truncate leading-tight"
+                title={topProductStats.name}
+              >
+                {topProductStats.name}
+              </div>
+              <div className="text-xs font-semibold text-zinc-600">
+                {topProductStats.qty > 0 ? `${topProductStats.qty} unidades vendidas` : 'Sin ventas aún'}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
+                <span>Asistencia registrada</span>
+                <UserCheck className="h-4 w-4 text-violet-600 shrink-0" />
+              </div>
+              <div className="font-mono text-2xl sm:text-3xl font-black text-zinc-900 tracking-tight leading-none">
+                {periodAttendancesCount}
+              </div>
+              <div className="text-xs font-semibold text-zinc-600">
+                {periodFilter === 'este_mes'
+                  ? 'Entradas en este mes'
+                  : periodFilter === 'mes_pasado'
+                  ? 'Entradas del mes pasado'
+                  : 'Accesos autorizados en sistema'}
+              </div>
+            </div>
+          </section>
+
+          {/* Monthly Bar Chart */}
+          <RevenueMembersChart
+            transactions={transactions}
+            shiftHistory={shiftHistory}
+            theme={theme}
+          />
+
+          {/* Comparativo de Ingresos por Turno y Método de Pago */}
+          <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3">
+              <div>
+                <h2 className="text-sm font-black uppercase tracking-wider text-zinc-900">
+                  Desglose por Turno y Método de Pago
+                </h2>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  Consulta el comportamiento en pesos ($ MXN) según turno laboral y forma de cobro.
+                </p>
+              </div>
+              <select
+                aria-label="Seleccionar mes para comparativo"
+                value={comparisonMonth}
+                onChange={(e) => setComparisonMonth(e.target.value)}
+                className="rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-900 cursor-pointer focus:border-[#E10600] focus:outline-none"
+              >
+                <option value="todos">
+                  Todos los meses
+                </option>
+                {availableComparisonMonths.map((m) => (
+                  <option key={m} value={m}>
+                    {formatMonthLabel(m)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="rounded-xl border border-zinc-200 bg-slate-50 p-4 space-y-3">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
+                  Ingresos por turno ($ MXN)
+                </div>
+                {['Matutino', 'Vespertino', 'Nocturno'].map((sh) => {
+                  const val = comparisonStats.byShift[sh] || 0;
+                  const pct = Math.round((val / comparisonStats.maxShift) * 100);
+                  return (
+                    <div key={sh} className="space-y-1.5">
+                      <div className="flex justify-between text-xs font-semibold text-zinc-700">
+                        <span>Turno {sh}</span>
+                        <span className="font-mono font-bold text-zinc-900">{formatMXN(val)} MXN</span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-zinc-200 overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{ width: `${pct}%`, backgroundColor: '#E10600' }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="rounded-xl border border-zinc-200 bg-slate-50 p-4 space-y-3">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
+                  Ingresos por método de pago ($ MXN)
+                </div>
+                {[
+                  { key: 'Efectivo', barClass: 'bg-emerald-500' },
+                  { key: 'Transferencia', barClass: 'bg-sky-500' },
+                  { key: 'Tarjeta', barClass: 'bg-violet-500' },
+                ].map(({ key, barClass }) => {
+                  const val = comparisonStats.byMethod[key] || 0;
+                  const pct = Math.round((val / comparisonStats.totalMethod) * 100);
+                  return (
+                    <div key={key} className="space-y-1.5">
+                      <div className="flex justify-between text-xs font-semibold text-zinc-700">
+                        <span>{key}</span>
+                        <span className="font-mono font-bold text-zinc-900">
+                          {formatMXN(val)} MXN ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-zinc-200 overflow-hidden">
+                        <div className={`h-full ${barClass} rounded-full transition-all`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* 3 Analytical SaaS Cards */}
+          <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Card 1: Ingresos por Categoría */}
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
+                  <BarChart3 className="h-4 w-4 text-[#E10600]" /> Ingresos por categoría
+                </h2>
+                <span className="font-mono text-[11px] font-bold text-zinc-500">$ MXN</span>
+              </div>
+              <div className="space-y-3.5">
+                <div>
+                  <div className="flex justify-between text-xs font-semibold mb-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-zinc-900">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-[#E10600]" />
+                      Ingresos por mensualidades
+                    </span>
+                    <span className="font-mono font-bold text-zinc-900">
+                      {formatMXN(categoryStats.membTotal)} MXN · {categoryStats.membPct}%
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full rounded-full bg-zinc-200 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{ width: `${categoryStats.membPct}%`, backgroundColor: '#E10600' }}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs font-semibold mb-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-zinc-900">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" />
+                      Productos de tienda / caja
+                    </span>
+                    <span className="font-mono font-bold text-zinc-900">
+                      {formatMXN(categoryStats.posTotal)} MXN · {categoryStats.posPct}%
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full rounded-full bg-zinc-200 overflow-hidden">
+                    <div
+                      className="h-full bg-sky-500 rounded-full transition-all"
+                      style={{ width: `${categoryStats.posPct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Card 2: Horas pico de asistencia por huella */}
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3.5">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
+                <Clock className="h-4 w-4 text-sky-600" /> Horas pico (Huella)
+              </h2>
+              {peakHours.items.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-3">Sin registros de entradas todavía.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {peakHours.items.map((item, idx) => (
+                    <div key={item.label} className="flex items-center gap-2.5 text-xs">
+                      <span className="font-mono font-bold w-12 text-zinc-900">{item.label}</span>
+                      <div className="flex-1 h-2.5 rounded-full bg-zinc-200 overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${Math.round((item.count / peakHours.maxCount) * 100)}%`,
+                            backgroundColor: idx === 0 ? '#E10600' : '#52525B',
+                          }}
+                        />
+                      </div>
+                      <span className="font-mono text-[11px] font-bold text-zinc-700 w-14 text-right">
+                        {item.count} ent.
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Card 3: Retención / Vencidos */}
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm flex flex-col justify-between space-y-3">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
+                <Users className="h-4 w-4 text-emerald-600" /> Tasa de retención
+              </h2>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-mono text-3xl font-black text-zinc-900 leading-none">
+                  {retentionStats.rate}%
+                </span>
+                <span className="text-xs font-semibold text-zinc-600">
+                  <strong className="text-emerald-700">{retentionStats.active}</strong> al día ·{' '}
+                  <strong className="text-[#E10600]">{retentionStats.expired}</strong> vencidos
+                </span>
+              </div>
+              <div className="h-2.5 w-full rounded-full bg-red-100 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 rounded-full transition-all"
+                  style={{ width: `${retentionStats.rate}%` }}
+                />
+              </div>
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* SUB-PESTAÑA 2: ESTADO DE RESULTADOS (P&L) */}
+      {activeReportTab === 'pnl' && (
+        <ProfitAndLossSection
+          gymId={gymId}
+          transactions={transactions}
+          shiftHistory={shiftHistory}
+          gymExpenses={gymExpenses}
+          selectedPeriodKey={comparisonMonth}
+          onChangePeriodKey={setComparisonMonth}
+          availableMonths={availableComparisonMonths}
+          formatPeriodLabel={formatMonthLabel}
+          onSaveGymExpense={onSaveGymExpense}
+          onCloneRecurringExpenses={onCloneRecurringExpenses}
+          onDeleteGymExpense={onDeleteGymExpense}
+        />
+      )}
+
+      {/* SUB-PESTAÑA 3: CORTES DE CAJA */}
+      {activeReportTab === 'cortes' && (
+        <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-4">
+            <div>
+              <h2 className="text-base sm:text-lg font-black text-zinc-900">
+                Historial Filtrable de Cortes de Caja
+              </h2>
+              <p className="text-xs text-zinc-600 mt-0.5">
+                Ordenado de la fecha más reciente a la más antigua. Filtra por fecha, operador o periodo.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                className="rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-mono text-zinc-900 focus:border-[#E10600] focus:outline-none"
+              />
+              <select
+                value={workerFilter}
+                onChange={(e) => setWorkerFilter(e.target.value)}
+                className="rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-900 cursor-pointer focus:border-[#E10600] focus:outline-none"
+              >
+                {workerOptions.map((w) => (
+                  <option key={w} value={w}>
+                    {w === 'Todos' ? 'Todos los operadores' : w}
+                  </option>
+                ))}
+              </select>
+              <div className="inline-flex rounded-xl border border-zinc-300 bg-slate-50 p-0.5">
+                {[
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'este_mes', label: 'Este mes' },
+                  { id: 'mes_pasado', label: 'Mes pasado' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setPeriodFilter(f.id)}
+                    className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                      periodFilter === f.id
+                        ? 'bg-[#E10600] text-white'
+                        : 'text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Grid Uniforme de 3 Columnas */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
+            {dailyRows.map((row) => {
+              const isSelected = expandedCorteId === row.id;
+              const detailCount = row.detalles.length || row.movimientosCount || 0;
+              return (
+                <div
+                  key={`cut-card-${row.id}`}
+                  className={`h-full flex flex-col justify-between rounded-2xl border p-4 sm:p-5 gap-4 transition ${
+                    isSelected
+                      ? 'border-[#E10600] bg-red-50/60 ring-1 ring-[#E10600]/40'
+                      : row.isOpen
+                      ? 'border-zinc-300 bg-slate-50'
+                      : 'border-zinc-200 bg-slate-50'
+                  }`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-xl font-black tracking-tight text-zinc-900 capitalize leading-tight">
+                            {formatLargeCutDate(row.fechaISO)}
+                          </h3>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase shrink-0 ${
+                              row.isOpen
+                                ? 'bg-[#E10600] text-white'
+                                : 'bg-white text-zinc-700 border border-zinc-300'
+                            }`}
+                          >
+                            {row.dayBadge}
+                          </span>
+                        </div>
+                        <div className="text-xs font-semibold text-zinc-600 mt-1.5 truncate">
+                          {row.turno} · {row.horaLabel} · {row.trabajadorNombre}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                          Neto MXN
+                        </div>
+                        <span className="font-mono text-xl font-black text-zinc-900">
+                          {formatMXN(row.netoMXN)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-center rounded-xl border border-zinc-200 bg-white p-3 text-xs">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-zinc-500">Membresías</div>
+                        <div className="font-mono font-extrabold text-zinc-900 mt-0.5">{formatMXN(row.membresiasMXN)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-zinc-500">Tienda / Caja</div>
+                        <div className="font-mono font-extrabold text-sky-700 mt-0.5">{formatMXN(row.mostradorMXN)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-zinc-500">Gastos</div>
+                        <div className="font-mono font-extrabold text-[#E10600] mt-0.5">-{formatMXN(row.gastosMXN)}</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-auto space-y-2">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setExpandedCorteId((prev) => (prev === row.id ? null : row.id));
+                      }}
+                      className={`w-full rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                        isSelected
+                          ? 'border-[#E10600] bg-[#E10600] text-white'
+                          : 'border-zinc-300 bg-white text-zinc-900 hover:border-zinc-950'
+                      }`}
+                    >
+                      {isSelected ? 'Ocultar detalles' : `Ver detalles (${detailCount})`}
+                    </button>
+                    {!row.isOpen && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <a
+                          href={buildShiftCutWhatsappUrl(row.rawCut || row, gymConfig)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-zinc-900 hover:border-emerald-600 transition"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          <span>Enviar por WhatsApp</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            printThermalTicket(
+                              buildThermalCorteTicketPayload(row.rawCut || row, gymConfig),
+                              gymConfig?.hardwareConfig?.printer
+                            );
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-zinc-900 hover:border-zinc-950 cursor-pointer"
+                        >
+                          <Printer className="h-3.5 w-3.5 shrink-0 text-zinc-600" />
+                          <span>Reimprimir</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </section>
       )}
 
-      {/* 4 Protagonist Top KPI Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
-            <span>Ingresos del mes</span>
-            <TrendingUp className="h-4 w-4 text-emerald-600 shrink-0" />
+      {/* SUB-PESTAÑA 4: CALENDARIO Y AUDITORÍA */}
+      {activeReportTab === 'calendario' && (
+        <div className="space-y-5">
+          {/* Calendario Mensual de Renovaciones e Ingresos (Solo Admin en Reportes) */}
+          <div className="w-full">
+            <MembershipCalendar
+              members={retentionStats.enriched}
+              renewals={renewals}
+              transactions={transactions}
+              theme={theme}
+              isAdmin={isAdmin}
+              isCashOpen={isCashOpen}
+              onQuickChargeMember={onQuickChargeMember}
+            />
           </div>
-          <div className="font-mono text-2xl sm:text-3xl font-black text-zinc-900 tracking-tight leading-none">
-            {formatMXN(monthlyRevenueMXN)} <span className="text-xs font-bold text-zinc-500">MXN</span>
-          </div>
-          <div className="inline-flex items-center rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-            Día {currentDayOfMonth} de {totalDaysInMonth} · Faltan {remainingDaysInMonth} días
-          </div>
-        </div>
 
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
-            <span>Socios activos</span>
-            <Users className="h-4 w-4 text-sky-600 shrink-0" />
-          </div>
-          <div className="flex items-baseline gap-2 leading-none">
-            <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-700">
-              {retentionStats.active}
-            </span>
-            <span className="text-xs font-bold text-zinc-600">
-              de {retentionStats.total} ({retentionStats.rate}%)
-            </span>
-          </div>
-          <div className="text-xs font-semibold text-zinc-600">
-            {retentionStats.expired} con membresía vencida
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
-            <span>Producto más vendido</span>
-            <Award className="h-4 w-4 text-amber-600 shrink-0" />
-          </div>
-          <div
-            className="text-xl sm:text-2xl font-black text-zinc-900 truncate leading-tight"
-            title={topProductStats.name}
-          >
-            {topProductStats.name}
-          </div>
-          <div className="text-xs font-semibold text-zinc-600">
-            {topProductStats.qty > 0 ? `${topProductStats.qty} unidades vendidas` : 'Sin ventas aún'}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-600">
-            <span>Asistencia registrada</span>
-            <UserCheck className="h-4 w-4 text-violet-600 shrink-0" />
-          </div>
-          <div className="font-mono text-2xl sm:text-3xl font-black text-zinc-900 tracking-tight leading-none">
-            {periodAttendancesCount}
-          </div>
-          <div className="text-xs font-semibold text-zinc-600">
-            {periodFilter === 'este_mes'
-              ? 'Entradas en este mes'
-              : periodFilter === 'mes_pasado'
-              ? 'Entradas del mes pasado'
-              : 'Accesos autorizados en sistema'}
-          </div>
-        </div>
-      </section>
-
-      {/* Módulo Completo Estado de Resultados (P&L) - Solo Admin */}
-      <ProfitAndLossSection
-        gymId={gymId}
-        transactions={transactions}
-        shiftHistory={shiftHistory}
-        gymExpenses={gymExpenses}
-        selectedPeriodKey={comparisonMonth}
-        onChangePeriodKey={setComparisonMonth}
-        availableMonths={availableComparisonMonths}
-        formatPeriodLabel={formatMonthLabel}
-        onSaveGymExpense={onSaveGymExpense}
-        onCloneRecurringExpenses={onCloneRecurringExpenses}
-        onDeleteGymExpense={onDeleteGymExpense}
-      />
-
-      {/* Comparativo de Ingresos por Turno y Método de Pago */}
-      <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3">
-          <div>
-            <h2 className="text-sm font-black uppercase tracking-wider text-zinc-900">
-              Desglose por Turno y Método de Pago
-            </h2>
-            <p className="text-xs text-zinc-600 mt-0.5">
-              Consulta el comportamiento en pesos ($ MXN) según turno laboral y forma de cobro.
-            </p>
-          </div>
-          <select
-            aria-label="Seleccionar mes para comparativo"
-            value={comparisonMonth}
-            onChange={(e) => setComparisonMonth(e.target.value)}
-            className="rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-900 cursor-pointer focus:border-[#E10600] focus:outline-none"
-          >
-            <option value="todos">
-              Todos los meses
-            </option>
-            {availableComparisonMonths.map((m) => (
-              <option key={m} value={m}>
-                {formatMonthLabel(m)}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="rounded-xl border border-zinc-200 bg-slate-50 p-4 space-y-3">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
-              Ingresos por turno ($ MXN)
-            </div>
-            {['Matutino', 'Vespertino', 'Nocturno'].map((sh) => {
-              const val = comparisonStats.byShift[sh] || 0;
-              const pct = Math.round((val / comparisonStats.maxShift) * 100);
-              return (
-                <div key={sh} className="space-y-1.5">
-                  <div className="flex justify-between text-xs font-semibold text-zinc-700">
-                    <span>Turno {sh}</span>
-                    <span className="font-mono font-bold text-zinc-900">{formatMXN(val)} MXN</span>
-                  </div>
-                  <div className="h-2 w-full rounded-full bg-zinc-200 overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{ width: `${pct}%`, backgroundColor: '#E10600' }}
-                    />
+          {/* Historial de Cambios y Dispositivos (Auditoría — Solo Admin) */}
+          {isAdmin && (
+            <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-5 w-5 text-[#E10600] shrink-0" />
+                  <div>
+                    <h2 className="text-base font-black text-zinc-900">
+                      Historial de Cambios y Dispositivos (Auditoría)
+                    </h2>
+                    <p className="text-xs text-zinc-600">
+                      Registro de acciones en recepción/admin con operador, rol, dispositivo e IP de sesión.
+                    </p>
                   </div>
                 </div>
-              );
-            })}
-          </div>
+                <span className="rounded-full border border-zinc-200 bg-slate-50 px-3 py-1 font-mono text-xs font-bold text-zinc-700">
+                  {loadingAudit ? 'Actualizando...' : `${mergedAuditEvents.length} evento(s)`}
+                </span>
+              </div>
 
-          <div className="rounded-xl border border-zinc-200 bg-slate-50 p-4 space-y-3">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
-              Ingresos por método de pago ($ MXN)
-            </div>
-            {[
-              { key: 'Efectivo', barClass: 'bg-emerald-500' },
-              { key: 'Transferencia', barClass: 'bg-sky-500' },
-              { key: 'Tarjeta', barClass: 'bg-violet-500' },
-            ].map(({ key, barClass }) => {
-              const val = comparisonStats.byMethod[key] || 0;
-              const pct = Math.round((val / comparisonStats.totalMethod) * 100);
-              return (
-                <div key={key} className="space-y-1.5">
-                  <div className="flex justify-between text-xs font-semibold text-zinc-700">
-                    <span>{key}</span>
-                    <span className="font-mono font-bold text-zinc-900">
-                      {formatMXN(val)} MXN ({pct}%)
-                    </span>
+              {mergedAuditEvents.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-6 text-center rounded-xl border border-zinc-200 bg-slate-50">
+                  Aún no hay eventos de auditoría registrados en esta sesión o sucursal.
+                </p>
+              ) : (
+                <>
+                  <div className="md:hidden space-y-2.5 max-h-96 overflow-y-auto">
+                    {mergedAuditEvents.map((ev) => {
+                      const isMob = /Móvil|Android|iOS/i.test(String(ev.device || ''));
+                      return (
+                        <div
+                          key={`aud-mob-${ev.id}`}
+                          className="rounded-xl border border-zinc-200 bg-slate-50 p-3.5 space-y-1.5 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="rounded-md bg-zinc-950 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                              {ev.accion}
+                            </span>
+                            <span className="font-mono text-[11px] text-zinc-600">
+                              {ev.fecha ? `${ev.fecha} · ` : ''}{ev.hora}
+                            </span>
+                          </div>
+                          <div className="font-semibold text-zinc-900">{ev.detalle || '—'}</div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600 pt-1 border-t border-zinc-200">
+                            <span>
+                              <strong className="text-zinc-900">{ev.actor}</strong> ({ev.role})
+                            </span>
+                            <span className="inline-flex items-center gap-1 font-mono">
+                              {isMob ? <Smartphone className="h-3 w-3" /> : <Laptop className="h-3 w-3" />}
+                              {ev.device} · {ev.ip}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                  <div className="h-2 w-full rounded-full bg-zinc-200 overflow-hidden">
-                    <div className={`h-full ${barClass} rounded-full transition-all`} style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
 
-      {/* 3 Analytical SaaS Cards */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Card 1: Ingresos por Categoría */}
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3.5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
-              <BarChart3 className="h-4 w-4 text-[#E10600]" /> Ingresos por categoría
-            </h2>
-            <span className="font-mono text-[11px] font-bold text-zinc-500">$ MXN</span>
-          </div>
-          <div className="space-y-3.5">
-            <div>
-              <div className="flex justify-between text-xs font-semibold mb-1.5">
-                <span className="inline-flex items-center gap-1.5 text-zinc-900">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#E10600]" />
-                  Ingresos por mensualidades
-                </span>
-                <span className="font-mono font-bold text-zinc-900">
-                  {formatMXN(categoryStats.membTotal)} MXN · {categoryStats.membPct}%
-                </span>
-              </div>
-              <div className="h-2.5 w-full rounded-full bg-zinc-200 overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all"
-                  style={{ width: `${categoryStats.membPct}%`, backgroundColor: '#E10600' }}
-                />
-              </div>
-            </div>
-            <div>
-              <div className="flex justify-between text-xs font-semibold mb-1.5">
-                <span className="inline-flex items-center gap-1.5 text-zinc-900">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" />
-                  Productos de tienda / caja
-                </span>
-                <span className="font-mono font-bold text-zinc-900">
-                  {formatMXN(categoryStats.posTotal)} MXN · {categoryStats.posPct}%
-                </span>
-              </div>
-              <div className="h-2.5 w-full rounded-full bg-zinc-200 overflow-hidden">
-                <div
-                  className="h-full bg-sky-500 rounded-full transition-all"
-                  style={{ width: `${categoryStats.posPct}%` }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Card 2: Horas pico de asistencia por huella */}
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-3.5">
-          <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
-            <Clock className="h-4 w-4 text-sky-600" /> Horas pico (Huella)
-          </h2>
-          {peakHours.items.length === 0 ? (
-            <p className="text-xs text-zinc-500 py-3">Sin registros de entradas todavía.</p>
-          ) : (
-            <div className="space-y-2.5">
-              {peakHours.items.map((item, idx) => (
-                <div key={item.label} className="flex items-center gap-2.5 text-xs">
-                  <span className="font-mono font-bold w-12 text-zinc-900">{item.label}</span>
-                  <div className="flex-1 h-2.5 rounded-full bg-zinc-200 overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{
-                        width: `${Math.round((item.count / peakHours.maxCount) * 100)}%`,
-                        backgroundColor: idx === 0 ? '#E10600' : '#52525B',
-                      }}
-                    />
+                  <div className="hidden md:block w-full overflow-x-auto rounded-xl border border-zinc-200 max-h-96 overflow-y-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-zinc-200 bg-slate-100 text-[11px] font-bold uppercase text-zinc-600">
+                          <th className="py-2 px-3">Fecha / Hora</th>
+                          <th className="py-2 px-3">Operador</th>
+                          <th className="py-2 px-3">Acción y Detalle</th>
+                          <th className="py-2 px-3">Dispositivo</th>
+                          <th className="py-2 px-3 text-right">IP Sesión</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-200 bg-white">
+                        {mergedAuditEvents.map((ev) => {
+                          const isMob = /Móvil|Android|iOS/i.test(String(ev.device || ''));
+                          return (
+                            <tr key={`aud-${ev.id}`} className="hover:bg-slate-50">
+                              <td className="py-2 px-3 font-mono text-zinc-600 whitespace-nowrap">
+                                {ev.fecha ? `${ev.fecha} · ` : ''}{ev.hora}
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                <div className="font-bold text-zinc-900">{ev.actor}</div>
+                                <div className="text-[10px] font-semibold uppercase text-zinc-500">{ev.role}</div>
+                              </td>
+                              <td className="py-2 px-3">
+                                <span className="inline-block rounded bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white mr-1.5">
+                                  {ev.accion}
+                                </span>
+                                <span className="text-zinc-800">{ev.detalle || '—'}</span>
+                              </td>
+                              <td className="py-2 px-3 text-zinc-700 whitespace-nowrap">
+                                <span className="inline-flex items-center gap-1.5">
+                                  {isMob ? (
+                                    <Smartphone className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+                                  ) : (
+                                    <Laptop className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+                                  )}
+                                  <span>{ev.device}</span>
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono text-zinc-600 whitespace-nowrap">
+                                {ev.ip}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
-                  <span className="font-mono text-[11px] font-bold text-zinc-700 w-14 text-right">
-                    {item.count} ent.
-                  </span>
-                </div>
-              ))}
-            </div>
+                </>
+              )}
+            </section>
           )}
         </div>
-
-        {/* Card 3: Retención / Vencidos */}
-        <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm flex flex-col justify-between space-y-3">
-          <h2 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
-            <Users className="h-4 w-4 text-emerald-600" /> Tasa de retención
-          </h2>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono text-3xl font-black text-zinc-900 leading-none">
-              {retentionStats.rate}%
-            </span>
-            <span className="text-xs font-semibold text-zinc-600">
-              <strong className="text-emerald-700">{retentionStats.active}</strong> al día ·{' '}
-              <strong className="text-[#E10600]">{retentionStats.expired}</strong> vencidos
-            </span>
-          </div>
-          <div className="h-2.5 w-full rounded-full bg-red-100 overflow-hidden">
-            <div
-              className="h-full bg-emerald-500 rounded-full transition-all"
-              style={{ width: `${retentionStats.rate}%` }}
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* Monthly Bar Chart */}
-      <RevenueMembersChart
-        transactions={transactions}
-        shiftHistory={shiftHistory}
-        theme={theme}
-      />
-
-      {/* Filterable Cortes Grid */}
-      <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-4">
-          <div>
-            <h2 className="text-base sm:text-lg font-black text-zinc-900">
-              Historial Filtrable de Cortes de Caja
-            </h2>
-            <p className="text-xs text-zinc-600 mt-0.5">
-              Ordenado de la fecha más reciente a la más antigua. Filtra por fecha, operador o periodo.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="date"
-              value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value)}
-              className="rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-mono text-zinc-900 focus:border-[#E10600] focus:outline-none"
-            />
-            <select
-              value={workerFilter}
-              onChange={(e) => setWorkerFilter(e.target.value)}
-              className="rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-900 cursor-pointer focus:border-[#E10600] focus:outline-none"
-            >
-              {workerOptions.map((w) => (
-                <option key={w} value={w}>
-                  {w === 'Todos' ? 'Todos los operadores' : w}
-                </option>
-              ))}
-            </select>
-            <div className="inline-flex rounded-xl border border-zinc-300 bg-slate-50 p-0.5">
-              {[
-                { id: 'todos', label: 'Todos' },
-                { id: 'este_mes', label: 'Este mes' },
-                { id: 'mes_pasado', label: 'Mes pasado' },
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setPeriodFilter(f.id)}
-                  className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
-                    periodFilter === f.id
-                      ? 'bg-[#E10600] text-white'
-                      : 'text-zinc-600 hover:text-zinc-900'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Grid Uniforme de 3 Columnas */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
-          {dailyRows.map((row) => {
-            const isSelected = expandedCorteId === row.id;
-            const detailCount = row.detalles.length || row.movimientosCount || 0;
-            return (
-              <div
-                key={`cut-card-${row.id}`}
-                className={`h-full flex flex-col justify-between rounded-2xl border p-4 sm:p-5 gap-4 transition ${
-                  isSelected
-                    ? 'border-[#E10600] bg-red-50/60 ring-1 ring-[#E10600]/40'
-                    : row.isOpen
-                    ? 'border-zinc-300 bg-slate-50'
-                    : 'border-zinc-200 bg-slate-50'
-                }`}
-              >
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-xl font-black tracking-tight text-zinc-900 capitalize leading-tight">
-                          {formatLargeCutDate(row.fechaISO)}
-                        </h3>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase shrink-0 ${
-                            row.isOpen
-                              ? 'bg-[#E10600] text-white'
-                              : 'bg-white text-zinc-700 border border-zinc-300'
-                          }`}
-                        >
-                          {row.dayBadge}
-                        </span>
-                      </div>
-                      <div className="text-xs font-semibold text-zinc-600 mt-1.5 truncate">
-                        {row.turno} · {row.horaLabel} · {row.trabajadorNombre}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                        Neto MXN
-                      </div>
-                      <span className="font-mono text-xl font-black text-zinc-900">
-                        {formatMXN(row.netoMXN)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 text-center rounded-xl border border-zinc-200 bg-white p-3 text-xs">
-                    <div>
-                      <div className="text-[10px] font-bold uppercase text-zinc-500">Membresías</div>
-                      <div className="font-mono font-extrabold text-zinc-900 mt-0.5">{formatMXN(row.membresiasMXN)}</div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] font-bold uppercase text-zinc-500">Tienda / Caja</div>
-                      <div className="font-mono font-extrabold text-sky-700 mt-0.5">{formatMXN(row.mostradorMXN)}</div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] font-bold uppercase text-zinc-500">Gastos</div>
-                      <div className="font-mono font-extrabold text-[#E10600] mt-0.5">-{formatMXN(row.gastosMXN)}</div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-auto space-y-2">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setExpandedCorteId((prev) => (prev === row.id ? null : row.id));
-                    }}
-                    className={`w-full rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
-                      isSelected
-                        ? 'border-[#E10600] bg-[#E10600] text-white'
-                        : 'border-zinc-300 bg-white text-zinc-900 hover:border-zinc-950'
-                    }`}
-                  >
-                    {isSelected ? 'Ocultar detalles' : `Ver detalles (${detailCount})`}
-                  </button>
-                  {!row.isOpen && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <a
-                        href={buildShiftCutWhatsappUrl(row.rawCut || row, gymConfig)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 transition"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-                        <span>Enviar por WhatsApp</span>
-                      </a>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          printThermalTicket(
-                            buildThermalCorteTicketPayload(row.rawCut || row, gymConfig),
-                            gymConfig?.hardwareConfig?.printer
-                          );
-                        }}
-                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-zinc-900 hover:border-zinc-950 cursor-pointer"
-                      >
-                        <Printer className="h-3.5 w-3.5 shrink-0" />
-                        <span>Reimprimir</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      )}
 
       {/* Modal Limpio de Detalles del Corte */}
       {(() => {
@@ -1256,9 +1426,9 @@ export default function ReportsAndCutsPage({
                       href={buildShiftCutWhatsappUrl(selectedCorte.rawCut || selectedCorte, gymConfig)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-500 transition"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-extrabold text-zinc-900 hover:border-emerald-600 transition"
                     >
-                      <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                      <MessageCircle className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                       <span>Enviar por WhatsApp</span>
                     </a>
                     <button
@@ -1293,140 +1463,6 @@ export default function ReportsAndCutsPage({
           </div>
         );
       })()}
-
-      {/* Historial de Cambios y Dispositivos (Auditoría — Solo Admin) */}
-      {isAdmin && (
-        <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-[#E10600] shrink-0" />
-              <div>
-                <h2 className="text-base font-black text-zinc-900">
-                  Historial de Cambios y Dispositivos (Auditoría)
-                </h2>
-                <p className="text-xs text-zinc-600">
-                  Registro de acciones en recepción/admin con operador, rol, dispositivo e IP de sesión.
-                </p>
-              </div>
-            </div>
-            <span className="rounded-full border border-zinc-200 bg-slate-50 px-3 py-1 font-mono text-xs font-bold text-zinc-700">
-              {loadingAudit ? 'Actualizando...' : `${mergedAuditEvents.length} evento(s)`}
-            </span>
-          </div>
-
-          {mergedAuditEvents.length === 0 ? (
-            <p className="text-xs text-zinc-500 py-6 text-center rounded-xl border border-zinc-200 bg-slate-50">
-              Aún no hay eventos de auditoría registrados en esta sesión o sucursal.
-            </p>
-          ) : (
-            <>
-              <div className="md:hidden space-y-2.5 max-h-96 overflow-y-auto">
-                {mergedAuditEvents.map((ev) => {
-                  const isMob = /Móvil|Android|iOS/i.test(String(ev.device || ''));
-                  return (
-                    <div
-                      key={`aud-mob-${ev.id}`}
-                      className="rounded-xl border border-zinc-200 bg-slate-50 p-3.5 space-y-1.5 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="rounded-md bg-zinc-950 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
-                          {ev.accion}
-                        </span>
-                        <span className="font-mono text-[11px] text-zinc-600">
-                          {ev.fecha ? `${ev.fecha} · ` : ''}{ev.hora}
-                        </span>
-                      </div>
-                      <div className="font-semibold text-zinc-900">{ev.detalle || '—'}</div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600 pt-1 border-t border-zinc-200">
-                        <span>
-                          <strong className="text-zinc-900">{ev.actor}</strong> ({ev.role})
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-mono">
-                          {isMob ? <Smartphone className="h-3 w-3" /> : <Laptop className="h-3 w-3" />}
-                          {ev.device} · {ev.ip}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="hidden md:block w-full overflow-x-auto rounded-xl border border-zinc-200 max-h-96 overflow-y-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-zinc-200 bg-slate-100 text-[11px] font-bold uppercase text-zinc-600">
-                      <th className="py-2 px-3">Fecha / Hora</th>
-                      <th className="py-2 px-3">Operador</th>
-                      <th className="py-2 px-3">Acción y Detalle</th>
-                      <th className="py-2 px-3">Dispositivo</th>
-                      <th className="py-2 px-3 text-right">IP Sesión</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-200 bg-white">
-                    {mergedAuditEvents.map((ev) => {
-                      const isMob = /Móvil|Android|iOS/i.test(String(ev.device || ''));
-                      return (
-                        <tr key={`aud-${ev.id}`} className="hover:bg-slate-50">
-                          <td className="py-2 px-3 font-mono text-zinc-600 whitespace-nowrap">
-                            {ev.fecha ? `${ev.fecha} · ` : ''}{ev.hora}
-                          </td>
-                          <td className="py-2 px-3 whitespace-nowrap">
-                            <div className="font-bold text-zinc-900">{ev.actor}</div>
-                            <div className="text-[10px] font-semibold uppercase text-zinc-500">{ev.role}</div>
-                          </td>
-                          <td className="py-2 px-3">
-                            <span className="inline-block rounded bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white mr-1.5">
-                              {ev.accion}
-                            </span>
-                            <span className="text-zinc-800">{ev.detalle || '—'}</span>
-                          </td>
-                          <td className="py-2 px-3 text-zinc-700 whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1.5">
-                              {isMob ? (
-                                <Smartphone className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
-                              ) : (
-                                <Laptop className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
-                              )}
-                              <span>{ev.device}</span>
-                            </span>
-                          </td>
-                          <td className="py-2 px-3 text-right font-mono text-zinc-600 whitespace-nowrap">
-                            {ev.ip}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </section>
-      )}
-
-      {/* Calendario Mensual de Renovaciones e Ingresos (Solo Admin en Reportes) */}
-      <div className="w-full pt-2">
-        <MembershipCalendar
-          members={retentionStats.enriched}
-          renewals={renewals}
-          transactions={transactions}
-          theme={theme}
-          isAdmin={isAdmin}
-          isCashOpen={isCashOpen}
-          onQuickChargeMember={onQuickChargeMember}
-        />
-      </div>
-
-      {/* Importación / Exportación Masiva Excel (Consolidado en Reportes para Admin) */}
-      {isAdmin && typeof onImportMembersBulk === 'function' && (
-        <DataMigrationWizard
-          gymConfig={gymConfig}
-          existingMembers={members}
-          theme={theme}
-          canImport={isAdmin}
-          onImportMembersBulk={onImportMembersBulk}
-        />
-      )}
     </div>
   );
 }

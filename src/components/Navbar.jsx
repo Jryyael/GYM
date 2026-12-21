@@ -9,7 +9,6 @@ import {
   DoorOpen,
   Dumbbell,
   Fingerprint,
-  LifeBuoy,
   Lock,
   LogOut,
   Monitor,
@@ -19,7 +18,6 @@ import {
   Settings,
   Smartphone,
   Trophy,
-  User,
   Users,
   Wallet,
   Wifi,
@@ -37,9 +35,7 @@ import {
   subscribeBluetoothAvailability,
 } from '../services/thermalPrinterService';
 import { subscribeSerialPortEvents } from '../services/accessHardwareService';
-import SafeImage from './SafeImage';
 import BlackHorseLogo from './BlackHorseLogo';
-import ShiftAnimatedBadge from './ShiftAnimatedBadge';
 import RoleBadge, { RoleIcon, normalizeRoleKey } from './RoleBadge';
 
 function formatOfficialNavRole(rol) {
@@ -108,6 +104,7 @@ export default function Navbar({
 }) {
   const [showPinModal, setShowPinModal] = useState(false);
   const [pinInput, setPinInput] = useState('');
+  const [showHardwarePopover, setShowHardwarePopover] = useState(false);
   const [showSystemMenu, setShowSystemMenu] = useState(Boolean(initialSystemMenuOpen));
   const [showConnectivityModal, setShowConnectivityModal] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -169,16 +166,20 @@ export default function Navbar({
   }, []);
 
   useEffect(() => {
-    if (!showSystemMenu && !showUserMenu) return undefined;
+    if (!showSystemMenu && !showUserMenu && !showHardwarePopover) return undefined;
     const handleOutside = (e) => {
       if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
         setShowUserMenu(false);
+      }
+      if (systemMenuRef.current && !systemMenuRef.current.contains(e.target)) {
+        setShowHardwarePopover(false);
       }
     };
     const handleEsc = (e) => {
       if (e.key === 'Escape') {
         setShowSystemMenu(false);
         setShowUserMenu(false);
+        setShowHardwarePopover(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -187,7 +188,7 @@ export default function Navbar({
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleEsc);
     };
-  }, [showSystemMenu, showUserMenu]);
+  }, [showSystemMenu, showUserMenu, showHardwarePopover]);
 
   const isDarkHeader = theme?.headerIsDark;
   const subtleBorder = isDarkHeader ? 'border-white/15' : 'border-neutral-200';
@@ -451,17 +452,6 @@ export default function Navbar({
 
   const adminAccount = users.find((u) => u.rol === 'Admin' && u.activo !== false);
 
-  const handleRoleButtonClick = () => {
-    setShowUserMenu(false);
-    setShowSystemMenu(false);
-    if (isAdmin) {
-      onSelectTab('settings');
-    } else {
-      setPinInput('');
-      setShowPinModal(true);
-    }
-  };
-
   const handleUnlockAdmin = (e) => {
     e.preventDefault();
     if (!adminAccount || !onSwitchUser) return;
@@ -493,6 +483,32 @@ export default function Navbar({
     ? 'Lector listo'
     : 'Lector desconectado';
 
+  const connectedHardwareCount = peripheralItems.filter((hw) => hw.connected).length;
+  const anyHardwareRecovering = Boolean(
+    nativeFpState === 'RECOVERING' ||
+      nativeTurnState === 'RECOVERING' ||
+      isFpRecovering ||
+      isTurnRecovering
+  );
+  const anyHardwareFailure = Boolean(
+    debouncedFpOccupied ||
+      nativeFpState === 'DISCONNECTED' ||
+      nativeTurnState === 'DISCONNECTED' ||
+      peripheralItems.some((hw) => hw.disconnectedAlert)
+  );
+  const hardwareSummaryDotClass = anyHardwareRecovering
+    ? 'bg-amber-400 animate-pulse'
+    : debouncedFpOccupied
+    ? 'bg-[#E10600] animate-pulse'
+    : anyHardwareFailure
+    ? 'bg-[#E10600]'
+    : connectedHardwareCount > 0
+    ? 'bg-emerald-400'
+    : 'bg-zinc-500';
+  const hardwareSummaryText = anyHardwareRecovering
+    ? 'Reconectando...'
+    : `Equipos ${connectedHardwareCount}/4`;
+
   const renderNavButton = (item) => {
     const Icon = item.icon;
     const isActive = normalizedActiveTab === item.id;
@@ -507,17 +523,17 @@ export default function Navbar({
             ? {
                 backgroundColor: 'var(--brand-primary, #E10600)',
                 color: '#FFFFFF',
-                borderColor: 'var(--brand-primary, #E10600)',
+                borderColor: 'rgba(255, 255, 255, 0.14)',
               }
             : undefined
         }
-        className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1 rounded-lg border px-2 xl:px-2.5 text-[11px] xl:text-xs font-bold transition cursor-pointer ${
+        className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all cursor-pointer ${
           isActive
-            ? 'shadow-xs shadow-[#E10600]/25'
-            : 'border-transparent text-zinc-300 hover:bg-[#18181B] hover:border-[#27272A] hover:text-white'
+            ? 'shadow-sm shadow-[#E10600]/25'
+            : 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:border-white/[0.08] hover:text-white'
         }`}
       >
-        <Icon className="bh-nav-icon h-3.5 w-3.5 shrink-0" />
+        <Icon className={`bh-nav-icon h-3.5 w-3.5 shrink-0 ${isActive ? 'text-white' : 'text-zinc-400 group-hover:text-white'}`} />
         <span>{item.label}</span>
         {item.id === 'routines' && pendingCoachRequestsCount > 0 && (
           <span
@@ -536,11 +552,11 @@ export default function Navbar({
     <>
     <header
       style={{ backgroundColor: '#09090B', color: '#FFFFFF' }}
-      className="sticky top-0 z-40 w-full max-w-full bg-[#09090B] text-white border-b border-zinc-800 shadow-xs"
+      className="sticky top-0 z-40 w-full max-w-full bg-[#09090B]/95 backdrop-blur-md text-white border-b border-zinc-800/90 shadow-xs"
     >
       <div className="mx-auto w-full max-w-[1720px] px-3 sm:px-5">
-        {/* Taller Matte Black Top Bar with 4 Peripherals + Full Nav Tabs */}
-        <div className="flex items-center justify-between gap-2 min-h-[68px] py-3">
+        {/* Matte Black Top Bar with Refined Nav Tabs + Compact Hardware Pill + Operator + Cerrar Caja */}
+        <div className="flex items-center justify-between gap-3 min-h-[68px] py-3">
           {/* Left: BLACK HORSE Logo */}
           <button
             type="button"
@@ -563,7 +579,7 @@ export default function Navbar({
           <nav
             aria-label="Navegación principal"
             style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-            className="hidden md:flex items-center gap-1 min-w-0 flex-1 justify-start xl:justify-center overflow-x-auto [&::-webkit-scrollbar]:hidden px-1"
+            className="hidden md:flex items-center gap-1.5 min-w-0 flex-1 justify-start xl:justify-center overflow-x-auto [&::-webkit-scrollbar]:hidden px-2"
           >
             {primaryDesktopNavItems.slice(0, 4).map(renderNavButton)}
             {gestionSubItems.length > 0 && (
@@ -655,93 +671,139 @@ export default function Navbar({
             {primaryDesktopNavItems.slice(4).map(renderNavButton)}
           </nav>
 
-          {/* Right: 4 Peripherals Capsule + Active Shift/Operator Pill */}
-          <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
-            {/* Compact Dark Capsule showing all 4 hardware peripherals (opens diagnostic modal) */}
+          {/* Right: Compact Hardware Pill + Active Shift/Operator Pill + Cerrar Caja */}
+          <div className="flex items-center justify-end gap-2 sm:gap-2.5 shrink-0 pl-2 border-l border-zinc-800/80">
+            {/* Compact Interactive Hardware Status Pill + Popover */}
             <div className="relative" ref={systemMenuRef}>
               <button
                 type="button"
-                aria-expanded={showSystemMenu}
-                aria-label="Periféricos de recepción y diagnóstico"
+                aria-expanded={showHardwarePopover}
+                aria-label="Equipos y diagnóstico de hardware"
                 onClick={() => {
                   setShowUserMenu(false);
-                  setShowSystemMenu((prev) => !prev);
+                  setShowGestionMenu(false);
+                  setShowHardwarePopover((prev) => !prev);
                 }}
                 title={`${peripheralItems
-                  .map((hw) =>
-                    `${hw.label}: ${
-                      hw.recovering
-                        ? 'Reconectando...'
-                        : hw.connected
-                        ? 'Conectado'
-                        : 'Desconectado'
-                    }`
+                  .map(
+                    (hw) =>
+                      `${hw.label}: ${
+                        hw.id === 'fingerprint' && debouncedFpOccupied
+                          ? 'Ocupado'
+                          : hw.recovering
+                          ? 'Reconectando...'
+                          : hw.connected
+                          ? 'ONLINE'
+                          : 'DISCONNECTED'
+                      }`
                   )
-                  .join(' · ')} · ${syncStatusLabel} (Clic para diagnóstico)`}
-                className={`whitespace-nowrap inline-flex items-center gap-2 rounded-xl border px-2.5 h-9 text-[11px] font-bold transition cursor-pointer ${
-                  debouncedFpOccupied
-                    ? 'border-[#E10600]/70 bg-[#E10600]/15 text-red-200 hover:bg-[#E10600]/25'
+                  .join(' · ')} · ${syncStatusLabel} (Clic para ver equipos)`}
+                className={`whitespace-nowrap inline-flex items-center gap-2 rounded-full border px-3 h-8 text-[11px] font-semibold transition cursor-pointer ${
+                  anyHardwareRecovering
+                    ? 'border-amber-500/45 bg-amber-500/12 text-amber-200 hover:bg-amber-500/20'
+                    : debouncedFpOccupied || anyHardwareFailure
+                    ? 'border-[#E10600]/60 bg-[#E10600]/15 text-red-200 hover:bg-[#E10600]/25'
                     : 'border-zinc-800 bg-[#141417] text-zinc-200 hover:bg-[#18181B] hover:border-zinc-600'
                 }`}
               >
-                <span className="inline-flex items-center gap-2">
-                  {peripheralItems.map((hw) => {
-                    const HwIcon = hw.icon;
-                    const shortLabel =
-                      hw.id === 'fingerprint'
-                        ? 'Huella'
-                        : hw.id === 'turnstile'
-                        ? 'Puerta'
-                        : hw.id === 'scanner'
-                        ? 'Escáner'
-                        : 'Ticket';
-                    const isOcc = hw.id === 'fingerprint' && debouncedFpOccupied;
-                    const isRec = !isOcc && Boolean(hw.recovering);
-                    const isDiscAlert = !isOcc && !isRec && !hw.connected && Boolean(hw.disconnectedAlert);
-                    const dotColor = isOcc
-                      ? 'bg-[#E10600] animate-pulse'
-                      : isRec
-                      ? 'bg-amber-400 animate-pulse'
-                      : hw.connected
-                      ? 'bg-emerald-400'
-                      : isDiscAlert
-                      ? 'bg-[#E10600]'
-                      : 'bg-zinc-500';
-                    const statusTooltip = isOcc
-                      ? 'Ocupado'
-                      : isRec
-                      ? 'Reconectando...'
-                      : hw.connected
-                      ? 'Conectado'
-                      : 'Desconectado';
-                    return (
-                      <span
-                        key={`top-hw-${hw.id}`}
-                        className="inline-flex items-center gap-1"
-                        title={`${hw.label}: ${statusTooltip}`}
-                      >
-                        <HwIcon
-                          className={`h-3.5 w-3.5 shrink-0 ${
-                            isOcc
-                              ? 'text-[#E10600]'
-                              : isRec
-                              ? 'text-amber-300'
-                              : hw.connected
-                              ? 'text-zinc-100'
-                              : isDiscAlert
-                              ? 'text-red-400'
-                              : 'text-zinc-500'
-                          }`}
-                        />
-                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${dotColor}`} />
-                        <span className="hidden 2xl:inline text-[10px] font-bold text-zinc-300">
-                          {isRec ? 'Reconectando...' : shortLabel}
-                        </span>
-                      </span>
-                    );
-                  })}
-                </span>
+                <span className={`h-2 w-2 rounded-full shrink-0 ${hardwareSummaryDotClass}`} />
+                <span>{hardwareSummaryText}</span>
+                <ChevronDown
+                  className={`h-3 w-3 text-zinc-400 shrink-0 transition-transform ${
+                    showHardwarePopover ? 'rotate-180' : ''
+                  }`}
+                />
               </button>
+
+              {showHardwarePopover && (
+                <div
+                  role="dialog"
+                  aria-label="Estado de periféricos de recepción"
+                  className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] z-50 rounded-2xl border border-zinc-800 bg-[#111114] text-white shadow-2xl p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between px-1 pb-2 border-b border-zinc-800">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      Equipos de Recepción
+                    </span>
+                    <span className="text-[11px] font-mono font-semibold text-zinc-300">
+                      {connectedHardwareCount}/4 activos
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {peripheralItems.map((hw) => {
+                      const HwIcon = hw.icon;
+                      const isOcc = hw.id === 'fingerprint' && debouncedFpOccupied;
+                      const isRec = !isOcc && Boolean(hw.recovering);
+                      const isOnline = !isOcc && !isRec && Boolean(hw.connected);
+                      const dotClass = isOcc
+                        ? 'bg-[#E10600] animate-pulse'
+                        : isRec
+                        ? 'bg-amber-400 animate-pulse'
+                        : isOnline
+                        ? 'bg-emerald-400'
+                        : 'bg-[#E10600]';
+                      const badgeText = isOcc
+                        ? 'Ocupado'
+                        : isRec
+                        ? 'Reconectando...'
+                        : isOnline
+                        ? 'ONLINE'
+                        : 'DISCONNECTED';
+                      const badgeTextClass = isOcc
+                        ? 'text-red-300'
+                        : isRec
+                        ? 'text-amber-300'
+                        : isOnline
+                        ? 'text-emerald-300'
+                        : 'text-red-400';
+
+                      return (
+                        <div
+                          key={`hw-pop-${hw.id}`}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2.5 py-2 text-xs"
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <HwIcon className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                            <span className="font-medium text-zinc-100 truncate">{hw.label}</span>
+                          </span>
+                          <span className={`inline-flex items-center gap-1.5 shrink-0 text-[10px] font-mono font-bold ${badgeTextClass}`}>
+                            <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${dotClass}`} />
+                            <span>{badgeText}</span>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-1.5 border-t border-zinc-800 space-y-1.5">
+                    {onQuickOpenDoor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowHardwarePopover(false);
+                          onQuickOpenDoor();
+                        }}
+                        className="w-full whitespace-nowrap flex items-center justify-center gap-2 rounded-xl bg-white text-zinc-950 px-3 py-2 text-xs font-bold hover:bg-zinc-200 transition cursor-pointer"
+                      >
+                        <DoorOpen className="h-3.5 w-3.5 shrink-0" />
+                        <span>Abrir Torniquete</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowHardwarePopover(false);
+                        setShowSystemMenu(true);
+                      }}
+                      className="w-full whitespace-nowrap flex items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 hover:text-white transition cursor-pointer"
+                    >
+                      <Fingerprint className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                      <span>Diagnóstico USB / Sync</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {showSystemMenu &&
                 (() => {
@@ -984,33 +1046,39 @@ export default function Navbar({
                 aria-expanded={showUserMenu}
                 onClick={() => {
                   setShowSystemMenu(false);
+                  setShowHardwarePopover(false);
+                  setShowGestionMenu(false);
                   setShowUserMenu((prev) => !prev);
                 }}
                 title={`Turno ${currentShift} · ${activeUser?.nombre || activeRoleLabel} (${activeRoleLabel})`}
                 aria-label="Turno y operador activo"
-                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#141417] px-2.5 h-8 text-[11px] font-bold text-white hover:bg-[#18181B] hover:border-zinc-600 transition cursor-pointer"
+                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-[#141417] px-3 h-8 text-[11px] font-semibold text-white hover:bg-[#18181B] hover:border-zinc-600 transition cursor-pointer"
               >
                 <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
-                <span className="hidden lg:inline text-[10px] font-extrabold uppercase tracking-wider text-zinc-400">
+                <span className="hidden lg:inline text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                   {currentShift}
                 </span>
                 <span className="hidden lg:inline text-zinc-700">·</span>
                 <span className="uppercase text-[#E10600] font-black text-[10px] sm:text-[11px]">
                   {activeRoleLabel}
                 </span>
-                <span className="hidden xl:inline text-zinc-200 font-semibold truncate max-w-[110px]">
+                <span className="hidden xl:inline text-zinc-200 font-medium truncate max-w-[110px]">
                   {activeUser?.nombre || 'Osvaldo'}
                 </span>
-                <ChevronDown className="h-3 w-3 text-zinc-400 shrink-0 pointer-events-none" />
+                <ChevronDown
+                  className={`h-3 w-3 text-zinc-400 shrink-0 pointer-events-none transition-transform ${
+                    showUserMenu ? 'rotate-180' : ''
+                  }`}
+                />
               </button>
 
               <div
                 aria-hidden={!showUserMenu}
                 className={`${
                   showUserMenu ? 'block' : 'hidden'
-                } absolute right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] z-50 rounded-2xl border border-[#27272A] bg-white text-neutral-950 shadow-xl p-3 space-y-2`}
+                } absolute right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] z-50 rounded-2xl border border-zinc-200 bg-white text-neutral-950 shadow-2xl p-2.5 space-y-1.5`}
               >
-                <div className="px-2 py-1.5 border-b border-neutral-100">
+                <div className="px-2.5 py-2 border-b border-neutral-100">
                   <div className="text-xs font-bold text-neutral-950 truncate">
                     <RoleBadge nombre={activeUser?.nombre || 'Administrador'} rol={activeRole} showRoleText={false} />
                   </div>
@@ -1022,129 +1090,77 @@ export default function Navbar({
                   </div>
                 </div>
 
+                {/* Grupo 1: Operación */}
                 {onLockOrSwitchOperator && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowUserMenu(false);
-                      onLockOrSwitchOperator();
-                    }}
-                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
-                  >
-                    <RefreshCw className="h-4 w-4 shrink-0 text-[#E10600]" />
-                    <span>Cambiar turno / operador</span>
-                  </button>
+                  <div className="py-0.5">
+                    <div className="px-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                      Operación
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        onLockOrSwitchOperator();
+                      }}
+                      className="w-full whitespace-nowrap flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
+                    >
+                      <RefreshCw className="h-4 w-4 shrink-0 text-[#E10600]" />
+                      <span>Cambiar turno / operador</span>
+                    </button>
+                  </div>
                 )}
 
-                {onOpenSecondMonitor && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowUserMenu(false);
-                      onOpenSecondMonitor();
-                    }}
-                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
+                {/* Grupo 2: Otras pantallas */}
+                <div className="border-t border-neutral-100 pt-1.5 space-y-0.5">
+                  <div className="px-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                    Otras pantallas
+                  </div>
+                  {onOpenSecondMonitor && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        onOpenSecondMonitor();
+                      }}
+                      className="w-full whitespace-nowrap flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
+                    >
+                      <Monitor className="h-4 w-4 shrink-0 text-neutral-600" />
+                      <span>Abrir 2do Monitor</span>
+                    </button>
+                  )}
+                  <a
+                    href="/coach"
+                    onClick={() => setShowUserMenu(false)}
+                    className="w-full whitespace-nowrap flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
                   >
-                    <Monitor className="h-4 w-4 shrink-0" />
-                    <span>Abrir 2do Monitor</span>
-                  </button>
-                )}
-
-                {onQuickOpenDoor && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowUserMenu(false);
-                      onQuickOpenDoor();
-                    }}
-                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
+                    <Dumbbell className="h-4 w-4 shrink-0 text-neutral-600" />
+                    <span>Panel Coach (/coach)</span>
+                  </a>
+                  <a
+                    href="/mi-gym"
+                    onClick={() => setShowUserMenu(false)}
+                    className="w-full whitespace-nowrap flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
                   >
-                    <DoorOpen className="h-4 w-4 shrink-0" />
-                    <span>Abrir Torniquete</span>
-                  </button>
-                )}
+                    <Smartphone className="h-4 w-4 shrink-0 text-neutral-600" />
+                    <span>Portal Socios (/mi-gym)</span>
+                  </a>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowUserMenu(false);
-                    setShowSystemMenu(true);
-                  }}
-                  className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
-                >
-                  <Fingerprint className="h-4 w-4 shrink-0" />
-                  <span>Diagnóstico USB / Sync</span>
-                </button>
-
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={handleRoleButtonClick}
-                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
-                  >
-                    <Settings className="h-4 w-4 shrink-0" />
-                    <span>Ajustes y Roles</span>
-                  </button>
-                )}
-
-                <a
-                  href="/coach"
-                  onClick={() => setShowUserMenu(false)}
-                  className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
-                >
-                  <Dumbbell className="h-4 w-4 shrink-0" />
-                  <span>Panel Coach (/coach)</span>
-                </a>
-                <a
-                  href="/mi-gym"
-                  onClick={() => setShowUserMenu(false)}
-                  className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 transition cursor-pointer"
-                >
-                  <Smartphone className="h-4 w-4 shrink-0" />
-                  <span>Portal Socios (/mi-gym)</span>
-                </a>
-
-                {isAdmin && onResetDemo && (
-                  <button
-                    type="button"
-                    disabled={isResetting}
-                    onClick={() => {
-                      setShowUserMenu(false);
-                      onResetDemo();
-                    }}
-                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 transition cursor-pointer disabled:opacity-50"
-                  >
-                    <RotateCcw className={`h-4 w-4 shrink-0 ${isResetting ? 'animate-spin' : ''}`} />
-                    <span>Restaurar datos demo</span>
-                  </button>
-                )}
-
-                {onOpenSupportTicket && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowUserMenu(false);
-                      onOpenSupportTicket();
-                    }}
-                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition cursor-pointer"
-                  >
-                    <LifeBuoy className="h-4 w-4 shrink-0" />
-                    <span>Reportar falla / Sugerencia</span>
-                  </button>
-                )}
-
+                {/* Grupo 3: Sesión */}
                 {onLogout && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowUserMenu(false);
-                      onLogout();
-                    }}
-                    className="w-full whitespace-nowrap flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 transition cursor-pointer border-t border-neutral-100 mt-1 pt-2"
-                  >
-                    <LogOut className="h-4 w-4 shrink-0" />
-                    <span>Cerrar sesión</span>
-                  </button>
+                  <div className="border-t border-neutral-100 pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        onLogout();
+                      }}
+                      className="w-full whitespace-nowrap flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 transition cursor-pointer"
+                    >
+                      <LogOut className="h-4 w-4 shrink-0" />
+                      <span>Cerrar sesión</span>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
