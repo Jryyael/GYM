@@ -478,6 +478,7 @@ export default function SettingsPage({
             brandPrimary: primaryHex,
             brandAccent: accentHex,
             bgColor: bgHex,
+            capacidadMaxima: Math.max(10, Number(capacidadMaxima) || 120),
             coloresPorZona: {
               ...coloresPorZona,
               headerBg: bgHex,
@@ -541,7 +542,7 @@ export default function SettingsPage({
         bg_color: bgHex,
       }).catch(() => {});
 
-      await onSaveGymConfig?.({
+      const saveRes = await onSaveGymConfig?.({
         nombreGym: nombreGym.trim() || DEFAULT_BRAND_NAME,
         eslogan: eslogan.trim() || DEFAULT_BRAND_SLOGAN,
         logoUrl,
@@ -577,6 +578,11 @@ export default function SettingsPage({
         membershipPlans: normalizedPlans,
         preciosPlanes: nextPrecios,
       });
+      if (saveRes && saveRes.cloudOk === false) {
+        setSaveError(
+          `Guardado localmente, pero falló en Supabase: ${saveRes.message || 'Verifica conexión.'}`
+        );
+      }
     } catch (err) {
       setSaveError(err?.message || 'No se pudieron guardar los cambios. Intenta de nuevo.');
     } finally {
@@ -589,8 +595,16 @@ export default function SettingsPage({
     setIsSavingM2(true);
     setM2SavedMsg('');
     try {
-      await onSaveGymConfig?.({ monitor2Config });
-      setM2SavedMsg('Pantalla de 2do Monitor guardada.');
+      const saveRes = await onSaveGymConfig?.({ monitor2Config }, { stayOnSettings: true });
+      if (saveRes && saveRes.cloudOk === false) {
+        setM2SavedMsg(
+          `⚠️ Guardado local, error en Supabase: ${saveRes.message || 'Verifica conexión.'}`
+        );
+      } else {
+        setM2SavedMsg('✅ Pantalla de 2do Monitor guardada en Supabase.');
+      }
+    } catch (err) {
+      setM2SavedMsg(`⚠️ ${err?.message || 'No se pudo guardar la pantalla del 2do Monitor.'}`);
     } finally {
       setIsSavingM2(false);
     }
@@ -1343,7 +1357,13 @@ export default function SettingsPage({
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-zinc-200">
-                  <span className="text-xs font-semibold text-emerald-700">{m2SavedMsg}</span>
+                  <span
+                    className={`text-xs font-semibold ${
+                      m2SavedMsg.startsWith('⚠️') ? 'text-amber-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {m2SavedMsg}
+                  </span>
                   <button
                     type="button"
                     disabled={isSavingM2 || !isAdmin}

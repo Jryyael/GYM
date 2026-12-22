@@ -3607,6 +3607,10 @@ export function hydrateGymFromSupabaseRow(row: Record<string, any> = {}) {
     row.hardware_config && typeof row.hardware_config === 'object' ? row.hardware_config : null;
   const brandCfg =
     hwCfg?.brandConfig && typeof hwCfg.brandConfig === 'object' ? hwCfg.brandConfig : {};
+  const opCfg =
+    hwCfg?.operationalConfig && typeof hwCfg.operationalConfig === 'object'
+      ? hwCfg.operationalConfig
+      : {};
   const resolvedName = brandCfg.nombreGym || row.name || row.nombre_gym || row.nombreGym || 'BLACK HORSE';
   const resolvedExpiry =
     typeof row.expires_at === 'string' && row.expires_at
@@ -3639,6 +3643,33 @@ export function hydrateGymFromSupabaseRow(row: Record<string, any> = {}) {
     telefono: row.owner_phone || row.telefono || '',
     owner_phone: row.owner_phone || row.telefono || '',
     whatsappNumero: row.owner_phone || row.telefono || '',
+    ...(opCfg.capacidadMaxima !== undefined && Number.isFinite(Number(opCfg.capacidadMaxima))
+      ? { capacidadMaxima: Math.max(10, Number(opCfg.capacidadMaxima)) }
+      : {}),
+    ...(opCfg.monitor2Config && typeof opCfg.monitor2Config === 'object'
+      ? { monitor2Config: opCfg.monitor2Config }
+      : {}),
+    ...(typeof opCfg.modoSalida === 'string' && opCfg.modoSalida
+      ? { modoSalida: opCfg.modoSalida }
+      : {}),
+    ...('whatsappNumero' in opCfg && typeof opCfg.whatsappNumero === 'string'
+      ? { whatsappNumero: opCfg.whatsappNumero }
+      : {}),
+    ...('ownerWhatsappNumero' in opCfg && typeof opCfg.ownerWhatsappNumero === 'string'
+      ? { ownerWhatsappNumero: opCfg.ownerWhatsappNumero }
+      : {}),
+    ...(typeof opCfg.modoEnvioWhatsapp === 'string' && opCfg.modoEnvioWhatsapp
+      ? { modoEnvioWhatsapp: opCfg.modoEnvioWhatsapp }
+      : {}),
+    ...(Array.isArray(opCfg.frasesMotivacionales)
+      ? { frasesMotivacionales: opCfg.frasesMotivacionales }
+      : {}),
+    ...(opCfg.recomendacionesObjetivo && typeof opCfg.recomendacionesObjetivo === 'object'
+      ? { recomendacionesObjetivo: opCfg.recomendacionesObjetivo }
+      : {}),
+    ...(typeof opCfg.mostrarPantallazo === 'boolean'
+      ? { mostrarPantallazo: opCfg.mostrarPantallazo }
+      : {}),
     email: row.email || '',
     plan: row.plan || 'Pro Mensual',
     vigenciaISO: resolvedExpiry,
@@ -5427,7 +5458,13 @@ export async function authenticateMemberPortalInSupabase({
         bgColor: portalBrandingRes?.branding?.bg_color || '#09090B',
         status: resolvedGym?.status || 'active',
         suspended: Boolean(resolvedGym?.suspended),
-        capacidadMaxima: 120,
+        capacidadMaxima: Math.max(
+          10,
+          Number(
+            resolvedGym?.capacidadMaxima ??
+              resolvedGym?.hardwareConfig?.operationalConfig?.capacidadMaxima
+          ) || 120
+        ),
         enPisoCount: pool.filter((m) => Boolean(m.enPiso)).length,
         avisosComunidad: avisos,
       },
@@ -6015,14 +6052,23 @@ export async function saveGymBrandConfigToCloud(
     },
   };
   try {
-    const { data: gymRow } = await client
+    const { data: gymRow, error: selectErr } = await client
       .from('gyms')
       .select('id, hardware_config')
       .or(`id.eq.${effectiveGymId},slug.eq.${effectiveGymId}`)
       .limit(1)
       .maybeSingle();
+    if (selectErr || !gymRow?.id) {
+      return {
+        ok: false,
+        errorCode: selectErr?.code || 'GYM_ROW_NOT_FOUND',
+        message:
+          selectErr?.message ||
+          `No se encontró el gimnasio (${effectiveGymId}) en Supabase.`,
+      };
+    }
     const mergedHw = {
-      ...((gymRow?.hardware_config && typeof gymRow.hardware_config === 'object')
+      ...((gymRow.hardware_config && typeof gymRow.hardware_config === 'object')
         ? gymRow.hardware_config
         : {}),
       ...nextHardware,
@@ -6034,7 +6080,7 @@ export async function saveGymBrandConfigToCloud(
         hardware_config: mergedHw,
         updated_at: nowIso,
       })
-      .eq('id', gymRow?.id || effectiveGymId);
+      .eq('id', gymRow.id);
     if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204')) {
       res = await client
         .from('gyms')
@@ -6069,14 +6115,23 @@ export async function saveGymHardwareConfigToCloud(
   const effectiveGymId = resolveCanonicalGymId(gymId);
   const nowIso = new Date().toISOString();
   try {
-    const { data: gymRow } = await client
+    const { data: gymRow, error: selectErr } = await client
       .from('gyms')
       .select('id, hardware_config')
       .or(`id.eq.${effectiveGymId},slug.eq.${effectiveGymId}`)
       .limit(1)
       .maybeSingle();
+    if (selectErr || !gymRow?.id) {
+      return {
+        ok: false,
+        errorCode: selectErr?.code || 'GYM_ROW_NOT_FOUND',
+        message:
+          selectErr?.message ||
+          `No se encontró el gimnasio (${effectiveGymId}) en Supabase.`,
+      };
+    }
     const mergedHw = {
-      ...((gymRow?.hardware_config && typeof gymRow.hardware_config === 'object')
+      ...((gymRow.hardware_config && typeof gymRow.hardware_config === 'object')
         ? gymRow.hardware_config
         : {}),
       ...(hardwareConfig || {}),
@@ -6087,7 +6142,7 @@ export async function saveGymHardwareConfigToCloud(
         hardware_config: mergedHw,
         updated_at: nowIso,
       })
-      .eq('id', gymRow?.id || effectiveGymId);
+      .eq('id', gymRow.id);
     if (res.error && (res.error.code === '42703' || res.error.code === 'PGRST204')) {
       res = await client
         .from('gyms')
@@ -6106,6 +6161,104 @@ export async function saveGymHardwareConfigToCloud(
       ok: false,
       errorCode: err?.code || 'NETWORK_ERROR',
       message: err instanceof Error ? err.message : 'Error guardando hardware en la nube.',
+    };
+  }
+}
+
+export async function saveGymOperationalConfigToCloud(
+  gymId: string,
+  operationalConfig: Record<string, any>
+): Promise<{ ok: boolean; errorCode?: string; message: string }> {
+  const client = getSupabaseClient();
+  if (!client || !gymId) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const effectiveGymId = resolveCanonicalGymId(gymId);
+  const nowIso = new Date().toISOString();
+  const src = operationalConfig && typeof operationalConfig === 'object' ? operationalConfig : {};
+  const opPatch: Record<string, any> = {
+    ...(src.capacidadMaxima !== undefined && Number.isFinite(Number(src.capacidadMaxima))
+      ? { capacidadMaxima: Math.max(10, Number(src.capacidadMaxima)) }
+      : {}),
+    ...(src.monitor2Config && typeof src.monitor2Config === 'object'
+      ? { monitor2Config: { ...src.monitor2Config } }
+      : {}),
+    ...(typeof src.modoSalida === 'string' && src.modoSalida ? { modoSalida: src.modoSalida } : {}),
+    ...(typeof src.whatsappNumero === 'string' ? { whatsappNumero: src.whatsappNumero } : {}),
+    ...(typeof src.ownerWhatsappNumero === 'string'
+      ? { ownerWhatsappNumero: src.ownerWhatsappNumero }
+      : {}),
+    ...(typeof src.modoEnvioWhatsapp === 'string' && src.modoEnvioWhatsapp
+      ? { modoEnvioWhatsapp: src.modoEnvioWhatsapp }
+      : {}),
+    ...(Array.isArray(src.frasesMotivacionales)
+      ? { frasesMotivacionales: src.frasesMotivacionales }
+      : {}),
+    ...(src.recomendacionesObjetivo && typeof src.recomendacionesObjetivo === 'object'
+      ? { recomendacionesObjetivo: { ...src.recomendacionesObjetivo } }
+      : {}),
+    ...(typeof src.mostrarPantallazo === 'boolean'
+      ? { mostrarPantallazo: src.mostrarPantallazo }
+      : {}),
+  };
+
+  try {
+    const { data: gymRow, error: selectErr } = await client
+      .from('gyms')
+      .select('id, hardware_config')
+      .or(`id.eq.${effectiveGymId},slug.eq.${effectiveGymId}`)
+      .limit(1)
+      .maybeSingle();
+    if (selectErr || !gymRow?.id) {
+      return {
+        ok: false,
+        errorCode: selectErr?.code || 'GYM_ROW_NOT_FOUND',
+        message:
+          selectErr?.message ||
+          `No se encontró el gimnasio (${effectiveGymId}) en Supabase.`,
+      };
+    }
+    const existingHw =
+      gymRow.hardware_config && typeof gymRow.hardware_config === 'object'
+        ? gymRow.hardware_config
+        : {};
+    const existingOp =
+      existingHw.operationalConfig && typeof existingHw.operationalConfig === 'object'
+        ? existingHw.operationalConfig
+        : {};
+    const mergedHw = {
+      ...existingHw,
+      operationalConfig: {
+        ...existingOp,
+        ...opPatch,
+      },
+    };
+    const res = await client
+      .from('gyms')
+      .update({
+        hardware_config: mergedHw,
+        updated_at: nowIso,
+      })
+      .eq('id', gymRow.id);
+    if (res.error) {
+      return {
+        ok: false,
+        errorCode: res.error.code || 'OPERATIONAL_CONFIG_ERROR',
+        message: res.error.message,
+      };
+    }
+    return {
+      ok: true,
+      message: 'Configuración operativa guardada en Supabase.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message:
+        err instanceof Error
+          ? err.message
+          : 'Error guardando configuración operativa en la nube.',
     };
   }
 }

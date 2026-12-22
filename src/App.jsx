@@ -242,6 +242,7 @@ import {
   saveCachedGymBranding,
   saveGymBrandConfigToCloud,
   saveGymHardwareConfigToCloud,
+  saveGymOperationalConfigToCloud,
   saveMemberFingerprintToCloud,
   spinStreakRouletteInCloud,
   subscribeRealtimeGym,
@@ -278,6 +279,70 @@ import {
   saveSyncQueue,
 } from './utils/syncQueue';
 import { getMexicoDateTimeParts } from './utils/memberEnrich';
+
+const OPERATIONAL_CONFIG_KEYS = [
+  'capacidadMaxima',
+  'monitor2Config',
+  'modoSalida',
+  'whatsappNumero',
+  'ownerWhatsappNumero',
+  'modoEnvioWhatsapp',
+  'frasesMotivacionales',
+  'recomendacionesObjetivo',
+  'mostrarPantallazo',
+];
+
+const BRAND_CONFIG_KEYS = [
+  'nombreGym',
+  'eslogan',
+  'logoUrl',
+  'logoMobileUrl',
+  'brandPrimary',
+  'brandAccent',
+  'bgColor',
+  'coloresPorZona',
+];
+
+function extractOperationalConfigPatch(src) {
+  if (!src || typeof src !== 'object') return {};
+  const opFallback =
+    src.hardwareConfig?.operationalConfig &&
+    typeof src.hardwareConfig.operationalConfig === 'object'
+      ? src.hardwareConfig.operationalConfig
+      : {};
+  const merged = { ...opFallback, ...src };
+  const patch = {};
+  if (merged.capacidadMaxima !== undefined && Number.isFinite(Number(merged.capacidadMaxima))) {
+    patch.capacidadMaxima = Math.max(10, Number(merged.capacidadMaxima));
+  }
+  if (merged.monitor2Config && typeof merged.monitor2Config === 'object') {
+    patch.monitor2Config = merged.monitor2Config;
+  }
+  if (typeof merged.modoSalida === 'string' && merged.modoSalida) {
+    patch.modoSalida = merged.modoSalida;
+  }
+  if ('whatsappNumero' in opFallback && typeof opFallback.whatsappNumero === 'string') {
+    patch.whatsappNumero = opFallback.whatsappNumero;
+  } else if (typeof src.whatsappNumero === 'string' && src.whatsappNumero.trim()) {
+    patch.whatsappNumero = src.whatsappNumero;
+  }
+  if ('ownerWhatsappNumero' in merged && typeof merged.ownerWhatsappNumero === 'string') {
+    patch.ownerWhatsappNumero = merged.ownerWhatsappNumero;
+  }
+  if (typeof merged.modoEnvioWhatsapp === 'string' && merged.modoEnvioWhatsapp) {
+    patch.modoEnvioWhatsapp = merged.modoEnvioWhatsapp;
+  }
+  if (Array.isArray(merged.frasesMotivacionales)) {
+    patch.frasesMotivacionales = merged.frasesMotivacionales;
+  }
+  if (merged.recomendacionesObjetivo && typeof merged.recomendacionesObjetivo === 'object') {
+    patch.recomendacionesObjetivo = merged.recomendacionesObjetivo;
+  }
+  if (typeof merged.mostrarPantallazo === 'boolean') {
+    patch.mostrarPantallazo = merged.mostrarPantallazo;
+  }
+  return patch;
+}
 import { detectShiftFromDate, resolveAutoShiftInfo } from './utils/shiftUtils';
 import { resolveZoneTheme } from './utils/theme';
 
@@ -1007,6 +1072,7 @@ export default function App() {
             ...(gymObj.brandPrimary ? { brandPrimary: gymObj.brandPrimary } : {}),
             ...(gymObj.brandAccent ? { brandAccent: gymObj.brandAccent } : {}),
             ...(gymObj.coloresPorZona ? { coloresPorZona: gymObj.coloresPorZona } : {}),
+            ...extractOperationalConfigPatch(gymObj),
             status: gymObj.status || 'active',
             suspended: Boolean(gymObj.suspended),
             ...(gymObj.hardwareConfig ? { hardwareConfig: gymObj.hardwareConfig } : {}),
@@ -1323,15 +1389,18 @@ export default function App() {
               gymConfig: {
                 ...prev.gymConfig,
                 ...(cloudData.gymConfig || {}),
+                ...extractOperationalConfigPatch(cloudData.gymConfig),
                 ...(cloudGym
                   ? {
                       slug: cloudGym.slug || prev.gymConfig?.slug,
                       nombreGym: cloudGym.nombreGym || prev.gymConfig?.nombreGym,
                       ...(typeof cloudGym.eslogan === 'string' ? { eslogan: cloudGym.eslogan } : {}),
                       ...(typeof cloudGym.logoUrl === 'string' && cloudGym.logoUrl ? { logoUrl: cloudGym.logoUrl } : {}),
+                      ...(typeof cloudGym.logoMobileUrl === 'string' && cloudGym.logoMobileUrl ? { logoMobileUrl: cloudGym.logoMobileUrl } : {}),
                       ...(cloudGym.brandPrimary ? { brandPrimary: cloudGym.brandPrimary } : {}),
                       ...(cloudGym.brandAccent ? { brandAccent: cloudGym.brandAccent } : {}),
                       ...(cloudGym.coloresPorZona ? { coloresPorZona: cloudGym.coloresPorZona } : {}),
+                      ...extractOperationalConfigPatch(cloudGym),
                       status: cloudGym.status || 'active',
                       suspended: Boolean(cloudGym.suspended),
                       ...(cloudGym.hardwareConfig ? { hardwareConfig: cloudGym.hardwareConfig } : {}),
@@ -6354,16 +6423,36 @@ export default function App() {
                 gym_name: ok.gymConfig?.nombreGym || 'BLACK HORSE',
                 tagline: ok.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES',
                 logo_url: ok.gymConfig?.logoUrl || '',
+                logo_mobile_url: ok.gymConfig?.logoMobileUrl || '',
                 primary_color: ok.gymConfig?.brandPrimary || '#E10600',
                 accent_color: ok.gymConfig?.brandAccent || '#FFFFFF',
                 bg_color: ok.gymConfig?.bgColor || '#09090B',
               });
+              let cloudOk = true;
+              let cloudMessage = '';
+              const hasBrandPatch = BRAND_CONFIG_KEYS.some((k) => patch && k in patch);
+              const hasOperationalPatch = OPERATIONAL_CONFIG_KEYS.some((k) => patch && k in patch);
               if (!isOfflineEffective && isSupabaseConfigured()) {
-                saveGymBrandConfigToCloud(
-                  activeGymId,
-                  ok.gymConfig,
-                  ok.gymConfig?.hardwareConfig
-                ).catch(() => {});
+                if (hasBrandPatch || !hasOperationalPatch) {
+                  const brandRes = await saveGymBrandConfigToCloud(
+                    activeGymId,
+                    ok.gymConfig,
+                    ok.gymConfig?.hardwareConfig
+                  ).catch((err) => ({ ok: false, message: err?.message || 'Error guardando marca.' }));
+                  if (brandRes && brandRes.ok === false) {
+                    cloudOk = false;
+                    cloudMessage = brandRes.message || 'No se pudo sincronizar la marca en Supabase.';
+                  }
+                }
+                if (hasOperationalPatch) {
+                  const opRes = await saveGymOperationalConfigToCloud(activeGymId, ok.gymConfig).catch(
+                    (err) => ({ ok: false, message: err?.message || 'Error guardando configuración operativa.' })
+                  );
+                  if (opRes && opRes.ok === false) {
+                    cloudOk = false;
+                    cloudMessage = opRes.message || 'No se pudo sincronizar en Supabase.';
+                  }
+                }
               }
               if (backendOnline) {
                 try {
@@ -6383,10 +6472,15 @@ export default function App() {
                   // Offline/local fallback already persisted via applyServiceTransition
                 }
               }
-              showToast('Cambios guardados correctamente');
-              if (!options?.stayOnSettings) {
-                handleSelectTab('membresias');
+              if (!cloudOk) {
+                showToast(`Guardado local, error al sincronizar en Supabase: ${cloudMessage}`);
+              } else {
+                showToast('Cambios guardados correctamente');
+                if (!options?.stayOnSettings) {
+                  handleSelectTab('membresias');
+                }
               }
+              return { ok: true, cloudOk, message: cloudMessage, gymConfig: ok.gymConfig };
             }}
             onSaveHardwareConfig={(hwCfg) => {
               applyServiceTransition(updateGymConfig, { hardwareConfig: hwCfg });
