@@ -3,12 +3,12 @@ import QRCode from 'qrcode';
 import {
   CheckCircle2,
   DoorOpen,
+  Fingerprint,
   Info,
   PauseCircle,
   PlayCircle,
   ShieldAlert,
   Ticket,
-  UserCheck,
   X,
 } from 'lucide-react';
 import { PUBLIC_MEMBER_PORTAL_URL, loadGymState } from '../utils/storage.js';
@@ -117,27 +117,29 @@ function getGymInitials(nombreGym = '') {
     .toUpperCase();
 }
 
-function formatFullSpanishDate(date) {
+function formatMastheadDateUpper(date) {
   try {
-    return new Intl.DateTimeFormat('es-MX', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    }).format(date);
+    const weekday = new Intl.DateTimeFormat('es-MX', { weekday: 'long' }).format(date);
+    const day = new Intl.DateTimeFormat('es-MX', { day: '2-digit' }).format(date);
+    const monthRaw = new Intl.DateTimeFormat('es-MX', { month: 'short' })
+      .format(date)
+      .replace(/\./g, '');
+    const year = date.getFullYear();
+    return `${weekday} ${day} ${monthRaw} ${year}`.toUpperCase();
   } catch {
-    return date.toLocaleDateString('es-MX');
+    return date.toLocaleDateString('es-MX').toUpperCase();
   }
 }
 
-function formatDigitalClock12h(date) {
+function formatMastheadClock12h(date) {
   try {
     return new Intl.DateTimeFormat('es-MX', {
       hour: '2-digit',
       minute: '2-digit',
-      second: '2-digit',
       hour12: true,
-    }).format(date);
+    })
+      .format(date)
+      .toUpperCase();
   } catch {
     return date.toLocaleTimeString('es-MX');
   }
@@ -155,12 +157,12 @@ function MemberSilhouetteSvg() {
     <svg
       viewBox="0 0 120 120"
       aria-label="Silueta de socio"
-      className="w-full h-full bg-neutral-100"
+      className="w-full h-full bg-zinc-100"
     >
-      <circle cx="60" cy="40" r="22" fill="#171717" />
+      <circle cx="60" cy="40" r="22" fill="#09090B" />
       <path
         d="M22 108 C22 80, 40 68, 60 68 C80 68, 98 80, 98 108 Z"
-        fill="#171717"
+        fill="#09090B"
       />
     </svg>
   );
@@ -176,7 +178,7 @@ function MonitorCheckinQrBadge({ slug = 'default' }) {
     let active = true;
     QRCode.toString(qrTargetUrl, {
       type: 'svg',
-      width: 92,
+      width: 240,
       margin: 1,
       color: { dark: '#09090B', light: '#FFFFFF' },
     })
@@ -189,19 +191,25 @@ function MonitorCheckinQrBadge({ slug = 'default' }) {
     };
   }, [qrTargetUrl]);
 
-  if (!svgMarkup) return null;
   return (
     <div
       aria-label="Código QR de Check-in del Gimnasio"
-      className="fixed bottom-16 right-4 z-20 rounded-xl border-2 border-neutral-900 bg-white p-2 shadow-xl flex flex-col items-center gap-1"
+      className="relative bg-white p-5 rounded-2xl shadow-2xl"
     >
-      <div
-        className="w-20 h-20 [&>svg]:w-full [&>svg]:h-full"
-        dangerouslySetInnerHTML={{ __html: svgMarkup }}
-      />
-      <div className="text-[10px] font-extrabold tracking-tight text-neutral-950">
-        Escanea · /mi-gym
-      </div>
+      <span className="pointer-events-none absolute -top-1.5 -left-1.5 w-6 h-6 border-t-4 border-l-4 border-[#E10600] rounded-tl-lg" />
+      <span className="pointer-events-none absolute -top-1.5 -right-1.5 w-6 h-6 border-t-4 border-r-4 border-[#E10600] rounded-tr-lg" />
+      <span className="pointer-events-none absolute -bottom-1.5 -left-1.5 w-6 h-6 border-b-4 border-l-4 border-[#E10600] rounded-bl-lg" />
+      <span className="pointer-events-none absolute -bottom-1.5 -right-1.5 w-6 h-6 border-b-4 border-r-4 border-[#E10600] rounded-br-lg" />
+      {svgMarkup ? (
+        <div
+          className="w-48 h-48 xl:w-56 xl:h-56 [&>svg]:w-full [&>svg]:h-full"
+          dangerouslySetInnerHTML={{ __html: svgMarkup }}
+        />
+      ) : (
+        <div className="w-48 h-48 xl:w-56 xl:h-56 flex items-center justify-center text-xs font-bold text-zinc-400">
+          QR /mi-gym
+        </div>
+      )}
     </div>
   );
 }
@@ -218,14 +226,13 @@ export default function SecondMonitorView({
   });
   const lastShownEventIdRef = useRef('');
   const lastShownMemberHitRef = useRef({ memberId: '', at: 0 });
-  const [streamConnected, setStreamConnected] = useState(false);
+  const [, setStreamConnected] = useState(false);
   const [registroActivo, setRegistroActivo] = useState(true);
-  const [activeCenterTab, setActiveCenterTab] = useState('rutina'); // 'rutina' | 'muestras'
   const [activeModal, setActiveModal] = useState(null); // null | 'membresias' | 'informacion'
   const [doorBusy, setDoorBusy] = useState(false);
   const [doorFeedback, setDoorFeedback] = useState('');
   const [liveSpinRoulette, setLiveSpinRoulette] = useState(null);
-  const [liveRecentCheckins, setLiveRecentCheckins] = useState([]);
+  const [, setLiveRecentCheckins] = useState([]);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -806,391 +813,418 @@ export default function SecondMonitorView({
     todayKey,
   ]);
 
-  const recentCheckins = useMemo(() => {
-    const combined = [
-      ...(Array.isArray(liveRecentCheckins) ? liveRecentCheckins : []),
-      ...(Array.isArray(state?.checkins) ? state.checkins : []),
-    ];
-    const seenIds = new Set();
-    const deduped = [];
-    for (const item of combined) {
-      if (!item) continue;
-      const itemId = String(item.id || '').trim();
-      if (itemId && seenIds.has(itemId)) continue;
-      const itemMemberId = String(item.memberId || item.member_id || '').trim();
-      const itemTs = Number(item.timestamp) || 0;
-      const isNearDup = deduped.some((existing) => {
-        if (!itemMemberId || !existing.memberId) return false;
-        if (existing.memberId !== itemMemberId) return false;
-        return Math.abs((Number(existing.timestamp) || 0) - itemTs) < 3000;
-      });
-      if (isNearDup) continue;
-      if (itemId) seenIds.add(itemId);
-      deduped.push(item);
-      if (deduped.length >= 6) break;
-    }
-    return deduped;
-  }, [liveRecentCheckins, state?.checkins]);
+  const todayRow = weeklyRoutineRows.find((r) => r.isToday) || weeklyRoutineRows[0] || null;
+  const todayExercises = useMemo(
+    () =>
+      String(todayRow?.exerciseLine || '')
+        .split(/\s*,\s*/)
+        .map((s) => s.trim())
+        .filter((s) => s && !/^descanso activo/i.test(s))
+        .slice(0, 4),
+    [todayRow?.exerciseLine]
+  );
 
-  const memberKeyDisplay = display
-    ? matchedMember?.id || matchedMember?.pinPortal || '—'
-    : '—';
+  const enGymAhora = Math.max(0, Number(state?.gymConfig?.enGymAhora ?? 0) || 0);
+  const capacidadMaxima = Math.max(1, Number(state?.gymConfig?.capacidadMaxima ?? 120) || 120);
+  const filledSegments = Math.min(
+    12,
+    Math.max(0, Math.round((enGymAhora / capacidadMaxima) * 12))
+  );
+
+  const diasRestantes = Math.max(
+    0,
+    Number(
+      matchedMember?.diasRestantes ??
+        (fechaVencimiento && fechaVencimiento !== '—'
+          ? diffDaysFromToday(String(fechaVencimiento).slice(0, 10))
+          : 0) ??
+        0
+    ) || 0
+  );
+  const streakDays = Number(matchedMember?.streak ?? matchedMember?.rachaActual ?? 0) || 0;
+  const isExpiringSoon = !isDenied && !isExpired && !isUnknownFingerprint && diasRestantes <= 3;
+  const primerNombre = isUnknownFingerprint
+    ? ''
+    : String(nameParts.nombre || matchedMember?.nombre || 'Socio')
+        .trim()
+        .split(/\s+/)[0] || 'Socio';
+  const planLabel =
+    matchedMember?.tarifaHabitual || matchedMember?.tipoCuota || 'Mensualidad';
+
+  const semaphoreFrameBorder = isDenied || isExpired
+    ? 'border-[#E10600]'
+    : isExpiringSoon
+    ? 'border-[#F59E0B]'
+    : 'border-[#10B981]';
+  const semaphorePanelBorderL = isDenied || isExpired
+    ? 'border-l-[#E10600]'
+    : isExpiringSoon
+    ? 'border-l-[#F59E0B]'
+    : 'border-l-[#10B981]';
 
   return (
     <div
-      className="relative h-screen w-full overflow-hidden flex flex-col justify-between bg-[#E5E7EB] text-neutral-950 select-none"
+      className="relative h-screen w-screen overflow-hidden flex flex-col bg-white text-[#09090B] select-none"
       data-member-name={matchedMember?.nombre || ''}
     >
-      {/* Optional subtle background layer configured in Settings */}
-      {m2.imagenFondo ? (
-        <div className="pointer-events-none absolute inset-0 z-0">
-          <img
-            src={m2.imagenFondo}
-            alt="Fondo 2do Monitor"
-            className="w-full h-full object-cover"
-          />
-          <div
-            className="absolute inset-0"
-            style={{
-              backgroundColor:
-                m2.overlayTipo === 'claro'
-                  ? `rgba(229, 231, 235, ${Math.min(0.95, Math.max(0.65, m2.overlayOpacidad ?? 0.85))})`
-                  : `rgba(229, 231, 235, ${Math.min(0.95, Math.max(0.65, 1 - (m2.overlayOpacidad ?? 0.6) * 0.25))})`,
-            }}
-          />
+      {/* Masthead superior en 3 columnas */}
+      <header className="shrink-0 bg-white border-b border-zinc-200 px-6 xl:px-8 py-4 grid grid-cols-3 items-center gap-4">
+        {/* Izquierda: Aforo en Vivo */}
+        <div className="bg-zinc-50 border border-zinc-200/80 rounded-xl px-4 py-2.5 w-fit">
+          <div className="flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-500">
+              AFORO EN VIVO
+            </span>
+          </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl xl:text-3xl font-black tracking-tight tabular-nums text-[#09090B] leading-none">
+              {enGymAhora} / {capacidadMaxima}
+            </span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+              SOCIOS EN PISO
+            </span>
+          </div>
+          <div className="mt-2 flex items-center gap-1">
+            {Array.from({ length: 12 }).map((_, idx) => (
+              <span
+                key={`cap-seg-${idx}`}
+                className={`h-1.5 w-3.5 rounded-xs transition-colors ${
+                  idx < filledSegments ? 'bg-[#10B981]' : 'bg-zinc-200'
+                }`}
+              />
+            ))}
+          </div>
         </div>
-      ) : null}
 
-      {/* Centered Framed Reception Card inside 100vh viewport */}
-      <div className="relative z-10 flex-1 min-h-0 flex items-center justify-center p-4 sm:p-6 overflow-hidden">
-        <div className="max-w-4xl w-full h-full max-h-[820px] mx-auto bg-white shadow-lg border border-gray-300 rounded-sm flex flex-col justify-between overflow-hidden">
-          {/* 1. Encabezado superior (Fondo claro) */}
-          <header className="shrink-0 bg-[#F3F4F6] border-b border-gray-300 px-5 sm:px-7 py-3 flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl lg:text-3xl font-black uppercase tracking-tight text-neutral-950 leading-none truncate">
-                {gymName}
-              </h1>
-              <div className="mt-1.5 space-y-0.5 text-[11px] sm:text-xs font-semibold uppercase tracking-wide text-neutral-500 leading-tight">
-                <p className="truncate">{m2.ubicacion || 'LA NORIA TEHUANTEPEC'}</p>
-                <p className="truncate">{m2.subtituloAutorizado || 'PERSONAL AUTORIZADO'}</p>
-                <p className="truncate">{m2.subtituloBienvenida || 'BIENVENIDOS AL GYM DEL MOMENTO'}</p>
-              </div>
-            </div>
-
-            <div
-              className={`shrink-0 bg-black border border-neutral-800 rounded-sm flex items-center justify-center overflow-hidden shadow-sm ${
-                m2.logoPosicion === 'grande' ? 'w-20 h-20 sm:w-24 sm:h-24' : 'w-18 h-18 sm:w-20 sm:h-20'
-              }`}
-            >
-              {state?.gymConfig?.logoUrl ? (
-                <img
-                  src={state.gymConfig.logoUrl}
-                  alt={gymName}
-                  className="w-full h-full object-contain p-1.5"
-                />
-              ) : (
-                <span className="text-lg sm:text-xl font-black tracking-tighter text-white">
-                  {getGymInitials(gymName)}
-                </span>
-              )}
-            </div>
-          </header>
-
-          {/* Inner Main Content inside Centered Frame */}
-          <main className="flex-1 min-h-0 flex flex-col justify-between px-5 sm:px-7 py-3 gap-2.5 bg-[#FAFAFA]">
-        {/* 2. Bloque de datos del socio */}
-        <section className="shrink-0 space-y-2">
-          {/* Status badge + Clave del socio top row */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 flex-wrap">
-              {!registroActivo ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold uppercase tracking-wide">
-                  <PauseCircle className="w-3.5 h-3.5" />
-                  Registro pausado
-                </span>
-              ) : isUnknownFingerprint ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-red-300 bg-red-50 text-red-700 text-xs font-bold uppercase tracking-wide">
-                  <ShieldAlert className="w-3.5 h-3.5" />
-                  ACCESO DENEGADO · HUELLA NO REGISTRADA
-                </span>
-              ) : isDenied ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-red-300 bg-red-50 text-red-700 text-xs font-bold uppercase tracking-wide">
-                  <ShieldAlert className="w-3.5 h-3.5" />
-                  ACCESO DENEGADO
-                </span>
-              ) : display?.allowed ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold uppercase tracking-wide">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  ACCESO CONCEDIDO
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-neutral-300 bg-white text-neutral-700 text-xs font-semibold">
-                  <UserCheck className="w-3.5 h-3.5 text-neutral-600" />
-                  En espera de huella · DigitalPersona U.are.U 4500
-                </span>
-              )}
-
-              {display?.detalle && (
-                <span className="text-xs font-medium text-neutral-600 truncate max-w-md">
-                  {display.detalle}
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 ml-auto">
-              <span className="text-xs sm:text-sm font-bold text-neutral-800 whitespace-nowrap">
-                Clave del socio
+        {/* Centro: Marca Protagonista */}
+        <div className="flex flex-col items-center justify-center text-center min-w-0">
+          <div className="flex items-center justify-center gap-3 min-w-0">
+            <span className="w-1.5 h-10 bg-[#E10600] rounded-full shrink-0" />
+            {state?.gymConfig?.logoUrl ? (
+              <img
+                src={state.gymConfig.logoUrl}
+                alt={gymName}
+                className="w-10 h-10 rounded-lg object-contain bg-zinc-950 p-1 shrink-0"
+              />
+            ) : (
+              <span className="w-10 h-10 rounded-lg bg-[#09090B] text-white font-black text-xs flex items-center justify-center shrink-0">
+                {getGymInitials(gymName)}
               </span>
-              <div className="min-w-[110px] sm:min-w-[140px] bg-white border border-neutral-300 px-3 py-1 text-center font-mono text-sm font-bold text-neutral-950 rounded-sm">
-                {memberKeyDisplay}
-              </div>
-            </div>
+            )}
+            <h1 className="text-3xl xl:text-4xl font-black tracking-tight uppercase text-[#09090B] leading-none truncate">
+              {gymName}
+            </h1>
           </div>
+          <p className="mt-1.5 text-[11px] font-bold uppercase tracking-widest text-zinc-500 truncate max-w-full">
+            {m2.ubicacion || 'LA NORIA TEHUANTEPEC'} ·{' '}
+            {m2.subtituloBienvenida || 'BIENVENIDOS AL GYM DEL MOMENTO'}
+          </p>
+        </div>
 
-          {/* Left: Nombre, Paterno, Materno rows | Right: Member Photo or Black Silhouette SVG */}
-          <div className="grid grid-cols-12 gap-4 items-center">
-            <div className="col-span-8 sm:col-span-9 space-y-1.5">
-              <div className="grid grid-cols-12 items-center gap-2">
-                <label className="col-span-4 sm:col-span-3 text-xs sm:text-sm font-bold text-neutral-900">
-                  Nombre
-                </label>
-                <div className="col-span-8 sm:col-span-9 bg-white border border-neutral-300 px-3 py-1.5 text-sm sm:text-base font-semibold text-neutral-950 rounded-sm min-h-[34px] flex items-center truncate">
-                  {display
-                    ? nameParts.nombre || '—'
-                    : 'Coloca tu huella en el lector...'}
+        {/* Derecha: Reloj y Fecha */}
+        <div className="text-right flex flex-col items-end justify-center">
+          <p className="text-3xl xl:text-4xl font-black tabular-nums tracking-tight text-[#09090B] leading-none">
+            {formatMastheadClock12h(now)}
+          </p>
+          <p className="mt-1.5 text-xs font-bold uppercase tracking-widest text-zinc-500">
+            {formatMastheadDateUpper(now)}
+          </p>
+        </div>
+      </header>
+
+      {/* Cuerpo principal asimétrico */}
+      <div className="flex-1 grid grid-cols-12 min-h-0">
+        {/* Columna izquierda: Canvas blanco luminoso */}
+        <main className="col-span-8 xl:col-span-9 bg-white flex flex-col justify-between p-6 xl:p-8 min-h-0">
+          {!display ? (
+            /* Estado en espera (Idle) */
+            <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
+              <div className="relative flex items-center justify-center mb-6">
+                <span
+                  className={`absolute h-36 w-36 rounded-full animate-ping opacity-20 ${
+                    registroActivo ? 'bg-[#E10600]' : 'bg-[#F59E0B]'
+                  }`}
+                />
+                <div
+                  className={`relative h-32 w-32 rounded-full border-2 flex items-center justify-center shadow-sm ${
+                    registroActivo
+                      ? 'border-[#E10600]/30 bg-red-50/70 text-[#E10600]'
+                      : 'border-amber-300 bg-amber-50 text-[#F59E0B]'
+                  }`}
+                >
+                  {registroActivo ? (
+                    <Fingerprint className="h-16 w-16 animate-pulse" />
+                  ) : (
+                    <PauseCircle className="h-16 w-16 animate-pulse" />
+                  )}
                 </div>
               </div>
-
-              <div className="grid grid-cols-12 items-center gap-2">
-                <label className="col-span-4 sm:col-span-3 text-xs sm:text-sm font-bold text-neutral-900">
-                  Paterno
-                </label>
-                <div className="col-span-8 sm:col-span-9 bg-white border border-neutral-300 px-3 py-1.5 text-sm sm:text-base font-semibold text-neutral-950 rounded-sm min-h-[34px] flex items-center truncate">
-                  {display ? nameParts.paterno || '—' : '—'}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-12 items-center gap-2">
-                <label className="col-span-4 sm:col-span-3 text-xs sm:text-sm font-bold text-neutral-900">
-                  Materno
-                </label>
-                <div className="col-span-8 sm:col-span-9 bg-white border border-neutral-300 px-3 py-1.5 text-sm sm:text-base font-semibold text-neutral-950 rounded-sm min-h-[34px] flex items-center truncate">
-                  {display ? nameParts.materno || '—' : '—'}
-                </div>
-              </div>
+              <h2 className="text-4xl xl:text-5xl font-black tracking-tight uppercase text-[#09090B]">
+                {registroActivo ? 'COLOCA TU HUELLA PARA INGRESAR' : 'REGISTRO PAUSADO'}
+              </h2>
+              <p className="mt-3 text-sm font-semibold uppercase tracking-widest text-zinc-500">
+                {registroActivo
+                  ? m2.subtituloAutorizado || 'ACCESO BIOMÉTRICO AUTOMÁTICO'
+                  : 'ACTIVA EL REGISTRO PARA REANUDAR LECTURAS EN PANTALLA'}
+              </p>
             </div>
-
-            <div className="col-span-4 sm:col-span-3 flex justify-end">
-              <div className="relative w-24 h-24 sm:w-28 sm:h-28 bg-white border border-neutral-300 p-1 rounded-sm overflow-hidden flex items-center justify-center shadow-xs">
-                {matchedMember?.fotoUrl ? (
-                  <img
-                    src={matchedMember.fotoUrl}
-                    alt={matchedMember.nombre || 'Foto de socio'}
-                    className="w-full h-full object-cover"
-                  />
-                ) : display && !isUnknownFingerprint ? (
-                  <div className="w-full h-full bg-neutral-950 text-white flex flex-col items-center justify-center gap-0.5 rounded-xs">
-                    <span className="text-2xl sm:text-3xl font-black tracking-tight">
-                      {getMemberInitials(matchedMember?.nombre || 'JS')}
-                    </span>
-                    <span className="sr-only">Silueta de socio</span>
-                  </div>
-                ) : (
-                  <MemberSilhouetteSvg />
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 3. Área Central de Rutina (Pestañas Rutina | Muestras) */}
-        <section className="flex-1 min-h-0 flex flex-col">
-          <div className="flex items-end gap-1 shrink-0 -mb-px z-10">
-            <button
-              type="button"
-              onClick={() => setActiveCenterTab('rutina')}
-              className={`px-4 py-1.5 text-xs sm:text-sm font-bold border rounded-t-sm transition-colors cursor-pointer ${
-                activeCenterTab === 'rutina'
-                  ? 'bg-white text-neutral-950 border-neutral-300 border-b-white'
-                  : 'bg-neutral-200 text-neutral-600 border-neutral-300 hover:bg-neutral-100'
-              }`}
-            >
-              Rutina
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveCenterTab('muestras')}
-              className={`px-4 py-1.5 text-xs sm:text-sm font-bold border rounded-t-sm transition-colors cursor-pointer ${
-                activeCenterTab === 'muestras'
-                  ? 'bg-white text-neutral-950 border-neutral-300 border-b-white'
-                  : 'bg-neutral-200 text-neutral-600 border-neutral-300 hover:bg-neutral-100'
-              }`}
-            >
-              Muestras
-            </button>
-          </div>
-
-          <div className="flex-1 min-h-0 bg-white border border-neutral-300 rounded-b-sm rounded-tr-sm overflow-y-auto px-3.5 py-2.5 shadow-inner">
-            {activeCenterTab === 'rutina' ? (
-              <div className="divide-y divide-neutral-200">
-                {weeklyRoutineRows.map((row) => (
+          ) : (
+            /* Estado activo con socio / lectura */
+            <div className="flex-1 min-h-0 flex flex-col justify-between gap-6">
+              {/* Fila superior: Foto + Identidad + Bloque de Vencimiento */}
+              <div className="flex items-start gap-6 xl:gap-8 min-w-0">
+                {/* Foto vertical con marco de esquinas técnicas */}
+                <div className="shrink-0 space-y-2">
                   <div
-                    key={row.dayKey}
-                    className={`py-1.5 px-2 flex flex-col sm:flex-row sm:items-baseline gap-0.5 sm:gap-2.5 text-xs sm:text-[13px] leading-snug ${
-                      row.isToday
-                        ? 'bg-neutral-100 border-l-4 border-l-neutral-950 font-semibold'
-                        : ''
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-black uppercase tracking-wider ${
+                      isDenied
+                        ? 'bg-red-50 text-[#E10600] border border-red-200'
+                        : 'bg-emerald-50 text-[#10B981] border border-emerald-200'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 shrink-0 sm:w-48">
-                      <span className="font-bold text-neutral-950">{row.dayLabel}</span>
-                      {row.isToday && (
-                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-neutral-950 text-white">
-                          Hoy
-                        </span>
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        isDenied ? 'bg-[#E10600]' : 'bg-[#10B981]'
+                      }`}
+                    />
+                    <span>{isDenied ? 'ACCESO DENEGADO' : 'ACCESO PERMITIDO'}</span>
+                  </div>
+
+                  <div className="relative p-1.5">
+                    <span
+                      className={`pointer-events-none absolute top-0 left-0 w-5 h-5 border-t-4 border-l-4 rounded-tl-md ${semaphoreFrameBorder}`}
+                    />
+                    <span
+                      className={`pointer-events-none absolute top-0 right-0 w-5 h-5 border-t-4 border-r-4 rounded-tr-md ${semaphoreFrameBorder}`}
+                    />
+                    <span
+                      className={`pointer-events-none absolute bottom-0 left-0 w-5 h-5 border-b-4 border-l-4 rounded-bl-md ${semaphoreFrameBorder}`}
+                    />
+                    <span
+                      className={`pointer-events-none absolute bottom-0 right-0 w-5 h-5 border-b-4 border-r-4 rounded-br-md ${semaphoreFrameBorder}`}
+                    />
+                    <div className="w-44 h-52 xl:w-52 xl:h-60 rounded-xl overflow-hidden bg-zinc-100 border border-zinc-200 shadow-sm flex items-center justify-center">
+                      {matchedMember?.fotoUrl ? (
+                        <img
+                          src={matchedMember.fotoUrl}
+                          alt={matchedMember.nombre || 'Foto de socio'}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : display && !isUnknownFingerprint ? (
+                        <div className="w-full h-full bg-[#09090B] text-white flex items-center justify-center">
+                          <span className="text-5xl font-black tracking-tight">
+                            {getMemberInitials(matchedMember?.nombre || 'JS')}
+                          </span>
+                        </div>
+                      ) : (
+                        <MemberSilhouetteSvg />
                       )}
-                      <span className="text-neutral-500 font-medium truncate">
-                        — {row.focusLabel}
-                      </span>
                     </div>
-                    <p className="text-neutral-700 flex-1">
-                      {row.exerciseLine}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-3 text-xs sm:text-sm">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div className="border border-neutral-200 bg-neutral-50 p-2.5 rounded-sm">
-                    <p className="text-[11px] uppercase font-bold text-neutral-500">
-                      Lector Biométrico USB
-                    </p>
-                    <p className="font-bold text-neutral-950 mt-0.5">
-                      DigitalPersona U.are.U 4500
-                    </p>
-                    <p className="text-xs text-neutral-600 mt-0.5">
-                      {usbConnected ? 'Conectado' : 'En espera'} · Stream:{' '}
-                      {streamConnected ? 'Activo' : 'Local'}
-                    </p>
-                  </div>
-
-                  <div className="border border-neutral-200 bg-neutral-50 p-2.5 rounded-sm">
-                    <p className="text-[11px] uppercase font-bold text-neutral-500">
-                      Muestra / Huella Asignada
-                    </p>
-                    <p className="font-mono font-bold text-neutral-950 mt-0.5">
-                      {matchedMember?.huellaId || 'Sin muestra activa'}
-                    </p>
-                    <p className="text-xs text-neutral-600 mt-0.5">
-                      Registro: {registroActivo ? 'Habilitado' : 'Pausado'}
-                    </p>
-                  </div>
-
-                  <div className="border border-neutral-200 bg-neutral-50 p-2.5 rounded-sm">
-                    <p className="text-[11px] uppercase font-bold text-neutral-500">
-                      Perfil de Entrenamiento
-                    </p>
-                    <p className="font-bold text-neutral-950 mt-0.5">
-                      {matchedMember?.objetivo || '—'} · {matchedMember?.nivel || '—'}
-                    </p>
-                    <p className="text-xs text-neutral-600 mt-0.5">
-                      {matchedMember?.mesesEnGym ?? 0} meses en el gym
-                    </p>
                   </div>
                 </div>
 
-                <div>
-                  <p className="text-[11px] uppercase font-bold text-neutral-500 mb-1.5">
-                    Últimas lecturas registradas
-                  </p>
-                  {recentCheckins.length === 0 ? (
-                    <p className="text-xs text-neutral-500">
-                      Aún no hay lecturas recientes en esta sesión.
+                {/* Identidad + Vencimiento destacado */}
+                <div className="flex-1 min-w-0 space-y-4">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h2
+                      className={`text-3xl xl:text-5xl font-black tracking-tight uppercase leading-none ${
+                        isDenied || isUnknownFingerprint ? 'text-[#E10600]' : 'text-[#09090B]'
+                      }`}
+                    >
+                      {isUnknownFingerprint
+                        ? 'HUELLA NO RECONOCIDA'
+                        : isDenied
+                        ? '¡ACCESO DENEGADO!'
+                        : `BIENVENIDO, ${primerNombre.toUpperCase()}!`}
+                    </h2>
+                    {streakDays > 0 && !isUnknownFingerprint && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#E10600] to-amber-500 px-3.5 py-1 text-xs font-black uppercase tracking-wider text-white shadow-sm">
+                        🔥 {streakDays} DÍAS RACHA
+                      </span>
+                    )}
+                  </div>
+
+                  {!isUnknownFingerprint && matchedMember?.nombre && (
+                    <p className="text-sm font-bold uppercase tracking-wider text-zinc-500 truncate">
+                      {matchedMember.nombre}
                     </p>
-                  ) : (
-                    <div className="divide-y divide-neutral-200 border border-neutral-200 rounded-sm">
-                      {recentCheckins.map((c, idx) => (
-                        <div
-                          key={c.id || idx}
-                          className="px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
-                        >
-                          <span className="font-semibold text-neutral-900 truncate">
-                            {c.memberNombre || c.nombre || 'Lectura biométrica'}
-                          </span>
-                          <span className="font-mono text-neutral-500 shrink-0">
-                            {c.timestamp
-                              ? new Date(c.timestamp).toLocaleTimeString('es-MX', {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                  second: '2-digit',
-                                })
-                              : '—'}
-                          </span>
+                  )}
+
+                  {/* Bloque Destacado de Vencimiento */}
+                  <div
+                    className={`bg-[#F4F6F8] border border-zinc-200/80 border-l-4 ${semaphorePanelBorderL} rounded-xl p-5 grid grid-cols-1 md:grid-cols-3 gap-4 items-center`}
+                  >
+                    <div className="md:col-span-1 space-y-1.5">
+                      <span className="block text-[11px] font-extrabold uppercase tracking-wider text-zinc-500">
+                        VENCIMIENTO
+                      </span>
+                      <div className="text-2xl xl:text-3xl font-black font-mono tracking-tight text-[#09090B] leading-none">
+                        {fechaVencimiento}
+                      </div>
+                      <span
+                        className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-black uppercase tracking-wider ${
+                          isExpired || isDenied
+                            ? 'bg-[#E10600] text-white'
+                            : isExpiringSoon
+                            ? 'bg-[#F59E0B] text-white'
+                            : 'bg-[#10B981] text-white'
+                        }`}
+                      >
+                        {isExpired || isDenied
+                          ? 'VENCIDA'
+                          : `${diasRestantes} DÍAS RESTANTES`}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1 border-t md:border-t-0 md:border-l border-zinc-200 pt-3 md:pt-0 md:pl-4">
+                      <span className="block text-[11px] font-extrabold uppercase tracking-wider text-zinc-500">
+                        TIPO DE PLAN
+                      </span>
+                      <div className="text-xl xl:text-2xl font-black text-[#09090B] truncate">
+                        {planLabel}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 border-t md:border-t-0 md:border-l border-zinc-200 pt-3 md:pt-0 md:pl-4">
+                      <span className="block text-[11px] font-extrabold uppercase tracking-wider text-zinc-500">
+                        ESTADO DE CUENTA
+                      </span>
+                      {adeudoMXN > 0 ? (
+                        <div className="text-xl xl:text-2xl font-black font-mono text-[#E10600]">
+                          ${adeudoMXN.toFixed(2)}
                         </div>
-                      ))}
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5 text-xl xl:text-2xl font-black font-mono text-[#10B981]">
+                          <CheckCircle2 className="h-5 w-5 shrink-0" />
+                          <span>$0.00</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {isDenied && display?.detalle && (
+                    <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-bold text-[#E10600]">
+                      <ShieldAlert className="h-4 w-4 shrink-0" />
+                      <span>{display.detalle}</span>
                     </div>
                   )}
                 </div>
               </div>
-            )}
-          </div>
-        </section>
 
-        {/* 4. Pie del bloque de socio (Vencimiento + Racha + Días vigentes + Adeudo) */}
-        <section className="shrink-0 flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-baseline gap-2">
-              <span className="text-lg sm:text-2xl font-extrabold text-neutral-900 tracking-tight">
-                Vencimiento:
-              </span>
-              <span
-                className={`text-xl sm:text-2xl font-black font-mono tracking-tight ${
-                  !display
-                    ? 'text-neutral-600'
-                    : isExpired || isDenied
-                    ? 'text-red-600'
-                    : 'text-emerald-700'
+              {/* Fila inferior: Rutina de HOY en horizontal */}
+              <div className="border-t border-zinc-200 pt-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-base xl:text-lg font-black uppercase tracking-tight text-[#09090B] truncate">
+                      HOY {todayRow?.dayLabel || 'ENTRENAMIENTO'} ·{' '}
+                      {todayRow?.focusLabel || 'RUTINA DEL DÍA'}
+                    </span>
+                  </div>
+                  <span className="rounded-full bg-[#E10600] px-3 py-0.5 text-[11px] font-black uppercase tracking-wider text-white shrink-0">
+                    RUTINA ASIGNADA
+                  </span>
+                </div>
+
+                {todayExercises.length > 0 ? (
+                  <div className="grid grid-cols-4 gap-3">
+                    {todayExercises.map((exName, idx) => (
+                      <div
+                        key={`today-ex-${idx}`}
+                        className="rounded-xl border border-zinc-200 bg-[#F4F6F8] p-3.5 flex flex-col justify-between gap-1.5 min-w-0"
+                      >
+                        <span className="text-2xl font-black font-mono text-[#E10600] leading-none">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <p className="text-sm font-bold text-[#09090B] leading-snug line-clamp-2">
+                          {exName}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-zinc-200 bg-[#F4F6F8] px-4 py-3 text-sm font-bold text-zinc-600">
+                    Descanso activo / movilidad · Mantén tu racha constante.
+                  </div>
+                )}
+
+                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
+                  ✓ CONSULTA VIDEOS DE TÉCNICA Y PESOS EN TU APP MÓVIL
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Pie discreto de recepción */}
+          <footer className="shrink-0 pt-4 mt-4 border-t border-zinc-100 flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={handleQuickDoorOpen}
+                disabled={doorBusy}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-zinc-900 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <DoorOpen className="h-3.5 w-3.5" />
+                <span>{doorBusy ? 'Abriendo...' : 'Abrir puerta'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal('membresias')}
+                className="text-xs font-semibold text-zinc-500 hover:text-zinc-900 transition-colors cursor-pointer"
+              >
+                Membresías
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal('informacion')}
+                className="text-xs font-semibold text-zinc-500 hover:text-zinc-900 transition-colors cursor-pointer"
+              >
+                Información
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegistroActivo((prev) => !prev)}
+                className={`inline-flex items-center gap-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  registroActivo
+                    ? 'text-zinc-500 hover:text-zinc-900'
+                    : 'text-[#F59E0B] hover:text-amber-700'
                 }`}
               >
-                {fechaVencimiento}
-              </span>
+                {registroActivo ? (
+                  <PauseCircle className="h-3.5 w-3.5" />
+                ) : (
+                  <PlayCircle className="h-3.5 w-3.5" />
+                )}
+                <span>{registroActivo ? 'Desactivar' : 'Activar'}</span>
+              </button>
             </div>
-            {display && !isUnknownFingerprint && (
-              <div className="flex items-center gap-2">
-                <span className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs font-bold text-neutral-900 font-mono">
-                  Racha: {Number(matchedMember?.streak ?? matchedMember?.rachaActual ?? 0) || 0}d
-                </span>
-                <span className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-900 font-mono">
-                  Vigentes: {Math.max(0, Number(matchedMember?.diasRestantes ?? diffDaysFromToday(fechaVencimiento) ?? 0) || 0)}d
-                </span>
+
+            {doorFeedback && (
+              <div className="rounded-lg bg-emerald-600 text-white px-3 py-1 text-xs font-bold shadow-sm">
+                {doorFeedback}
               </div>
             )}
-          </div>
+          </footer>
+        </main>
 
-          <div className="flex items-center gap-2.5 ml-auto">
-            <span className="text-sm sm:text-base font-bold text-neutral-900">
-              Adeudo
+        {/* Columna derecha: Monolito Negro del QR */}
+        <aside className="col-span-4 xl:col-span-3 bg-[#0A0A0A] text-white flex flex-col items-center justify-center p-6 xl:p-8 border-l border-zinc-900 text-center gap-6">
+          <div className="flex flex-col items-center gap-2.5">
+            <h3 className="text-3xl font-black tracking-tight uppercase text-white leading-none">
+              ESCANEA AQUÍ
+            </h3>
+            <span className="bg-[#E10600] text-white px-4 py-1 rounded-full text-sm font-bold">
+              /mi-gym
             </span>
-            <div
-              className={`min-w-[120px] sm:min-w-[140px] bg-white border border-neutral-300 px-3 py-1 text-right font-mono text-base sm:text-lg font-black rounded-sm ${
-                adeudoMXN > 0 ? 'text-red-600' : 'text-neutral-950'
-              }`}
-            >
-              ${adeudoMXN.toFixed(2)}
-            </div>
           </div>
-        </section>
-      </main>
-        </div>
-      </div>
 
-      {/* Subtle transient feedback pill for quick turnstile open */}
-      {doorFeedback && (
-        <div className="fixed bottom-20 right-6 z-30 rounded-lg bg-emerald-600 text-white px-3.5 py-2 text-xs font-bold shadow-lg">
-          {doorFeedback}
-        </div>
-      )}
+          <MonitorCheckinQrBadge slug={state?.gymConfig?.slug} />
+
+          <p className="text-xs tracking-widest text-zinc-400 uppercase font-semibold">
+            TU RUTINA EN TU CELULAR · TU PROGRESO
+          </p>
+        </aside>
+      </div>
 
       {/* Compact inline modal overlay for Membresías or Información */}
       {activeModal && (
@@ -1346,73 +1380,6 @@ export default function SecondMonitorView({
         </div>
       )}
 
-      {/* Código QR fijo visible en esquina para check-in desde /mi-gym */}
-      <MonitorCheckinQrBadge slug={state?.gymConfig?.slug} />
-
-      {/* 5. Barra inferior negra fija a lo ancho (Kiosko recepción) */}
-      <footer className="relative z-10 w-full shrink-0 bg-black text-white px-5 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        {/* Izquierda: Arriba botón discreto Desactivar registro | Abajo fecha completa en vivo */}
-        <div className="flex flex-col items-start gap-1">
-          <button
-            type="button"
-            onClick={() => setRegistroActivo((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold border transition-colors cursor-pointer ${
-              registroActivo
-                ? 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white hover:border-neutral-500'
-                : 'border-amber-500 bg-amber-600/20 text-amber-300 hover:bg-amber-600/30'
-            }`}
-          >
-            {registroActivo ? (
-              <>
-                <PauseCircle className="w-3.5 h-3.5" />
-                Desactivar registro
-              </>
-            ) : (
-              <>
-                <PlayCircle className="w-3.5 h-3.5" />
-                Activar registro
-              </>
-            )}
-          </button>
-
-          <p className="text-xs sm:text-sm font-medium text-neutral-300 capitalize">
-            {formatFullSpanishDate(now)}
-          </p>
-        </div>
-
-        {/* Derecha: Arriba botones Membresías, Información, Abrir puerta | Abajo reloj digital 12h */}
-        <div className="flex flex-col items-end gap-1 ml-auto">
-          <div className="flex items-center gap-2 flex-wrap justify-end">
-            <button
-              type="button"
-              onClick={() => setActiveModal('membresias')}
-              className="px-3 py-1 rounded text-xs font-bold border border-neutral-700 bg-neutral-900 text-neutral-200 hover:bg-neutral-800 hover:text-white transition-colors cursor-pointer"
-            >
-              Membresías
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveModal('informacion')}
-              className="px-3 py-1 rounded text-xs font-bold border border-neutral-700 bg-neutral-900 text-neutral-200 hover:bg-neutral-800 hover:text-white transition-colors cursor-pointer"
-            >
-              Información
-            </button>
-            <button
-              type="button"
-              onClick={handleQuickDoorOpen}
-              disabled={doorBusy}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white transition-colors cursor-pointer shadow-sm"
-            >
-              <DoorOpen className="w-3.5 h-3.5" />
-              {doorBusy ? 'Abriendo...' : 'Abrir puerta'}
-            </button>
-          </div>
-
-          <p className="text-base sm:text-xl font-mono font-bold tracking-wider text-white tabular-nums leading-tight">
-            {formatDigitalClock12h(now)}
-          </p>
-        </div>
-      </footer>
     </div>
   );
 }
