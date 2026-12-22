@@ -80,6 +80,8 @@ export default function RoutinesPage({
   const [pdfNotice, setPdfNotice] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
   const [isSavingRoutine, setIsSavingRoutine] = useState(false);
+  const [lastSavedRoutine, setLastSavedRoutine] = useState(null);
+  const [selectedGeneralTemplateId, setSelectedGeneralTemplateId] = useState('');
 
   const [editingMachine, setEditingMachine] = useState(null);
   const [showMachineModal, setShowMachineModal] = useState(false);
@@ -95,6 +97,14 @@ export default function RoutinesPage({
   );
 
   const memberName = selectedMember ? selectedMember.nombre : 'Rutina General del Gimnasio';
+
+  const generalCloudTemplates = useMemo(
+    () =>
+      (Array.isArray(memberRoutines) ? memberRoutines : []).filter(
+        (r) => r?.is_general && Array.isArray(r.days) && r.days.length > 0
+      ),
+    [memberRoutines]
+  );
 
   const savedCloudRoutineForMember = useMemo(() => {
     const cleanId = String(selectedMemberId || '');
@@ -251,6 +261,7 @@ export default function RoutinesPage({
     waPreviewMode === 'monthly' ? monthlyTextBundle.waLink : weeklyTextBundle.waLink;
 
   const handleSelectMethodologyTemplate = (tpl) => {
+    setSelectedGeneralTemplateId('');
     setSelectedMethodologyId(tpl.id);
     setGoalDraft(tpl.goal);
     setDaysPerWeekDraft(tpl.daysPerWeek);
@@ -265,7 +276,38 @@ export default function RoutinesPage({
     setSaveNotice('');
   };
 
+  const handleSelectGeneralCloudTemplate = (tpl) => {
+    if (!tpl || !Array.isArray(tpl.days) || tpl.days.length === 0) return;
+    const normalizedDays = tpl.days.map((d, dIdx) => ({
+      ...d,
+      dayIndex: Number(d?.dayIndex ?? dIdx + 1) || dIdx + 1,
+      label: d?.label || d?.day || `Día ${dIdx + 1}`,
+      focus: d?.focus || '',
+      exercises: Array.isArray(d?.exercises)
+        ? d.exercises.map((ex, eIdx) => ({
+            ...ex,
+            uid: ex?.uid || `TPL-${dIdx + 1}-${eIdx + 1}-${Date.now().toString(36)}`,
+          }))
+        : [],
+    }));
+    setSelectedGeneralTemplateId(String(tpl.id || tpl.title || ''));
+    const matchedMeth = ROUTINE_METHODOLOGIES.find(
+      (m) =>
+        normalizeText(m.name) === normalizeText(tpl.methodology || '') ||
+        m.id === tpl.methodology
+    );
+    if (matchedMeth) {
+      setSelectedMethodologyId(matchedMeth.id);
+    }
+    setGoalDraft(tpl.goal || 'Hipertrofia');
+    setDaysPerWeekDraft(normalizedDays.length);
+    setOverrideDays(normalizedDays);
+    setSelectedDayIdx(0);
+    setSaveNotice('');
+  };
+
   const handleChangeDaysCount = (nextDays) => {
+    setSelectedGeneralTemplateId('');
     setDaysPerWeekDraft(nextDays);
     setOverrideDays(
       buildMethodologyRoutineDays({
@@ -283,6 +325,11 @@ export default function RoutinesPage({
     setSaveNotice('');
     try {
       const isGen = !selectedMember;
+      const matchingSavedRoutine = [lastSavedRoutine, savedCloudRoutineForMember].find((r) => {
+        if (!r) return false;
+        if (isGen) return Boolean(r.is_general);
+        return !r.is_general && String(r.member_id || '') === String(selectedMember.id || '');
+      });
       const daysConfig = activeDays.map((d, idx) => ({
         dayIndex: idx + 1,
         label: d?.label || `Día ${idx + 1}`,
@@ -308,7 +355,7 @@ export default function RoutinesPage({
       );
       const assigneeName = activeUser?.nombre || resolvedCoachNombre || 'Admin';
       const res = await onSaveMemberRoutine({
-        id: savedCloudRoutineForMember?.id || '',
+        id: matchingSavedRoutine?.id || '',
         gym_id: gymConfig?.gym_id || 'default',
         is_general: isGen,
         member_id: isGen ? null : selectedMember.id,
@@ -323,6 +370,27 @@ export default function RoutinesPage({
         days_config: daysConfig,
         exercises: flatExercises,
       });
+      if (res?.ok && res?.routine) {
+        setLastSavedRoutine(res.routine);
+        setSelectedGeneralTemplateId('');
+        setOverrideDays(null);
+        const savedMeth = ROUTINE_METHODOLOGIES.find(
+          (m) =>
+            normalizeText(m.name) === normalizeText(res.routine.methodology || '') ||
+            m.id === res.routine.methodology
+        );
+        if (savedMeth) {
+          setSelectedMethodologyId(savedMeth.id);
+        }
+        if (res.routine.goal) {
+          setGoalDraft(res.routine.goal);
+        }
+        const savedDaysLen = Number(res.routine.days_per_week || res.routine.days?.length);
+        if (savedDaysLen > 0) {
+          setDaysPerWeekDraft(savedDaysLen);
+          setSelectedDayIdx((prevIdx) => Math.min(prevIdx, Math.max(0, savedDaysLen - 1)));
+        }
+      }
       setSaveNotice(
         res?.message ||
           (res?.ok === false
@@ -638,7 +706,7 @@ export default function RoutinesPage({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
               {ROUTINE_METHODOLOGIES.map((tpl) => {
-                const isSelected = activeMethodology.id === tpl.id;
+                const isSelected = !selectedGeneralTemplateId && activeMethodology.id === tpl.id;
                 return (
                   <button
                     key={tpl.id}
@@ -671,6 +739,61 @@ export default function RoutinesPage({
                 );
               })}
             </div>
+
+            {generalCloudTemplates.length > 0 && (
+              <div className="pt-3 border-t border-zinc-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-700">
+                    Plantillas Guardadas del Gimnasio ({generalCloudTemplates.length})
+                  </span>
+                  <span className="text-[11px] text-zinc-500">
+                    Rutinas generales en Supabase listas para cargar en 1 clic
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {generalCloudTemplates.map((tpl, idx) => {
+                    const tplKey = String(tpl.id || `${tpl.title || 'tpl'}-${idx}`);
+                    const isCloudSelected =
+                      Boolean(selectedGeneralTemplateId) && selectedGeneralTemplateId === tplKey;
+                    const coachBadge = String(
+                      tpl.assigned_by_name || tpl.coach_name || 'Coach'
+                    ).trim();
+                    return (
+                      <button
+                        key={tplKey}
+                        type="button"
+                        onClick={() => handleSelectGeneralCloudTemplate(tpl)}
+                        className={`text-left rounded-2xl border p-3.5 transition cursor-pointer flex flex-col justify-between gap-2 ${
+                          isCloudSelected
+                            ? 'border-[#E10600] bg-red-50/60 ring-1 ring-[#E10600]/40'
+                            : 'border-zinc-200 bg-slate-50/70 hover:border-zinc-400 hover:bg-white'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-1.5">
+                            <span className="text-xs font-black text-zinc-900 leading-tight">
+                              {tpl.title || tpl.methodology || 'Plantilla General'}
+                            </span>
+                            {isCloudSelected && (
+                              <span className="h-2 w-2 rounded-full bg-[#E10600] shrink-0 mt-1" />
+                            )}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[10px] font-bold text-zinc-700">
+                              Coach: {coachBadge}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide pt-1 border-t border-zinc-200">
+                          <span className="text-[#E10600]">{tpl.goal || 'Hipertrofia'}</span>
+                          <span className="font-mono text-zinc-600">{tpl.days.length} días</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Tarjeta Principal Limpia: Socio, Objetivo, Metodología, Días por semana + Exportar PDF / WhatsApp */}

@@ -1810,6 +1810,46 @@ export default function MemberPortalPage({
     if (!isOfflineEffective && isSupabaseConfigured()) {
       const targetGymId = activeSession.gym_id || gymId;
       let active = true;
+      let lastRoutineRefreshAt = 0;
+
+      const syncMemberRoutineStateFromCloud = () => {
+        fetchMemberEffectiveRoutineFromCloud(activeSession.memberId, targetGymId)
+          .then((rRes) => {
+            if (!active || !rRes?.ok) return;
+            setRemoteMemberRoutine(rRes.routine || null);
+            if (Array.isArray(rRes.allRoutines)) {
+              setRemoteMemberRoutinesList(rRes.allRoutines);
+            }
+            const nextRoutineId =
+              rRes.routine && !rRes.routine.is_general ? String(rRes.routine.id || '') : '';
+            setSelectedMemberRoutineId((prevId) =>
+              prevId !== nextRoutineId ? nextRoutineId : prevId
+            );
+          })
+          .catch(() => {});
+      };
+
+      const handleRoutineResumeSync = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        const now = Date.now();
+        if (now - lastRoutineRefreshAt < 5000) return;
+        lastRoutineRefreshAt = now;
+        syncMemberRoutineStateFromCloud();
+      };
+
+      const handleVisibilityChange = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          handleRoutineResumeSync();
+        }
+      };
+
+      if (typeof window !== 'undefined') {
+        window.addEventListener('focus', handleRoutineResumeSync);
+      }
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+      }
+
       setIsLoadingPortalData((prev) => prev || !remoteMember);
 
       fetchLiveMemberPortalSnapshot({
@@ -1938,14 +1978,7 @@ export default function MemberPortalPage({
         }
 
         if (table === 'member_routines') {
-          fetchMemberEffectiveRoutineFromCloud(activeSession.memberId, targetGymId).then((rRes) => {
-            if (active && rRes?.ok) {
-              setRemoteMemberRoutine(rRes.routine || null);
-              if (Array.isArray(rRes.allRoutines)) {
-                setRemoteMemberRoutinesList(rRes.allRoutines);
-              }
-            }
-          });
+          syncMemberRoutineStateFromCloud();
           return;
         }
 
@@ -1984,6 +2017,12 @@ export default function MemberPortalPage({
       return () => {
         active = false;
         unsubRealtime();
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('focus', handleRoutineResumeSync);
+        }
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
+        }
       };
     }
 
@@ -3792,10 +3831,21 @@ export default function MemberPortalPage({
       (r) => {
         if (!r || r.is_general || String(r.member_id || '').trim() !== cleanId) return;
         const k = String(r.id || `LOCAL-${byId.size}`);
-        if (!byId.has(k)) byId.set(k, r);
+        const prev = byId.get(k);
+        if (!prev) {
+          byId.set(k, r);
+          return;
+        }
+        const prevTs = new Date(prev.updated_at || 0).getTime();
+        const nextTs = new Date(r.updated_at || 0).getTime();
+        if (nextTs > prevTs) {
+          byId.set(k, r);
+        }
       }
     );
-    return Array.from(byId.values()).slice(0, maxAllowed);
+    return Array.from(byId.values())
+      .sort((a, b) => new Date(b?.updated_at || 0).getTime() - new Date(a?.updated_at || 0).getTime())
+      .slice(0, maxAllowed);
   }, [remoteMemberRoutinesList, remoteMemberRoutine, gymState?.memberRoutines, gymId, member?.id, member?.max_routines]);
 
   const personalCoachRoutine = useMemo(() => {

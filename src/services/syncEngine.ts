@@ -8129,6 +8129,9 @@ export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
         if (Boolean(a.is_general) !== Boolean(b.is_general)) {
           return a.is_general ? 1 : -1;
         }
+        if (!a.is_general && !b.is_general) {
+          return new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime();
+        }
         const aOsvaldo = /osvaldo/i.test(String(a.assigned_by_name || a.coach_name || '')) ? 1 : 0;
         const bOsvaldo = /osvaldo/i.test(String(b.assigned_by_name || b.coach_name || '')) ? 1 : 0;
         if (aOsvaldo !== bOsvaldo) return bOsvaldo - aOsvaldo;
@@ -8260,11 +8263,12 @@ export async function upsertMemberRoutineInCloud(
       const existingRows = !existingRes.error && Array.isArray(existingRes.data) ? existingRes.data : [];
       if (isGeneral) {
         if (existingRows[0]?.id) resolvedId = String(existingRows[0].id);
-      } else if (routinePayload.createNewSlot && existingRows.length < memberMaxRoutines) {
+      } else if (
+        (Boolean(routinePayload.createNewSlot) && existingRows.length < memberMaxRoutines) ||
+        existingRows.length === 0
+      ) {
         resolvedId = ensureValidUuid();
-      } else if (existingRows.length >= memberMaxRoutines && existingRows[0]?.id) {
-        resolvedId = String(existingRows[0].id);
-      } else if (!routinePayload.createNewSlot && existingRows[0]?.id && memberMaxRoutines === 1) {
+      } else if (existingRows[0]?.id) {
         resolvedId = String(existingRows[0].id);
       }
     } catch {
