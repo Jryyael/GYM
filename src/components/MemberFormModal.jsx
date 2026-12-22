@@ -88,7 +88,9 @@ export default function MemberFormModal({
   );
   const [sexo, setSexo] = useState(member?.sexo === 'mujer' ? 'mujer' : 'hombre');
   const [objetivo, setObjetivo] = useState(member?.objetivo || 'Ganar masa muscular');
-  const [nivel, setNivel] = useState(member?.nivel || 'Intermedio');
+  const [nivel, setNivel] = useState(
+    () => normalizeCloudExperienceLevel(member?.experience_level, member?.nivel) || 'intermediate'
+  );
   const [estaturaCm, setEstaturaCm] = useState(
     member?.estaturaCm ? String(member.estaturaCm) : ''
   );
@@ -275,8 +277,13 @@ export default function MemberFormModal({
         gender: sexo === 'mujer' ? 'mujer' : 'hombre',
         objetivo,
         ...normalizeCloudGoalFields(undefined, undefined, objetivo),
-        nivel,
-        experience_level: normalizeCloudExperienceLevel(undefined, nivel) || 'intermedio',
+        nivel:
+          nivel === 'beginner'
+            ? 'Principiante'
+            : nivel === 'advanced'
+            ? 'Avanzado'
+            : 'Intermedio',
+        experience_level: normalizeCloudExperienceLevel(nivel) || 'intermediate',
         estaturaCm:
           estaturaCm.trim() !== ''
             ? Math.min(250, Math.max(100, Math.round(Number(estaturaCm))))
@@ -450,9 +457,9 @@ export default function MemberFormModal({
                 onChange={(e) => setNivel(e.target.value)}
                 className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
               >
-                <option value="Principiante">Principiante</option>
-                <option value="Intermedio">Intermedio</option>
-                <option value="Avanzado">Avanzado</option>
+                <option value="beginner">Principiante</option>
+                <option value="intermediate">Intermedio</option>
+                <option value="advanced">Avanzado</option>
               </select>
             </div>
             <div>

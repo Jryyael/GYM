@@ -144,24 +144,78 @@ export function getSyncEngineStatus() {
 export function normalizeCloudExperienceLevel(
   rawExp?: unknown,
   rawNivel?: unknown
-): 'principiante' | 'intermedio' | 'avanzado' | null {
+): 'beginner' | 'intermediate' | 'advanced' | null {
   const raw = String(rawExp ?? rawNivel ?? '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
   if (!raw) return null;
-  if (raw === 'beginner' || raw.includes('princip')) return 'principiante';
-  if (raw === 'advanced' || raw.includes('avanz')) return 'avanzado';
-  if (raw === 'intermediate' || raw.includes('interm')) return 'intermedio';
+  if (raw === 'beginner' || raw.includes('princip')) return 'beginner';
+  if (raw === 'advanced' || raw.includes('avanz')) return 'advanced';
+  if (raw === 'intermediate' || raw.includes('interm')) return 'intermediate';
   return null;
 }
 
 export function experienceLevelToDisplayNivel(rawExp?: unknown): string {
   const norm = normalizeCloudExperienceLevel(rawExp);
-  if (norm === 'principiante') return 'Principiante';
-  if (norm === 'avanzado') return 'Avanzado';
+  if (norm === 'beginner') return 'Principiante';
+  if (norm === 'advanced') return 'Avanzado';
   return 'Intermedio';
+}
+
+export function normalizeCloudDiscipline(
+  rawDiscipline?: unknown,
+  rawSubGoal?: unknown,
+  rawObjetivo?: unknown
+): 'bodybuilding' | 'strength' | 'sports_endurance' {
+  const resolved = normalizeCloudGoalFields(rawSubGoal, rawDiscipline, rawObjetivo).discipline;
+  if (resolved === 'strength' || resolved === 'sports_endurance' || resolved === 'bodybuilding') {
+    return resolved;
+  }
+  return 'bodybuilding';
+}
+
+export function normalizeCloudInjurySeverity(
+  rawSeverity?: unknown
+): 'none' | 'mild' | 'recovery' | 'acute' {
+  const clean = String(rawSeverity ?? '').trim().toLowerCase();
+  if (clean === 'mild' || clean === 'recovery' || clean === 'acute' || clean === 'none') {
+    return clean;
+  }
+  return 'none';
+}
+
+export function normalizeCloudMemberRole(
+  rawRole?: unknown
+): 'member' | 'coach' | 'admin' {
+  const clean = String(rawRole ?? '').trim().toLowerCase();
+  if (clean === 'coach' || clean === 'admin' || clean === 'member') {
+    return clean;
+  }
+  return 'member';
+}
+
+export function normalizeCloudExpenseCategory(
+  rawCategory?: unknown
+): 'servicios' | 'renta' | 'nomina' | 'inventario' | 'mantenimiento' | 'otros' {
+  const clean = String(rawCategory ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  if (clean === 'limpieza_insumos') return 'mantenimiento';
+  if (
+    clean === 'servicios' ||
+    clean === 'renta' ||
+    clean === 'nomina' ||
+    clean === 'inventario' ||
+    clean === 'mantenimiento' ||
+    clean === 'otros'
+  ) {
+    return clean;
+  }
+  return 'otros';
 }
 
 export function normalizeCloudGoalFields(
@@ -334,7 +388,7 @@ export function buildMemberCloudRow(
       const hasExpInput = member.experience_level !== undefined || member.nivel !== undefined;
       if (!hasExpInput) return {};
       const normExp = normalizeCloudExperienceLevel(member.experience_level, member.nivel);
-      return { experience_level: normExp };
+      return { experience_level: normExp || 'intermediate' };
     })(),
     ...(() => {
       const hasGoalInput =
@@ -348,11 +402,11 @@ export function buildMemberCloudRow(
         member.objetivo
       );
       return {
-        ...(goalFields.discipline
-          ? { discipline: goalFields.discipline }
-          : member.discipline !== undefined
-          ? { discipline: member.discipline || null }
-          : {}),
+        discipline: normalizeCloudDiscipline(
+          goalFields.discipline ?? member.discipline,
+          member.sub_goal,
+          member.objetivo
+        ),
         ...(goalFields.sub_goal
           ? { sub_goal: goalFields.sub_goal }
           : member.sub_goal !== undefined
@@ -361,7 +415,9 @@ export function buildMemberCloudRow(
       };
     })(),
     ...(member.injury_zone !== undefined ? { injury_zone: member.injury_zone || null } : {}),
-    ...(member.injury_severity !== undefined ? { injury_severity: member.injury_severity || null } : {}),
+    ...(member.injury_severity !== undefined
+      ? { injury_severity: normalizeCloudInjurySeverity(member.injury_severity) }
+      : {}),
     ...(member.gender || member.sexo
       ? {
           gender: /mujer|fem|^\s*f\s*$/i.test(String(member.gender || member.sexo))
@@ -370,7 +426,9 @@ export function buildMemberCloudRow(
         }
       : {}),
     ...(member.coach_id !== undefined ? { coach_id: member.coach_id || null } : {}),
-    ...(member.member_role !== undefined ? { member_role: member.member_role || 'member' } : {}),
+    ...(member.member_role !== undefined
+      ? { member_role: normalizeCloudMemberRole(member.member_role) }
+      : {}),
     ...(member.platform_role !== undefined ? { platform_role: member.platform_role || 'user' } : {}),
     ...(member.max_routines !== undefined ? { max_routines: Math.max(1, Number(member.max_routines) || 1) } : {}),
     ...(Array.isArray(member.unlocked_skins) ? { unlocked_skins: member.unlocked_skins } : {}),
@@ -478,7 +536,7 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     birth_date: row.birth_date ? String(row.birth_date).slice(0, 10) : null,
     gender: row.gender || null,
     sexo: /mujer|fem|^\s*f\s*$/i.test(String(row.gender || row.sexo || '')) ? 'mujer' : 'hombre',
-    experience_level: normalizeCloudExperienceLevel(row.experience_level) || row.experience_level || null,
+    experience_level: normalizeCloudExperienceLevel(row.experience_level) || null,
     nivel: row.experience_level ? experienceLevelToDisplayNivel(row.experience_level) : 'Intermedio',
     discipline: row.discipline || null,
     sub_goal: row.sub_goal || null,
@@ -4320,7 +4378,7 @@ export async function upsertGymExpenseInCloud(
   const row = {
     id: ensureValidUuid(expense?.id),
     gym_id: canonicalGymId,
-    category: String(expense?.category || 'otros').trim(),
+    category: normalizeCloudExpenseCategory(expense?.category),
     concept: String(expense?.concept || '').trim(),
     amount: Math.max(0, Number(expense?.amount) || 0),
     expense_date: String(expense?.expense_date || mexToday).slice(0, 10),
@@ -4401,7 +4459,7 @@ export async function upsertGymExpensesBatchInCloud(
   const rows = safeList.map((expense) => ({
     id: ensureValidUuid(expense?.id),
     gym_id: resolveCanonicalGymId(expense?.gym_id || gymId || 'default'),
-    category: String(expense?.category || 'otros').trim(),
+    category: normalizeCloudExpenseCategory(expense?.category),
     concept: String(expense?.concept || '').trim(),
     amount: Math.max(0, Number(expense?.amount) || 0),
     expense_date: String(expense?.expense_date || mexToday).slice(0, 10),
@@ -9808,13 +9866,17 @@ export async function saveMemberAthleticProfileToCloud({
     ...(experience_level !== undefined
       ? {
           experience_level:
-            normalizeCloudExperienceLevel(experience_level) || experience_level || null,
+            normalizeCloudExperienceLevel(experience_level) || 'intermediate',
         }
       : {}),
-    ...(discipline !== undefined ? { discipline: discipline || null } : {}),
+    ...(discipline !== undefined
+      ? { discipline: normalizeCloudDiscipline(discipline, sub_goal) }
+      : {}),
     ...(sub_goal !== undefined ? { sub_goal: sub_goal || null } : {}),
     ...(injury_zone !== undefined ? { injury_zone: injury_zone || 'none' } : {}),
-    ...(injury_severity !== undefined ? { injury_severity: injury_severity || 'none' } : {}),
+    ...(injury_severity !== undefined
+      ? { injury_severity: normalizeCloudInjurySeverity(injury_severity) }
+      : {}),
     ...(coach_id !== undefined ? { coach_id: coach_id || null } : {}),
     ...(gender !== undefined ? { gender: gender || null } : {}),
   };
@@ -10598,14 +10660,35 @@ export async function logMemberExerciseSetRpc({
   if (!client || !memberId) {
     return { ok: false, message: 'Supabase no configurado o socio sin ID.' };
   }
+  const rawWeightStr = String(weightKg ?? '').replace(',', '.').trim();
+  const parsedWeight = Number(rawWeightStr);
+  const rawRepsStr = String(reps ?? '').trim();
+  const parsedReps = Number(rawRepsStr);
+  const parsedSets = Number(setsDone);
+  if (
+    rawWeightStr === '' ||
+    !Number.isFinite(parsedWeight) ||
+    parsedWeight < 0 ||
+    rawRepsStr === '' ||
+    !Number.isFinite(parsedReps) ||
+    parsedReps <= 0
+  ) {
+    return { ok: false, message: 'Peso o repeticiones inválidos para registrar la carga.' };
+  }
+  const safeWeightKg = Math.min(1500, Math.max(0, parsedWeight || 0));
+  const safeReps = Math.min(500, Math.max(1, Math.round(parsedReps || 1)));
+  const safeSetsDone = Math.min(
+    50,
+    Math.max(1, Math.round(Number.isFinite(parsedSets) && parsedSets > 0 ? parsedSets : 1))
+  );
   try {
     const { data, error } = await client.rpc('rpc_log_exercise_set', {
       p_gym_id: resolveCanonicalGymId(gymId),
       p_member_id: String(memberId).trim(),
       p_exercise_name: String(exerciseName || '').trim(),
-      p_weight_kg: Number(weightKg),
-      p_reps: parseInt(String(reps), 10),
-      p_sets_done: parseInt(String(setsDone), 10) || 1,
+      p_weight_kg: safeWeightKg,
+      p_reps: safeReps,
+      p_sets_done: safeSetsDone,
       p_muscle_group: muscleGroup ? String(muscleGroup).trim() : null,
     });
     if (error) {

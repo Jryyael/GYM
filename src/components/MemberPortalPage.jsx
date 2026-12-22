@@ -2636,21 +2636,28 @@ export default function MemberPortalPage({
     const draft = overrideDraft || loadDrafts[uidKey] || {};
     const isBodyweight = isBodyweightExercise(ex, exName);
     const rawKgStr = String(draft.kg ?? '').replace(',', '.').trim();
-    const weightKg = rawKgStr === '' && isBodyweight ? 0 : Number(rawKgStr);
-    const repsNum = parseInt(String(draft.reps ?? '').trim(), 10);
+    const parsedWeightKg = rawKgStr === '' && isBodyweight ? 0 : Number(rawKgStr);
+    const parsedReps = Number(String(draft.reps ?? '').trim());
     if (
-      !Number.isFinite(weightKg) ||
-      (isBodyweight ? weightKg < 0 : weightKg <= 0) ||
-      !Number.isFinite(repsNum) ||
-      repsNum <= 0
+      !Number.isFinite(parsedWeightKg) ||
+      (isBodyweight ? parsedWeightKg < 0 : parsedWeightKg <= 0) ||
+      !Number.isFinite(parsedReps) ||
+      parsedReps <= 0
     ) {
       return { ok: false, invalid: true };
     }
     if (savingLoadUid === uidKey) return { ok: false };
 
+    const weightKg = Math.min(1500, Math.max(0, parsedWeightKg || 0));
+    const repsNum = Math.min(500, Math.max(1, Math.round(parsedReps || 1)));
+
     setSavingLoadUid(uidKey);
     try {
-      const setsNum = Math.max(1, parseInt(String(ex?.series ?? ex?.sets ?? 1), 10) || 1);
+      const rawSets = Number(ex?.series ?? ex?.sets ?? 1);
+      const setsNum = Math.min(
+        50,
+        Math.max(1, Math.round(Number.isFinite(rawSets) && rawSets > 0 ? rawSets : 1))
+      );
       const res = await logMemberExerciseSetRpc({
         gymId: member?.gym_id || gymId,
         memberId: member.id,
@@ -3481,10 +3488,10 @@ export default function MemberPortalPage({
       : 'hombre';
     const immutableExperienceLevel =
       athleticProfile.experienceLevel === 'beginner'
-        ? 'principiante'
+        ? 'beginner'
         : athleticProfile.experienceLevel === 'advanced'
-        ? 'avanzado'
-        : 'intermedio';
+        ? 'advanced'
+        : 'intermediate';
     const immutableDisplayNivel =
       athleticProfile.experienceLevel === 'beginner'
         ? 'Principiante'
