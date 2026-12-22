@@ -749,6 +749,25 @@ export default function CashAndMembersPage({
     setAmount(planPrices[nextType] || member.montoHabitualMXN || 750);
   };
 
+  const sendMemberDirectlyToCaja = (member) => {
+    if (!isCashOpen || !member?.id) return;
+    const nextType = member.tarifaHabitual || 'Mensualidad';
+    const matchedPlan = activeMembershipPlans.find(
+      (p) => p.name.toLowerCase() === String(nextType || 'Mensualidad').toLowerCase()
+    );
+    const resolvedAmount = Math.max(
+      10,
+      Number(planPrices[nextType] ?? matchedPlan?.price ?? member.montoHabitualMXN ?? 750) || 750
+    );
+    onRegisterPayment?.({
+      memberId: member.id,
+      feeType: nextType,
+      durationDays: matchedPlan?.duration_days || null,
+      amount: resolvedAmount,
+      method: payMethod || 'Efectivo',
+    });
+  };
+
   const buildMembershipTicketPayload = (member, planLabel, paidAmount, methodLabel) => {
     const matchedPlan = activeMembershipPlans.find(
       (p) => p.name.toLowerCase() === String(planLabel || 'Mensualidad').toLowerCase()
@@ -799,12 +818,10 @@ export default function CashAndMembersPage({
   const handleConfirmInlineCharge = (memberId) => {
     if (inlineChargeLockRef.current || isCharging || !isCashOpen) return;
     inlineChargeLockRef.current = true;
-    const memberObj = enrichedMembers.find((m) => m.id === memberId) || members.find((m) => m.id === memberId);
     const matchedPlan = activeMembershipPlans.find(
       (p) => p.name.toLowerCase() === String(feeType || 'Mensualidad').toLowerCase()
     );
     const finalAmt = Math.max(10, Number(amount) || planPrices[feeType]);
-    const ticketSnapshot = buildMembershipTicketPayload(memberObj, feeType, finalAmt, payMethod);
     setIsCharging(true);
     setTimeout(() => {
       try {
@@ -815,10 +832,6 @@ export default function CashAndMembersPage({
           amount: finalAmt,
           method: payMethod,
         });
-        setLastMembershipTicket(ticketSnapshot);
-        if (autoPrintMembership) {
-          printThermalTicket(ticketSnapshot, gymConfig?.hardwareConfig?.printer);
-        }
         setChargingMemberId(null);
       } finally {
         setTimeout(() => {
@@ -1086,7 +1099,7 @@ export default function CashAndMembersPage({
   );
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-4 text-zinc-900">
+    <div className="w-full max-w-full overflow-x-clip space-y-4 text-zinc-900">
       {/* Cabecera Limpia de Mostrador (3 Botones Grandes de Acción Inmediata) */}
       {sectionView === 'membresias' && (
         <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4">
@@ -1610,16 +1623,12 @@ export default function CashAndMembersPage({
                               disabled={!isCashOpen}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                openInlineCharge(m);
+                                sendMemberDirectlyToCaja(m);
                               }}
-                              className={`flex-1 sm:flex-initial min-h-[40px] whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-40 ${
-                                isChargingThis
-                                  ? 'border-zinc-950 bg-zinc-950 text-white'
-                                  : 'border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-900 hover:text-white hover:border-zinc-900'
-                              }`}
+                              className="flex-1 sm:flex-initial min-h-[40px] whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 hover:bg-zinc-900 hover:text-white hover:border-zinc-900 transition cursor-pointer disabled:opacity-40"
                             >
                               <CreditCard className="h-3.5 w-3.5" />
-                              <span>{!isCashOpen ? 'Caja cerrada' : isChargingThis ? 'Cerrar' : 'Cobrar'}</span>
+                              <span>{!isCashOpen ? 'Caja cerrada' : 'Cobrar'}</span>
                             </button>
                           </div>
                         </div>
@@ -1905,11 +1914,7 @@ export default function CashAndMembersPage({
                               <button
                                 type="button"
                                 disabled={!isCashOpen}
-                                onClick={() => {
-                                  setMainLeftTab('socios');
-                                  setSearch(m.nombre);
-                                  openInlineCharge(m);
-                                }}
+                                onClick={() => sendMemberDirectlyToCaja(m)}
                                 className="whitespace-nowrap rounded-lg bg-zinc-950 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
                               >
                                 Cobrar
@@ -2253,7 +2258,7 @@ export default function CashAndMembersPage({
                       <button
                         type="button"
                         disabled={!isCashOpen}
-                        onClick={() => openInlineCharge(m)}
+                        onClick={() => sendMemberDirectlyToCaja(m)}
                         className="whitespace-nowrap rounded-lg border border-neutral-950 bg-white px-2.5 py-1 text-[11px] font-bold text-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-40 cursor-pointer shrink-0"
                       >
                         Renovar
@@ -2416,7 +2421,7 @@ export default function CashAndMembersPage({
           }}
           onQuickCharge={(m) => {
             setDetailMemberId(null);
-            openInlineCharge(m);
+            sendMemberDirectlyToCaja(m);
           }}
           onDeleteMember={(id) => {
             onDeleteMember?.(id);

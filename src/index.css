@@ -18,12 +18,10 @@
   html {
     font-size: 16px;
     color-scheme: light;
-    scroll-behavior: smooth;
     background-color: #f8fafc;
     color: #0f172a;
     overflow-x: clip;
     max-width: 100%;
-    overscroll-behavior-y: none;
   }
 
   body {
@@ -35,7 +33,6 @@
     min-height: 100vh;
     overflow-x: clip;
     max-width: 100%;
-    overscroll-behavior-y: none;
   }
 
   button,

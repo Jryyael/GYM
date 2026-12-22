@@ -5467,7 +5467,7 @@ export default function App() {
   return (
     <div
       style={theme?.cssVars}
-      className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-slate-50 text-zinc-900"
+      className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-slate-50 text-zinc-900"
     >
       {superAdminImpersonate && (
         <div className="bg-[#09090B] text-white border-b border-[#DC2626] px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -5563,7 +5563,7 @@ export default function App() {
         isResetting={isResetting}
       />
 
-      <main className="flex-1 mx-auto w-full max-w-[1440px] min-w-0 overflow-x-hidden px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
+      <main className="flex-1 mx-auto w-full max-w-[1440px] min-w-0 overflow-x-clip px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
         {canUseHardwareBridge &&
           debouncedHardwareAlert &&
           (fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied) && (

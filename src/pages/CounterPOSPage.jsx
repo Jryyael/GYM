@@ -285,9 +285,11 @@ export default function CounterPOSPage({
               isMembership: isMembershipItem,
               pendingMembership: Boolean(item.pendingMembership ?? true),
               memberId: item.memberId || item.memberData?.id || null,
+              memberName: item.memberName || item.memberData?.nombre || item.memberData?.name || undefined,
               memberData: item.memberData || null,
               planId: item.planId || item.planName || 'Mensualidad',
               planName: item.planName || item.planId || 'Mensualidad',
+              durationDays: item.durationDays ?? null,
               nombre: item.nombre,
               precioMXN: unitPrice,
               amount: unitPrice,
@@ -345,20 +347,35 @@ export default function CounterPOSPage({
     setCart((prev) => prev.filter((i) => i.productId !== productId));
   };
 
-  /** Imprime un ticket térmico limpio usando el motor dual ESC/POS Bluetooth o USB/Sistema. */
-  const handlePrintTicket = async (receiptOverride = null) => {
-    const firstMembership = (receiptOverride?.items || cartDetails || []).find(
+  const resolveMembershipTicketMeta = (itemsList = []) => {
+    const firstMembership = (Array.isArray(itemsList) ? itemsList : []).find(
       (it) => it?.isMembership || it?.type === 'membership'
     );
-    const resolvedExpiry =
-      receiptOverride?.fechaVencimiento ||
-      (firstMembership
-        ? computeMembershipExpiryISO(
-            firstMembership.memberData?.fechaVencimiento || toISODate(),
-            firstMembership.planName || firstMembership.planId || 'Mensualidad',
-            firstMembership.durationDays || null
-          )
-        : undefined);
+    if (!firstMembership) {
+      return { firstMembership: null, socioNombre: undefined, fechaVencimiento: undefined };
+    }
+    const todayISO = toISODate();
+    const rawCurrentExpiry = String(firstMembership.memberData?.fechaVencimiento || '').slice(0, 10);
+    const baseISO = rawCurrentExpiry && rawCurrentExpiry >= todayISO ? rawCurrentExpiry : todayISO;
+    const fechaVencimiento = computeMembershipExpiryISO(
+      baseISO,
+      firstMembership.planName || firstMembership.planId || 'Mensualidad',
+      firstMembership.durationDays || null
+    );
+    const socioNombre =
+      firstMembership.memberName ||
+      firstMembership.memberData?.nombre ||
+      firstMembership.memberData?.name ||
+      undefined;
+    return { firstMembership, socioNombre, fechaVencimiento };
+  };
+
+  /** Imprime un ticket térmico limpio usando el motor dual ESC/POS Bluetooth o USB/Sistema. */
+  const handlePrintTicket = async (receiptOverride = null) => {
+    const meta = resolveMembershipTicketMeta(receiptOverride?.items || cartDetails || []);
+    const firstMembership = meta.firstMembership;
+    const resolvedExpiry = receiptOverride?.fechaVencimiento || meta.fechaVencimiento;
+    const resolvedSocioNombre = receiptOverride?.socioNombre || meta.socioNombre;
     const receipt =
       receiptOverride ||
       (cartDetails.length > 0
@@ -374,10 +391,11 @@ export default function CounterPOSPage({
             turno: currentShift,
             fecha: toISODate(),
             hora: new Date().toLocaleTimeString('es-MX', {
+              timeZone: 'America/Mexico_City',
               hour: '2-digit',
               minute: '2-digit',
             }),
-            socioNombre: firstMembership?.memberData?.nombre || undefined,
+            socioNombre: resolvedSocioNombre,
             fechaVencimiento: resolvedExpiry,
           }
         : lastReceipt);
@@ -386,13 +404,13 @@ export default function CounterPOSPage({
 
     try {
       const res = await printThermalTicket({
-        type: firstMembership ? 'membresia' : 'venta',
+        type: firstMembership || receipt.socioNombre ? 'membresia' : 'venta',
         gymName,
         turno: receipt.turno || currentShift,
         metodo: receipt.method || paymentMethod,
         fecha: receipt.fecha,
         hora: receipt.hora,
-        socioNombre: receipt.socioNombre,
+        socioNombre: receipt.socioNombre || resolvedSocioNombre,
         fechaVencimiento: receipt.fechaVencimiento || resolvedExpiry,
         efectivoRecibidoMXN: receipt.efectivoRecibidoMXN,
         cambioMXN: receipt.cambioMXN,
@@ -421,15 +439,18 @@ export default function CounterPOSPage({
     setPosFeedback('');
 
     setTimeout(() => {
+      const ticketMeta = resolveMembershipTicketMeta(cartDetails);
       const snapshot = {
         items: cartDetails.map((d) => ({
           productId: d.id,
           type: d.type || (d.isMembership ? 'membership' : 'product'),
           isMembership: Boolean(d.isMembership),
           memberId: d.memberId,
+          memberName: d.memberName,
           memberData: d.memberData,
           planId: d.planId,
           planName: d.planName,
+          durationDays: d.durationDays ?? null,
           amount: d.precioMXN,
           paymentMethod,
           nombre: d.nombre,
@@ -442,6 +463,8 @@ export default function CounterPOSPage({
         efectivoRecibidoMXN:
           paymentMethod === 'Efectivo' && cashReceivedInput !== '' ? cashReceivedNum : undefined,
         cambioMXN: posChangeDue !== null && posChangeDue >= 0 ? posChangeDue : undefined,
+        socioNombre: ticketMeta.socioNombre,
+        fechaVencimiento: ticketMeta.fechaVencimiento,
         turno: currentShift,
         fecha: toISODate(),
         hora: new Date().toLocaleTimeString('es-MX', {

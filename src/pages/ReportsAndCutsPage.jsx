@@ -563,7 +563,7 @@ export default function ReportsAndCutsPage({
   ]);
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-5 text-zinc-900">
+    <div className="w-full max-w-full overflow-x-clip space-y-5 text-zinc-900">
       {/* Header */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

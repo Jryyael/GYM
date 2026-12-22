@@ -938,7 +938,7 @@ export default function CajaPage({
   );
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden space-y-3 text-zinc-900">
+    <div className="w-full max-w-full overflow-x-clip space-y-3 text-zinc-900">
       {/* Closed Cash Blocker if Caja is Closed */}
       {!isCashOpen && (
         <section className="rounded-2xl border border-red-300 bg-red-50 p-4 sm:p-5 space-y-3 text-zinc-900">
