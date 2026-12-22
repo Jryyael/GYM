@@ -1869,7 +1869,9 @@ export default function MemberPortalPage({
           if (active) setIsLoadingPortalData(false);
         });
 
-      const unsubRealtime = subscribeRealtimeMemberPortal(targetGymId, (evt) => {
+      const unsubRealtime = subscribeRealtimeMemberPortal(
+        targetGymId,
+        (evt) => {
         if (!active || !evt) return;
         const { table, eventType, newRow, oldRow, hydratedMember, hydratedCheckin } = evt;
 
@@ -1977,7 +1979,7 @@ export default function MemberPortalPage({
             });
           }
         }
-      });
+      }, activeSession.memberId);
 
       return () => {
         active = false;
@@ -6931,6 +6933,7 @@ export default function MemberPortalPage({
       if (hasCloudPortal) {
         await updateMemberPrivilegesInCloud({
           memberId: member.id,
+          gymId: targetGymId,
           active_skin: skinId || null,
         });
       }

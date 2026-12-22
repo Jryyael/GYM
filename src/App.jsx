@@ -16,6 +16,7 @@ import MemberFormModal from './components/MemberFormModal';
 import BlackHorseLogo from './components/BlackHorseLogo';
 import JsoLogo from './components/JsoLogo';
 import StaffLoginPage from './components/StaffLoginPage';
+import { signOutStaffFromSupabase } from './services/supabaseAuth';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 
 const CoachPortalPage = lazyWithRetry(
@@ -217,6 +218,7 @@ import {
   fetchStreakRoulettesFromCloud,
   finalizeStreakRouletteSpinInCloud,
   flushOfflineQueueToSupabase,
+  getSupabaseClient,
   hydrateMemberFromSupabaseRow,
   insertMemberToCloud,
   isSupabaseConfigured,
@@ -755,6 +757,52 @@ export default function App() {
     return () => {
       window.removeEventListener('beforeunload', handleWindowCloseCleanup);
       window.removeEventListener('pagehide', handleWindowCloseCleanup);
+    };
+  }, []);
+
+  // Keep Supabase Auth JWT synced on TOKEN_REFRESHED / SIGNED_IN so staff sessions stay alive all shift
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client?.auth?.onAuthStateChange) return undefined;
+    const { data } = client.auth.onAuthStateChange((event, session) => {
+      if (
+        (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') &&
+        session?.access_token
+      ) {
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem('jso_staff_access_token', session.access_token);
+          }
+        } catch {
+          // ignore storage errors
+        }
+        const current = loadStaffSession();
+        if (current?.userId) {
+          const updated = saveStaffSession({
+            ...current,
+            token: session.access_token,
+            authProvider: 'supabase',
+          });
+          setStaffSession((prev) =>
+            prev ? { ...prev, token: updated.token, authProvider: 'supabase' } : prev
+          );
+        }
+      } else if (event === 'SIGNED_OUT') {
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.removeItem('jso_staff_access_token');
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
+    });
+    return () => {
+      try {
+        data?.subscription?.unsubscribe?.();
+      } catch {
+        // ignore unsubscribe errors
+      }
     };
   }, []);
 
@@ -2963,7 +3011,7 @@ export default function App() {
             : cleanAccion === 'atendida' || cleanAccion === 'atender'
             ? 'atendida'
             : 'rechazada';
-        resolveCoachRequestInCloud({ id: requestId, status: nextStatus }).catch(() => {});
+        resolveCoachRequestInCloud({ id: requestId, status: nextStatus, gymId: activeGymId }).catch(() => {});
       }
       if (backendOnline) {
         await backendSync.resolveFrequencyRequest(requestId, { accion });
@@ -3216,7 +3264,7 @@ export default function App() {
       ),
     }));
     if (!isOfflineEffective && isSupabaseConfigured()) {
-      await markRoulettePrizeDeliveredInCloud({ rouletteId, delivered });
+      await markRoulettePrizeDeliveredInCloud({ rouletteId, delivered, gymId: activeGymId });
     }
     showToast(delivered ? 'Premio marcado como entregado ✓' : 'Entrega marcada como pendiente');
   };
@@ -3228,7 +3276,7 @@ export default function App() {
       streakRoulettes: (prev.streakRoulettes || []).filter((r) => r.id !== id),
     }));
     if (!isOfflineEffective && isSupabaseConfigured()) {
-      await deleteStreakRouletteInCloud(id);
+      await deleteStreakRouletteInCloud(id, activeGymId);
     }
     showToast('Ruleta eliminada de la cola.');
   };
@@ -4154,7 +4202,9 @@ export default function App() {
 
       if (resolveIds.length > 0) {
         await Promise.all(
-          resolveIds.map((rid) => resolveCoachRequestInCloud({ id: rid, status: 'atendida' }))
+          resolveIds.map((rid) =>
+            resolveCoachRequestInCloud({ id: rid, status: 'atendida', gymId: activeGymId })
+          )
         );
       }
 
@@ -4271,6 +4321,14 @@ export default function App() {
   };
 
   const performStaffLogout = () => {
+    void signOutStaffFromSupabase();
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem('jso_staff_access_token');
+      }
+    } catch {
+      // ignore storage errors
+    }
     clearStaffSession();
     saveOperatorLock(false);
     setOperatorLocked(false);

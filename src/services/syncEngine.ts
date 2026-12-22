@@ -2105,6 +2105,7 @@ export async function uploadMemberAvatarToStorageAndCloud({
         .from('members')
         .select('photo_url')
         .eq('id', memberId)
+        .eq('gym_id', effectiveGymId)
         .maybeSingle();
       previousPhotoUrl = String(prevRes?.data?.photo_url || '').trim();
     } catch {
@@ -2132,7 +2133,8 @@ export async function uploadMemberAvatarToStorageAndCloud({
     const { error: updateErr } = await client
       .from('members')
       .update({ photo_url: photoUrl, updated_at: new Date().toISOString() })
-      .eq('id', memberId);
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId);
 
     if (updateErr) {
       return { ok: false, photoUrl, message: `Foto subida pero error actualizando socio: ${updateErr.message}` };
@@ -2750,7 +2752,7 @@ export async function saveMemberFingerprintToCloud({
   if (!client || !memberId) {
     return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
   }
-  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const effectiveGymId = resolveCloudGymFilterId(gymId || existingMember?.gym_id || 'default');
   const nowIso = new Date().toISOString();
   const cleanTpl = String(fingerprintTemplate || '').trim();
   const cleanId = String(
@@ -2784,6 +2786,7 @@ export async function saveMemberFingerprintToCloud({
       .from('members')
       .update(memberPatch)
       .eq('id', memberId)
+      .eq('gym_id', effectiveGymId)
       .select()
       .single();
 
@@ -2799,6 +2802,7 @@ export async function saveMemberFingerprintToCloud({
           updated_at: nowIso,
         })
         .eq('id', memberId)
+        .eq('gym_id', effectiveGymId)
         .select()
         .single();
       data = retry.data;
@@ -2948,20 +2952,29 @@ export async function upsertGymTransactionToCloud(tx: Record<string, any>): Prom
   }
 }
 
-export async function fetchGymTransactionsFromCloud(gymId?: string): Promise<{
+export async function fetchGymTransactionsFromCloud(
+  gymId?: string,
+  options?: { allowAllGyms?: boolean }
+): Promise<{
   ok: boolean;
   transactions: Record<string, any>[];
 }> {
   const client = getSupabaseClient();
   if (!client) return { ok: false, transactions: [] };
+  const cleanGymArg = String(gymId || '').trim();
+  const allowAll = Boolean(options?.allowAllGyms);
+  if (!allowAll && cleanGymArg.toLowerCase() === 'all') {
+    return { ok: false, transactions: [] };
+  }
+  const effectiveGymId = allowAll ? '' : resolveCloudGymFilterId(cleanGymArg || 'default');
   try {
     let query = client
       .from('gym_transactions')
       .select('*')
       .order('created_at', { ascending: false })
       .limit(1000);
-    if (gymId && gymId !== 'all') {
-      query = query.eq('gym_id', resolveCloudGymFilterId(gymId));
+    if (!allowAll) {
+      query = query.eq('gym_id', effectiveGymId);
     }
     const { data, error } = await query;
     if (error || !Array.isArray(data)) {
@@ -4336,15 +4349,17 @@ export async function finalizeStreakRouletteSpinInCloud({
 export async function markRoulettePrizeDeliveredInCloud({
   rouletteId,
   delivered = true,
+  gymId,
 }: {
   rouletteId: string;
   delivered?: boolean;
+  gymId?: string;
 }): Promise<{ ok: boolean; message?: string }> {
   const client = getSupabaseClient();
   if (!client || !rouletteId) return { ok: false };
   const nowIso = new Date().toISOString();
   try {
-    const { error } = await client
+    let query = client
       .from('streak_roulettes')
       .update({
         prize_delivered: Boolean(delivered),
@@ -4352,6 +4367,10 @@ export async function markRoulettePrizeDeliveredInCloud({
         updated_at: nowIso,
       })
       .eq('id', rouletteId);
+    if (gymId) {
+      query = query.eq('gym_id', resolveCloudGymFilterId(gymId));
+    }
+    const { error } = await query;
     if (error) return { ok: false, message: error.message };
     return { ok: true };
   } catch (err: any) {
@@ -4359,11 +4378,18 @@ export async function markRoulettePrizeDeliveredInCloud({
   }
 }
 
-export async function deleteStreakRouletteInCloud(id: string): Promise<{ ok: boolean }> {
+export async function deleteStreakRouletteInCloud(
+  id: string,
+  gymId?: string
+): Promise<{ ok: boolean }> {
   const client = getSupabaseClient();
   if (!client || !id) return { ok: false };
   try {
-    const { error } = await client.from('streak_roulettes').delete().eq('id', id);
+    let query = client.from('streak_roulettes').delete().eq('id', id);
+    if (gymId) {
+      query = query.eq('gym_id', resolveCloudGymFilterId(gymId));
+    }
+    const { error } = await query;
     return { ok: !error };
   } catch {
     return { ok: false };
@@ -5800,6 +5826,7 @@ export async function fetchGymBrandingFromCloud(gymId = 'default'): Promise<{
         .from('gym_branding')
         .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
         .eq('gym_id', gid)
+        .limit(500)
         .maybeSingle()
     );
 
@@ -6576,7 +6603,8 @@ export async function fetchGymSchedulesFromCloud(
       .from('gym_schedules')
       .select('id, gym_id, day_of_week, day_name, is_open, open_time, close_time')
       .eq('gym_id', canonicalGymId)
-      .order('day_of_week', { ascending: true });
+      .order('day_of_week', { ascending: true })
+      .limit(500);
 
     if (error) {
       return {
@@ -6709,14 +6737,16 @@ export async function fetchMembershipPlansFromCloud(
       .from('membership_plans')
       .select('id, name, duration_days, price, sort_order, is_active, active, gym_id')
       .eq('gym_id', canonicalGymId)
-      .order('sort_order', { ascending: true });
+      .order('sort_order', { ascending: true })
+      .limit(500);
 
     if (error && (error.code === '42703' || error.code === 'PGRST204' || /is_active|active/i.test(error.message || ''))) {
       const retry = await client
         .from('membership_plans')
         .select('*')
         .eq('gym_id', canonicalGymId)
-        .order('sort_order', { ascending: true });
+        .order('sort_order', { ascending: true })
+        .limit(500);
       data = retry.data;
       error = retry.error;
     }
@@ -7159,17 +7189,23 @@ export async function fetchCoachRequestsFromCloud(gymId = 'default'): Promise<{
 export async function resolveCoachRequestInCloud({
   id,
   status = 'atendida',
+  gymId,
 }: {
   id: string;
   status?: string;
+  gymId?: string;
 }): Promise<{ ok: boolean; errorCode?: string; message?: string }> {
   const client = getSupabaseClient();
   if (!client || !id) return { ok: false };
   try {
-    const { error } = await client
+    let query = client
       .from('coach_requests')
       .update({ status })
       .eq('id', id);
+    if (gymId) {
+      query = query.eq('gym_id', resolveCloudGymFilterId(gymId));
+    }
+    const { error } = await query;
 
     return { ok: !error, errorCode: error?.code, message: error?.message };
   } catch (err: any) {
@@ -7242,7 +7278,8 @@ export async function fetchCoachesFromCloud(
       .from('gym_coaches')
       .select('*')
       .eq('gym_id', effectiveGymId)
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: true })
+      .limit(500);
 
     if (
       error &&
@@ -7252,7 +7289,8 @@ export async function fetchCoachesFromCloud(
       const retry = await client
         .from('gym_coaches')
         .select('*')
-        .eq('gym_id', effectiveGymId);
+        .eq('gym_id', effectiveGymId)
+        .limit(500);
       data = retry.data;
       error = retry.error;
     }
@@ -7260,7 +7298,7 @@ export async function fetchCoachesFromCloud(
     if (!error && Array.isArray(data) && data.length === 0) {
       const altGym = effectiveGymId === 'default' ? 'black-horse' : effectiveGymId === 'black-horse' ? 'default' : '';
       if (altGym) {
-        const altRes = await client.from('gym_coaches').select('*').eq('gym_id', altGym);
+        const altRes = await client.from('gym_coaches').select('*').eq('gym_id', altGym).limit(500);
         if (!altRes.error && Array.isArray(altRes.data) && altRes.data.length > 0) {
           data = altRes.data;
         }
@@ -7757,7 +7795,8 @@ export async function fetchGymMachinesFromCloud(gymId = 'default'): Promise<{
       .select('*')
       .eq('gym_id', effectiveGymId)
       .is('deleted_at', null)
-      .order('sort_order', { ascending: true });
+      .order('sort_order', { ascending: true })
+      .limit(500);
 
     if (
       error &&
@@ -7769,7 +7808,8 @@ export async function fetchGymMachinesFromCloud(gymId = 'default'): Promise<{
         .from('gym_machines')
         .select('*')
         .is('deleted_at', null)
-        .order('sort_order', { ascending: true });
+        .order('sort_order', { ascending: true })
+        .limit(500);
       data = retry.data;
       error = retry.error;
     }
@@ -8619,10 +8659,15 @@ export async function resolveGymFeedbackInCloud(
     let { error } = await client
       .from('gym_feedback')
       .update({ status: nextStatus, resolved_at: nowIso })
-      .eq('id', feedbackId);
+      .eq('id', feedbackId)
+      .eq('gym_id', effectiveGymId);
 
     if (error && (error.code === 'PGRST204' || error.code === '42703')) {
-      await client.from('gym_feedback').update({ status: nextStatus }).eq('id', feedbackId);
+      await client
+        .from('gym_feedback')
+        .update({ status: nextStatus })
+        .eq('id', feedbackId)
+        .eq('gym_id', effectiveGymId);
     }
     return { ok: true };
   } catch {
@@ -8680,7 +8725,8 @@ export async function reportMachineFaultInCloud({
       let { error } = await client
         .from('gym_machines')
         .update(machineUpdateFull)
-        .eq('id', machineId);
+        .eq('id', machineId)
+        .eq('gym_id', effectiveGymId);
 
       if (
         error &&
@@ -8694,7 +8740,8 @@ export async function reportMachineFaultInCloud({
             is_active: isOutOfService ? false : machine?.is_active !== false,
             notes: `${severity}: ${cleanNote}`.slice(0, 240),
           })
-          .eq('id', machineId);
+          .eq('id', machineId)
+          .eq('gym_id', effectiveGymId);
       }
     } catch {
       // continue to feedback log cleanly
@@ -8766,13 +8813,15 @@ export async function markMachineRepairedInCloud({
       const { error } = await client
         .from('gym_machines')
         .update(clearFull)
-        .eq('id', machineId);
+        .eq('id', machineId)
+        .eq('gym_id', effectiveGymId);
 
       if (error && (error.code === 'PGRST204' || error.code === '42703')) {
         await client
           .from('gym_machines')
           .update({ is_active: true })
-          .eq('id', machineId);
+          .eq('id', machineId)
+          .eq('gym_id', effectiveGymId);
       }
     } catch {
       // keep local state updated
@@ -8788,6 +8837,7 @@ export async function markMachineRepairedInCloud({
         .from('gym_feedback')
         .update({ status: 'reparada', resolved_at: nowIso })
         .eq('machine_id', machineId)
+        .eq('gym_id', effectiveGymId)
         .eq('status', 'pendiente');
     } catch {
       // ignore
@@ -9099,13 +9149,19 @@ export async function decrementGymProductsStockInCloud(
         ? rawPid
         : deterministicUuidFromKey(`${itemGymId}:${rawPid}`);
       try {
-        const curRes = await client.from('gym_products').select('id, stock').eq('id', pid).maybeSingle();
+        const curRes = await client
+          .from('gym_products')
+          .select('id, stock')
+          .eq('id', pid)
+          .eq('gym_id', itemGymId)
+          .maybeSingle();
         if (!curRes.error && curRes.data) {
           const nextStock = Math.max(0, (Number(curRes.data.stock) || 0) - qty);
           const updRes = await client
             .from('gym_products')
             .update({ stock: nextStock })
-            .eq('id', pid);
+            .eq('id', pid)
+            .eq('gym_id', itemGymId);
           if (!updRes.error) updatedCount += 1;
         }
       } catch {
@@ -9472,11 +9528,13 @@ export function subscribeRealtimeMemberPortal(
     oldRow: Record<string, any> | null;
     hydratedMember?: Record<string, any> | null;
     hydratedCheckin?: Record<string, any> | null;
-  }) => void
+  }) => void,
+  memberId = ''
 ) {
   const client = getSupabaseClient();
   if (!client || typeof onRealtimeEvent !== 'function') return () => {};
   const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const safeMemberId = String(memberId || '').replace(/[^a-zA-Z0-9_-]/g, '') || 'anon';
 
   const matchesGym = (row: Record<string, any> | null) => {
     const rowGymId = String(row?.gym_id || '').trim();
@@ -9489,7 +9547,7 @@ export function subscribeRealtimeMemberPortal(
 
   try {
     const channel = client
-      .channel('mobile-gym-realtime')
+      .channel(`mobile-gym-realtime-${effectiveGymId}-${safeMemberId}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'members' },
@@ -10390,11 +10448,13 @@ export async function upsertGymExerciseInCloud(exercise: Record<string, any>): P
 
 export async function updateMemberPrivilegesInCloud({
   memberId,
+  gymId,
   max_routines,
   unlocked_skins,
   active_skin,
 }: {
   memberId: string;
+  gymId?: string;
   max_routines?: number;
   unlocked_skins?: string[];
   active_skin?: string | null;
@@ -10412,12 +10472,14 @@ export async function updateMemberPrivilegesInCloud({
     patch.active_skin = active_skin ? String(active_skin).trim() : null;
   }
   try {
-    const { data, error } = await client
+    let query = client
       .from('members')
       .update(patch)
-      .eq('id', memberId)
-      .select()
-      .single();
+      .eq('id', memberId);
+    if (gymId) {
+      query = query.eq('gym_id', resolveCloudGymFilterId(gymId));
+    }
+    const { data, error } = await query.select().single();
     if (error) return { ok: false, message: error.message };
     return {
       ok: true,

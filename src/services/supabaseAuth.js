@@ -1,4 +1,5 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './apiClient.js';
+import { getSupabaseClient } from './syncEngine';
 
 export function isSupabaseAuthConfigured() {
   return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
@@ -28,18 +29,56 @@ async function supabaseAuthRequest(path, { method = 'POST', body, accessToken } 
 }
 
 export async function signInStaffWithSupabase({ email, password }) {
+  const client = getSupabaseClient();
+  if (client?.auth?.signInWithPassword) {
+    const { data, error } = await client.auth.signInWithPassword({ email, password });
+    if (error) {
+      return {
+        ok: false,
+        error: error.message || 'Correo o contraseña incorrectos.',
+      };
+    }
+    const user = data?.user || {};
+    const meta = user.user_metadata || {};
+    const session = data?.session || null;
+    return {
+      ok: true,
+      provider: 'supabase',
+      token: session?.access_token || '',
+      refreshToken: session?.refresh_token || '',
+      user: {
+        id: user.id,
+        email: user.email || email,
+        nombre: meta.nombre || user.email || 'Usuario',
+        rol: meta.rol || 'Admin',
+        gym_id: meta.gym_id || 'gym-centro-01',
+        nombreGym: meta.nombreGym || '',
+        activo: true,
+      },
+    };
+  }
+
   const res = await supabaseAuthRequest('/token?grant_type=password', {
     method: 'POST',
     body: { email, password },
   });
   if (!res) return null;
   if (!res.ok) return res;
+  if (client?.auth?.setSession && res.data?.access_token && res.data?.refresh_token) {
+    await client.auth
+      .setSession({
+        access_token: res.data.access_token,
+        refresh_token: res.data.refresh_token,
+      })
+      .catch(() => {});
+  }
   const user = res.data?.user || {};
   const meta = user.user_metadata || {};
   return {
     ok: true,
     provider: 'supabase',
     token: res.data?.access_token || '',
+    refreshToken: res.data?.refresh_token || '',
     user: {
       id: user.id,
       email: user.email || email,
@@ -50,6 +89,20 @@ export async function signInStaffWithSupabase({ email, password }) {
       activo: true,
     },
   };
+}
+
+export async function signOutStaffFromSupabase() {
+  const client = getSupabaseClient();
+  if (!client?.auth?.signOut) return { ok: true };
+  try {
+    await client.auth.signOut();
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Error cerrando sesión en Supabase.',
+    };
+  }
 }
 
 export async function signUpGymOwnerWithSupabase({ email, password, nombreGym, telefono }) {
@@ -68,6 +121,15 @@ export async function signUpGymOwnerWithSupabase({ email, password, nombreGym, t
   });
   if (!res) return null;
   if (!res.ok) return res;
+  const client = getSupabaseClient();
+  if (client?.auth?.setSession && res.data?.access_token && res.data?.refresh_token) {
+    await client.auth
+      .setSession({
+        access_token: res.data.access_token,
+        refresh_token: res.data.refresh_token,
+      })
+      .catch(() => {});
+  }
   const user = res.data?.user || {};
   return {
     ok: true,
