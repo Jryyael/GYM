@@ -19,6 +19,7 @@ import {
   Loader2,
   Lock,
   MessageCircle,
+  MessageSquare,
   MinusCircle,
   Pencil,
   Phone,
@@ -151,6 +152,8 @@ export default function CashAndMembersPage({
   onSaveMachine,
   isSyncingMembersCloud = false,
   initialCashTab = 'movimientos',
+  requestedLeftTab = null,
+  onFeedbackResolved = null,
 }) {
   const activeMembershipPlans = useMemo(
     () => normalizeMembershipPlans(gymConfig?.membershipPlans, gymConfig?.preciosPlanes || MEMBERSHIP_RATES),
@@ -187,7 +190,13 @@ export default function CashAndMembersPage({
   const [listFilter, setListFilter] = useState('todos');
   const [mainLeftTab, setMainLeftTab] = useState(
     initialCashTab === 'avisos' ? 'avisos' : 'socios'
-  ); // 'socios' | 'avisos'
+  ); // 'socios' | 'avisos' | 'coach_requests' | 'preregistros' | 'feedback'
+
+  useEffect(() => {
+    if (requestedLeftTab?.nonce && requestedLeftTab?.tab) {
+      setMainLeftTab(requestedLeftTab.tab);
+    }
+  }, [requestedLeftTab?.nonce, requestedLeftTab?.tab]);
   const activeGymId = gymConfig?.gym_id || 'default';
   const todayISO = toISODate();
   const [collectionRadarTab, setCollectionRadarTab] = useState('expiring'); // 'expiring' | 'overdue'
@@ -463,6 +472,7 @@ export default function CashAndMembersPage({
       setCloudFeedbackItems((prev) =>
         prev.map((f) => (f.id === item.id ? { ...f, status: 'resuelta' } : f))
       );
+      onFeedbackResolved?.(item.id);
     } finally {
       setResolvingFeedbackId('');
     }
@@ -1466,6 +1476,25 @@ export default function CashAndMembersPage({
                   <span>(0)</span>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => setMainLeftTab('feedback')}
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  mainLeftTab === 'feedback'
+                    ? 'bg-[#E10600] text-white shadow-xs'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span>Quejas / Feedback</span>
+                {pendingMemberFeedback.length > 0 ? (
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 font-mono text-[10px] font-extrabold text-[#E10600]">
+                    {pendingMemberFeedback.length}
+                  </span>
+                ) : (
+                  <span>(0)</span>
+                )}
+              </button>
             </div>
           </div>
 
@@ -1473,6 +1502,60 @@ export default function CashAndMembersPage({
             renderPaymentNoticesList()
           ) : mainLeftTab === 'coach_requests' ? (
             renderCoachRequestsInbox()
+          ) : mainLeftTab === 'feedback' ? (
+            <div className="space-y-2.5">
+              {pendingMemberFeedback.length === 0 ? (
+                <div className="rounded-xl border border-zinc-200 bg-slate-50 py-8 text-center text-xs text-zinc-500">
+                  No hay quejas ni sugerencias pendientes por atender.
+                </div>
+              ) : (
+                pendingMemberFeedback.map((item) => {
+                  const isResolving = resolvingFeedbackId === item.id;
+                  const dt = item.created_at ? getMexicoDateTimeParts(item.created_at) : { fecha: '', hora: '' };
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-zinc-200 bg-white p-3.5 shadow-xs space-y-2"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-bold text-zinc-900">
+                              {item.is_anonymous ? 'Anónimo' : item.sender_name || 'Socio'}
+                            </span>
+                            <span className="inline-flex items-center rounded-full border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[10px] font-extrabold text-zinc-700">
+                              {item.category || 'Sugerencia'}
+                            </span>
+                            {item.machine_name && (
+                              <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                Equipo: {item.machine_name}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-zinc-700 leading-relaxed whitespace-pre-wrap">
+                            {item.message || 'Sin mensaje'}
+                          </p>
+                          {(dt.fecha || dt.hora) && (
+                            <p className="text-[11px] font-mono text-zinc-500">
+                              {dt.fecha} {dt.hora}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isResolving}
+                          onClick={() => handleResolveMemberFeedback(item)}
+                          className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-red-700 disabled:opacity-50 transition cursor-pointer shrink-0"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>{isResolving ? 'Atendiendo...' : 'Marcar atendida'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           ) : mainLeftTab === 'preregistros' ? (
             <div className="space-y-2.5">
               {pendingPreregistrations.length === 0 ? (

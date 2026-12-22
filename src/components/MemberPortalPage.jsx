@@ -6182,10 +6182,14 @@ export default function MemberPortalPage({
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }
             }}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-2xl border border-zinc-800 bg-[#141417] px-4 py-3 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-white transition text-center"
+            className="w-full flex flex-col items-center justify-center gap-0.5 rounded-2xl border border-white/15 bg-zinc-900/90 px-4 py-3.5 text-center transition hover:border-white/30 hover:bg-zinc-800/90 cursor-pointer"
           >
-            <span>¿Eres nuevo o ya entrenas aquí?</span>
-            <span className="text-[#DC2626] font-black">Pre-regístrate →</span>
+            <span className="text-[11px] font-medium text-zinc-400">
+              ¿Aún no tienes acceso?
+            </span>
+            <span className="text-sm font-semibold text-white">
+              Pre-regístrate aquí →
+            </span>
           </a>
         </div>
         <footer className="text-center text-xs font-mono text-zinc-500 pt-4">

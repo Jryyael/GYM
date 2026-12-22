@@ -10,7 +10,7 @@ export function resolveTenantBrandName(...candidates) {
     if (raw === null || raw === undefined) continue;
     const trimmed = String(raw).trim();
     if (!trimmed) continue;
-    if (/^j\$o$/i.test(trimmed)) continue;
+    if (/^j\$o(\s+centro)?$/i.test(trimmed)) continue;
     return trimmed;
   }
   return DEFAULT_TENANT_BRAND;

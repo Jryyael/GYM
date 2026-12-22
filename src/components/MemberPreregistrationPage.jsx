@@ -1,16 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
+  Camera,
   CheckCircle2,
   CreditCard,
+  Image as ImageIcon,
   Loader2,
   Sparkles,
   UserPlus,
 } from 'lucide-react';
 import BlackHorseLogo from './BlackHorseLogo';
-import ImagePickerField from './ImagePickerField';
 import {
+  fetchGymBrandingFromCloud,
   fetchMembershipPlansFromCloud,
   resolveCanonicalGymId,
   submitMemberPreregistrationToCloud,
@@ -18,6 +20,43 @@ import {
 import { normalizeMembershipPlans } from '../utils/memberEnrich';
 import { resolveTenantBrandName } from '../utils/brandUtils';
 import { formatMXN, normalizarTelefono } from '../utils/storage';
+
+const filterPublicPlans = (list = []) =>
+  (Array.isArray(list) ? list : []).filter(
+    (p) => p && p.id !== 'acceso_socios' && Number(p.price) > 1
+  );
+
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
+function compressMobilePhotoFile(file, maxDim = 320, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen seleccionada.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('El archivo no es una imagen válida.'));
+      img.onload = () => {
+        const w = img.width || maxDim;
+        const h = img.height || maxDim;
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const targetW = Math.max(1, Math.round(w * scale));
+        const targetH = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('No se pudo procesar la imagen.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export default function MemberPreregistrationPage({ gymState, tenantSlug = '', theme }) {
   const effectiveGymId = useMemo(() => {
@@ -27,21 +66,41 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
     return resolveCanonicalGymId(raw);
   }, [gymState?.gymConfig?.gym_id, tenantSlug]);
 
-  const effectiveGymName = useMemo(
-    () => resolveTenantBrandName(gymState?.gymConfig?.nombreGym, 'BLACK HORSE'),
-    [gymState?.gymConfig?.nombreGym]
-  );
-  const effectiveGymSlogan = gymState?.gymConfig?.eslogan || 'WE MAKE PRO ATHLETES';
-  const effectiveLogoUrl = gymState?.gymConfig?.logoUrl || '';
+  const [cloudBranding, setCloudBranding] = useState(null);
 
-  const [plans, setPlans] = useState(() =>
-    normalizeMembershipPlans(gymState?.gymConfig?.membershipPlans, gymState?.gymConfig?.preciosPlanes)
+  const effectiveGymName = useMemo(
+    () =>
+      resolveTenantBrandName(
+        cloudBranding?.gym_name,
+        gymState?.gymConfig?.nombreGym,
+        'BLACK HORSE'
+      ),
+    [cloudBranding?.gym_name, gymState?.gymConfig?.nombreGym]
   );
+  const effectiveGymSlogan =
+    cloudBranding?.tagline || gymState?.gymConfig?.eslogan || 'WE MAKE PRO ATHLETES';
+  const effectiveLogoUrl = cloudBranding?.logo_url || gymState?.gymConfig?.logoUrl || '';
+
+  const [plans, setPlans] = useState(() => {
+    const initial = filterPublicPlans(
+      normalizeMembershipPlans(
+        gymState?.gymConfig?.membershipPlans,
+        gymState?.gymConfig?.preciosPlanes
+      )
+    );
+    return initial.length > 0
+      ? initial
+      : filterPublicPlans(normalizeMembershipPlans());
+  });
   const [nombre, setNombre] = useState('');
   const [telefono, setTelefono] = useState('');
   const [sexo, setSexo] = useState('hombre');
   const [birthDate, setBirthDate] = useState('');
   const [fotoUrl, setFotoUrl] = useState('');
+  const [photoError, setPhotoError] = useState('');
+  const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
+  const cameraInputRef = useRef(null);
+  const galleryInputRef = useRef(null);
   const [selectedPlanName, setSelectedPlanName] = useState(() => plans[0]?.name || 'Mensualidad');
   const [registrationType, setRegistrationType] = useState('new'); // 'new' | 'migrated'
   const [claimedExpiryDate, setClaimedExpiryDate] = useState('');
@@ -52,17 +111,82 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
 
   useEffect(() => {
     let active = true;
-    fetchMembershipPlansFromCloud(effectiveGymId).then((res) => {
-      if (!active || !res?.ok || !Array.isArray(res.plans) || res.plans.length === 0) return;
-      setPlans(res.plans);
-      setSelectedPlanName((prev) =>
-        res.plans.some((p) => p.name === prev) ? prev : res.plans[0]?.name || 'Mensualidad'
-      );
-    });
+
+    const loadBranding = async () => {
+      try {
+        let bRes = await fetchGymBrandingFromCloud(effectiveGymId);
+        if ((!bRes?.ok || bRes?.fromCache) && effectiveGymId !== 'default') {
+          const fallbackBrand = await fetchGymBrandingFromCloud('default');
+          if (fallbackBrand?.ok && fallbackBrand?.branding) {
+            bRes = fallbackBrand;
+          }
+        }
+        if (active && bRes?.branding) {
+          setCloudBranding(bRes.branding);
+        }
+      } catch {
+        // mantener fallback seguro
+      }
+    };
+
+    const loadPlans = async () => {
+      try {
+        const res = await fetchMembershipPlansFromCloud(effectiveGymId);
+        let publicPlans =
+          res?.ok && Array.isArray(res.plans) ? filterPublicPlans(res.plans) : [];
+        if ((!res?.ok || publicPlans.length === 0) && effectiveGymId !== 'default') {
+          const fallbackRes = await fetchMembershipPlansFromCloud('default');
+          if (fallbackRes?.ok && Array.isArray(fallbackRes.plans)) {
+            publicPlans = filterPublicPlans(fallbackRes.plans);
+          }
+        }
+        if (!active || publicPlans.length === 0) return;
+        setPlans(publicPlans);
+        setSelectedPlanName((prev) =>
+          publicPlans.some((p) => p.name === prev) ? prev : publicPlans[0]?.name || 'Mensualidad'
+        );
+      } catch {
+        // mantener fallback seguro
+      }
+    };
+
+    loadBranding();
+    loadPlans();
+
     return () => {
       active = false;
     };
   }, [effectiveGymId]);
+
+  const handlePhotoFileSelected = async (evt) => {
+    const file = evt?.target?.files?.[0];
+    if (evt?.target) evt.target.value = '';
+    if (!file) return;
+    setPhotoError('');
+    if (file.size > MAX_PHOTO_BYTES) {
+      setPhotoError('La foto supera 10 MB. Elige una imagen más ligera.');
+      return;
+    }
+    setIsCompressingPhoto(true);
+    try {
+      const dataUrl = await compressMobilePhotoFile(file, 320, 0.82);
+      setFotoUrl(dataUrl);
+    } catch (err) {
+      setPhotoError(err?.message || 'No se pudo procesar la foto.');
+    } finally {
+      setIsCompressingPhoto(false);
+    }
+  };
+
+  const nameInitials = useMemo(() => {
+    const parts = String(nombre || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (parts.length === 0) return 'SO';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
+  }, [nombre]);
 
   const selectedPlanObj = useMemo(
     () => plans.find((p) => p.name === selectedPlanName) || plans[0] || null,
@@ -146,7 +270,7 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
     return (
       <div
         style={theme?.cssVars}
-        className="min-h-screen bg-[#0A0A0B] text-zinc-100 flex flex-col justify-between p-4 sm:p-6"
+        className="min-h-screen bg-[#0A0A0B] text-zinc-100 flex flex-col justify-between p-4 sm:p-6 pt-[max(env(safe-area-inset-top),1.25rem)]"
       >
         <div className="w-full max-w-md mx-auto my-auto space-y-5">
           <div className="rounded-3xl border border-emerald-500/40 bg-[#141417] p-6 sm:p-7 text-center space-y-4 shadow-2xl">
@@ -191,7 +315,7 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
   return (
     <div
       style={theme?.cssVars}
-      className="min-h-screen bg-[#0A0A0B] text-zinc-100 flex flex-col justify-between p-4 sm:p-6"
+      className="min-h-screen bg-[#0A0A0B] text-zinc-100 flex flex-col justify-between p-4 sm:p-6 pt-[max(env(safe-area-inset-top),1.25rem)]"
     >
       <div className="w-full max-w-lg mx-auto my-auto space-y-5 py-2">
         <div className="flex items-center justify-between gap-2">
@@ -208,9 +332,9 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
           <a
             href={portalHref}
             onClick={navigateToPortal}
-            className="rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-[11px] font-bold text-zinc-200 hover:border-zinc-500"
+            className="whitespace-nowrap rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-[11px] font-bold text-zinc-200 hover:border-zinc-500"
           >
-            Ya tengo PIN →
+            Ya soy socio
           </a>
         </div>
 
@@ -290,7 +414,7 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-semibold text-zinc-300 mb-1">
                   Teléfono (WhatsApp 10 dígitos) *
                 </label>
@@ -300,16 +424,16 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
                   value={telefono}
                   onChange={(e) => setTelefono(e.target.value)}
                   placeholder="971 123 4567"
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base font-mono text-white placeholder-zinc-500 focus:border-[#DC2626] focus:outline-none"
+                  className="w-full min-w-0 max-w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base font-mono text-white placeholder-zinc-500 focus:border-[#DC2626] focus:outline-none"
                 />
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-semibold text-zinc-300 mb-1">Género</label>
                 <select
                   value={sexo}
                   onChange={(e) => setSexo(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-base text-white focus:border-[#DC2626] focus:outline-none"
+                  className="w-full min-w-0 max-w-full appearance-none rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-base text-white focus:border-[#DC2626] focus:outline-none"
                 >
                   <option value="hombre">Hombre</option>
                   <option value="mujer">Mujer</option>
@@ -318,14 +442,14 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-semibold text-zinc-300 mb-1">
                   Modalidad deseada
                 </label>
                 <select
                   value={selectedPlanName}
                   onChange={(e) => setSelectedPlanName(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-base text-white focus:border-[#DC2626] focus:outline-none"
+                  className="w-full min-w-0 max-w-full appearance-none rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-base text-white focus:border-[#DC2626] focus:outline-none"
                 >
                   {plans.map((plan) => (
                     <option key={plan.id || plan.name} value={plan.name}>
@@ -335,7 +459,7 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
                 </select>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-semibold text-zinc-300 mb-1">
                   Fecha de nacimiento (opcional)
                 </label>
@@ -343,14 +467,14 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
                   type="date"
                   value={birthDate}
                   onChange={(e) => setBirthDate(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-base text-white focus:border-[#DC2626] focus:outline-none"
+                  className="w-full min-w-0 max-w-full appearance-none rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-base text-white focus:border-[#DC2626] focus:outline-none"
                 />
               </div>
             </div>
 
             {registrationType === 'migrated' && (
               <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5">
-                <div>
+                <div className="min-w-0">
                   <label className="flex items-center gap-1.5 text-xs font-bold text-amber-200 mb-1">
                     <Calendar className="h-3.5 w-3.5" />
                     Fecha aproximada de vencimiento
@@ -359,10 +483,10 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
                     type="date"
                     value={claimedExpiryDate}
                     onChange={(e) => setClaimedExpiryDate(e.target.value)}
-                    className="w-full rounded-xl border border-amber-500/40 bg-zinc-950 px-3 py-2 text-base text-white focus:border-amber-400 focus:outline-none"
+                    className="w-full min-w-0 max-w-full appearance-none rounded-xl border border-amber-500/40 bg-zinc-950 px-3 py-2 text-base text-white focus:border-amber-400 focus:outline-none"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-semibold text-amber-100 mb-1">
                     Nota opcional (ej. comprobante o sucursal)
                   </label>
@@ -371,21 +495,93 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Ej. Pagué el día 10 con coach..."
-                    className="w-full rounded-xl border border-amber-500/30 bg-zinc-950 px-3 py-2 text-base text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
+                    className="w-full min-w-0 max-w-full rounded-xl border border-amber-500/30 bg-zinc-950 px-3 py-2 text-base text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
                   />
                 </div>
               </div>
             )}
 
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3 [&_label]:text-zinc-300">
-              <ImagePickerField
-                label="Foto de perfil (opcional)"
-                value={fotoUrl}
-                onChange={setFotoUrl}
-                fallbackLabel={nombre || 'Socio'}
-                enableCamera
-                maxSize={320}
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-300">
+                  Foto de perfil (opcional)
+                </span>
+                {fotoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFotoUrl('');
+                      setPhotoError('');
+                    }}
+                    className="text-[11px] font-semibold text-zinc-400 hover:text-white transition cursor-pointer"
+                  >
+                    Quitar
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div className="h-14 w-14 rounded-full border border-zinc-700 bg-zinc-950 overflow-hidden flex items-center justify-center shrink-0">
+                  {fotoUrl ? (
+                    <img
+                      src={fotoUrl}
+                      alt="Vista previa de perfil"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-sm font-black tracking-wider text-zinc-400">
+                      {nameInitials}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex-1 min-w-0 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isCompressingPhoto}
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-xs font-bold text-zinc-100 hover:border-zinc-500 hover:bg-zinc-900 disabled:opacity-50 transition cursor-pointer"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-zinc-300 shrink-0" />
+                    <span>Tomar foto</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isCompressingPhoto}
+                    onClick={() => galleryInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-xs font-bold text-zinc-100 hover:border-zinc-500 hover:bg-zinc-900 disabled:opacity-50 transition cursor-pointer"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5 text-zinc-300 shrink-0" />
+                    <span>Galería</span>
+                  </button>
+                </div>
+              </div>
+
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="user"
+                onChange={handlePhotoFileSelected}
+                className="hidden"
               />
+              <input
+                ref={galleryInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePhotoFileSelected}
+                className="hidden"
+              />
+
+              {isCompressingPhoto && (
+                <p className="text-[11px] text-zinc-400">Optimizando foto...</p>
+              )}
+              {photoError && (
+                <p role="alert" className="text-[11px] font-semibold text-red-400">
+                  {photoError}
+                </p>
+              )}
             </div>
           </div>
 

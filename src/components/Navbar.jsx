@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   BarChart3,
   Barcode,
+  Bell,
   ChevronDown,
   CloudUpload,
   CreditCard,
@@ -85,6 +86,10 @@ export default function Navbar({
   onRestartFingerprintReader,
   onReleaseAndRestartReader,
   pendingCoachRequestsCount = 0,
+  pendingPreregistrations = [],
+  pendingPaymentNotices = [],
+  pendingFeedbackItems = [],
+  onSelectNotificationSection = null,
   onOpenPortal,
   activeUser,
   users = [],
@@ -108,6 +113,7 @@ export default function Navbar({
   const [showSystemMenu, setShowSystemMenu] = useState(Boolean(initialSystemMenuOpen));
   const [showConnectivityModal, setShowConnectivityModal] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [showNotifPopover, setShowNotifPopover] = useState(false);
   const [hwRevision, setHwRevision] = useState(0);
   const [btRadioAvailable, setBtRadioAvailable] = useState(true);
   const [liveNativeHw, setLiveNativeHw] = useState(() => hardwareStatus || getLatestNativeHardwareStatus());
@@ -120,6 +126,7 @@ export default function Navbar({
 
   const systemMenuRef = useRef(null);
   const userMenuRef = useRef(null);
+  const notifMenuRef = useRef(null);
 
   useEffect(() => {
     let mounted = true;
@@ -166,7 +173,9 @@ export default function Navbar({
   }, []);
 
   useEffect(() => {
-    if (!showSystemMenu && !showUserMenu && !showHardwarePopover) return undefined;
+    if (!showSystemMenu && !showUserMenu && !showHardwarePopover && !showNotifPopover) {
+      return undefined;
+    }
     const handleOutside = (e) => {
       if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
         setShowUserMenu(false);
@@ -174,12 +183,16 @@ export default function Navbar({
       if (systemMenuRef.current && !systemMenuRef.current.contains(e.target)) {
         setShowHardwarePopover(false);
       }
+      if (notifMenuRef.current && !notifMenuRef.current.contains(e.target)) {
+        setShowNotifPopover(false);
+      }
     };
     const handleEsc = (e) => {
       if (e.key === 'Escape') {
         setShowSystemMenu(false);
         setShowUserMenu(false);
         setShowHardwarePopover(false);
+        setShowNotifPopover(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -188,7 +201,7 @@ export default function Navbar({
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleEsc);
     };
-  }, [showSystemMenu, showUserMenu, showHardwarePopover]);
+  }, [showSystemMenu, showUserMenu, showHardwarePopover, showNotifPopover]);
 
   const isDarkHeader = theme?.headerIsDark;
   const subtleBorder = isDarkHeader ? 'border-white/15' : 'border-neutral-200';
@@ -591,6 +604,9 @@ export default function Navbar({
                     if (gestionBtnRef.current) {
                       setGestionAnchorRect(gestionBtnRef.current.getBoundingClientRect());
                     }
+                    setShowHardwarePopover(false);
+                    setShowUserMenu(false);
+                    setShowNotifPopover(false);
                     setShowGestionMenu((prev) => !prev);
                   }}
                   aria-expanded={showGestionMenu}
@@ -671,8 +687,175 @@ export default function Navbar({
             {primaryDesktopNavItems.slice(4).map(renderNavButton)}
           </nav>
 
-          {/* Right: Compact Hardware Pill + Active Shift/Operator Pill + Cerrar Caja */}
+          {/* Right: Notification Bell + Compact Hardware Pill + Active Shift/Operator Pill + Cerrar Caja */}
           <div className="flex items-center justify-end gap-2 sm:gap-2.5 shrink-0 pl-2 border-l border-zinc-800/80">
+            {/* Notification Bell Popover */}
+            {(() => {
+              const preregList = Array.isArray(pendingPreregistrations) ? pendingPreregistrations : [];
+              const noticeList = Array.isArray(pendingPaymentNotices) ? pendingPaymentNotices : [];
+              const feedbackList = Array.isArray(pendingFeedbackItems) ? pendingFeedbackItems : [];
+              const totalNotifs = preregList.length + noticeList.length + feedbackList.length;
+              return (
+                <div className="relative" ref={notifMenuRef}>
+                  <button
+                    type="button"
+                    aria-expanded={showNotifPopover}
+                    aria-label="Notificaciones de recepción"
+                    onClick={() => {
+                      setShowHardwarePopover(false);
+                      setShowUserMenu(false);
+                      setShowGestionMenu(false);
+                      setShowNotifPopover((prev) => !prev);
+                    }}
+                    className="relative h-8 w-8 rounded-full border border-zinc-800 bg-[#141417] inline-flex items-center justify-center text-zinc-200 hover:bg-[#18181B] hover:border-zinc-600 transition cursor-pointer"
+                  >
+                    <Bell className="h-4 w-4 shrink-0" />
+                    {totalNotifs > 0 && (
+                      <span className="absolute -top-1 -right-1 inline-flex min-w-[16px] h-4 items-center justify-center rounded-full bg-[#E10600] px-1 text-[10px] font-black text-white shadow-xs">
+                        {totalNotifs > 99 ? '99+' : totalNotifs}
+                      </span>
+                    )}
+                  </button>
+
+                  {showNotifPopover && (
+                    <div
+                      role="dialog"
+                      aria-label="Notificaciones pendientes"
+                      className="absolute right-0 top-full mt-2 w-80 sm:w-96 max-w-[calc(100vw-2rem)] max-h-[75vh] overflow-y-auto z-50 rounded-2xl border border-zinc-800 bg-[#111114] text-white shadow-2xl p-3 space-y-3"
+                    >
+                      <div className="flex items-center justify-between px-1 pb-2 border-b border-zinc-800">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                          Notificaciones
+                        </span>
+                        <span className="text-[11px] font-mono font-semibold text-zinc-300">
+                          {totalNotifs} pendiente{totalNotifs === 1 ? '' : 's'}
+                        </span>
+                      </div>
+
+                      {totalNotifs === 0 ? (
+                        <div className="py-6 text-center text-xs text-zinc-400">
+                          Todo al día · Sin notificaciones pendientes
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between px-1">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                                Pre-registros
+                              </span>
+                              <span className="text-[10px] font-mono text-zinc-400">
+                                {preregList.length}
+                              </span>
+                            </div>
+                            {preregList.length === 0 ? (
+                              <p className="px-2 py-1 text-[11px] text-zinc-500">Sin pendientes</p>
+                            ) : (
+                              preregList.slice(0, 6).map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setShowNotifPopover(false);
+                                    onSelectNotificationSection?.('preregistros');
+                                  }}
+                                  className="w-full text-left rounded-xl border border-zinc-800/80 bg-[#141417] px-2.5 py-2 hover:border-zinc-600 hover:bg-[#18181B] transition cursor-pointer flex items-center justify-between gap-2"
+                                >
+                                  <span className="text-xs font-semibold text-zinc-100 truncate">
+                                    {item.nombre || item.name || 'Prospecto'}
+                                  </span>
+                                  <span
+                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                      item.registration_type === 'migrated'
+                                        ? 'bg-amber-500/20 text-amber-300'
+                                        : 'bg-emerald-500/20 text-emerald-300'
+                                    }`}
+                                  >
+                                    {item.registration_type === 'migrated' ? 'Migración' : 'Nuevo'}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+
+                          <div className="space-y-1.5 border-t border-zinc-800/80 pt-2">
+                            <div className="flex items-center justify-between px-1">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                                Avisos de pago
+                              </span>
+                              <span className="text-[10px] font-mono text-zinc-400">
+                                {noticeList.length}
+                              </span>
+                            </div>
+                            {noticeList.length === 0 ? (
+                              <p className="px-2 py-1 text-[11px] text-zinc-500">Sin pendientes</p>
+                            ) : (
+                              noticeList.slice(0, 6).map((notice) => (
+                                <button
+                                  key={notice.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setShowNotifPopover(false);
+                                    onSelectNotificationSection?.('avisos');
+                                  }}
+                                  className="w-full text-left rounded-xl border border-zinc-800/80 bg-[#141417] px-2.5 py-2 hover:border-zinc-600 hover:bg-[#18181B] transition cursor-pointer flex items-center justify-between gap-2"
+                                >
+                                  <span className="text-xs font-semibold text-zinc-100 truncate">
+                                    {notice.memberNombre || notice.memberName || 'Socio'}
+                                  </span>
+                                  <span className="shrink-0 text-[11px] font-mono text-zinc-300">
+                                    ${Number(notice.montoMXN || 0).toLocaleString('es-MX')} ·{' '}
+                                    {notice.tarifa || 'Membresía'}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+
+                          <div className="space-y-1.5 border-t border-zinc-800/80 pt-2">
+                            <div className="flex items-center justify-between px-1">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                                Quejas / Feedback
+                              </span>
+                              <span className="text-[10px] font-mono text-zinc-400">
+                                {feedbackList.length}
+                              </span>
+                            </div>
+                            {feedbackList.length === 0 ? (
+                              <p className="px-2 py-1 text-[11px] text-zinc-500">Sin pendientes</p>
+                            ) : (
+                              feedbackList.slice(0, 6).map((fb) => (
+                                <button
+                                  key={fb.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setShowNotifPopover(false);
+                                    onSelectNotificationSection?.('feedback');
+                                  }}
+                                  className="w-full text-left rounded-xl border border-zinc-800/80 bg-[#141417] px-2.5 py-2 hover:border-zinc-600 hover:bg-[#18181B] transition cursor-pointer space-y-0.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#E10600]">
+                                      {fb.category || 'Sugerencia'}
+                                    </span>
+                                    <span className="text-[10px] text-zinc-400 truncate">
+                                      {fb.sender_name || 'Socio'}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-zinc-300 line-clamp-2">
+                                    {fb.message || 'Sin detalle'}
+                                  </p>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Compact Interactive Hardware Status Pill + Popover */}
             <div className="relative" ref={systemMenuRef}>
               <button
@@ -682,6 +865,7 @@ export default function Navbar({
                 onClick={() => {
                   setShowUserMenu(false);
                   setShowGestionMenu(false);
+                  setShowNotifPopover(false);
                   setShowHardwarePopover((prev) => !prev);
                 }}
                 title={`${peripheralItems
@@ -1048,6 +1232,7 @@ export default function Navbar({
                   setShowSystemMenu(false);
                   setShowHardwarePopover(false);
                   setShowGestionMenu(false);
+                  setShowNotifPopover(false);
                   setShowUserMenu((prev) => !prev);
                 }}
                 title={`Turno ${currentShift} · ${activeUser?.nombre || activeRoleLabel} (${activeRoleLabel})`}

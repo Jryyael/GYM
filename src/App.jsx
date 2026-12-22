@@ -216,6 +216,7 @@ import {
   ensureValidUuid,
   fetchCoachesFromCloud,
   fetchGymBrandingFromCloud,
+  fetchGymFeedbackFromCloud,
   fetchGymResetEpochFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
@@ -401,6 +402,8 @@ export default function App() {
   const [registroMode, setRegistroMode] = useState(initialRoute.mode === 'registro');
   const [coachMode, setCoachMode] = useState(initialRoute.mode === 'coach');
   const [pendingPreregistrations, setPendingPreregistrations] = useState([]);
+  const [pendingFeedbackItems, setPendingFeedbackItems] = useState([]);
+  const [requestedMembersLeftTab, setRequestedMembersLeftTab] = useState(null);
   const [loginRouteMode, setLoginRouteMode] = useState(Boolean(initialRoute.loginOnly));
   const [adminMasterRouteMode, setAdminMasterRouteMode] = useState(false);
   const [jriCommandMode, setJriCommandMode] = useState(initialRoute.mode === 'superadmin');
@@ -612,6 +615,10 @@ export default function App() {
   const scopedPaymentNotices = useMemo(
     () => filterCollectionByGymId(gymState.paymentNotices || [], activeGymId),
     [gymState.paymentNotices, activeGymId]
+  );
+  const pendingPaymentNotices = useMemo(
+    () => scopedPaymentNotices.filter((n) => n?.estado === 'pendiente'),
+    [scopedPaymentNotices]
   );
   const scopedFrequencyRequests = useMemo(
     () => filterCollectionByGymId(gymState.frequencyRequests || [], activeGymId),
@@ -1830,14 +1837,25 @@ export default function App() {
           setPendingPreregistrations(res.preregistrations);
         }
       });
+      fetchGymFeedbackFromCloud(activeGymId).then((res) => {
+        if (active && res?.ok && Array.isArray(res.items)) {
+          setPendingFeedbackItems(
+            res.items.filter(
+              (item) => item && (!item.status || String(item.status).toLowerCase() === 'pendiente')
+            )
+          );
+        }
+      });
     };
     loadPending();
     const unsubPrereg = subscribeRealtimePreregistrations(activeGymId, () => {
       loadPending();
     });
+    const feedbackPoll = setInterval(loadPending, 30000);
     return () => {
       active = false;
       unsubPrereg();
+      clearInterval(feedbackPoll);
     };
   }, [bootEpochChecked, portalMode, registroMode, coachMode, jriCommandMode, isOfflineEffective, tenantLookupDone, tenantNotFound, activeGymId]);
 
@@ -5121,6 +5139,11 @@ export default function App() {
     return ok;
   };
 
+  const handleOpenAdminNotification = useCallback((targetLeftTab) => {
+    setActiveTab('membresias');
+    setRequestedMembersLeftTab({ tab: targetLeftTab, nonce: Date.now() });
+  }, []);
+
   if (jriCommandMode) {
     const isPrivateSuperAdminPath =
       typeof window !== 'undefined' && /^\/super-admin(\/.*)?$/i.test(window.location.pathname || '');
@@ -5620,6 +5643,10 @@ export default function App() {
             return st === 'pendiente' || st === 'pending';
           }).length
         }
+        pendingPreregistrations={pendingPreregistrations}
+        pendingPaymentNotices={pendingPaymentNotices}
+        pendingFeedbackItems={pendingFeedbackItems}
+        onSelectNotificationSection={handleOpenAdminNotification}
         activeUser={activeUser}
         users={scopedUsers}
         isAdmin={isAdmin}
@@ -5718,6 +5745,12 @@ export default function App() {
             auditTrail={gymState.auditTrail}
             paymentNotices={scopedPaymentNotices}
             pendingPreregistrations={pendingPreregistrations}
+            requestedLeftTab={requestedMembersLeftTab}
+            onFeedbackResolved={(id) =>
+              setPendingFeedbackItems((prev) =>
+                prev.filter((f) => String(f.id) !== String(id))
+              )
+            }
             onUpdatePreregistrationStatus={async (preregId, nextStatus) => {
               const res = await updatePreregistrationStatusInCloud(preregId, nextStatus, activeGymId);
               if (res?.ok) {
