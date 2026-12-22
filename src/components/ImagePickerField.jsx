@@ -165,6 +165,11 @@ export default function ImagePickerField({
     const file = e.target.files?.[0];
     if (!file) return;
     setError('');
+    if (file.size > 10 * 1024 * 1024) {
+      setError('La imagen supera el límite de 10 MB. Elige un archivo más ligero.');
+      e.target.value = '';
+      return;
+    }
     try {
       const dataUrl = await compressImageFile(file, maxSize, autoSquareFit);
       onChange(dataUrl);

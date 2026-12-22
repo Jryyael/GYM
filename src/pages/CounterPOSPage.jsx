@@ -24,7 +24,7 @@ import {
 } from '../services/hardwareConfigStore';
 import { printThermalTicket } from '../services/thermalPrinterService';
 import { addDaysISO, computeMembershipExpiryISO, toISODate } from '../utils/memberEnrich';
-import { formatMXN } from '../utils/storage';
+import { formatMXN, roundMoney } from '../utils/storage';
 import ProductCategoryBadge, {
   PRODUCT_CATEGORY_OPTIONS,
   getCategoryDisplayLabel,
@@ -299,20 +299,20 @@ export default function CounterPOSPage({
         return {
           ...base,
           qty,
-          subtotal: (Number(base.precioMXN) || 0) * qty,
+          subtotal: roundMoney((Number(base.precioMXN) || 0) * qty),
         };
       })
       .filter(Boolean);
   }, [cart, products]);
 
   const cartTotal = useMemo(
-    () => cartDetails.reduce((sum, item) => sum + item.subtotal, 0),
+    () => roundMoney(cartDetails.reduce((sum, item) => sum + item.subtotal, 0)),
     [cartDetails]
   );
   const cashReceivedNum = Number(cashReceivedInput) || 0;
   const posChangeDue =
     paymentMethod === 'Efectivo' && cashReceivedInput !== ''
-      ? cashReceivedNum - cartTotal
+      ? roundMoney(cashReceivedNum - cartTotal)
       : null;
 
   const addToCart = (product) => {
@@ -444,7 +444,11 @@ export default function CounterPOSPage({
         cambioMXN: posChangeDue !== null && posChangeDue >= 0 ? posChangeDue : undefined,
         turno: currentShift,
         fecha: toISODate(),
-        hora: new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }),
+        hora: new Date().toLocaleTimeString('es-MX', {
+          timeZone: 'America/Mexico_City',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
       };
       try {
         onCompleteSale({

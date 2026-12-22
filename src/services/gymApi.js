@@ -38,6 +38,7 @@ import {
   normalizeMachineRecord,
   normalizarTelefono,
   resolveMemberPortalPin,
+  roundMoney,
 } from '../utils/storage.js';
 import {
   getCachedSessionPublicIp,
@@ -242,23 +243,36 @@ export function computeCashSummary(transactions = [], expenses = []) {
     }
   });
 
-  const totalExpenses = expenses.reduce((sum, e) => sum + (Number(e.montoMXN) || 0), 0);
-  const efectivoExpensesMXN = expenses
-    .filter((e) => (e.metodo || 'Efectivo') === 'Efectivo')
-    .reduce((sum, e) => sum + (Number(e.montoMXN) || 0), 0);
-  const grossTotal = membershipsMXN + counterMXN;
-  const netTotal = grossTotal - totalExpenses;
+  const totalExpenses = roundMoney(
+    expenses.reduce((sum, e) => sum + (Number(e.montoMXN) || 0), 0)
+  );
+  const efectivoExpensesMXN = roundMoney(
+    expenses
+      .filter((e) => (e.metodo || 'Efectivo') === 'Efectivo')
+      .reduce((sum, e) => sum + (Number(e.montoMXN) || 0), 0)
+  );
+  const roundedMembershipsMXN = roundMoney(membershipsMXN);
+  const roundedCounterMXN = roundMoney(counterMXN);
+  const roundedEfectivoMembershipsMXN = roundMoney(efectivoMembershipsMXN);
+  const roundedEfectivoCounterMXN = roundMoney(efectivoCounterMXN);
+  const roundedByMethod = {
+    Efectivo: roundMoney(byMethod.Efectivo),
+    Transferencia: roundMoney(byMethod.Transferencia),
+    Tarjeta: roundMoney(byMethod.Tarjeta),
+  };
+  const grossTotal = roundMoney(roundedMembershipsMXN + roundedCounterMXN);
+  const netTotal = roundMoney(grossTotal - totalExpenses);
 
   return {
-    membershipsMXN,
-    counterMXN,
-    efectivoMembershipsMXN,
-    efectivoCounterMXN,
+    membershipsMXN: roundedMembershipsMXN,
+    counterMXN: roundedCounterMXN,
+    efectivoMembershipsMXN: roundedEfectivoMembershipsMXN,
+    efectivoCounterMXN: roundedEfectivoCounterMXN,
     totalExpenses,
     efectivoExpensesMXN,
     grossTotal,
     netTotal,
-    byMethod,
+    byMethod: roundedByMethod,
   };
 }
 

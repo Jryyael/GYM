@@ -256,18 +256,17 @@ export default function ReportsAndCutsPage({
       .slice(0, 80);
   }, [cloudAuditEvents, auditTrail, gymId]);
 
-  const now = new Date();
-  const today = toISODate(now);
+  const today = mexicoTodayISO || toISODate();
   const yesterday = addDaysISO(today, -1);
   const twoDaysAgo = addDaysISO(today, -2);
   const currentMonthPrefix = today.slice(0, 7);
-  const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const prevMonthPrefix = `${prevMonthDate.getFullYear()}-${String(
-    prevMonthDate.getMonth() + 1
-  ).padStart(2, '0')}`;
+  const [mxYearNum, mxMonthNum, mxDayNum] = today.split('-').map((n) => Number(n) || 1);
+  const prevYearNum = mxMonthNum === 1 ? mxYearNum - 1 : mxYearNum;
+  const prevMonthNum = mxMonthNum === 1 ? 12 : mxMonthNum - 1;
+  const prevMonthPrefix = `${prevYearNum}-${String(prevMonthNum).padStart(2, '0')}`;
 
-  const currentDayOfMonth = now.getDate();
-  const totalDaysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const currentDayOfMonth = mxDayNum;
+  const totalDaysInMonth = new Date(Date.UTC(mxYearNum, mxMonthNum, 0)).getUTCDate();
   const remainingDaysInMonth = Math.max(0, totalDaysInMonth - currentDayOfMonth);
 
   const [comparisonMonth, setComparisonMonth] = useState(currentMonthPrefix);
@@ -1290,6 +1289,7 @@ export default function ReportsAndCutsPage({
       {(() => {
         const selectedCorte = dailyRows.find((r) => r.id === expandedCorteId);
         if (!selectedCorte) return null;
+        const selectedDetalles = Array.isArray(selectedCorte?.detalles) ? selectedCorte.detalles : [];
         const mm = selectedCorte.porMetodo || resolveCutMethodMap(selectedCorte);
         return (
           <div
@@ -1366,15 +1366,15 @@ export default function ReportsAndCutsPage({
 
                 <div className="space-y-2">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600">
-                    Movimientos registrados ({selectedCorte.detalles.length})
+                    Movimientos registrados ({selectedDetalles.length})
                   </h4>
-                  {selectedCorte.detalles.length === 0 ? (
+                  {selectedDetalles.length === 0 ? (
                     <p className="rounded-xl border border-zinc-200 bg-slate-50 py-6 text-center text-xs text-zinc-500">
                       Sin movimientos detallados para este corte.
                     </p>
                   ) : (
                     <div className="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white overflow-hidden">
-                      {selectedCorte.detalles.map((d, dIdx) => (
+                      {selectedDetalles.map((d, dIdx) => (
                         <div
                           key={`modal-det-${d.id || dIdx}`}
                           className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"

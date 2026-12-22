@@ -1,3 +1,4 @@
+import { getMexicoDateString } from './memberEnrich';
 import { formatMXN } from './storage';
 
 /**
@@ -25,7 +26,7 @@ export function buildShiftCutWhatsappText(cut = {}, gymName = 'Black Horse Gym')
   const fecha = String(
     cut?.fechaISO ||
       String(cut?.fecha || '').match(/\d{4}-\d{2}-\d{2}/)?.[0] ||
-      new Date().toISOString().slice(0, 10)
+      getMexicoDateString()
   );
   const hora = String(
     cut?.horaCierre ||

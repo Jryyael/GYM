@@ -2099,6 +2099,18 @@ export async function uploadMemberAvatarToStorageAndCloud({
   const storagePath = `${effectiveGymId}/${safeId}-${Date.now()}.${fileExt}`;
 
   try {
+    let previousPhotoUrl = '';
+    try {
+      const prevRes = await client
+        .from('members')
+        .select('photo_url')
+        .eq('id', memberId)
+        .maybeSingle();
+      previousPhotoUrl = String(prevRes?.data?.photo_url || '').trim();
+    } catch {
+      previousPhotoUrl = '';
+    }
+
     const { error: uploadErr } = await client.storage
       .from('member-photos')
       .upload(storagePath, blobOrFile, {
@@ -2124,6 +2136,22 @@ export async function uploadMemberAvatarToStorageAndCloud({
 
     if (updateErr) {
       return { ok: false, photoUrl, message: `Foto subida pero error actualizando socio: ${updateErr.message}` };
+    }
+
+    if (previousPhotoUrl && previousPhotoUrl !== photoUrl) {
+      try {
+        const marker = '/storage/v1/object/public/member-photos/';
+        const markerIdx = previousPhotoUrl.indexOf(marker);
+        if (markerIdx !== -1) {
+          const rawOldPath = previousPhotoUrl.slice(markerIdx + marker.length).split('?')[0];
+          const oldPath = decodeURIComponent(rawOldPath).trim();
+          if (oldPath && oldPath !== storagePath) {
+            void client.storage.from('member-photos').remove([oldPath]).catch(() => {});
+          }
+        }
+      } catch {
+        // Limpieza no bloqueante
+      }
     }
 
     return { ok: true, photoUrl, message: 'Foto de perfil actualizada en la nube ✓' };
@@ -3416,6 +3444,28 @@ export async function syncLocalOnlyMembersToCloud(
   };
 }
 
+function isTransientQueueFailure(res?: {
+  errorCode?: string;
+  isNetworkError?: boolean;
+  message?: string;
+}): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (res?.isNetworkError) return true;
+  const code = String(res?.errorCode || '').trim();
+  const msg = String(res?.message || '').toLowerCase();
+  if (code === 'NO_SUPABASE_CLIENT' || code === 'NETWORK_ERROR') return true;
+  if (/^5\d{2}$/.test(code)) return true;
+  if (isNetworkFailureError(code, msg)) return true;
+  if (
+    /\b(500|502|503|504|520|522|524|429)\b|bad gateway|service unavailable|gateway timeout|rate limit|too many requests/.test(
+      msg
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Vacía `jso_offline_queue` directo a Supabase cuando regresa internet.
  */
@@ -3474,41 +3524,55 @@ export async function flushOfflineQueueToSupabase({
   });
 
   const confirmedIds: string[] = [];
-  let lastErrorCode: string | undefined;
-  let lastErrorMsg = '';
+  const discardedIds: string[] = [];
+  let transientErrorCode: string | undefined;
+  let transientErrorMsg = '';
   let netErr = false;
 
   for (const op of ordered) {
+    const opId = op.operationId || op.uuid;
     const res = await pushOperationToSupabase(op.type, op.payload || {}, gymState);
     if (res.ok) {
-      confirmedIds.push(op.operationId || op.uuid);
-    } else {
-      lastErrorCode = res.errorCode;
-      lastErrorMsg = res.message;
+      if (opId) confirmedIds.push(opId);
+      continue;
+    }
+
+    if (isTransientQueueFailure(res)) {
+      transientErrorCode = res.errorCode || 'TRANSIENT_SYNC_ERROR';
+      transientErrorMsg = res.message || 'Error transitorio de red.';
       if (res.isNetworkError) {
         netErr = true;
       }
       break;
     }
+
+    console.warn('[syncEngine] Operación offline descartada por error permanente:', {
+      type: op.type,
+      operationId: opId,
+      errorCode: res.errorCode,
+      message: res.message,
+    });
+    if (opId) discardedIds.push(opId);
   }
 
-  if (confirmedIds.length > 0) {
-    removeSyncedOperations(confirmedIds);
+  const idsToRemove = [...confirmedIds, ...discardedIds];
+  if (idsToRemove.length > 0) {
+    removeSyncedOperations(idsToRemove);
   }
 
   const remaining = loadSyncQueue().length;
-  const cntRes = !lastErrorCode ? await verifyCloudMembersCount() : null;
+  const cntRes = !transientErrorCode ? await verifyCloudMembersCount() : null;
 
   return {
-    ok: !lastErrorCode,
+    ok: !transientErrorCode,
     synced: confirmedIds.length,
     localMembersSynced: 0,
     remaining,
     count: cntRes?.ok ? cntRes.count : undefined,
-    errorCode: lastErrorCode,
+    errorCode: transientErrorCode,
     isNetworkError: netErr,
-    message: lastErrorCode
-      ? `[${lastErrorCode}] ${lastErrorMsg}`
+    message: transientErrorCode
+      ? `[${transientErrorCode}] ${transientErrorMsg}`
       : cntRes?.ok
       ? cntRes.message
       : `Sincronizado con la nube (${confirmedIds.length} operación(es)).`,

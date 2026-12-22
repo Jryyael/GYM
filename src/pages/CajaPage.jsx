@@ -29,7 +29,7 @@ import { printThermalTicket } from '../services/thermalPrinterService';
 import { exportCashRegisterToCSV } from '../utils/exportData';
 import { addDaysISO, toISODate } from '../utils/memberEnrich';
 import { PNL_EXPENSE_CATEGORY_ITEMS, PNL_PAYMENT_METHODS } from '../utils/pnlUtils';
-import { formatMXN } from '../utils/storage';
+import { formatMXN, roundMoney } from '../utils/storage';
 import {
   buildShiftCutWhatsappUrl,
   buildThermalCorteTicketPayload,
@@ -215,13 +215,15 @@ export default function CajaPage({
 
   const cashExpensesEfectivo = useMemo(
     () =>
-      visibleExpenses
-        .filter((e) =>
-          e.payment_method
-            ? e.payment_method === 'efectivo_caja'
-            : (e.metodo || 'Efectivo') === 'Efectivo'
-        )
-        .reduce((sum, e) => sum + (Number(e.montoMXN) || 0), 0),
+      roundMoney(
+        visibleExpenses
+          .filter((e) =>
+            e.payment_method
+              ? e.payment_method === 'efectivo_caja'
+              : (e.metodo || 'Efectivo') === 'Efectivo'
+          )
+          .reduce((sum, e) => sum + (Number(e.montoMXN) || 0), 0)
+      ),
     [visibleExpenses]
   );
 
@@ -229,7 +231,7 @@ export default function CajaPage({
     const voided = (visibleTransactions || []).filter((t) => Boolean(t?.anulada));
     return {
       count: voided.length,
-      total: Math.round(voided.reduce((s, t) => s + (Number(t?.montoMXN) || 0), 0) * 100) / 100,
+      total: roundMoney(voided.reduce((s, t) => s + (Number(t?.montoMXN) || 0), 0)),
     };
   }, [visibleTransactions]);
 
@@ -242,22 +244,23 @@ export default function CajaPage({
     initialFloatOverrideInput === null
       ? fondoInicialMXN
       : Math.max(0, Number(initialFloatOverrideInput) || 0);
-  const efectivoIngresosTotal = cashSummary.byMethod?.Efectivo || 0;
-  const expectedCashInDrawer = Math.max(
-    0,
-    effectiveFondoInicialMXN + efectivoIngresosTotal - cashExpensesEfectivo
+  const efectivoIngresosTotal = roundMoney(cashSummary.byMethod?.Efectivo || 0);
+  const expectedCashInDrawer = roundMoney(
+    Math.max(0, effectiveFondoInicialMXN + efectivoIngresosTotal - cashExpensesEfectivo)
   );
   const countedCashNum =
     physicalCashInput === '' ? null : Math.max(0, Number(physicalCashInput) || 0);
   const cashDifference =
-    countedCashNum === null ? null : countedCashNum - expectedCashInDrawer;
+    countedCashNum === null ? null : roundMoney(countedCashNum - expectedCashInDrawer);
   const effectiveNextShiftFloatMXN =
     nextShiftFloatInput === null
       ? effectiveFondoInicialMXN
       : Math.max(0, Number(nextShiftFloatInput) || 0);
   const baseDrawerForWithdrawal =
     countedCashNum !== null ? countedCashNum : expectedCashInDrawer;
-  const cashToWithdrawMXN = Math.max(0, baseDrawerForWithdrawal - effectiveNextShiftFloatMXN);
+  const cashToWithdrawMXN = roundMoney(
+    Math.max(0, baseDrawerForWithdrawal - effectiveNextShiftFloatMXN)
+  );
 
   const waterProducts = useMemo(() => {
     const literalWaters = activeProducts.filter(

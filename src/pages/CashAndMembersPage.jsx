@@ -229,6 +229,33 @@ export default function CashAndMembersPage({
   const [isOpeningShift, setIsOpeningShift] = useState(false);
   const [confirmingNoticeId, setConfirmingNoticeId] = useState('');
   const [isConfirmingBulkNotices, setIsConfirmingBulkNotices] = useState(false);
+  const [checkingInMemberId, setCheckingInMemberId] = useState(null);
+  const checkingInTimerRef = React.useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (checkingInTimerRef.current) {
+        clearTimeout(checkingInTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleQuickCheckInClick = async (memberId) => {
+    if (!onQuickCheckIn || !memberId || checkingInMemberId === memberId) return;
+    if (checkingInTimerRef.current) {
+      clearTimeout(checkingInTimerRef.current);
+      checkingInTimerRef.current = null;
+    }
+    setCheckingInMemberId(memberId);
+    try {
+      await Promise.resolve(onQuickCheckIn(memberId));
+    } finally {
+      checkingInTimerRef.current = setTimeout(() => {
+        setCheckingInMemberId((prev) => (prev === memberId ? null : prev));
+        checkingInTimerRef.current = null;
+      }, 1500);
+    }
+  };
   const [autoPrintMembership, setAutoPrintMembership] = useState(() =>
     Boolean(loadHardwareConfig()?.printer?.autoPrintOnCheckout)
   );
@@ -1566,15 +1593,16 @@ export default function CashAndMembersPage({
                             {onQuickCheckIn && (
                               <button
                                 type="button"
+                                disabled={checkingInMemberId === m.id}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  onQuickCheckIn(m.id);
+                                  handleQuickCheckInClick(m.id);
                                 }}
                                 title="Registrar entrada / Check-in rápido"
-                                className="flex-1 sm:flex-initial min-h-[40px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 cursor-pointer"
+                                className="flex-1 sm:flex-initial min-h-[40px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 hover:border-zinc-950 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                               >
                                 <UserCheck className="h-3.5 w-3.5 text-zinc-700" />
-                                <span>Check-in</span>
+                                <span>{checkingInMemberId === m.id ? 'Registrando...' : 'Check-in'}</span>
                               </button>
                             )}
                             <button

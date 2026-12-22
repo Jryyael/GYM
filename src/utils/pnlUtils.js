@@ -1,4 +1,5 @@
 import { toISODate } from './memberEnrich';
+import { roundMoney } from './storage';
 import { ensureValidUuid } from '../services/syncEngine';
 
 export const PNL_EXPENSE_CATEGORY_ITEMS = [
@@ -139,11 +140,14 @@ export function computeIncomeBreakdownForPeriod({
     }
   });
 
-  const totalIncome = membresias + visitas + inventario;
+  const roundedMembresias = roundMoney(membresias);
+  const roundedVisitas = roundMoney(visitas);
+  const roundedInventario = roundMoney(inventario);
+  const totalIncome = roundMoney(roundedMembresias + roundedVisitas + roundedInventario);
   return {
-    membresias,
-    visitas,
-    inventario,
+    membresias: roundedMembresias,
+    visitas: roundedVisitas,
+    inventario: roundedInventario,
     totalIncome,
   };
 }
@@ -179,10 +183,10 @@ export function computeOperatingExpensesForPeriod({
     const amt = Math.max(0, Number(exp.amount ?? exp.montoMXN) || 0);
     const cat = normalizePnlExpenseCategory(exp.category || exp.categoria);
     const pm = normalizeExpensePaymentMethod(exp.payment_method || exp.metodo);
-    byCategory[cat] = (byCategory[cat] || 0) + amt;
-    totalExpenses += amt;
-    if (pm === 'transferencia') transferExpenses += amt;
-    else cashDrawerExpenses += amt;
+    byCategory[cat] = roundMoney((byCategory[cat] || 0) + amt);
+    totalExpenses = roundMoney(totalExpenses + amt);
+    if (pm === 'transferencia') transferExpenses = roundMoney(transferExpenses + amt);
+    else cashDrawerExpenses = roundMoney(cashDrawerExpenses + amt);
   }
 
   return {
@@ -212,10 +216,10 @@ export function computePnlStatement({
     periodKey,
   });
 
-  const netProfit = income.totalIncome - expenses.totalExpenses;
+  const netProfit = roundMoney(income.totalIncome - expenses.totalExpenses);
   const netMarginPct =
     income.totalIncome > 0
-      ? (netProfit / income.totalIncome) * 100
+      ? roundMoney((netProfit / income.totalIncome) * 100)
       : expenses.totalExpenses > 0
       ? -100
       : 0;

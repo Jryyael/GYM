@@ -1661,6 +1661,10 @@ export async function clearAllLocalBrowserCache(gymId = 'default', options = {})
   await purgeAllIndexedDBData();
 }
 
+export function roundMoney(amount) {
+  return Math.round((Number(amount) || 0) * 100) / 100;
+}
+
 export function formatMXN(amount) {
   const value = Number(amount) || 0;
   return new Intl.NumberFormat('es-MX', {

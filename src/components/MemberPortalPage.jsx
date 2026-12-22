@@ -5725,9 +5725,9 @@ export default function MemberPortalPage({
             };
           })
           .filter((alt) => {
-            if (!alt.name) return false;
+            if (!alt?.name) return false;
             const idLow = String(alt.id || '').trim().toLowerCase();
-            const nameLow = alt.name.toLowerCase();
+            const nameLow = (alt?.name || '').toLowerCase();
             return !rejectedSet.has(idLow) && !rejectedSet.has(nameLow);
           });
         setSwapRpcAlternatives({
@@ -12638,7 +12638,7 @@ export default function MemberPortalPage({
                             fontSize="9"
                             fontFamily="monospace"
                           >
-                            {coords[0].dateStr.slice(5)}
+                            {coords[0]?.dateStr?.slice(5) || ''}
                           </text>
                         )}
                         {coords.length >= 2 && lastCoord && (
@@ -12650,7 +12650,7 @@ export default function MemberPortalPage({
                             fontSize="9"
                             fontFamily="monospace"
                           >
-                            {lastCoord.dateStr.slice(5)}
+                            {lastCoord?.dateStr?.slice(5) || ''}
                           </text>
                         )}
                       </svg>
