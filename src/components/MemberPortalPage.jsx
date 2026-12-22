@@ -1192,6 +1192,7 @@ export default function MemberPortalPage({
     splitDayName: '',
     slots: null,
   });
+  const [rpcAutoRoutineResolvedKey, setRpcAutoRoutineResolvedKey] = useState('');
   const rpcAutoRequestedRef = useRef('');
   const rpcSyncedSlotsSignatureRef = useRef(new Set());
   const [selectedMemberRoutineId, setSelectedMemberRoutineId] = useState('');
@@ -1850,6 +1851,7 @@ export default function MemberPortalPage({
         document.addEventListener('visibilitychange', handleVisibilityChange);
       }
 
+      setCloudRoutinesLoaded(false);
       setIsLoadingPortalData((prev) => prev || !remoteMember);
 
       fetchLiveMemberPortalSnapshot({
@@ -1900,10 +1902,13 @@ export default function MemberPortalPage({
               const sanitized = sanitizeMemberForClientPortal(enrichMember(freshMe));
               setRemoteMember(sanitized);
             }
+          } else {
+            setCloudRoutinesLoaded(true);
           }
         })
         .catch(() => {
           // Mantener intento limpio sin inyectar datos ficticios
+          if (active) setCloudRoutinesLoaded(true);
         })
         .finally(() => {
           if (active) setIsLoadingPortalData(false);
@@ -5425,12 +5430,29 @@ export default function MemberPortalPage({
   const doneCount = activeExercises.filter(
     (ex, idx) => getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho'
   ).length;
+  const isOnlineForRoutine =
+    !isOfflineEffective && (typeof navigator === 'undefined' || navigator.onLine !== false);
+  const hasManualRoutineFallback = Boolean(
+    Array.isArray(rawMember?.rutinaManual?.bloques) && rawMember.rutinaManual.bloques.length > 0
+  );
+  const todayRoutineTargetKey = member?.id ? `${member.id}:${todayISO}` : '';
+  const isTodayRoutineHydrating = Boolean(
+    hasCloudPortal &&
+      isOnlineForRoutine &&
+      member?.id &&
+      (!cloudRoutinesLoaded ||
+        (!personalCoachRoutine &&
+          !hasManualRoutineFallback &&
+          !hasLiveAutoRpcData &&
+          rpcAutoRoutineResolvedKey !== todayRoutineTargetKey))
+  );
 
   // Capa 1: Generación automática diaria desde Motor Vivo de 3 Capas (`rpc_generate_daily_routine`)
   useEffect(() => {
     if (!hasCloudPortal || !member?.id || isLoadingPortalData || !cloudRoutinesLoaded) {
       return undefined;
     }
+    const targetKey = `${member.id}:${todayISO}`;
     const hasManualFallback = Boolean(
       Array.isArray(rawMember?.rutinaManual?.bloques) && rawMember.rutinaManual.bloques.length > 0
     );
@@ -5448,9 +5470,9 @@ export default function MemberPortalPage({
       athleticProfile.injuryZone,
       athleticProfile.injurySeverity,
     ].join('|');
-    const reqKey = `${member.id}:${todayISO}:${profileSignature}`;
+    const reqKey = `${targetKey}:${profileSignature}`;
     if (rpcAutoRequestedRef.current === reqKey) return undefined;
-    const prevPrefix = `${member.id}:${todayISO}:`;
+    const prevPrefix = `${targetKey}:`;
     const isProfileChangeRegen =
       typeof rpcAutoRequestedRef.current === 'string' &&
       rpcAutoRequestedRef.current.startsWith(prevPrefix);
@@ -5517,7 +5539,12 @@ export default function MemberPortalPage({
           slots: mappedSlots,
         });
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) {
+          setRpcAutoRoutineResolvedKey(targetKey);
+        }
+      });
 
     return () => {
       active = false;
@@ -7425,20 +7452,40 @@ export default function MemberPortalPage({
                     <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-400">
                       ENTRENAMIENTO DE HOY · {todayReadable}
                     </div>
-                    <h1 className="text-[26px] sm:text-[30px] font-black tracking-tight text-white leading-[1.08]">
-                      {heroFocusTitle}
-                    </h1>
-                    <p className="text-xs font-medium text-zinc-400/90">{heroProgressText}</p>
+                    {isTodayRoutineHydrating ? (
+                      <div
+                        className="space-y-2.5 pt-1 animate-pulse"
+                        aria-busy="true"
+                        aria-label="Cargando entrenamiento de hoy"
+                      >
+                        <div className="h-8 sm:h-9 w-56 max-w-[85%] rounded-lg bg-white/10" />
+                        <div className="h-3.5 w-40 rounded-lg bg-white/10" />
+                      </div>
+                    ) : (
+                      <>
+                        <h1 className="text-[26px] sm:text-[30px] font-black tracking-tight text-white leading-[1.08]">
+                          {heroFocusTitle}
+                        </h1>
+                        <p className="text-xs font-medium text-zinc-400/90">{heroProgressText}</p>
+                      </>
+                    )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('rutinas')}
-                    className="relative w-full rounded-full bg-white text-zinc-950 font-bold py-3.5 text-sm tracking-tight active:scale-[0.98] transition-transform inline-flex items-center justify-center gap-2 hover:bg-zinc-100 shadow-lg cursor-pointer"
-                  >
-                    <span>Mi entrenamiento</span>
-                    <ArrowRight className="h-4 w-4 shrink-0" />
-                  </button>
+                  {isTodayRoutineHydrating ? (
+                    <div
+                      aria-hidden="true"
+                      className="relative w-full h-12 rounded-full bg-white/10 animate-pulse"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('rutinas')}
+                      className="relative w-full rounded-full bg-white text-zinc-950 font-bold py-3.5 text-sm tracking-tight active:scale-[0.98] transition-transform inline-flex items-center justify-center gap-2 hover:bg-zinc-100 shadow-lg cursor-pointer"
+                    >
+                      <span>Mi entrenamiento</span>
+                      <ArrowRight className="h-4 w-4 shrink-0" />
+                    </button>
+                  )}
                 </section>
               );
             })()}
