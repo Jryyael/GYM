@@ -6118,6 +6118,25 @@ export default function MemberPortalPage({
               {isLoggingIn ? 'Verificando...' : 'Entrar a mi portal'}
             </button>
           </form>
+
+          <a
+            href={tenantSlug && tenantSlug !== 'default' ? `/gym/${tenantSlug}/registro` : '/registro'}
+            onClick={(e) => {
+              e.preventDefault();
+              const targetPath =
+                tenantSlug && tenantSlug !== 'default'
+                  ? `/gym/${tenantSlug}/registro`
+                  : '/registro';
+              if (typeof window !== 'undefined' && window.history?.pushState) {
+                window.history.pushState({}, '', targetPath);
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }
+            }}
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-2xl border border-zinc-800 bg-[#141417] px-4 py-3 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-white transition text-center"
+          >
+            <span>¿Eres nuevo o ya entrenas aquí?</span>
+            <span className="text-[#DC2626] font-black">Pre-regístrate →</span>
+          </a>
         </div>
         <footer className="text-center text-xs font-mono text-zinc-500 pt-4">
           {effectiveGymName} · {effectiveGymSlogan}

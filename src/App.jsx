@@ -27,6 +27,10 @@ const MemberPortalPage = lazyWithRetry(
   () => import('./components/MemberPortalPage'),
   'member-portal'
 );
+const MemberPreregistrationPage = lazyWithRetry(
+  () => import('./components/MemberPreregistrationPage'),
+  'member-preregistration'
+);
 const JriCommandPage = lazyWithRetry(
   () => import('./components/JriCommandPage'),
   'jri-command'
@@ -215,6 +219,7 @@ import {
   fetchGymResetEpochFromCloud,
   fetchGymSchedulesFromCloud,
   fetchMembershipPlansFromCloud,
+  fetchPendingPreregistrationsFromCloud,
   fetchStreakRoulettesFromCloud,
   finalizeStreakRouletteSpinInCloud,
   flushOfflineQueueToSupabase,
@@ -239,9 +244,11 @@ import {
   saveMemberFingerprintToCloud,
   spinStreakRouletteInCloud,
   subscribeRealtimeGym,
+  subscribeRealtimePreregistrations,
   syncGymStateToCloud,
   updateMemberPhoneInCloud,
   updateMemberProfileInCloud,
+  updatePreregistrationStatusInCloud,
   upsertAuditEventToCloud,
   upsertCoachInCloud,
   upsertGymExpenseInCloud,
@@ -342,7 +349,7 @@ export default function App() {
   const [staffSession, setStaffSession] = useState(() => loadStaffSession());
   const [authReady, setAuthReady] = useState(false);
   const [gymState, setGymState] = useState(() => {
-    if (initialRoute.mode === 'portal') {
+    if (initialRoute.mode === 'portal' || initialRoute.mode === 'registro') {
       purgeLegacyMobilePortalCache();
       return createEmptyMobilePortalState(initialRoute.gymSlug || DEFAULT_GYM_ID);
     }
@@ -379,7 +386,7 @@ export default function App() {
       typeof updaterOrNext === 'function' ? updaterOrNext(current) : updaterOrNext;
     if (!next) return current;
     gymStateRef.current = next;
-    if (initialRoute.mode !== 'portal') {
+    if (initialRoute.mode !== 'portal' && initialRoute.mode !== 'registro') {
       saveGymState(next);
       broadcastMonitorUpdate();
     }
@@ -391,7 +398,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('membresias');
   const [monitorMode, setMonitorMode] = useState(isMonitorQuery);
   const [portalMode, setPortalMode] = useState(initialRoute.mode === 'portal');
+  const [registroMode, setRegistroMode] = useState(initialRoute.mode === 'registro');
   const [coachMode, setCoachMode] = useState(initialRoute.mode === 'coach');
+  const [pendingPreregistrations, setPendingPreregistrations] = useState([]);
   const [loginRouteMode, setLoginRouteMode] = useState(Boolean(initialRoute.loginOnly));
   const [adminMasterRouteMode, setAdminMasterRouteMode] = useState(false);
   const [jriCommandMode, setJriCommandMode] = useState(initialRoute.mode === 'superadmin');
@@ -501,6 +510,7 @@ export default function App() {
   const [bootEpochChecked, setBootEpochChecked] = useState(
     () =>
       initialRoute.mode === 'portal' ||
+      initialRoute.mode === 'registro' ||
       initialRoute.mode === 'superadmin' ||
       !isSupabaseConfigured()
   );
@@ -854,13 +864,13 @@ export default function App() {
   }, [activeTab, isMemberRoleActive, isAdmin, canViewCharts, canReception, canEditCoach, isManagerAdmin]);
 
   useEffect(() => {
-    if (portalMode) {
+    if (portalMode || registroMode) {
       setApiUserRole('socio', portalSession?.nombre || 'Socio', false);
       setMonitorMode(false);
       return;
     }
     setApiUserRole(activeUser?.rol || 'Admin', activeUser?.nombre, canEditCoach);
-  }, [portalMode, portalSession?.nombre, activeUser?.rol, activeUser?.nombre, canEditCoach]);
+  }, [portalMode, registroMode, portalSession?.nombre, activeUser?.rol, activeUser?.nombre, canEditCoach]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -869,6 +879,7 @@ export default function App() {
       if (nextRoute.mode === 'superadmin') {
         setJriCommandMode(true);
         setPortalMode(false);
+        setRegistroMode(false);
         setLoginRouteMode(false);
         setAdminMasterRouteMode(false);
         setActiveTenantSlug('default');
@@ -877,15 +888,26 @@ export default function App() {
       } else if (nextRoute.mode === 'portal') {
         setJriCommandMode(false);
         setPortalMode(true);
+        setRegistroMode(false);
         setMonitorMode(false);
         setSplashDisplay(null);
         setLoginRouteMode(false);
         setAdminMasterRouteMode(false);
         setActiveTenantSlug(nextRoute.gymSlug || 'default');
         setPortalSession((prev) => loadPortalSession() || prev);
+      } else if (nextRoute.mode === 'registro') {
+        setJriCommandMode(false);
+        setPortalMode(false);
+        setRegistroMode(true);
+        setMonitorMode(false);
+        setSplashDisplay(null);
+        setLoginRouteMode(false);
+        setAdminMasterRouteMode(false);
+        setActiveTenantSlug(nextRoute.gymSlug || 'default');
       } else {
         setJriCommandMode(false);
         setPortalMode(false);
+        setRegistroMode(false);
         setLoginRouteMode(Boolean(nextRoute.loginOnly));
         setAdminMasterRouteMode(false);
         setActiveTenantSlug(nextRoute.gymSlug || 'default');
@@ -1498,7 +1520,7 @@ export default function App() {
 
   // Paso 1 estricto al arrancar: verificar reset_epoch en public.gyms.hardware_config ANTES de vaciar syncQueue o hidratar IndexedDB
   useEffect(() => {
-    if (portalMode || jriCommandMode || !tenantLookupDone || tenantNotFound) {
+    if (portalMode || registroMode || jriCommandMode || !tenantLookupDone || tenantNotFound) {
       return undefined;
     }
     if (isOfflineEffective || !isSupabaseConfigured() || !navigatorOnline) {
@@ -1539,7 +1561,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [portalMode, jriCommandMode, tenantLookupDone, tenantNotFound, activeGymId, isOfflineEffective, navigatorOnline, commitGymState]);
+  }, [portalMode, registroMode, jriCommandMode, tenantLookupDone, tenantNotFound, activeGymId, isOfflineEffective, navigatorOnline, commitGymState]);
 
   // Flush queued items immediately when online (solo DESPUÉS de validar reset_epoch)
   useEffect(() => {
@@ -1561,7 +1583,7 @@ export default function App() {
 
   // Real-time cloud pull on boot + Supabase Realtime subscription (PC recepción/admin; /mi-gym usa su propio canal 100% cloud)
   useEffect(() => {
-    if (!bootEpochChecked || portalMode || jriCommandMode || isOfflineEffective || !isSupabaseConfigured() || !tenantLookupDone || tenantNotFound) {
+    if (!bootEpochChecked || portalMode || registroMode || jriCommandMode || isOfflineEffective || !isSupabaseConfigured() || !tenantLookupDone || tenantNotFound) {
       return undefined;
     }
     let active = true;
@@ -1784,7 +1806,40 @@ export default function App() {
       active = false;
       unsubRealtime();
     };
-  }, [bootEpochChecked, portalMode, activeGymId, activeTenantSlug, jriCommandMode, tenantLookupDone, tenantNotFound, isOfflineEffective, commitGymState, mergeCloudDataIntoState]);
+  }, [bootEpochChecked, portalMode, registroMode, activeGymId, activeTenantSlug, jriCommandMode, tenantLookupDone, tenantNotFound, isOfflineEffective, commitGymState, mergeCloudDataIntoState]);
+
+  // Carga inicial + suscripción Realtime de pre-registros de socios (member_preregistrations) en /admin
+  useEffect(() => {
+    if (
+      !bootEpochChecked ||
+      portalMode ||
+      registroMode ||
+      coachMode ||
+      jriCommandMode ||
+      isOfflineEffective ||
+      !isSupabaseConfigured() ||
+      !tenantLookupDone ||
+      tenantNotFound
+    ) {
+      return undefined;
+    }
+    let active = true;
+    const loadPending = () => {
+      fetchPendingPreregistrationsFromCloud(activeGymId).then((res) => {
+        if (active && res?.ok && Array.isArray(res.preregistrations)) {
+          setPendingPreregistrations(res.preregistrations);
+        }
+      });
+    };
+    loadPending();
+    const unsubPrereg = subscribeRealtimePreregistrations(activeGymId, () => {
+      loadPending();
+    });
+    return () => {
+      active = false;
+      unsubPrereg();
+    };
+  }, [bootEpochChecked, portalMode, registroMode, coachMode, jriCommandMode, isOfflineEffective, tenantLookupDone, tenantNotFound, activeGymId]);
 
   // Listen to enrollment-active event so verification pauses cleanly during 4-touch enrollment
   useEffect(() => {
@@ -1798,7 +1853,7 @@ export default function App() {
 
   // Poll local hardware bridge status (or subscribe to native WebView2 HARDWARE_STATUS heartbeat)
   useEffect(() => {
-    if (!canUseHardwareBridge || monitorMode || portalMode || coachMode || jriCommandMode) {
+    if (!canUseHardwareBridge || monitorMode || portalMode || registroMode || coachMode || jriCommandMode) {
       setBridgeStatus(null);
       setNativeHardwareStatus(null);
       return undefined;
@@ -4946,7 +5001,7 @@ export default function App() {
         }
       }
     }
-    return Boolean(ok);
+    return ok ? { ok: true, member: (ok.members || []).find((m) => String(m.id) === String(directSavedMember?.id || payload.id || '')) || directSavedMember || null } : false;
   };
 
   /** Agrega un producto escaneado al ticket activo y salta directo a Caja -> Inventario / Mostrador. */
@@ -5319,6 +5374,24 @@ export default function App() {
     );
   }
 
+  if (registroMode) {
+    return (
+      <ErrorBoundary
+        sectionName="Pre-registro de Socios"
+        compact={false}
+        resetKey={activeTenantSlug || 'registro'}
+      >
+        <Suspense fallback={<ViewSuspenseFallback />}>
+          <MemberPreregistrationPage
+            gymState={gymState}
+            tenantSlug={activeTenantSlug}
+            theme={theme}
+          />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
   if (portalMode) {
     return (
       <ErrorBoundary
@@ -5644,6 +5717,21 @@ export default function App() {
             shiftHistory={scopedShiftHistory}
             auditTrail={gymState.auditTrail}
             paymentNotices={scopedPaymentNotices}
+            pendingPreregistrations={pendingPreregistrations}
+            onUpdatePreregistrationStatus={async (preregId, nextStatus) => {
+              const res = await updatePreregistrationStatusInCloud(preregId, nextStatus, activeGymId);
+              if (res?.ok) {
+                setPendingPreregistrations((prev) =>
+                  (prev || []).filter((item) => String(item.id) !== String(preregId))
+                );
+              } else {
+                showToast({
+                  message: res?.message || 'No se pudo actualizar el pre-registro.',
+                  variant: 'error',
+                });
+              }
+              return res;
+            }}
             accessLogs={scopedAccessLogs}
             frequencyRequests={scopedFrequencyRequests}
             onResolveFrequencyRequest={handleResolveFrequencyRequest}

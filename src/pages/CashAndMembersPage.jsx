@@ -108,6 +108,8 @@ export default function CashAndMembersPage({
   shiftHistory = [],
   auditTrail = [],
   paymentNotices = [],
+  pendingPreregistrations = [],
+  onUpdatePreregistrationStatus,
   accessLogs = [],
   frequencyRequests = [],
   gymConfig,
@@ -231,6 +233,9 @@ export default function CashAndMembersPage({
   const [isConfirmingBulkNotices, setIsConfirmingBulkNotices] = useState(false);
   const [checkingInMemberId, setCheckingInMemberId] = useState(null);
   const checkingInTimerRef = React.useRef(null);
+  const [preregExpiryDrafts, setPreregExpiryDrafts] = useState({});
+  const [preregBusyId, setPreregBusyId] = useState('');
+  const [detailAutoOpenFingerprint, setDetailAutoOpenFingerprint] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -1442,6 +1447,25 @@ export default function CashAndMembersPage({
                   <span>(0)</span>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => setMainLeftTab('preregistros')}
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  mainLeftTab === 'preregistros'
+                    ? 'bg-[#E10600] text-white shadow-xs'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>Pre-registros</span>
+                {pendingPreregistrations.length > 0 ? (
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 font-mono text-[10px] font-extrabold text-[#E10600]">
+                    {pendingPreregistrations.length}
+                  </span>
+                ) : (
+                  <span>(0)</span>
+                )}
+              </button>
             </div>
           </div>
 
@@ -1449,6 +1473,218 @@ export default function CashAndMembersPage({
             renderPaymentNoticesList()
           ) : mainLeftTab === 'coach_requests' ? (
             renderCoachRequestsInbox()
+          ) : mainLeftTab === 'preregistros' ? (
+            <div className="space-y-2.5">
+              {pendingPreregistrations.length === 0 ? (
+                <div className="rounded-xl border border-zinc-200 bg-slate-50 py-8 text-center text-xs text-zinc-500">
+                  No hay pre-registros pendientes por aprobar.
+                </div>
+              ) : (
+                pendingPreregistrations.map((req) => {
+                  const matchedPlan =
+                    activeMembershipPlans.find(
+                      (p) =>
+                        p.name.toLowerCase() === String(req.modalidad || '').toLowerCase() ||
+                        String(p.id || '').toLowerCase() === String(req.plan_id || '').toLowerCase()
+                    ) || activeMembershipPlans[0];
+                  const planName = matchedPlan?.name || req.modalidad || 'Mensualidad';
+                  const planPrice =
+                    Number(matchedPlan?.price ?? planPrices[planName] ?? 750) || 750;
+                  const planDays = Number(matchedPlan?.duration_days) || 30;
+                  const todayISO = toISODate();
+                  const expiryDraft =
+                    preregExpiryDrafts[req.id] !== undefined
+                      ? preregExpiryDrafts[req.id]
+                      : req.claimed_expiry_date || todayISO;
+                  const isBusy = preregBusyId === req.id;
+
+                  const createUuid = () => {
+                    try {
+                      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+                        return crypto.randomUUID();
+                      }
+                    } catch {}
+                    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+                      const r = Math.floor(Math.random() * 16);
+                      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+                      return v.toString(16);
+                    });
+                  };
+
+                  const handleApprovePay = async () => {
+                    if (isBusy) return;
+                    setPreregBusyId(req.id);
+                    try {
+                      const memberId = createUuid();
+                      const res = await onSaveMember?.({
+                        id: memberId,
+                        isNewMember: true,
+                        nombre: req.nombre,
+                        telefono: req.telefono,
+                        sexo: req.sexo === 'mujer' ? 'mujer' : 'hombre',
+                        gender: req.sexo === 'mujer' ? 'mujer' : 'hombre',
+                        fotoUrl: req.fotoUrl || '',
+                        fechaNacimiento: req.fechaNacimiento || undefined,
+                        notasRecomendacion: req.notes || '',
+                        feeType: planName,
+                        durationDays: planDays,
+                        amount: planPrice,
+                        method: 'Efectivo',
+                        cobrarAhora: true,
+                      });
+                      if (res !== false && res?.ok !== false) {
+                        await onUpdatePreregistrationStatus?.(req.id, 'approved');
+                      }
+                    } finally {
+                      setPreregBusyId('');
+                    }
+                  };
+
+                  const handleApproveNoPay = async () => {
+                    if (isBusy) return;
+                    const cleanDate = String(expiryDraft || '').trim().slice(0, 10);
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return;
+                    setPreregBusyId(req.id);
+                    try {
+                      const memberId = createUuid();
+                      const res = await onSaveMember?.({
+                        id: memberId,
+                        isNewMember: true,
+                        nombre: req.nombre,
+                        telefono: req.telefono,
+                        sexo: req.sexo === 'mujer' ? 'mujer' : 'hombre',
+                        gender: req.sexo === 'mujer' ? 'mujer' : 'hombre',
+                        fotoUrl: req.fotoUrl || '',
+                        fechaNacimiento: req.fechaNacimiento || undefined,
+                        notasRecomendacion: req.notes || '',
+                        feeType: planName,
+                        durationDays: planDays,
+                        amount: planPrice,
+                        fechaVencimiento: cleanDate,
+                        expiry_date: cleanDate,
+                        cobrarAhora: false,
+                      });
+                      if (res !== false && res?.ok !== false) {
+                        await onUpdatePreregistrationStatus?.(req.id, 'approved');
+                        const createdId = res?.member?.id || memberId;
+                        setMainLeftTab('socios');
+                        setDetailAutoOpenFingerprint(true);
+                        setDetailMemberId(createdId);
+                      }
+                    } finally {
+                      setPreregBusyId('');
+                    }
+                  };
+
+                  const handleReject = async () => {
+                    if (isBusy) return;
+                    setPreregBusyId(req.id);
+                    try {
+                      await onUpdatePreregistrationStatus?.(req.id, 'rejected');
+                    } finally {
+                      setPreregBusyId('');
+                    }
+                  };
+
+                  return (
+                    <div
+                      key={req.id}
+                      className="rounded-xl border border-zinc-200 bg-white p-3.5 shadow-xs space-y-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <SafeImage
+                            src={req.fotoUrl}
+                            fallbackLabel={req.nombre}
+                            className="h-10 w-10 rounded-full shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-sm text-zinc-900 truncate">
+                                {req.nombre}
+                              </span>
+                              <span
+                                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                  req.registration_type === 'migrated'
+                                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                    : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                }`}
+                              >
+                                {req.registration_type === 'migrated'
+                                  ? `Migración · dice vencer ${req.claimed_expiry_date || 'sin fecha'}`
+                                  : 'Nuevo'}
+                              </span>
+                            </div>
+                            <div className="text-xs text-zinc-600 flex flex-wrap items-center gap-x-2">
+                              <span className="font-mono font-semibold">{req.telefono}</span>
+                              <span>·</span>
+                              <span className="font-semibold text-zinc-800">
+                                {planName} ({formatMXN(planPrice)})
+                              </span>
+                              {req.notes && (
+                                <>
+                                  <span>·</span>
+                                  <span className="italic text-zinc-500">{req.notes}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-end justify-between gap-2 pt-2 border-t border-zinc-100">
+                        <div className="flex items-center gap-2">
+                          <label className="text-[11px] font-bold text-zinc-600 whitespace-nowrap">
+                            Vence real:
+                          </label>
+                          <input
+                            type="date"
+                            value={expiryDraft}
+                            onChange={(e) =>
+                              setPreregExpiryDrafts((prev) => ({
+                                ...prev,
+                                [req.id]: e.target.value,
+                              }))
+                            }
+                            className="rounded-lg border border-zinc-300 bg-white px-2 py-1 text-xs font-mono text-zinc-900"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={handleApprovePay}
+                            className="whitespace-nowrap inline-flex items-center gap-1 rounded-lg bg-[#E10600] px-2.5 py-1.5 text-xs font-black text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                          >
+                            <CreditCard className="h-3.5 w-3.5" />
+                            <span>Aprobar y Cobrar</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy || !/^\d{4}-\d{2}-\d{2}$/.test(String(expiryDraft || '').slice(0, 10))}
+                            onClick={handleApproveNoPay}
+                            className="whitespace-nowrap inline-flex items-center gap-1 rounded-lg bg-zinc-950 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <UserCheck className="h-3.5 w-3.5" />
+                            <span>Aprobar sin cobrar</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={handleReject}
+                            className="whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-bold text-zinc-700 hover:border-red-500 hover:text-red-700 disabled:opacity-50 cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            <span>Rechazar</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           ) : (
             <>
               <div className="relative">
@@ -2410,21 +2646,28 @@ export default function CashAndMembersPage({
           existingMembers={members}
           theme={theme}
           isAdmin={isAdmin}
-          onClose={() => setDetailMemberId(null)}
+          autoOpenFingerprint={detailAutoOpenFingerprint}
+          onClose={() => {
+            setDetailAutoOpenFingerprint(false);
+            setDetailMemberId(null);
+          }}
           onSavePlanOrGoal={(patch) => onSaveMember(patch)}
           onRegisterFingerprint={onRegisterFingerprint}
           onProbeUsb={onProbeUsb}
           onEditFullProfile={(m) => {
+            setDetailAutoOpenFingerprint(false);
             setDetailMemberId(null);
             setEditingMember(m);
             setShowMemberModal(true);
           }}
           onQuickCharge={(m) => {
+            setDetailAutoOpenFingerprint(false);
             setDetailMemberId(null);
             sendMemberDirectlyToCaja(m);
           }}
           onDeleteMember={(id) => {
             onDeleteMember?.(id);
+            setDetailAutoOpenFingerprint(false);
             setDetailMemberId(null);
           }}
         />

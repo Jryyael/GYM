@@ -775,6 +775,11 @@ export function saveMemberProfile(state, payload) {
     }
   }
 
+  const rawCustomExpiry = String(payload.fechaVencimiento || payload.expiry_date || '')
+    .trim()
+    .slice(0, 10);
+  const customExpiryISO = /^\d{4}-\d{2}-\d{2}$/.test(rawCustomExpiry) ? rawCustomExpiry : '';
+
   const newMember = {
     id: newId,
     gym_id: gymId,
@@ -809,7 +814,8 @@ export function saveMemberProfile(state, payload) {
     fechaInicioGym: today,
     fechaVencimiento: cobrarAhora
       ? computeMembershipExpiryISO(today, feeType, payload.durationDays || null, state.gymConfig?.membershipPlans)
-      : addDaysISO(today, -1),
+      : customExpiryISO || addDaysISO(today, -1),
+    ...(customExpiryISO && !cobrarAhora ? { expiry_date: customExpiryISO } : {}),
     ultimoPagoFecha: cobrarAhora ? today : null,
     renovacionesTotales: cobrarAhora ? 1 : 0,
     ultimaVisita: 'Recién registrado',

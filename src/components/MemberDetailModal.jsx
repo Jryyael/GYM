@@ -59,6 +59,7 @@ export default function MemberDetailModal({
   onEditFullProfile,
   onQuickCharge,
   onDeleteMember,
+  autoOpenFingerprint = false,
 }) {
   const [objetivo, setObjetivo] = useState(member?.objetivo || 'Ganar masa muscular');
   const [sexo, setSexo] = useState(member?.sexo === 'mujer' ? 'mujer' : 'hombre');
@@ -70,7 +71,7 @@ export default function MemberDetailModal({
   );
   const [isSaving, setIsSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [showFingerprintCapture, setShowFingerprintCapture] = useState(false);
+  const [showFingerprintCapture, setShowFingerprintCapture] = useState(Boolean(autoOpenFingerprint));
   const [showMonthlyRoutineText, setShowMonthlyRoutineText] = useState(false);
   const [copiedRoutineText, setCopiedRoutineText] = useState(false);
 

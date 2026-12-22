@@ -210,39 +210,76 @@ const LEGACY_PLAN_ID_MAP = {
 export function normalizeMembershipPlans(rawPlans = null, preciosPlanes = null) {
   const arr = Array.isArray(rawPlans) ? rawPlans : [];
   const priceMap = preciosPlanes && typeof preciosPlanes === 'object' ? preciosPlanes : {};
-  const byId = new Map();
-  const byName = new Map();
-  for (const p of arr) {
-    if (!p || typeof p !== 'object') continue;
-    if (p.active === false || p.is_active === false) continue;
-    const rawId = String(p.id || '').trim().toLowerCase();
-    const canonicalId = LEGACY_PLAN_ID_MAP[rawId] || rawId;
-    if (canonicalId) byId.set(canonicalId, p);
-    if (p.name) byName.set(String(p.name).trim().toLowerCase(), p);
+  const activeRows = arr.filter(
+    (p) => p && typeof p === 'object' && p.active !== false && p.is_active !== false
+  );
+
+  if (activeRows.length > 0) {
+    const normalized = [];
+    const seenKeys = new Set();
+    activeRows.forEach((p, idx) => {
+      const rawId = String(p.id || '').trim();
+      const lowId = rawId.toLowerCase();
+      const canonicalId = LEGACY_PLAN_ID_MAP[lowId] || rawId;
+      const resolvedName = String(p.name || p.nombre || canonicalId || `Plan ${idx + 1}`).trim();
+      const dedupeKey = String(canonicalId || resolvedName).toLowerCase();
+      if (!dedupeKey || seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
+
+      const fallbackDef = CANONICAL_PLANS_FALLBACK.find(
+        (d) =>
+          d.id === lowId ||
+          d.id === canonicalId.toLowerCase() ||
+          d.name.toLowerCase() === resolvedName.toLowerCase()
+      );
+      const overridePrice = priceMap[resolvedName] ?? priceMap[resolvedName.toLowerCase()];
+      const resolvedPrice = Number(p.price ?? p.precio ?? overridePrice ?? fallbackDef?.price);
+      const resolvedDays = Number(
+        p.duration_days ?? p.dias ?? fallbackDef?.duration_days ?? 30
+      );
+      const resolvedSort =
+        Number(p.sort_order ?? fallbackDef?.sort_order ?? idx + 1) || idx + 1;
+      const resolvedId =
+        canonicalId ||
+        resolvedName
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_|_$/g, '') ||
+        `plan_${idx + 1}`;
+
+      normalized.push({
+        id: resolvedId,
+        ...(p.gym_id ? { gym_id: p.gym_id } : {}),
+        name: resolvedName,
+        duration_days:
+          Number.isFinite(resolvedDays) && resolvedDays > 0 ? Math.round(resolvedDays) : 30,
+        price:
+          Number.isFinite(resolvedPrice) && resolvedPrice > 0
+            ? resolvedPrice
+            : fallbackDef?.price || 100,
+        sort_order: resolvedSort,
+        is_active: true,
+        active: true,
+      });
+    });
+    return normalized.sort((a, b) => a.sort_order - b.sort_order);
   }
-  const merged = CANONICAL_PLANS_FALLBACK.map((def) => {
-    const found = byId.get(def.id) || byName.get(def.name.toLowerCase());
+
+  return CANONICAL_PLANS_FALLBACK.map((def) => {
     const overridePrice = priceMap[def.name] ?? priceMap[def.name.toLowerCase()];
-    const resolvedPrice = Number(found?.price ?? overridePrice ?? def.price);
-    const resolvedDays = Number(found?.duration_days ?? def.duration_days);
-    const resolvedIdRaw = String(found?.id || '').trim();
-    const resolvedId =
-      resolvedIdRaw && !resolvedIdRaw.startsWith('plan-')
-        ? resolvedIdRaw
-        : LEGACY_PLAN_ID_MAP[resolvedIdRaw] || def.id;
-    const isAct = found ? found.active !== false && found.is_active !== false : true;
+    const resolvedPrice = Number(overridePrice ?? def.price);
     return {
-      id: resolvedId,
-      ...(found?.gym_id ? { gym_id: found.gym_id } : {}),
-      name: found?.name || def.name,
-      duration_days: Number.isFinite(resolvedDays) && resolvedDays > 0 ? Math.round(resolvedDays) : def.duration_days,
+      id: def.id,
+      name: def.name,
+      duration_days: def.duration_days,
       price: Number.isFinite(resolvedPrice) && resolvedPrice > 0 ? resolvedPrice : def.price,
-      sort_order: Number(found?.sort_order ?? def.sort_order) || def.sort_order,
-      is_active: isAct,
-      active: isAct,
+      sort_order: def.sort_order,
+      is_active: true,
+      active: true,
     };
-  });
-  return merged.sort((a, b) => a.sort_order - b.sort_order);
+  }).sort((a, b) => a.sort_order - b.sort_order);
 }
 
 export function buildPricesMapFromPlans(plans = []) {

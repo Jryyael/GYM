@@ -10873,3 +10873,249 @@ export async function fetchMemberExerciseHistoryFromCloud(
     return { ok: false, exerciseKey, history: [] };
   }
 }
+
+// ============================================================================
+// PRE-REGISTRO PÚBLICO DE SOCIOS (public.member_preregistrations)
+// ============================================================================
+
+export function hydratePreregistrationRow(row: Record<string, any> = {}) {
+  const rawType = String(row.registration_type || 'new').trim().toLowerCase();
+  const rawGender = String(row.gender ?? row.sexo ?? '').trim().toLowerCase();
+  const rawClaimed = String(row.claimed_expiry_date || '').trim();
+  const rawBirth = String(row.birth_date || row.birthdate || row.fecha_nacimiento || '').trim();
+  return {
+    id: String(row.id || ''),
+    gym_id: resolveCanonicalGymId(row.gym_id || 'default'),
+    nombre: String(row.name || row.full_name || row.nombre || 'Socio').trim(),
+    telefono: String(row.phone || row.telefono || '').trim(),
+    sexo: /mujer|femenin|fem|f/i.test(rawGender) ? 'mujer' : 'hombre',
+    gender: /mujer|femenin|fem|f/i.test(rawGender) ? 'mujer' : 'hombre',
+    fechaNacimiento: /^\d{4}-\d{2}-\d{2}/.test(rawBirth) ? rawBirth.slice(0, 10) : '',
+    birth_date: /^\d{4}-\d{2}-\d{2}/.test(rawBirth) ? rawBirth.slice(0, 10) : null,
+    fotoUrl: String(row.photo_url || row.foto_url || '').trim(),
+    photo_url: String(row.photo_url || row.foto_url || '').trim(),
+    modalidad: String(
+      row.plan_name || row.desired_plan || row.plan || row.modality || row.tarifaHabitual || 'Mensualidad'
+    ).trim(),
+    plan_id: String(row.plan_id || '').trim() || null,
+    registration_type: rawType === 'migrated' ? 'migrated' : 'new',
+    claimed_expiry_date: /^\d{4}-\d{2}-\d{2}/.test(rawClaimed) ? rawClaimed.slice(0, 10) : '',
+    notes: String(row.notes || row.note || row.notas || '').trim(),
+    status: String(row.status || 'pending').trim().toLowerCase(),
+    created_at: String(row.created_at || ''),
+    reviewed_at: String(row.reviewed_at || ''),
+  };
+}
+
+export async function submitMemberPreregistrationToCloud(
+  payload: Record<string, any> = {}
+): Promise<{
+  ok: boolean;
+  preregistration?: Record<string, any> | null;
+  errorCode?: string;
+  message: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorCode: 'NO_SUPABASE_CLIENT', message: 'Supabase no configurado.' };
+  }
+  const canonicalGymId = resolveCanonicalGymId(payload?.gym_id || payload?.gymId || 'default');
+  const cleanName = String(payload?.name || payload?.full_name || payload?.nombre || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cleanPhone = normalizePhone(payload?.phone || payload?.telefono || '');
+  if (!cleanName || cleanPhone.length < 10) {
+    return {
+      ok: false,
+      errorCode: 'INVALID_PREREG_INPUT',
+      message: 'Nombre completo y teléfono de 10 dígitos son obligatorios.',
+    };
+  }
+  const regType = payload?.registration_type === 'migrated' ? 'migrated' : 'new';
+  const rawClaimed = String(payload?.claimed_expiry_date || '').trim().slice(0, 10);
+  const claimedExpiry =
+    regType === 'migrated' && /^\d{4}-\d{2}-\d{2}$/.test(rawClaimed) ? rawClaimed : null;
+  const rawBirth = String(payload?.birth_date || payload?.fechaNacimiento || '').trim().slice(0, 10);
+  const birthDate = /^\d{4}-\d{2}-\d{2}$/.test(rawBirth) ? rawBirth : null;
+  const cleanGender =
+    String(payload?.gender || payload?.sexo || '').trim().toLowerCase() === 'mujer'
+      ? 'mujer'
+      : 'hombre';
+  const cleanPlan = String(
+    payload?.plan_name || payload?.desired_plan || payload?.plan || payload?.modalidad || 'Mensualidad'
+  ).trim();
+  const cleanNotes = String(payload?.notes || '').trim().slice(0, 400);
+  const cleanPhoto = String(payload?.photo_url || payload?.fotoUrl || '').trim();
+
+  const rowToInsert: Record<string, any> = {
+    id: ensureValidUuid(payload?.id),
+    gym_id: canonicalGymId,
+    name: cleanName,
+    phone: cleanPhone,
+    gender: cleanGender,
+    ...(birthDate ? { birth_date: birthDate } : {}),
+    ...(cleanPhoto ? { photo_url: cleanPhoto } : {}),
+    plan_name: cleanPlan,
+    ...(payload?.plan_id ? { plan_id: String(payload.plan_id).trim() } : {}),
+    registration_type: regType,
+    ...(claimedExpiry ? { claimed_expiry_date: claimedExpiry } : {}),
+    ...(cleanNotes ? { notes: cleanNotes } : {}),
+    status: 'pending',
+  };
+
+  try {
+    let workingRow: Record<string, any> = { ...rowToInsert };
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const { data, error } = await client
+        .from('member_preregistrations')
+        .insert(workingRow)
+        .select()
+        .single();
+
+      if (!error) {
+        return {
+          ok: true,
+          preregistration: hydratePreregistrationRow(data || workingRow),
+          message: 'Pre-registro enviado correctamente ✓',
+        };
+      }
+
+      const missingColMatch =
+        error.code === 'PGRST204' || error.code === '42703'
+          ? String(error.message || '').match(
+              /Could not find the '([^']+)' column|column "([^"]+)"/i
+            )
+          : null;
+      const missingCol = missingColMatch ? missingColMatch[1] || missingColMatch[2] : '';
+      if (missingCol && Object.prototype.hasOwnProperty.call(workingRow, missingCol)) {
+        const nextRow = { ...workingRow };
+        const droppedVal = nextRow[missingCol];
+        delete nextRow[missingCol];
+        if (missingCol === 'name' && !('full_name' in nextRow)) nextRow.full_name = droppedVal;
+        else if (missingCol === 'plan_name' && !('plan' in nextRow)) nextRow.plan = droppedVal;
+        else if (missingCol === 'plan' && !('desired_plan' in nextRow)) nextRow.desired_plan = droppedVal;
+        else if (missingCol === 'desired_plan' && !('modality' in nextRow)) nextRow.modality = droppedVal;
+        else if (missingCol === 'gender' && !('sexo' in nextRow)) nextRow.sexo = droppedVal;
+        else if (missingCol === 'phone' && !('telefono' in nextRow)) nextRow.telefono = droppedVal;
+        workingRow = nextRow;
+        continue;
+      }
+
+      return {
+        ok: false,
+        errorCode: error.code || 'PREREG_INSERT_ERROR',
+        message: error.message || 'No se pudo enviar tu pre-registro.',
+      };
+    }
+    return { ok: false, errorCode: 'PREREG_SCHEMA_MISMATCH', message: 'No se pudo guardar el pre-registro.' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      errorCode: err?.code || 'NETWORK_ERROR',
+      message: err instanceof Error ? err.message : 'Error de red enviando pre-registro.',
+    };
+  }
+}
+
+export async function fetchPendingPreregistrationsFromCloud(gymId = 'default'): Promise<{
+  ok: boolean;
+  preregistrations: Record<string, any>[];
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, preregistrations: [] };
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  try {
+    const { data, error } = await client
+      .from('member_preregistrations')
+      .select('*')
+      .eq('gym_id', canonicalGymId)
+      .eq('status', 'pending')
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (error) {
+      return { ok: false, preregistrations: [], message: error.message };
+    }
+    return {
+      ok: true,
+      preregistrations: (Array.isArray(data) ? data : []).map(hydratePreregistrationRow),
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      preregistrations: [],
+      message: err instanceof Error ? err.message : 'Error leyendo pre-registros.',
+    };
+  }
+}
+
+export async function updatePreregistrationStatusInCloud(
+  id: string,
+  status: 'approved' | 'rejected' | string,
+  gymId = 'default'
+): Promise<{ ok: boolean; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(id || '').trim();
+  const cleanStatus = status === 'rejected' ? 'rejected' : 'approved';
+  if (!client || !cleanId) return { ok: false, message: 'ID o cliente Supabase inválido.' };
+  const canonicalGymId = resolveCanonicalGymId(gymId);
+  const nowIso = new Date().toISOString();
+  try {
+    let { error } = await client
+      .from('member_preregistrations')
+      .update({ status: cleanStatus, reviewed_at: nowIso })
+      .eq('id', cleanId)
+      .eq('gym_id', canonicalGymId);
+    if (error && (error.code === 'PGRST204' || error.code === '42703') && /reviewed_at/i.test(error.message || '')) {
+      const retry = await client
+        .from('member_preregistrations')
+        .update({ status: cleanStatus })
+        .eq('id', cleanId)
+        .eq('gym_id', canonicalGymId);
+      error = retry.error;
+    }
+    if (error) return { ok: false, message: error.message };
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Error actualizando pre-registro.' };
+  }
+}
+
+export function subscribeRealtimePreregistrations(
+  gymId = 'default',
+  onChange?: (evt: { eventType: string; newRow: Record<string, any> | null; oldRow: Record<string, any> | null }) => void
+): () => void {
+  const client = getSupabaseClient();
+  if (!client || typeof onChange !== 'function') return () => {};
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  try {
+    const channel = client
+      .channel(`jso-prereg-${effectiveGymId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'member_preregistrations',
+          filter: `gym_id=eq.${effectiveGymId}`,
+        },
+        (payload: any) => {
+          onChange({
+            eventType: String(payload?.eventType || ''),
+            newRow: payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null,
+            oldRow: payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null,
+          });
+        }
+      )
+      .subscribe();
+    return () => {
+      try {
+        client.removeChannel(channel);
+      } catch {
+        // ignore channel cleanup
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}
