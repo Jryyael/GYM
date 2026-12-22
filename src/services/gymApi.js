@@ -513,10 +513,11 @@ export function saveMemberProfile(state, payload) {
   const today = toISODate();
   const nowIso = payload.updated_at || new Date().toISOString();
   const gymId = state.gymConfig?.gym_id || DEFAULT_GYM_ID;
+  const targetPayloadId = payload.id ? String(payload.id).trim() : '';
   const exists = Boolean(
     payload.isNewMember !== true &&
-      payload.id &&
-      state.members.some((m) => m.id === payload.id && (m.gym_id || DEFAULT_GYM_ID) === gymId)
+      targetPayloadId &&
+      state.members.some((m) => m && String(m.id) === targetPayloadId)
   );
 
   if (exists) {
@@ -539,9 +540,10 @@ export function saveMemberProfile(state, payload) {
       if (cleanPhone) {
         const dupPhone = state.members.find(
           (m) =>
-            (m.gym_id || DEFAULT_GYM_ID) === gymId &&
-            m.id !== payload.id &&
-            normalizarTelefono(m.telefono) === cleanPhone
+            m &&
+            String(m.id) !== targetPayloadId &&
+            normalizarTelefono(m.telefono) === cleanPhone &&
+            filterCollectionByGymId([m], gymId).length > 0
         );
         if (dupPhone) {
           throw new Error(
@@ -553,8 +555,17 @@ export function saveMemberProfile(state, payload) {
     }
 
     let updatedMemberRecord = null;
-    const nextMembers = state.members.map((m) => {
-      if (m.id !== payload.id) return m;
+    const seenUpdatedIds = new Set();
+    const nextMembers = [];
+    for (const m of state.members) {
+      if (!m?.id) continue;
+      const mId = String(m.id);
+      if (seenUpdatedIds.has(mId)) continue;
+      seenUpdatedIds.add(mId);
+      if (mId !== targetPayloadId) {
+        nextMembers.push(m);
+        continue;
+      }
       updatedMemberRecord = {
         ...m,
         nombre: cleanName,
@@ -693,8 +704,8 @@ export function saveMemberProfile(state, payload) {
             ? 'Activo'
             : m.estado || 'Activo',
       };
-      return updatedMemberRecord;
-    });
+      nextMembers.push(updatedMemberRecord);
+    }
 
     return {
       state: {
@@ -859,7 +870,10 @@ export function saveMemberProfile(state, payload) {
   return {
     state: {
       ...state,
-      members: [newMember, ...state.members],
+      members: [
+        newMember,
+        ...state.members.filter((m) => m && String(m.id) !== String(newId)),
+      ],
       renewals: nextRenewals,
       transactions: nextTransactions,
       auditTrail: appendAudit(state.auditTrail, {

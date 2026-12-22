@@ -1607,23 +1607,54 @@ export default function App() {
             removeMemberFromIndexedDB(activeGymId, deletedId);
           }
         } else if (table === 'members' && newRow?.id) {
-          const hydrated = hydrateMemberFromSupabaseRow(newRow);
-          commitGymState((prev) => {
-            const exists = (prev.members || []).some((m) => m.id === hydrated.id);
-            const nextMembers = exists
-              ? (prev.members || []).map((m) =>
-                  m.id === hydrated.id
-                    ? {
-                        ...hydrated,
-                        ...(Array.isArray(m.memberFingerprints)
-                          ? { memberFingerprints: m.memberFingerprints }
-                          : {}),
-                      }
-                    : m
-                )
-              : [hydrated, ...(prev.members || [])];
-            return { ...prev, members: nextMembers };
-          });
+          const targetId = String(newRow.id).trim();
+          if (newRow.deleted_at) {
+            commitGymState((prev) => ({
+              ...prev,
+              members: (prev.members || []).filter((m) => String(m.id) !== targetId),
+              memberFingerprints: (prev.memberFingerprints || []).filter(
+                (fp) => String(fp.member_id || '') !== targetId
+              ),
+            }));
+            removeMemberFromIndexedDB(activeGymId, targetId);
+          } else {
+            const hydrated = hydrateMemberFromSupabaseRow(newRow);
+            const hydratedId = String(hydrated.id);
+            commitGymState((prev) => {
+              const prevList = Array.isArray(prev.members) ? prev.members : [];
+              const existingMatch = prevList.find((m) => String(m.id) === hydratedId);
+              const nextItem = existingMatch
+                ? {
+                    ...hydrated,
+                    ...(Array.isArray(existingMatch.memberFingerprints)
+                      ? { memberFingerprints: existingMatch.memberFingerprints }
+                      : {}),
+                  }
+                : hydrated;
+              const seenIds = new Set();
+              const nextMembers = [];
+              if (existingMatch) {
+                for (const m of prevList) {
+                  if (!m?.id) continue;
+                  const mId = String(m.id);
+                  if (seenIds.has(mId)) continue;
+                  seenIds.add(mId);
+                  nextMembers.push(mId === hydratedId ? nextItem : m);
+                }
+              } else {
+                seenIds.add(hydratedId);
+                nextMembers.push(nextItem);
+                for (const m of prevList) {
+                  if (!m?.id) continue;
+                  const mId = String(m.id);
+                  if (seenIds.has(mId)) continue;
+                  seenIds.add(mId);
+                  nextMembers.push(m);
+                }
+              }
+              return { ...prev, members: nextMembers };
+            });
+          }
         } else if (table === 'member_fingerprints' && (newRow?.id || remoteSnapshot.oldRow?.id)) {
           const targetFpRow = newRow || remoteSnapshot.oldRow;
           const isDelete = remoteSnapshot.eventType === 'DELETE';
