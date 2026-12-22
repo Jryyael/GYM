@@ -565,16 +565,16 @@ export default function Navbar({
     <>
     <header
       style={{ backgroundColor: '#09090B', color: '#FFFFFF' }}
-      className="sticky top-0 z-40 w-full max-w-full bg-[#09090B]/95 backdrop-blur-md text-white border-b border-zinc-800/90 shadow-xs"
+      className="sticky top-0 z-40 w-full max-w-full bg-[#09090B]/95 backdrop-blur-md text-white border-b border-white/[0.08] shadow-xs"
     >
       <div className="mx-auto w-full max-w-[1720px] px-3 sm:px-5">
         {/* Matte Black Top Bar with Refined Nav Tabs + Compact Hardware Pill + Operator + Cerrar Caja */}
-        <div className="flex items-center justify-between gap-3 min-h-[68px] py-3">
+        <div className="flex items-center justify-between gap-3 h-[60px] py-2">
           {/* Left: BLACK HORSE Logo */}
           <button
             type="button"
             onClick={() => onSelectTab('membresias')}
-            className="inline-flex items-center text-left cursor-pointer group shrink-0 py-0.5"
+            className="inline-flex items-center text-left cursor-pointer group shrink-0 py-0.5 md:pr-3 md:border-r md:border-zinc-800/80"
           >
             <BlackHorseLogo
               variant="auto"
@@ -589,51 +589,58 @@ export default function Navbar({
           </button>
 
           {/* Center: Main Navigation (No clipping, hidden scrollbar) */}
-          <nav
-            aria-label="Navegación principal"
+          <div
             style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-            className="hidden md:flex items-center gap-1.5 min-w-0 flex-1 justify-start xl:justify-center overflow-x-auto [&::-webkit-scrollbar]:hidden px-2"
+            className="hidden md:flex flex-1 min-w-0 overflow-x-auto [&::-webkit-scrollbar]:hidden px-1"
           >
-            {primaryDesktopNavItems.slice(0, 4).map(renderNavButton)}
-            {gestionSubItems.length > 0 && (
-              <div className="relative shrink-0">
-                <button
-                  ref={gestionBtnRef}
-                  type="button"
-                  onClick={() => {
-                    if (gestionBtnRef.current) {
-                      setGestionAnchorRect(gestionBtnRef.current.getBoundingClientRect());
+            <nav
+              aria-label="Navegación principal"
+              className="flex items-center gap-1 mx-auto shrink-0"
+            >
+              {primaryDesktopNavItems.slice(0, 4).map(renderNavButton)}
+              {gestionSubItems.length > 0 && (
+                <div className="relative shrink-0">
+                  <button
+                    ref={gestionBtnRef}
+                    type="button"
+                    onClick={() => {
+                      if (gestionBtnRef.current) {
+                        setGestionAnchorRect(gestionBtnRef.current.getBoundingClientRect());
+                      }
+                      setShowHardwarePopover(false);
+                      setShowUserMenu(false);
+                      setShowNotifPopover(false);
+                      setShowGestionMenu((prev) => !prev);
+                    }}
+                    aria-expanded={showGestionMenu}
+                    aria-haspopup="menu"
+                    style={
+                      isGestionTabActive
+                        ? {
+                            backgroundColor: 'var(--brand-primary, #E10600)',
+                            color: '#FFFFFF',
+                            borderColor: 'rgba(255, 255, 255, 0.14)',
+                          }
+                        : undefined
                     }
-                    setShowHardwarePopover(false);
-                    setShowUserMenu(false);
-                    setShowNotifPopover(false);
-                    setShowGestionMenu((prev) => !prev);
-                  }}
-                  aria-expanded={showGestionMenu}
-                  aria-haspopup="menu"
-                  style={
-                    isGestionTabActive
-                      ? {
-                          backgroundColor: 'var(--brand-primary, #E10600)',
-                          color: '#FFFFFF',
-                          borderColor: 'var(--brand-primary, #E10600)',
-                        }
-                      : undefined
-                  }
-                  className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1 rounded-lg border px-2 xl:px-2.5 text-[11px] xl:text-xs font-bold transition cursor-pointer ${
-                    isGestionTabActive
-                      ? 'shadow-xs shadow-[#E10600]/25'
-                      : 'border-transparent text-zinc-300 hover:bg-[#18181B] hover:border-[#27272A] hover:text-white'
-                  }`}
-                >
-                  <Wrench className="h-3.5 w-3.5 shrink-0" />
-                  <span>Gestión</span>
-                  <ChevronDown
-                    className={`h-3 w-3 shrink-0 transition-transform ${
-                      showGestionMenu ? 'rotate-180' : ''
+                    className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all cursor-pointer ${
+                      isGestionTabActive
+                        ? 'shadow-sm shadow-[#E10600]/25'
+                        : 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:border-white/[0.08] hover:text-white'
                     }`}
-                  />
-                </button>
+                  >
+                    <Wrench
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        isGestionTabActive ? 'text-white' : 'text-zinc-400 group-hover:text-white'
+                      }`}
+                    />
+                    <span>Gestión</span>
+                    <ChevronDown
+                      className={`h-3 w-3 shrink-0 transition-transform ${
+                        showGestionMenu ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
                 {showGestionMenu &&
                   typeof document !== 'undefined' &&
                   createPortal(
@@ -685,10 +692,11 @@ export default function Navbar({
               </div>
             )}
             {primaryDesktopNavItems.slice(4).map(renderNavButton)}
-          </nav>
+            </nav>
+          </div>
 
           {/* Right: Notification Bell + Compact Hardware Pill + Active Shift/Operator Pill + Cerrar Caja */}
-          <div className="flex items-center justify-end gap-2 sm:gap-2.5 shrink-0 pl-2 border-l border-zinc-800/80">
+          <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 pl-2.5 border-l border-zinc-800/80">
             {/* Notification Bell Popover */}
             {(() => {
               const preregList = Array.isArray(pendingPreregistrations) ? pendingPreregistrations : [];
@@ -707,7 +715,7 @@ export default function Navbar({
                       setShowGestionMenu(false);
                       setShowNotifPopover((prev) => !prev);
                     }}
-                    className="relative h-8 w-8 rounded-full border border-zinc-800 bg-[#141417] inline-flex items-center justify-center text-zinc-200 hover:bg-[#18181B] hover:border-zinc-600 transition cursor-pointer"
+                    className="relative h-8 w-8 rounded-lg border border-zinc-800 bg-[#141417] inline-flex items-center justify-center text-zinc-200 hover:bg-[#18181B] hover:border-zinc-600 transition cursor-pointer"
                   >
                     <Bell className="h-4 w-4 shrink-0" />
                     {totalNotifs > 0 && (
@@ -882,7 +890,7 @@ export default function Navbar({
                       }`
                   )
                   .join(' · ')} · ${syncStatusLabel} (Clic para ver equipos)`}
-                className={`whitespace-nowrap inline-flex items-center gap-2 rounded-full border px-3 h-8 text-[11px] font-semibold transition cursor-pointer ${
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border px-2.5 h-8 text-[11px] font-semibold transition cursor-pointer ${
                   anyHardwareRecovering
                     ? 'border-amber-500/45 bg-amber-500/12 text-amber-200 hover:bg-amber-500/20'
                     : debouncedFpOccupied || anyHardwareFailure
@@ -1237,18 +1245,11 @@ export default function Navbar({
                 }}
                 title={`Turno ${currentShift} · ${activeUser?.nombre || activeRoleLabel} (${activeRoleLabel})`}
                 aria-label="Turno y operador activo"
-                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-[#141417] px-3 h-8 text-[11px] font-semibold text-white hover:bg-[#18181B] hover:border-zinc-600 transition cursor-pointer"
+                className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-[#141417] px-2.5 h-8 text-[11px] font-semibold text-white hover:bg-[#18181B] hover:border-zinc-600 transition cursor-pointer"
               >
-                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
-                <span className="hidden lg:inline text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                  {currentShift}
-                </span>
-                <span className="hidden lg:inline text-zinc-700">·</span>
-                <span className="uppercase text-[#E10600] font-black text-[10px] sm:text-[11px]">
-                  {activeRoleLabel}
-                </span>
-                <span className="hidden xl:inline text-zinc-200 font-medium truncate max-w-[110px]">
-                  {activeUser?.nombre || 'Osvaldo'}
+                <RoleIcon rol={activeRole} className="h-3.5 w-3.5 shrink-0 text-[#E10600] pointer-events-none" />
+                <span className="text-[11px] font-semibold text-zinc-100 max-w-[90px] truncate">
+                  {String(activeUser?.nombre || activeRoleLabel).trim().split(/\s+/)[0]}
                 </span>
                 <ChevronDown
                   className={`h-3 w-3 text-zinc-400 shrink-0 pointer-events-none transition-transform ${
@@ -1356,21 +1357,25 @@ export default function Navbar({
                 type="button"
                 onClick={onCloseCashShift}
                 title={isCashOpen ? 'Ir a Cerrar Caja / Corte de Turno' : 'Caja cerrada · Ir a abrir turno'}
-                style={
+                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-2.5 h-8 text-xs font-bold transition cursor-pointer shrink-0 ${
                   isCashOpen
-                    ? { backgroundColor: 'var(--brand-primary, #E10600)', color: '#FFFFFF' }
-                    : undefined
-                }
-                className={`whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 h-8 text-xs font-black transition cursor-pointer shrink-0 ${
-                  isCashOpen
-                    ? 'shadow-xs shadow-[#E10600]/30 hover:brightness-110'
-                    : 'border border-[#27272A] bg-[#141417] text-zinc-300 hover:bg-zinc-800'
+                    ? 'border border-zinc-700/90 bg-[#141417] text-zinc-100 hover:border-[#E10600]/70 hover:bg-[#E10600]/15 hover:text-white'
+                    : 'border border-amber-500/45 bg-amber-500/12 text-amber-200 hover:bg-amber-500/20'
                 }`}
               >
-                <Lock className="h-3.5 w-3.5 shrink-0 pointer-events-none" />
-                <span className="pointer-events-none">
-                  {isCashOpen ? 'Cerrar Caja' : 'Caja cerrada'}
-                </span>
+                <Lock
+                  className={`h-3.5 w-3.5 shrink-0 pointer-events-none ${
+                    isCashOpen ? 'text-[#E10600]' : ''
+                  }`}
+                />
+                {isCashOpen ? (
+                  <>
+                    <span className="pointer-events-none hidden 2xl:inline">Cerrar Caja</span>
+                    <span className="pointer-events-none 2xl:hidden">Corte</span>
+                  </>
+                ) : (
+                  <span className="pointer-events-none">Caja cerrada</span>
+                )}
               </button>
             )}
           </div>
