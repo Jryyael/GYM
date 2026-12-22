@@ -79,7 +79,12 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
   );
   const effectiveGymSlogan =
     cloudBranding?.tagline || gymState?.gymConfig?.eslogan || 'WE MAKE PRO ATHLETES';
-  const effectiveLogoUrl = cloudBranding?.logo_url || gymState?.gymConfig?.logoUrl || '';
+  const effectiveLogoUrl =
+    cloudBranding?.logo_mobile_url ||
+    gymState?.gymConfig?.logoMobileUrl ||
+    cloudBranding?.logo_url ||
+    gymState?.gymConfig?.logoUrl ||
+    '';
 
   const [plans, setPlans] = useState(() => {
     const initial = filterPublicPlans(

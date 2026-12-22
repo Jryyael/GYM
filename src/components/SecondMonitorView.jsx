@@ -901,11 +901,11 @@ export default function SecondMonitorView({
         <div className="flex flex-col items-center justify-center text-center min-w-0">
           <div className="flex items-center justify-center gap-3 min-w-0">
             <span className="w-1.5 h-10 bg-[#E10600] rounded-full shrink-0" />
-            {state?.gymConfig?.logoUrl ? (
+            {(state?.gymConfig?.logoUrl || state?.gymConfig?.logoMobileUrl) ? (
               <img
-                src={state.gymConfig.logoUrl}
+                src={state?.gymConfig?.logoUrl || state?.gymConfig?.logoMobileUrl}
                 alt={gymName}
-                className="w-10 h-10 rounded-lg object-contain bg-zinc-950 p-1 shrink-0"
+                className="h-10 xl:h-12 w-auto max-w-[180px] rounded-lg object-contain shrink-0"
               />
             ) : (
               <span className="w-10 h-10 rounded-lg bg-[#09090B] text-white font-black text-xs flex items-center justify-center shrink-0">

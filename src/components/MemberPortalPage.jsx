@@ -5372,7 +5372,14 @@ export default function MemberPortalPage({
           ? {
               nombreGym: cloudBranding.gym_name || remoteGym?.nombreGym || gymConfig?.nombreGym,
               eslogan: cloudBranding.tagline ?? remoteGym?.eslogan ?? gymConfig?.eslogan,
-              logoUrl: cloudBranding.logo_url ?? remoteGym?.logoUrl ?? gymConfig?.logoUrl,
+              logoUrl:
+                cloudBranding.logo_mobile_url ||
+                gymConfig?.logoMobileUrl ||
+                remoteGym?.logoMobileUrl ||
+                cloudBranding.logo_url ||
+                gymConfig?.logoUrl ||
+                remoteGym?.logoUrl ||
+                '',
               brandPrimary: cloudBranding.primary_color || '#E10600',
               brandAccent: cloudBranding.accent_color || '#FFFFFF',
               bgColor: cloudBranding.bg_color || '#09090B',
@@ -5924,7 +5931,13 @@ export default function MemberPortalPage({
     cloudBranding?.tagline ?? remoteGym?.eslogan ?? gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'
   ).trim();
   const effectiveLogoUrl =
-    cloudBranding?.logo_url ?? remoteGym?.logoUrl ?? gymConfig?.logoUrl ?? '';
+    cloudBranding?.logo_mobile_url ||
+    gymConfig?.logoMobileUrl ||
+    remoteGym?.logoMobileUrl ||
+    cloudBranding?.logo_url ||
+    gymConfig?.logoUrl ||
+    remoteGym?.logoUrl ||
+    '';
   const effectiveExitMode = remoteGym?.modoSalida || gymConfig?.modoSalida || 'boton';
   const maxGymCapacity = Math.max(
     1,

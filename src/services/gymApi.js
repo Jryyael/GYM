@@ -407,6 +407,10 @@ export function updateGymConfig(state, patch) {
       typeof patch.logoUrl === 'string'
         ? patch.logoUrl
         : state.gymConfig.logoUrl || '',
+    logoMobileUrl:
+      typeof patch.logoMobileUrl === 'string'
+        ? patch.logoMobileUrl
+        : state.gymConfig.logoMobileUrl || '',
     coloresPorZona: patch.coloresPorZona
       ? {
           ...(state.gymConfig?.coloresPorZona || {}),

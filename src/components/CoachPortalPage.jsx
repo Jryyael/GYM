@@ -1027,7 +1027,7 @@ export default function CoachPortalPage({
               variant="horizontal"
               brandName={gymConfig?.nombreGym || 'BLACK HORSE'}
               slogan={gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
-              logoUrl={gymConfig?.logoUrl}
+              logoUrl={gymConfig?.logoMobileUrl || gymConfig?.logoUrl || ''}
               primaryColor={gymConfig?.brandPrimary || '#E10600'}
               accentColor={gymConfig?.brandAccent || '#FFFFFF'}
               lightText={true}
@@ -1166,7 +1166,7 @@ export default function CoachPortalPage({
               variant="compact"
               brandName={gymConfig?.nombreGym || 'BLACK HORSE'}
               slogan={gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
-              logoUrl={gymConfig?.logoUrl}
+              logoUrl={gymConfig?.logoMobileUrl || gymConfig?.logoUrl || ''}
               accentColor={gymConfig?.brandAccent || '#E10600'}
               lightText={true}
               size="sm"

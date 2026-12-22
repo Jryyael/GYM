@@ -505,7 +505,7 @@ export default function StaffLoginPage({
             variant="horizontal"
             brandName={gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}
             slogan={gymState?.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
-            logoUrl={gymState?.gymConfig?.logoUrl}
+            logoUrl={gymState?.gymConfig?.logoUrl || gymState?.gymConfig?.logoMobileUrl || ''}
             primaryColor={gymState?.gymConfig?.brandPrimary || '#E10600'}
             accentColor={gymState?.gymConfig?.brandAccent || '#FFFFFF'}
             lightText
@@ -558,7 +558,7 @@ export default function StaffLoginPage({
                 variant="horizontal"
                 brandName={gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}
                 slogan={gymState?.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
-                logoUrl={gymState?.gymConfig?.logoUrl}
+                logoUrl={gymState?.gymConfig?.logoUrl || gymState?.gymConfig?.logoMobileUrl || ''}
                 accentColor={gymState?.gymConfig?.brandAccent || '#E10600'}
                 lightText
                 size="md"

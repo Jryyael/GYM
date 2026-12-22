@@ -3623,6 +3623,7 @@ export function hydrateGymFromSupabaseRow(row: Record<string, any> = {}) {
     name: resolvedName,
     eslogan: typeof brandCfg.eslogan === 'string' ? brandCfg.eslogan : 'WE MAKE PRO ATHLETES',
     logoUrl: typeof brandCfg.logoUrl === 'string' ? brandCfg.logoUrl : '',
+    logoMobileUrl: typeof brandCfg.logoMobileUrl === 'string' ? brandCfg.logoMobileUrl : '',
     brandPrimary: typeof brandCfg.brandPrimary === 'string' ? brandCfg.brandPrimary : '#E10600',
     brandAccent: typeof brandCfg.brandAccent === 'string' ? brandCfg.brandAccent : '#E10600',
     coloresPorZona:
@@ -5417,6 +5418,8 @@ export async function authenticateMemberPortalInSupabase({
           resolvedGym?.eslogan ??
           'WE MAKE PRO ATHLETES',
         logoUrl: portalBrandingRes?.branding?.logo_url ?? resolvedGym?.logoUrl ?? '',
+        logoMobileUrl:
+          portalBrandingRes?.branding?.logo_mobile_url ?? resolvedGym?.logoMobileUrl ?? '',
         brandPrimary:
           portalBrandingRes?.branding?.primary_color || resolvedGym?.brandPrimary || '#E10600',
         brandAccent:
@@ -5754,6 +5757,7 @@ export function normalizeGymBrandingRow(row: Record<string, any> = {}, gymIdFall
         ? row.eslogan
         : 'WE MAKE PRO ATHLETES',
     logo_url: String(row.logo_url ?? row.logoUrl ?? ''),
+    logo_mobile_url: String(row.logo_mobile_url ?? row.logoMobileUrl ?? ''),
     primary_color: String(row.primary_color || row.brandPrimary || '#E10600').toUpperCase(),
     accent_color: String(row.accent_color || row.brandAccent || '#FFFFFF').toUpperCase(),
     bg_color: String(row.bg_color || '#09090B').toUpperCase(),
@@ -5821,14 +5825,30 @@ export async function fetchGymBrandingFromCloud(gymId = 'default'): Promise<{
     return { ok: false, branding: cached, fromCache: true, errorCode: 'NO_SUPABASE_CLIENT' };
   }
   try {
-    const { data, error } = await withLatencyFallback(
+    let { data, error } = await withLatencyFallback(
       client
         .from('gym_branding')
-        .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
+        .select('gym_id, gym_name, tagline, logo_url, logo_mobile_url, primary_color, accent_color, bg_color, updated_at')
         .eq('gym_id', gid)
         .limit(500)
         .maybeSingle()
     );
+
+    if (
+      error &&
+      (error.code === '42703' || error.code === 'PGRST204' || /logo_mobile_url/i.test(error.message || ''))
+    ) {
+      const retry = await withLatencyFallback(
+        client
+          .from('gym_branding')
+          .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
+          .eq('gym_id', gid)
+          .limit(500)
+          .maybeSingle()
+      );
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       return {
@@ -5865,6 +5885,7 @@ export async function upsertGymBrandingToCloud(brandingPayload: {
   gym_name?: string;
   tagline?: string;
   logo_url?: string;
+  logo_mobile_url?: string;
   primary_color?: string;
   accent_color?: string;
   bg_color?: string;
@@ -5895,6 +5916,7 @@ export async function upsertGymBrandingToCloud(brandingPayload: {
     gym_name: normalized.gym_name,
     tagline: normalized.tagline,
     logo_url: normalized.logo_url,
+    logo_mobile_url: normalized.logo_mobile_url,
     primary_color: normalized.primary_color,
     accent_color: normalized.accent_color,
     bg_color: normalized.bg_color,
@@ -5902,14 +5924,31 @@ export async function upsertGymBrandingToCloud(brandingPayload: {
   };
 
   try {
-    const { data, error } = await withLatencyFallback(
+    let { data, error } = await withLatencyFallback(
       client
         .from('gym_branding')
         .upsert(row, { onConflict: 'gym_id' })
-        .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
+        .select('gym_id, gym_name, tagline, logo_url, logo_mobile_url, primary_color, accent_color, bg_color, updated_at')
         .single(),
       6000
     );
+
+    if (
+      error &&
+      (error.code === '42703' || error.code === 'PGRST204' || /logo_mobile_url/i.test(error.message || ''))
+    ) {
+      const { logo_mobile_url: _omitMobileLogo, ...legacyRow } = row;
+      const retry = await withLatencyFallback(
+        client
+          .from('gym_branding')
+          .upsert(legacyRow, { onConflict: 'gym_id' })
+          .select('gym_id, gym_name, tagline, logo_url, primary_color, accent_color, bg_color, updated_at')
+          .single(),
+        6000
+      );
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       return {
@@ -5920,7 +5959,10 @@ export async function upsertGymBrandingToCloud(brandingPayload: {
       };
     }
 
-    const saved = saveCachedGymBranding(normalized.gym_id, data || row);
+    const saved = saveCachedGymBranding(normalized.gym_id, {
+      ...row,
+      ...(data || {}),
+    });
     return {
       ok: true,
       branding: saved,
@@ -5946,6 +5988,7 @@ export async function saveGymBrandConfigToCloud(
     gym_name: brandConfig?.nombreGym || brandConfig?.gym_name || 'BLACK HORSE',
     tagline: brandConfig?.eslogan ?? brandConfig?.tagline ?? 'WE MAKE PRO ATHLETES',
     logo_url: brandConfig?.logoUrl ?? brandConfig?.logo_url ?? '',
+    logo_mobile_url: brandConfig?.logoMobileUrl ?? brandConfig?.logo_mobile_url ?? '',
     primary_color: brandConfig?.brandPrimary || brandConfig?.primary_color || '#E10600',
     accent_color: brandConfig?.brandAccent || brandConfig?.accent_color || '#FFFFFF',
     bg_color: brandConfig?.bgColor || brandConfig?.bg_color || '#09090B',
@@ -5964,6 +6007,7 @@ export async function saveGymBrandConfigToCloud(
       nombreGym: String(brandConfig?.nombreGym || 'BLACK HORSE').trim() || 'BLACK HORSE',
       eslogan: String(brandConfig?.eslogan ?? 'WE MAKE PRO ATHLETES').trim(),
       logoUrl: String(brandConfig?.logoUrl || ''),
+      logoMobileUrl: String(brandConfig?.logoMobileUrl || brandConfig?.logo_mobile_url || ''),
       brandPrimary: String(brandConfig?.brandPrimary || '#E10600').toUpperCase(),
       brandAccent: String(brandConfig?.brandAccent || '#E10600').toUpperCase(),
       coloresPorZona: brandConfig?.coloresPorZona || {},
@@ -10366,21 +10410,29 @@ export async function provisionNewGymSaasInCloud(payload: Record<string, any>): 
   }
 
   // 2. Configuración inicial en public.gym_branding
-  await client
+  const initialBrandingRow = {
+    gym_id: gymId,
+    gym_name: String(payload.name || payload.nombreGym || 'BLACK HORSE').trim(),
+    tagline: String(payload.tagline || 'WE MAKE PRO ATHLETES').trim(),
+    logo_url: String(payload.logo_url || '').trim(),
+    logo_mobile_url: String(payload.logo_mobile_url || payload.logoMobileUrl || '').trim(),
+    primary_color: String(payload.primary_color || '#E10600').trim(),
+    accent_color: String(payload.accent_color || '#FFFFFF').trim(),
+    bg_color: '#09090B',
+    updated_at: nowIso,
+  };
+  const brandInitRes = await client
     .from('gym_branding')
-    .upsert(
-      {
-        gym_id: gymId,
-        gym_name: String(payload.name || payload.nombreGym || 'BLACK HORSE').trim(),
-        tagline: String(payload.tagline || 'WE MAKE PRO ATHLETES').trim(),
-        logo_url: String(payload.logo_url || '').trim(),
-        primary_color: String(payload.primary_color || '#E10600').trim(),
-        accent_color: String(payload.accent_color || '#FFFFFF').trim(),
-        bg_color: '#09090B',
-        updated_at: nowIso,
-      },
-      { onConflict: 'gym_id' }
-    );
+    .upsert(initialBrandingRow, { onConflict: 'gym_id' });
+  if (
+    brandInitRes.error &&
+    (brandInitRes.error.code === '42703' ||
+      brandInitRes.error.code === 'PGRST204' ||
+      /logo_mobile_url/i.test(brandInitRes.error.message || ''))
+  ) {
+    const { logo_mobile_url: _omitInitMobileLogo, ...legacyInitRow } = initialBrandingRow;
+    await client.from('gym_branding').upsert(legacyInitRow, { onConflict: 'gym_id' });
+  }
 
   // 3. Registrar al dueño en public.gym_coaches
   const ownerName = String(payload.owner_name || '').trim();

@@ -135,6 +135,9 @@ export default function SettingsPage({
     initialCachedBrand?.tagline ?? (gymConfig.eslogan !== undefined ? gymConfig.eslogan : DEFAULT_BRAND_SLOGAN)
   );
   const [logoUrl, setLogoUrl] = useState(initialCachedBrand?.logo_url ?? gymConfig.logoUrl ?? '');
+  const [logoMobileUrl, setLogoMobileUrl] = useState(
+    initialCachedBrand?.logo_mobile_url ?? gymConfig.logoMobileUrl ?? ''
+  );
   const [brandPrimary, setBrandPrimary] = useState(
     initialCachedBrand?.primary_color || gymConfig.brandPrimary || initialZones.buttonBg || DEFAULT_BRAND_PRIMARY
   );
@@ -236,6 +239,7 @@ export default function SettingsPage({
       cachedBrand?.tagline ?? (gymConfig.eslogan !== undefined ? gymConfig.eslogan : DEFAULT_BRAND_SLOGAN)
     );
     setLogoUrl(cachedBrand?.logo_url ?? gymConfig.logoUrl ?? '');
+    setLogoMobileUrl(cachedBrand?.logo_mobile_url ?? gymConfig.logoMobileUrl ?? '');
     setBrandPrimary(cachedBrand?.primary_color || gymConfig.brandPrimary || nextZones.buttonBg || DEFAULT_BRAND_PRIMARY);
     setBrandAccent(cachedBrand?.accent_color || gymConfig.brandAccent || '#FFFFFF');
     setBrandingBgColor(cachedBrand?.bg_color || gymConfig.bgColor || '#09090B');
@@ -263,6 +267,7 @@ export default function SettingsPage({
       setNombreGym(cached.gym_name || DEFAULT_BRAND_NAME);
       setEslogan(cached.tagline ?? DEFAULT_BRAND_SLOGAN);
       setLogoUrl(cached.logo_url || '');
+      setLogoMobileUrl(cached.logo_mobile_url || '');
       setBrandPrimary(cached.primary_color || DEFAULT_BRAND_PRIMARY);
       setBrandAccent(cached.accent_color || '#FFFFFF');
       setBrandingBgColor(cached.bg_color || '#09090B');
@@ -274,6 +279,7 @@ export default function SettingsPage({
       setNombreGym(b.gym_name || DEFAULT_BRAND_NAME);
       setEslogan(b.tagline ?? DEFAULT_BRAND_SLOGAN);
       setLogoUrl(b.logo_url || '');
+      setLogoMobileUrl(b.logo_mobile_url || '');
       setBrandPrimary(b.primary_color || DEFAULT_BRAND_PRIMARY);
       setBrandAccent(b.accent_color || '#FFFFFF');
       setBrandingBgColor(b.bg_color || '#09090B');
@@ -426,6 +432,7 @@ export default function SettingsPage({
     setNombreGym(preset.nombreGym);
     setEslogan(preset.eslogan);
     setLogoUrl('');
+    setLogoMobileUrl('');
     setBrandPrimary(preset.brandPrimary);
     setBrandAccent(preset.brandAccent);
     setBrandingBgColor(preset.headerBg || '#09090B');
@@ -454,6 +461,7 @@ export default function SettingsPage({
         gym_name: nombreGym.trim() || DEFAULT_BRAND_NAME,
         tagline: eslogan.trim() || DEFAULT_BRAND_SLOGAN,
         logo_url: logoUrl || '',
+        logo_mobile_url: logoMobileUrl || '',
         primary_color: primaryHex,
         accent_color: accentHex,
         bg_color: bgHex,
@@ -466,6 +474,7 @@ export default function SettingsPage({
             nombreGym: cloudRes.branding.gym_name,
             eslogan: cloudRes.branding.tagline,
             logoUrl: cloudRes.branding.logo_url,
+            logoMobileUrl: cloudRes.branding.logo_mobile_url,
             brandPrimary: primaryHex,
             brandAccent: accentHex,
             bgColor: bgHex,
@@ -526,6 +535,7 @@ export default function SettingsPage({
         gym_name: nombreGym.trim() || DEFAULT_BRAND_NAME,
         tagline: eslogan.trim() || DEFAULT_BRAND_SLOGAN,
         logo_url: logoUrl || '',
+        logo_mobile_url: logoMobileUrl || '',
         primary_color: primaryHex,
         accent_color: accentHex,
         bg_color: bgHex,
@@ -535,6 +545,7 @@ export default function SettingsPage({
         nombreGym: nombreGym.trim() || DEFAULT_BRAND_NAME,
         eslogan: eslogan.trim() || DEFAULT_BRAND_SLOGAN,
         logoUrl,
+        logoMobileUrl,
         brandPrimary: primaryHex,
         brandAccent: accentHex,
         bgColor: bgHex,
@@ -863,10 +874,13 @@ export default function SettingsPage({
                         <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                           Vista Desktop · Sucursal ({brandingGymId})
                         </span>
-                        {logoUrl && (
+                        {(logoUrl || logoMobileUrl) && (
                           <button
                             type="button"
-                            onClick={() => setLogoUrl('')}
+                            onClick={() => {
+                              setLogoUrl('');
+                              setLogoMobileUrl('');
+                            }}
                             className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-zinc-800 cursor-pointer"
                           >
                             Restaurar SVG por defecto
@@ -879,7 +893,7 @@ export default function SettingsPage({
                           variant="horizontal"
                           brandName={nombreGym || DEFAULT_BRAND_NAME}
                           slogan={eslogan}
-                          logoUrl={logoUrl}
+                          logoUrl={logoUrl || logoMobileUrl}
                           primaryColor={brandPrimary}
                           accentColor={brandAccent}
                           lightText
@@ -917,7 +931,7 @@ export default function SettingsPage({
                             variant="compact"
                             brandName={nombreGym || DEFAULT_BRAND_NAME}
                             slogan={eslogan}
-                            logoUrl={logoUrl}
+                            logoUrl={logoMobileUrl || logoUrl}
                             primaryColor={brandPrimary}
                             accentColor={brandAccent}
                             lightText
@@ -1100,14 +1114,35 @@ export default function SettingsPage({
                     </div>
                   </div>
 
-                  <ImagePickerField
-                    label="Logo Personalizado (PNG/JPG/SVG ajuste automático o URL; vacío usa el logotipo vectorial)"
-                    value={logoUrl}
-                    onChange={setLogoUrl}
-                    fallbackLabel={nombreGym}
-                    maxSize={320}
-                    autoSquareFit
-                  />
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                    <div className="rounded-xl border border-zinc-200 bg-slate-50/70 p-3 space-y-1.5">
+                      <ImagePickerField
+                        label="Logo Escritorio / 2do Monitor (Horizontal)"
+                        value={logoUrl}
+                        onChange={setLogoUrl}
+                        fallbackLabel={nombreGym}
+                        maxSize={520}
+                        autoSquareFit={false}
+                      />
+                      <p className="text-[11px] text-zinc-500">
+                        Recomendado: PNG horizontal transparente
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-zinc-200 bg-slate-50/70 p-3 space-y-1.5">
+                      <ImagePickerField
+                        label="Logo Celular / App (Cuadrado 1:1)"
+                        value={logoMobileUrl}
+                        onChange={setLogoMobileUrl}
+                        fallbackLabel={nombreGym}
+                        maxSize={320}
+                        autoSquareFit={true}
+                      />
+                      <p className="text-[11px] text-zinc-500">
+                        Recomendado: isotipo cuadrado 1:1 para /mi-gym y /coach
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
                 {saveError && (

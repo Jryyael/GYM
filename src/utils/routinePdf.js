@@ -111,7 +111,7 @@ export function buildMonthlyRoutinePdfData({
 
   return {
     gymNombre: resolvedGymName,
-    gymLogoUrl: gymConfig?.logoUrl || '',
+    gymLogoUrl: gymConfig?.logoUrl || gymConfig?.logoMobileUrl || '',
     memberNombre,
     memberId: member?.id || '',
     telefono: member?.telefono || '',

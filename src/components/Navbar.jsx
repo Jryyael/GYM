@@ -580,7 +580,7 @@ export default function Navbar({
               variant="auto"
               brandName={theme?.brandName || gymConfig?.nombreGym || 'BLACK HORSE'}
               slogan={theme?.brandSlogan || gymConfig?.eslogan || 'WE MAKE PRO ATHLETES'}
-              logoUrl={gymConfig?.logoUrl}
+              logoUrl={gymConfig?.logoUrl || gymConfig?.logoMobileUrl || ''}
               primaryColor={theme?.brandPrimary || '#E10600'}
               accentColor={theme?.brandAccent || '#FFFFFF'}
               lightText={true}
