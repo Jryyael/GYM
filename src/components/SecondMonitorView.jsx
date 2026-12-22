@@ -17,10 +17,13 @@ import { diffDaysFromToday, getLocalDateString } from '../utils/memberEnrich.js'
 import { DEFAULT_MONITOR2_CONFIG } from '../utils/theme.js';
 import { backendSync, subscribeAccessStream } from '../services/apiClient.js';
 import {
+  fetchGymBrandingFromCloud,
   getSupabaseClient,
+  loadCachedGymBranding,
   resolveCanonicalGymId,
   subscribeRealtimeStreakRoulettes,
 } from '../services/syncEngine';
+import BlackHorseLogo from './BlackHorseLogo';
 import StreakRouletteWidget from './StreakRouletteWidget';
 import {
   CHECKIN_BROADCAST_CHANNEL,
@@ -101,20 +104,6 @@ function splitFullNameParts(fullName = '') {
     paterno: parts[parts.length - 2],
     materno: parts[parts.length - 1],
   };
-}
-
-function getGymInitials(nombreGym = '') {
-  const words = String(nombreGym || 'GYM')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return 'GYM';
-  if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
-  return words
-    .slice(0, 3)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
 }
 
 function formatMastheadDateUpper(date) {
@@ -224,6 +213,10 @@ export default function SecondMonitorView({
     const init = initialState || loadGymState();
     return init ? { ...init, lastCheckinDisplay: null } : init;
   });
+  const monitorGymId = resolveCanonicalGymId(state?.gymConfig?.gym_id || 'default');
+  const [cloudBranding, setCloudBranding] = useState(
+    () => loadCachedGymBranding(monitorGymId) || null
+  );
   const lastShownEventIdRef = useRef('');
   const lastShownMemberHitRef = useRef({ memberId: '', at: 0 });
   const [, setStreamConnected] = useState(false);
@@ -234,6 +227,25 @@ export default function SecondMonitorView({
   const [liveSpinRoulette, setLiveSpinRoulette] = useState(null);
   const [, setLiveRecentCheckins] = useState([]);
   const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    let active = true;
+    const cached = loadCachedGymBranding(monitorGymId);
+    if (cached) {
+      setCloudBranding(cached);
+    }
+    fetchGymBrandingFromCloud(monitorGymId)
+      .then((res) => {
+        if (!active || !res?.branding) return;
+        if (res.ok || res.branding.logo_url || res.branding.logo_mobile_url) {
+          setCloudBranding(res.branding);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [monitorGymId]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -712,6 +724,12 @@ export default function SecondMonitorView({
   }, [rawMember, state?.members]);
 
   const gymName = state?.gymConfig?.nombreGym || 'BLACK HORSE SPORT GYM';
+  const desktopLogoUrl =
+    cloudBranding?.logo_url ||
+    state?.gymConfig?.logoUrl ||
+    cloudBranding?.logo_mobile_url ||
+    state?.gymConfig?.logoMobileUrl ||
+    '';
   const usbConnected = Boolean(state?.gymConfig?.usbReader?.conectado);
   const turnstilePort = state?.gymConfig?.turnstileUsb?.puerto || 'COM18';
 
@@ -899,27 +917,27 @@ export default function SecondMonitorView({
 
         {/* Centro: Marca Protagonista */}
         <div className="flex flex-col items-center justify-center text-center min-w-0">
-          <div className="flex items-center justify-center gap-3 min-w-0">
-            <span className="w-1.5 h-10 bg-[#E10600] rounded-full shrink-0" />
-            {(state?.gymConfig?.logoUrl || state?.gymConfig?.logoMobileUrl) ? (
-              <img
-                src={state?.gymConfig?.logoUrl || state?.gymConfig?.logoMobileUrl}
-                alt={gymName}
-                className="h-10 xl:h-12 w-auto max-w-[180px] rounded-lg object-contain shrink-0"
-              />
-            ) : (
-              <span className="w-10 h-10 rounded-lg bg-[#09090B] text-white font-black text-xs flex items-center justify-center shrink-0">
-                {getGymInitials(gymName)}
-              </span>
-            )}
-            <h1 className="text-3xl xl:text-4xl font-black tracking-tight uppercase text-[#09090B] leading-none truncate">
-              {gymName}
-            </h1>
-          </div>
-          <p className="mt-1.5 text-[11px] font-bold uppercase tracking-widest text-zinc-500 truncate max-w-full">
-            {m2.ubicacion || 'LA NORIA TEHUANTEPEC'} ·{' '}
-            {m2.subtituloBienvenida || 'BIENVENIDOS AL GYM DEL MOMENTO'}
-          </p>
+          {desktopLogoUrl ? (
+            <img
+              src={desktopLogoUrl}
+              alt={gymName}
+              className="h-14 xl:h-16 w-auto max-w-[340px] object-contain"
+            />
+          ) : (
+            <BlackHorseLogo
+              variant="horizontal"
+              brandName={gymName}
+              slogan={cloudBranding?.tagline || state?.gymConfig?.eslogan || ''}
+              lightText={false}
+              primaryColor={
+                cloudBranding?.primary_color || state?.gymConfig?.brandPrimary || '#E10600'
+              }
+              accentColor={
+                cloudBranding?.accent_color || state?.gymConfig?.brandAccent || '#E10600'
+              }
+              size="lg"
+            />
+          )}
         </div>
 
         {/* Derecha: Reloj y Fecha */}
