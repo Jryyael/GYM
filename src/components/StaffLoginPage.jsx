@@ -1,10 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   Building2,
   CheckCircle2,
-  Dumbbell,
   Eye,
   EyeOff,
   KeyRound,
@@ -12,7 +11,6 @@ import {
   Mail,
   Phone,
   ShieldCheck,
-  Smartphone,
 } from 'lucide-react';
 import { backendSync } from '../services/apiClient';
 import {
@@ -22,13 +20,19 @@ import {
   switchOperatorWithPin,
 } from '../services/gymApi';
 import BlackHorseLogo from './BlackHorseLogo';
-import RoleBadge, { RoleIcon } from './RoleBadge';
+import { RoleIcon } from './RoleBadge';
 import {
   isSupabaseAuthConfigured,
   sendPasswordRecoveryWithSupabase,
   signInStaffWithSupabase,
   signUpGymOwnerWithSupabase,
 } from '../services/supabaseAuth';
+import {
+  fetchCoachesFromCloud,
+  getSupabaseClient,
+  isSupabaseConfigured,
+  resolveCanonicalGymId,
+} from '../services/syncEngine';
 import {
   isValidEmail,
   normalizarTelefono,
@@ -37,11 +41,49 @@ import {
 } from '../utils/storage';
 
 const OFFICIAL_STAFF_ROLES = ['Admin', 'Recepcionista', 'Coach'];
+const DEFAULT_SEED_USER_IDS = new Set(['USR-ADMIN', 'USR-RECEP', 'USR-COACH']);
+const BLOCKED_GYM_STATUSES = new Set([
+  'suspended',
+  'suspendido',
+  'deleted',
+  'eliminado',
+  'inactive',
+  'inactivo',
+]);
 
 function formatStaffRole(rol) {
   if (rol === 'Admin') return 'Admin';
   if (rol === 'Coach') return 'Coach';
   return 'Recepcionista';
+}
+
+function isSuperAdminGhostUser(u) {
+  if (!u) return false;
+  const uid = String(u.id || u.userId || '').trim();
+  const uname = String(u.nombre || u.name || '').trim();
+  return uid === 'super-admin-impersonate' || /super\s*admin\s*\(due[ñn]o\)/i.test(uname);
+}
+
+function isDefaultSeedStaffUser(u) {
+  if (!u) return false;
+  return DEFAULT_SEED_USER_IDS.has(String(u.id || '').trim());
+}
+
+function resolveCoachRosterRole(coachRow, activeGymObj) {
+  const roleType = String(coachRow?.role_type || '').trim().toLowerCase();
+  const specialty = String(coachRow?.specialty || '').trim();
+  if (roleType === 'admin' || /due[ñn]o|admin/i.test(specialty)) {
+    return 'Admin';
+  }
+  const ownerPhone = normalizarTelefono(activeGymObj?.telefono || activeGymObj?.owner_phone || '');
+  const coachPhone = normalizarTelefono(coachRow?.phone || '');
+  if (ownerPhone.length === 10 && ownerPhone === coachPhone) {
+    return 'Admin';
+  }
+  if (roleType === 'receptionist' || roleType === 'recepcionista') {
+    return 'Recepcionista';
+  }
+  return 'Coach';
 }
 
 export default function StaffLoginPage({
@@ -55,28 +97,251 @@ export default function StaffLoginPage({
     allowMasterGymRegister && initialMode === 'register' ? 'register' : 'login';
   const [mode, setMode] = useState(safeInitialMode); // 'login' | 'register' (solo admin privado) | 'forgot'
   const [staffAuthMethod, setStaffAuthMethod] = useState('pin'); // 'pin' | 'email'
-  const gymsList = Array.isArray(gymState?.gyms) && gymState.gyms.length > 0
-    ? gymState.gyms
-    : [{ gym_id: gymState?.gymConfig?.gym_id || 'default', nombreGym: gymState?.gymConfig?.nombreGym || 'BLACK HORSE', activo: true }];
-  const activeGymId = gymState?.gymConfig?.gym_id || gymsList[0]?.gym_id || 'gym-centro-01';
-  const activeGymObj = gymsList.find((g) => g.gym_id === activeGymId) || gymsList[0];
+
+  const [cloudGyms, setCloudGyms] = useState([]);
+  const [cloudStaffByGym, setCloudStaffByGym] = useState({});
+  const [isLoadingStaff, setIsLoadingStaff] = useState(false);
+
+  // Cargar todos los gimnasios activos desde public.gyms (+ gym_branding) en Supabase
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return undefined;
+    const client = getSupabaseClient();
+    if (!client) return undefined;
+    let active = true;
+
+    Promise.all([
+      client
+        .from('gyms')
+        .select('id, name, slug, status, owner_name, owner_phone, hardware_config, expires_at')
+        .order('created_at', { ascending: false })
+        .limit(200),
+      client
+        .from('gym_branding')
+        .select('gym_id, gym_name, logo_url, logo_mobile_url, primary_color, accent_color, tagline')
+        .limit(200),
+    ])
+      .then(([gymsRes, brandingRes]) => {
+        if (!active) return;
+        const brandMap = new Map();
+        if (!brandingRes?.error && Array.isArray(brandingRes.data)) {
+          brandingRes.data.forEach((b) => {
+            const bid = resolveCanonicalGymId(b?.gym_id);
+            if (bid) brandMap.set(bid, b);
+          });
+        }
+
+        if (!gymsRes?.error && Array.isArray(gymsRes.data)) {
+          const filtered = gymsRes.data
+            .filter((row) => {
+              if (!row) return false;
+              const st = String(row.status || 'active').trim().toLowerCase();
+              return !BLOCKED_GYM_STATUSES.has(st) && row.activo !== false && row.suspended !== true;
+            })
+            .map((row) => {
+              const canonicalId = resolveCanonicalGymId(row.id);
+              const brand = brandMap.get(canonicalId);
+              const hwBrand = row.hardware_config?.brandConfig || {};
+              return {
+                gym_id: canonicalId,
+                id: String(row.id || canonicalId),
+                slug: String(row.slug || canonicalId).toLowerCase(),
+                nombreGym: String(brand?.gym_name || row.name || hwBrand.nombreGym || canonicalId).trim(),
+                logoUrl: String(
+                  brand?.logo_url || brand?.logo_mobile_url || hwBrand.logoUrl || hwBrand.logoMobileUrl || ''
+                ).trim(),
+                eslogan: String(brand?.tagline || hwBrand.eslogan || '').trim(),
+                brandPrimary: String(brand?.primary_color || hwBrand.brandPrimary || '#E10600').trim(),
+                brandAccent: String(brand?.accent_color || hwBrand.brandAccent || '#FFFFFF').trim(),
+                duenoNombre: String(row.owner_name || '').trim(),
+                owner_phone: String(row.owner_phone || '').trim(),
+                telefono: String(row.owner_phone || '').trim(),
+                status: String(row.status || 'active').trim(),
+                activo: true,
+                suspended: false,
+              };
+            });
+          if (filtered.length > 0) {
+            setCloudGyms(filtered);
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const gymsList = useMemo(() => {
+    const byId = new Map();
+    const localList = Array.isArray(gymState?.gyms) ? gymState.gyms : [];
+    const baseSource = cloudGyms.length > 0 ? cloudGyms : localList;
+
+    baseSource.forEach((g) => {
+      if (!g) return;
+      const st = String(g.status || 'active').trim().toLowerCase();
+      if (BLOCKED_GYM_STATUSES.has(st) || g.activo === false || g.suspended === true) return;
+      const cid = resolveCanonicalGymId(g.gym_id || g.id);
+      if (!byId.has(cid)) {
+        byId.set(cid, {
+          ...g,
+          gym_id: cid,
+          nombreGym: String(g.nombreGym || g.name || cid).trim(),
+        });
+      }
+    });
+
+    if (byId.size === 0) {
+      const fallbackCid = resolveCanonicalGymId(gymState?.gymConfig?.gym_id || 'default');
+      byId.set(fallbackCid, {
+        gym_id: fallbackCid,
+        slug: gymState?.gymConfig?.slug || fallbackCid,
+        nombreGym: gymState?.gymConfig?.nombreGym || 'BLACK HORSE',
+        logoUrl: gymState?.gymConfig?.logoUrl || gymState?.gymConfig?.logoMobileUrl || '',
+        eslogan: gymState?.gymConfig?.eslogan || '',
+        activo: true,
+        suspended: false,
+      });
+    }
+
+    return Array.from(byId.values());
+  }, [cloudGyms, gymState?.gyms, gymState?.gymConfig]);
+
+  const activeGymId = resolveCanonicalGymId(
+    gymState?.gymConfig?.gym_id || gymsList[0]?.gym_id || 'default'
+  );
+  const activeGymObj =
+    gymsList.find((g) => resolveCanonicalGymId(g.gym_id || g.id) === activeGymId) || gymsList[0];
+  const isDefaultGym = activeGymId === 'default';
+
+  const activeGymDisplayName =
+    String(activeGymObj?.nombreGym || gymState?.gymConfig?.nombreGym || 'Panel del Gimnasio').trim() ||
+    'Panel del Gimnasio';
+  const activeGymLogoUrl = String(
+    activeGymObj?.logoUrl || gymState?.gymConfig?.logoUrl || gymState?.gymConfig?.logoMobileUrl || ''
+  ).trim();
+  const activeGymBrandPrimary =
+    activeGymObj?.brandPrimary || gymState?.gymConfig?.brandPrimary || '#E10600';
+  const activeGymBrandAccent =
+    activeGymObj?.brandAccent || gymState?.gymConfig?.brandAccent || '#FFFFFF';
+
   const isSelectedGymSuspended = Boolean(
     activeGymObj && (activeGymObj.activo === false || activeGymObj.suspended)
   );
-  const scopedGymUsers = filterCollectionByGymId(gymState?.users || [], activeGymId);
-  const staffRoster = (scopedGymUsers.length > 0 ? scopedGymUsers : gymState?.users || []).filter(
-    (u, idx, arr) =>
-      u?.activo !== false &&
-      OFFICIAL_STAFF_ROLES.includes(u?.rol) &&
-      arr.findIndex((other) => other.id === u.id) === idx
-  );
-  const [selectedStaffId, setSelectedStaffId] = useState(
-    () => staffRoster[0]?.id || 'USR-ADMIN'
-  );
+
+  // Cargar coaches/staff activos reales del gimnasio seleccionado desde Supabase (strictCloud: true)
+  useEffect(() => {
+    if (!activeGymId || !isSupabaseConfigured()) return undefined;
+    let active = true;
+    setIsLoadingStaff(true);
+
+    fetchCoachesFromCloud(activeGymId, { activeOnly: true, strictCloud: true })
+      .then((res) => {
+        if (!active) return;
+        const rows = res?.ok && Array.isArray(res.coaches) ? res.coaches : [];
+        setCloudStaffByGym((prev) => ({
+          ...prev,
+          [activeGymId]: rows,
+        }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsLoadingStaff(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeGymId]);
+
+  const staffRoster = useMemo(() => {
+    const cloudRows = Array.isArray(cloudStaffByGym[activeGymId])
+      ? cloudStaffByGym[activeGymId]
+      : [];
+
+    const mappedCloudStaff = cloudRows
+      .filter((c) => c && c.active !== false && c.is_active !== false && !isSuperAdminGhostUser(c))
+      .map((c) => ({
+        id: String(c.id),
+        gym_id: activeGymId,
+        nombre: String(c.name || 'Coach').trim(),
+        telefono: String(c.phone || '').trim(),
+        email: '',
+        pin: String(c.pin || (c.phone ? String(c.phone).slice(-4) : '1234')).trim(),
+        rol: resolveCoachRosterRole(c, activeGymObj),
+        specialty: String(c.specialty || '').trim(),
+        source: 'cloud_coach',
+        activo: true,
+      }));
+
+    if (!isDefaultGym) {
+      // Regla estricta: NUNCA usar DEFAULT_STAFF_USERS fuera de default / Black Horse
+      const localNonSeedUsers = (gymState?.users || []).filter(
+        (u) =>
+          u &&
+          u.activo !== false &&
+          OFFICIAL_STAFF_ROLES.includes(u.rol) &&
+          !isSuperAdminGhostUser(u) &&
+          !isDefaultSeedStaffUser(u) &&
+          resolveCanonicalGymId(u.gym_id) === activeGymId
+      );
+
+      const seenKeys = new Set();
+      const combined = [];
+      [...mappedCloudStaff, ...localNonSeedUsers].forEach((u) => {
+        const key = normalizarTelefono(u.telefono || '') || String(u.nombre || '').toLowerCase();
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          combined.push(u);
+        }
+      });
+      return combined;
+    }
+
+    // Sede raíz ('default'): combinar coaches reales de nube + cuentas locales oficiales sin duplicar ni Super Admin
+    const scopedDefaultUsers = filterCollectionByGymId(gymState?.users || [], activeGymId).filter(
+      (u) =>
+        u &&
+        u.activo !== false &&
+        OFFICIAL_STAFF_ROLES.includes(u.rol) &&
+        !isSuperAdminGhostUser(u)
+    );
+
+    const cloudNamesSet = new Set(
+      mappedCloudStaff.map((c) => String(c.nombre || '').trim().toLowerCase())
+    );
+    const seenIds = new Set();
+    const merged = [];
+
+    [...scopedDefaultUsers, ...mappedCloudStaff].forEach((u) => {
+      if (!u || seenIds.has(u.id)) return;
+      // Si el seed USR-COACH choca por nombre con un coach real en nube, priorizar el de Supabase con su PIN real
+      if (u.id === 'USR-COACH' && cloudNamesSet.has(String(u.nombre || '').trim().toLowerCase())) {
+        return;
+      }
+      seenIds.add(u.id);
+      merged.push(u);
+    });
+
+    return merged;
+  }, [cloudStaffByGym, activeGymId, activeGymObj, isDefaultGym, gymState?.users]);
+
+  const [selectedStaffId, setSelectedStaffId] = useState('');
   const [pinInput, setPinInput] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+
+  // Al cambiar lista de staff o gimnasio, sincronizar selección automáticamente
+  useEffect(() => {
+    if (staffRoster.length === 0) {
+      setSelectedStaffId('');
+      return;
+    }
+    if (!staffRoster.some((u) => u.id === selectedStaffId)) {
+      setSelectedStaffId(staffRoster[0].id);
+    }
+  }, [staffRoster, selectedStaffId]);
 
   // Register gym fields
   const [nombreGym, setNombreGym] = useState('');
@@ -98,19 +363,29 @@ export default function StaffLoginPage({
     setInfoMsg('');
   };
 
+  const handleGymSelectChange = (targetGymId) => {
+    clearFeedback();
+    setSelectedStaffId('');
+    setPinInput('');
+    const matchedGym =
+      gymsList.find((g) => resolveCanonicalGymId(g.gym_id || g.id) === resolveCanonicalGymId(targetGymId)) ||
+      null;
+    onSelectGymWorkspace?.(targetGymId, matchedGym);
+  };
+
   const handlePinLoginSubmit = (e) => {
     e.preventDefault();
     if (isSubmitting) return;
     clearFeedback();
     if (isSelectedGymSuspended) {
-      setErrorMsg('Este gimnasio se encuentra temporalmente suspendido. Contacta a J$O.');
+      setErrorMsg('Este gimnasio se encuentra temporalmente suspendido.');
       return;
     }
     const targetUser =
       staffRoster.find((u) => u.id === selectedStaffId) || staffRoster[0];
     const cleanPin = String(pinInput || '').replace(/\D/g, '').trim();
     if (!targetUser) {
-      setErrorMsg('Selecciona un perfil de personal.');
+      setErrorMsg('No hay perfil de personal seleccionado para este gimnasio.');
       return;
     }
     if (!/^\d{4}$/.test(cleanPin)) {
@@ -120,7 +395,22 @@ export default function StaffLoginPage({
 
     setIsSubmitting(true);
     try {
-      const res = switchOperatorWithPin(gymState, {
+      const existingUsers = Array.isArray(gymState?.users) ? gymState.users : [];
+      const mergedUsersForAuth = existingUsers.some((u) => u.id === targetUser.id)
+        ? existingUsers
+        : [...existingUsers, targetUser];
+      const stateForPin = {
+        ...gymState,
+        users: mergedUsersForAuth,
+        gymConfig: {
+          ...(gymState?.gymConfig || {}),
+          gym_id: activeGymId,
+          ...(activeGymObj?.slug ? { slug: activeGymObj.slug } : {}),
+          nombreGym: activeGymDisplayName,
+        },
+      };
+
+      const res = switchOperatorWithPin(stateForPin, {
         identifier: targetUser.telefono || targetUser.email || targetUser.id,
         pin: cleanPin,
       });
@@ -130,17 +420,18 @@ export default function StaffLoginPage({
         email: loggedUser.email || '',
         nombre: loggedUser.nombre,
         rol: loggedUser.rol,
-        gym_id: loggedUser.gym_id || gymState?.gymConfig?.gym_id || 'gym-centro-01',
-        nombreGym: gymState?.gymConfig?.nombreGym || '',
+        gym_id: activeGymId,
+        nombreGym: activeGymDisplayName,
         token: '',
-        authProvider: 'local_pin',
+        authProvider: targetUser.source === 'cloud_coach' ? 'cloud_pin' : 'local_pin',
       });
       onAuthSuccess?.({
         session: saved,
-        user: loggedUser,
+        user: { ...loggedUser, gym_id: activeGymId },
         gym: {
-          gym_id: loggedUser.gym_id || gymState?.gymConfig?.gym_id || 'gym-centro-01',
-          nombreGym: gymState?.gymConfig?.nombreGym || '',
+          gym_id: activeGymId,
+          slug: activeGymObj?.slug || activeGymId,
+          nombreGym: activeGymDisplayName,
         },
         nextState: res.state,
       });
@@ -156,7 +447,7 @@ export default function StaffLoginPage({
     if (isSubmitting) return;
     clearFeedback();
     if (isSelectedGymSuspended) {
-      setErrorMsg('Este gimnasio se encuentra temporalmente suspendido. Contacta a J$O.');
+      setErrorMsg('Este gimnasio se encuentra temporalmente suspendido.');
       return;
     }
 
@@ -176,7 +467,6 @@ export default function StaffLoginPage({
     try {
       let authResult = null;
 
-      // 1. Try Supabase Auth first if configured
       if (supabaseEnabled) {
         const sbRes = await signInStaffWithSupabase({
           email: cleanEmail,
@@ -186,17 +476,16 @@ export default function StaffLoginPage({
           authResult = {
             user: sbRes.user,
             gym: {
-              gym_id: sbRes.user.gym_id,
-              nombreGym: sbRes.user.nombreGym || gymState?.gymConfig?.nombreGym || 'BLACK HORSE',
+              gym_id: sbRes.user.gym_id || activeGymId,
+              slug: activeGymObj?.slug,
+              nombreGym: sbRes.user.nombreGym || activeGymDisplayName,
             },
             token: sbRes.token,
             provider: 'supabase',
           };
         } else if (sbRes && !sbRes.ok) {
-          // If backend or local accounts exist, fallback smoothly or surface Supabase error
           const msg = String(sbRes.error || '');
           if (!msg.toLowerCase().includes('fetch')) {
-            // Try backend/local before failing so local pilot accounts still work
             const backendRes = await backendSync
               .staffLogin({ email: cleanEmail, password: cleanPass })
               .catch(() => null);
@@ -229,7 +518,6 @@ export default function StaffLoginPage({
         }
       }
 
-      // 2. Try backend API `/api/auth/login` if not yet signed in
       let backendErrorMsg = '';
       if (!authResult) {
         const backendRes = await backendSync
@@ -242,12 +530,16 @@ export default function StaffLoginPage({
             token: backendRes.token || '',
             provider: 'backend',
           };
-        } else if (backendRes && backendRes.ok === false && !backendRes.offlineForced && backendRes.error?.code) {
+        } else if (
+          backendRes &&
+          backendRes.ok === false &&
+          !backendRes.offlineForced &&
+          backendRes.error?.code
+        ) {
           backendErrorMsg = backendRes.error?.message || 'Correo o contraseña incorrectos.';
         }
       }
 
-      // 3. Offline / local fallback against workspace state users
       if (!authResult) {
         try {
           const localRes = authenticateStaffLocal(gymState, {
@@ -272,8 +564,8 @@ export default function StaffLoginPage({
         email: authResult.user.email || cleanEmail,
         nombre: authResult.user.nombre,
         rol: authResult.user.rol,
-        gym_id: authResult.user.gym_id || authResult.gym?.gym_id || 'gym-centro-01',
-        nombreGym: authResult.gym?.nombreGym || '',
+        gym_id: authResult.user.gym_id || authResult.gym?.gym_id || activeGymId,
+        nombreGym: authResult.gym?.nombreGym || activeGymDisplayName,
         token: authResult.token,
         authProvider: authResult.provider,
       });
@@ -335,7 +627,6 @@ export default function StaffLoginPage({
         }
         if (sbReg?.ok) {
           if (sbReg.confirmationRequired) {
-            // Still provision local tenant & notify user to check inbox
             registerGymOwnerLocal(gymState, {
               nombreGym: cleanGym,
               email: cleanEmail,
@@ -380,7 +671,12 @@ export default function StaffLoginPage({
             token: backendRes.token || '',
             provider: 'backend',
           };
-        } else if (backendRes && backendRes.ok === false && !backendRes.offlineForced && backendRes.error?.code) {
+        } else if (
+          backendRes &&
+          backendRes.ok === false &&
+          !backendRes.offlineForced &&
+          backendRes.error?.code
+        ) {
           setErrorMsg(backendRes.error?.message || 'No se pudo registrar el gimnasio.');
           return;
         }
@@ -499,21 +795,44 @@ export default function StaffLoginPage({
 
   return (
     <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col justify-between">
-      <header className="w-full bg-[#09090B] border-b border-[#27272A] px-4 sm:px-6 py-3">
+      <header className="w-full bg-[#09090B] border-b border-[#27272A] px-4 sm:px-6 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <div className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <BlackHorseLogo
-            variant="horizontal"
-            brandName={gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}
-            slogan={gymState?.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
-            logoUrl={gymState?.gymConfig?.logoUrl || gymState?.gymConfig?.logoMobileUrl || ''}
-            primaryColor={gymState?.gymConfig?.brandPrimary || '#E10600'}
-            accentColor={gymState?.gymConfig?.brandAccent || '#FFFFFF'}
-            lightText
-            size="md"
-          />
+          <div className="min-w-0 max-w-full flex items-center gap-2.5 overflow-hidden">
+            {activeGymLogoUrl ? (
+              <BlackHorseLogo
+                variant="auto"
+                brandName={activeGymDisplayName}
+                slogan=""
+                logoUrl={activeGymLogoUrl}
+                primaryColor={activeGymBrandPrimary}
+                accentColor={activeGymBrandAccent}
+                lightText
+                size="sm"
+                className="max-w-full"
+              />
+            ) : (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  style={{ backgroundColor: activeGymBrandPrimary }}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white font-black text-xs shrink-0"
+                >
+                  {activeGymDisplayName.slice(0, 2).toUpperCase()}
+                </span>
+                <div className="min-w-0 leading-tight">
+                  <div className="text-sm font-black uppercase tracking-wider text-white truncate">
+                    {activeGymDisplayName}
+                  </div>
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">
+                    Panel Administrativo
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
           <nav
             aria-label="Selector de paneles"
-            className="inline-flex rounded-xl border border-[#27272A] bg-[#18181B] p-1 gap-1 shadow-2xs"
+            className="inline-flex rounded-xl border border-[#27272A] bg-[#18181B] p-1 gap-1 shadow-2xs shrink-0"
           >
             <a
               href="/admin"
@@ -550,20 +869,24 @@ export default function StaffLoginPage({
       </header>
 
       {/* Main Centered Auth Container */}
-      <main className="w-full max-w-2xl mx-auto my-8 px-4 space-y-4">
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 sm:p-7 shadow-sm space-y-5">
-          <div className="flex flex-col items-center text-center space-y-2">
-            <div className="rounded-2xl bg-[#09090B] px-5 py-3 shadow-sm">
-              <BlackHorseLogo
-                variant="horizontal"
-                brandName={gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}
-                slogan={gymState?.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
-                logoUrl={gymState?.gymConfig?.logoUrl || gymState?.gymConfig?.logoMobileUrl || ''}
-                accentColor={gymState?.gymConfig?.brandAccent || '#E10600'}
-                lightText
-                size="md"
-              />
-            </div>
+      <main className="w-full max-w-2xl mx-auto my-6 sm:my-8 px-4 space-y-4">
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-7 shadow-sm space-y-5">
+          <div className="flex flex-col items-center text-center space-y-2.5">
+            {activeGymLogoUrl && (
+              <div className="max-w-full rounded-2xl bg-[#09090B] px-4 py-2.5 shadow-sm overflow-hidden flex items-center justify-center">
+                <BlackHorseLogo
+                  variant="auto"
+                  brandName={activeGymDisplayName}
+                  slogan=""
+                  logoUrl={activeGymLogoUrl}
+                  primaryColor={activeGymBrandPrimary}
+                  accentColor={activeGymBrandAccent}
+                  lightText
+                  size="md"
+                  className="max-w-full"
+                />
+              </div>
+            )}
             <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-500">
               <ShieldCheck className="h-3.5 w-3.5" />
               {mode === 'register' && allowMasterGymRegister
@@ -572,12 +895,12 @@ export default function StaffLoginPage({
                 ? 'Recuperación de Cuenta'
                 : 'Iniciar sesión'}
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-white">
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-zinc-900">
               {mode === 'register' && allowMasterGymRegister
                 ? 'Registrar Nuevo Gimnasio'
                 : mode === 'forgot'
                 ? '¿Olvidaste tu contraseña?'
-                : `Acceso · ${gymState?.gymConfig?.nombreGym || 'BLACK HORSE'}`}
+                : `Acceso · ${activeGymDisplayName}`}
             </h1>
           </div>
 
@@ -600,9 +923,8 @@ export default function StaffLoginPage({
 
           {mode === 'login' && (
             <div className="space-y-4">
-              {/* Acceso exclusivo Staff: Administración, Coach y Recepción (/admin) */}
               <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-extrabold text-neutral-950">
                     Acceso Staff · Administración, Coach y Recepción (/admin)
                   </h2>
@@ -646,10 +968,7 @@ export default function StaffLoginPage({
                     <select
                       aria-label="Seleccionar gimnasio activo"
                       value={activeGymId}
-                      onChange={(e) => {
-                        clearFeedback();
-                        onSelectGymWorkspace?.(e.target.value);
-                      }}
+                      onChange={(e) => handleGymSelectChange(e.target.value)}
                       className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
                     >
                       {gymsList.map((g) => (
@@ -667,43 +986,60 @@ export default function StaffLoginPage({
                     role="alert"
                     className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-bold text-red-800"
                   >
-                    Gimnasio temporalmente suspendido. Contacta al administrador de J$O.
+                    Gimnasio temporalmente suspendido. Contacta a soporte.
                   </div>
                 )}
 
                 {staffAuthMethod === 'pin' ? (
                   <form onSubmit={handlePinLoginSubmit} className="space-y-3.5">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {staffRoster.map((u) => {
-                        const isSelected = u.id === selectedStaffId;
-                        return (
-                          <button
-                            key={u.id}
-                            type="button"
-                            onClick={() => {
-                              clearFeedback();
-                              setSelectedStaffId(u.id);
-                            }}
-                            className={`flex flex-col items-start gap-1 rounded-xl border p-2.5 text-left text-xs transition cursor-pointer ${
-                              isSelected
-                                ? 'border-neutral-950 bg-neutral-950 text-white shadow-xs'
-                                : 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-950'
-                            }`}
-                          >
-                            <div className="inline-flex items-center gap-1.5 font-extrabold w-full min-w-0">
-                              <RoleIcon rol={u.rol} className="h-3.5 w-3.5 shrink-0" />
-                              <span className="truncate">{u.nombre}</span>
-                            </div>
-                            <span
-                              className={`text-[10px] font-semibold ${
-                                isSelected ? 'text-neutral-300' : 'text-neutral-500'
-                              }`}
-                            >
-                              {formatStaffRole(u.rol)}
-                            </span>
-                          </button>
-                        );
-                      })}
+                    <div className="max-h-64 overflow-y-auto pr-1 space-y-2">
+                      {isLoadingStaff && staffRoster.length === 0 ? (
+                        <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-3 text-xs font-semibold text-neutral-500 text-center">
+                          Cargando personal de {activeGymDisplayName}...
+                        </div>
+                      ) : staffRoster.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-3.5 py-3 text-xs text-neutral-600 text-center space-y-1">
+                          <div className="font-bold text-neutral-800">
+                            No hay perfiles rápidos de PIN cargados para {activeGymDisplayName}.
+                          </div>
+                          <div>
+                            Usa la pestaña <strong>Correo</strong> o registra un entrenador/dueño en la nube.
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {staffRoster.map((u) => {
+                            const isSelected = u.id === selectedStaffId;
+                            return (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => {
+                                  clearFeedback();
+                                  setSelectedStaffId(u.id);
+                                }}
+                                className={`flex flex-col items-start gap-1 rounded-xl border p-2.5 text-left text-xs transition cursor-pointer ${
+                                  isSelected
+                                    ? 'border-neutral-950 bg-neutral-950 text-white shadow-xs'
+                                    : 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-950'
+                                }`}
+                              >
+                                <div className="inline-flex items-center gap-1.5 font-extrabold w-full min-w-0">
+                                  <RoleIcon rol={u.rol} className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="truncate">{u.nombre}</span>
+                                </div>
+                                <span
+                                  className={`text-[10px] font-semibold truncate w-full ${
+                                    isSelected ? 'text-neutral-300' : 'text-neutral-500'
+                                  }`}
+                                >
+                                  {u.specialty || formatStaffRole(u.rol)}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -728,7 +1064,7 @@ export default function StaffLoginPage({
 
                     <button
                       type="submit"
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || staffRoster.length === 0}
                       className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 text-white py-3 text-sm font-bold hover:bg-emerald-700 disabled:opacity-50 transition cursor-pointer"
                     >
                       <span>{isSubmitting ? 'Verificando PIN...' : 'Entrar al panel'}</span>
@@ -748,7 +1084,7 @@ export default function StaffLoginPage({
                           autoComplete="email"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          placeholder="admin@gymflow.mx"
+                          placeholder="correo@tugimnasio.com"
                           className="w-full rounded-xl border border-neutral-300 bg-white pl-10 pr-3.5 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
                         />
                       </div>
@@ -805,46 +1141,48 @@ export default function StaffLoginPage({
                       <ArrowRight className="h-4 w-4" />
                     </button>
 
-                    <div className="pt-2 border-t border-neutral-100 space-y-1.5">
-                      <p className="text-[11px] font-semibold text-neutral-500">
-                        Accesos de prueba rápida:
-                      </p>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            clearFeedback();
-                            setEmail('admin@gymflow.mx');
-                            setPassword('admin1234');
-                          }}
-                          className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
-                        >
-                          Admin
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            clearFeedback();
-                            setEmail('coach@gymflow.mx');
-                            setPassword('coach2222');
-                          }}
-                          className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
-                        >
-                          Coach
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            clearFeedback();
-                            setEmail('recepcion@gymflow.mx');
-                            setPassword('recep1234');
-                          }}
-                          className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
-                        >
-                          Recepcionista
-                        </button>
+                    {isDefaultGym && (
+                      <div className="pt-2 border-t border-neutral-100 space-y-1.5">
+                        <p className="text-[11px] font-semibold text-neutral-500">
+                          Accesos rápidos:
+                        </p>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearFeedback();
+                              setEmail('admin@gymflow.mx');
+                              setPassword('admin1234');
+                            }}
+                            className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                          >
+                            Admin
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearFeedback();
+                              setEmail('coach@gymflow.mx');
+                              setPassword('coach2222');
+                            }}
+                            className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                          >
+                            Coach
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearFeedback();
+                              setEmail('recepcion@gymflow.mx');
+                              setPassword('recep1234');
+                            }}
+                            className="rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] font-bold text-neutral-800 hover:border-neutral-950 cursor-pointer"
+                          >
+                            Recepcionista
+                          </button>
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </form>
                 )}
               </div>
@@ -863,7 +1201,7 @@ export default function StaffLoginPage({
                     type="text"
                     value={nombreGym}
                     onChange={(e) => setNombreGym(e.target.value)}
-                    placeholder="Ej. Black Horse Sport Gym"
+                    placeholder="Ej. Body Fitness"
                     className="w-full rounded-xl border border-neutral-300 bg-white pl-10 pr-3.5 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
                   />
                 </div>
@@ -1015,8 +1353,8 @@ export default function StaffLoginPage({
         </div>
       </main>
 
-      <footer className="text-center text-xs font-mono font-semibold text-zinc-500">
-        {gymState?.gymConfig?.nombreGym || 'BLACK HORSE'} · {gymState?.gymConfig?.eslogan || 'WE MAKE PRO ATHLETES'}
+      <footer className="text-center text-xs font-mono font-semibold text-zinc-500 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {activeGymDisplayName} · Acceso Staff
       </footer>
     </div>
   );

@@ -4426,6 +4426,12 @@ export default function App() {
     } else if (user) {
       commitGymState((prev) => applyAuthenticatedStaffSession(prev, { user, gym }).state);
     }
+    const resolvedGymId = resolveCanonicalGymId(gym?.gym_id || session?.gym_id || activeGymId);
+    const resolvedSlug =
+      resolvedGymId === 'default'
+        ? 'default'
+        : String(gym?.slug || resolvedGymId).trim().toLowerCase();
+    setActiveTenantSlug(resolvedSlug);
     setStaffSession(session);
     saveOperatorLock(false);
     setOperatorLocked(false);
@@ -5613,10 +5619,22 @@ export default function App() {
         gymState={gymState}
         allowMasterGymRegister={adminMasterRouteMode}
         initialMode={adminMasterRouteMode ? 'register' : 'login'}
-        onSelectGymWorkspace={(targetGymId) => {
+        onSelectGymWorkspace={(targetGymId, selectedGymObj = null) => {
           try {
-            const res = switchActiveGymWorkspace(gymStateRef.current, targetGymId);
+            const res = switchActiveGymWorkspace(
+              gymStateRef.current,
+              targetGymId,
+              selectedGymObj
+            );
             commitGymState(res.state);
+            const canonical = resolveCanonicalGymId(
+              selectedGymObj?.gym_id || selectedGymObj?.id || targetGymId
+            );
+            const nextSlug =
+              canonical === 'default'
+                ? 'default'
+                : String(selectedGymObj?.slug || canonical).trim().toLowerCase();
+            setActiveTenantSlug(nextSlug);
           } catch {
             // ignore invalid selection
           }

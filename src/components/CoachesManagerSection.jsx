@@ -227,7 +227,7 @@ export default function CoachesManagerSection({
             Gestión de Coaches ({activeCount} activos / {coaches.length} total)
           </h1>
           <p className="text-xs text-zinc-600">
-            Control de entrenadores y personal en turno (Black Horse: Osvaldo Sánchez, Jesús Vilchis y equipo).
+            Control de entrenadores, recepción y personal en turno.
           </p>
         </div>
 

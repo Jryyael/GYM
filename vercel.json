@@ -19,7 +19,7 @@
       "destination": "/super-admin.html"
     },
     {
-      "source": "/((?!api/).*)",
+      "source": "/((?!api/|assets/|_vercel/|.*\\.js$|.*\\.mjs$|.*\\.css$|.*\\.map$|.*\\.png$|.*\\.jpg$|.*\\.jpeg$|.*\\.gif$|.*\\.webp$|.*\\.svg$|.*\\.ico$|.*\\.json$|.*\\.txt$|.*\\.xml$|.*\\.webmanifest$|.*\\.woff2?$).*)",
       "destination": "/index.html"
     }
   ]

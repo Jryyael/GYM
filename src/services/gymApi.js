@@ -2621,7 +2621,17 @@ export function authenticateStaffLocal(state, { email, password }) {
 export function applyAuthenticatedStaffSession(state, { user, gym }) {
   if (!user) return { state, message: '' };
   const targetGymId = user.gym_id || gym?.gym_id || state?.gymConfig?.gym_id || DEFAULT_GYM_ID;
-  const existingUsers = Array.isArray(state?.users) ? state.users : DEFAULT_STAFF_USERS;
+  const rawExistingUsers = Array.isArray(state?.users) ? state.users : DEFAULT_STAFF_USERS;
+  const existingUsers = rawExistingUsers.filter(
+    (u) =>
+      u &&
+      u.id !== 'super-admin-impersonate' &&
+      !/super\s*admin\s*\(due[ñn]o\)/i.test(String(u.nombre || ''))
+  );
+  const isSuperAdminImpersonation =
+    user.id === 'super-admin-impersonate' ||
+    /super\s*admin\s*\(due[ñn]o\)/i.test(String(user.nombre || ''));
+
   const existingUser = existingUsers.find((u) => u.id === user.id) || null;
   const hasUser = Boolean(existingUser);
   const sanitizedUser = {
@@ -2645,7 +2655,9 @@ export function applyAuthenticatedStaffSession(state, { user, gym }) {
       ),
     },
   };
-  const nextUsers = hasUser
+  const nextUsers = isSuperAdminImpersonation
+    ? existingUsers
+    : hasUser
     ? existingUsers.map((u) => (u.id === user.id ? { ...u, ...sanitizedUser } : u))
     : [...existingUsers, sanitizedUser];
 
@@ -4456,21 +4468,39 @@ export function auditGymScopedMetrics(state, targetGymId) {
 }
 
 /** Cambia el gimnasio activo del terminal garantizando aislamiento de configuración y catálogo. */
-export function switchActiveGymWorkspace(state, targetGymId) {
+export function switchActiveGymWorkspace(state, targetGymOrId, overrideGymObj = null) {
+  const targetGymId =
+    typeof targetGymOrId === 'object' && targetGymOrId
+      ? targetGymOrId.gym_id || targetGymOrId.id || DEFAULT_GYM_ID
+      : String(targetGymOrId || DEFAULT_GYM_ID);
   const gyms = Array.isArray(state?.gyms) ? state.gyms : [];
-  const target = gyms.find((g) => g.gym_id === targetGymId);
-  if (!target) {
+  const matched =
+    gyms.find((g) => g.gym_id === targetGymId || g.id === targetGymId || g.slug === targetGymId) ||
+    (typeof targetGymOrId === 'object' && targetGymOrId ? targetGymOrId : overrideGymObj);
+  if (!matched) {
     throw new Error('Gimnasio no encontrado.');
   }
-  const gymStaff = filterCollectionByGymId(state?.users || [], targetGymId);
+  const target = {
+    ...matched,
+    gym_id: matched.gym_id || matched.id || targetGymId,
+    nombreGym: matched.nombreGym || matched.name || targetGymId,
+  };
+  const nextGyms = gyms.some((g) => g.gym_id === target.gym_id || g.id === target.gym_id)
+    ? gyms.map((g) => (g.gym_id === target.gym_id || g.id === target.gym_id ? { ...g, ...target } : g))
+    : [target, ...gyms];
+  const gymStaff = filterCollectionByGymId(state?.users || [], target.gym_id);
   const firstStaff = gymStaff.find((u) => u.activo !== false) || gymStaff[0];
   return {
     state: {
       ...state,
+      gyms: nextGyms,
       gymConfig: {
         ...(state?.gymConfig || {}),
         gym_id: target.gym_id,
+        ...(target.slug ? { slug: target.slug } : {}),
         nombreGym: target.nombreGym,
+        ...(target.logoUrl ? { logoUrl: target.logoUrl } : {}),
+        ...(typeof target.eslogan === 'string' ? { eslogan: target.eslogan } : {}),
         ...(target.whatsappNumero ? { whatsappNumero: target.whatsappNumero } : {}),
       },
       ...(firstStaff ? { activeUserId: firstStaff.id } : {}),

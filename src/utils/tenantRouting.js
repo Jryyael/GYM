@@ -88,6 +88,11 @@ export function resolveTenantRoute({
   const cleanPath = (String(pathname || '/').replace(/\/+$/, '') || '/').trim();
   const params = new URLSearchParams(search || '');
   const viewParam = String(params.get('view') || '').toLowerCase();
+  const gymQuerySlug = String(params.get('gym') || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '');
+  const resolvedDefaultOrQuerySlug = gymQuerySlug || 'default';
 
   // 1. Dominio/subdominio dedicado exclusivamente para Admin Supremo
   if (isSuperAdminHostname(hostname, superAdminHost)) {
@@ -178,11 +183,11 @@ export function resolveTenantRoute({
     };
   }
 
-  // 5. Rutas estándar del gimnasio raíz ('default')
+  // 5. Rutas estándar (con soporte opcional ?gym=slug)
   if (/^\/monitor$/i.test(cleanPath) || viewParam === 'monitor') {
     return {
       mode: 'monitor',
-      gymSlug: 'default',
+      gymSlug: resolvedDefaultOrQuerySlug,
       loginOnly: false,
       isSuperAdmin: false,
       redirectTo: null,
@@ -192,7 +197,7 @@ export function resolveTenantRoute({
   if (/^\/(portal|mi-gym)$/i.test(cleanPath) || viewParam === 'portal') {
     return {
       mode: 'portal',
-      gymSlug: 'default',
+      gymSlug: resolvedDefaultOrQuerySlug,
       loginOnly: false,
       isSuperAdmin: false,
       redirectTo: null,
@@ -202,7 +207,7 @@ export function resolveTenantRoute({
   if (/^\/registro$/i.test(cleanPath) || viewParam === 'registro') {
     return {
       mode: 'registro',
-      gymSlug: 'default',
+      gymSlug: resolvedDefaultOrQuerySlug,
       loginOnly: false,
       isSuperAdmin: false,
       redirectTo: null,
@@ -212,7 +217,7 @@ export function resolveTenantRoute({
   if (/^\/coach$/i.test(cleanPath) || viewParam === 'coach') {
     return {
       mode: 'coach',
-      gymSlug: 'default',
+      gymSlug: resolvedDefaultOrQuerySlug,
       loginOnly: false,
       isSuperAdmin: false,
       redirectTo: null,
@@ -222,7 +227,7 @@ export function resolveTenantRoute({
   if (/^\/login$/i.test(cleanPath)) {
     return {
       mode: 'admin',
-      gymSlug: 'default',
+      gymSlug: resolvedDefaultOrQuerySlug,
       loginOnly: true,
       isSuperAdmin: false,
       redirectTo: null,
@@ -231,7 +236,7 @@ export function resolveTenantRoute({
 
   return {
     mode: 'admin',
-    gymSlug: 'default',
+    gymSlug: resolvedDefaultOrQuerySlug,
     loginOnly: false,
     isSuperAdmin: false,
     redirectTo: null,

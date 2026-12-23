@@ -1,36 +1,63 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, RotateCcw } from 'lucide-react';
 
+const CHUNK_RELOAD_SESSION_KEY = 'bh_chunk_reload_once';
+
+function isChunkLoadErrorMessage(msg = '') {
+  const s = String(msg || '');
+  return /text\/html|not a valid JavaScript MIME type|Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk|ChunkLoadError/i.test(
+    s
+  );
+}
+
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, errorMessage: '' };
+    this.state = { hasError: false, errorMessage: '', isChunkError: false };
   }
 
   static getDerivedStateFromError(error) {
+    const msg = error?.message || 'Error inesperado en la aplicación.';
     return {
       hasError: true,
-      errorMessage: error?.message || 'Error inesperado en la aplicación.',
+      errorMessage: msg,
+      isChunkError: isChunkLoadErrorMessage(msg),
     };
   }
 
   componentDidCatch(error, info) {
-    console.error('BLACK HORSE ErrorBoundary:', error, info);
+    console.error('Panel ErrorBoundary:', error, info);
+    if (isChunkLoadErrorMessage(error?.message) && typeof window !== 'undefined') {
+      try {
+        const alreadyTried = window.sessionStorage?.getItem(CHUNK_RELOAD_SESSION_KEY) === '1';
+        if (!alreadyTried) {
+          window.sessionStorage?.setItem(CHUNK_RELOAD_SESSION_KEY, '1');
+          window.location.reload();
+        }
+      } catch {
+        // ignore sessionStorage failure
+      }
+    }
   }
 
   componentDidUpdate(prevProps) {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, errorMessage: '' });
+      this.setState({ hasError: false, errorMessage: '', isChunkError: false });
     }
   }
 
   handleRetryView = () => {
-    this.setState({ hasError: false, errorMessage: '' });
+    this.setState({ hasError: false, errorMessage: '', isChunkError: false });
   };
 
   handleSoftReload = () => {
-    this.setState({ hasError: false, errorMessage: '' });
+    this.setState({ hasError: false, errorMessage: '', isChunkError: false });
     if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage?.removeItem(CHUNK_RELOAD_SESSION_KEY);
+      } catch {
+        // ignore
+      }
       window.location.reload();
     }
   };
@@ -38,10 +65,15 @@ export default class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       const { sectionName, compact = false } = this.props;
-      const title = sectionName
+      const isChunk = Boolean(this.state.isChunkError);
+      const title = isChunk
+        ? 'Actualización disponible'
+        : sectionName
         ? `Error en ${sectionName}`
         : 'Recuperación Segura de Sesión';
-      const subtitle = sectionName
+      const subtitle = isChunk
+        ? 'Se publicó una versión más reciente del panel. Recarga para cargar los módulos actualizados sin caché antiguo.'
+        : sectionName
         ? `Ocurrió un error al mostrar ${sectionName}, pero tus datos locales y de sesión permanecen protegidos.`
         : 'Se detectó una interrupción inesperada en esta pantalla, pero tus datos guardados y sesión están protegidos.';
 
