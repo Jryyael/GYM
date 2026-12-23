@@ -8196,15 +8196,14 @@ export default function MemberPortalPage({
                     type="button"
                     aria-expanded={isPlanCardExpanded}
                     onClick={() => setIsPlanCardExpanded((prev) => !prev)}
-                    className="w-full py-2.5 px-3.5 flex items-center justify-between gap-2.5 text-left hover:bg-white/[0.02] transition cursor-pointer"
+                    className="w-full py-2.5 px-3.5 flex items-center justify-between gap-2 text-left hover:bg-white/[0.02] transition cursor-pointer"
                   >
-                    <div className="min-w-0 flex items-center gap-2 truncate">
+                    <div className="min-w-0 flex-1 flex items-center gap-1.5 overflow-hidden">
                       <span className="text-xs font-bold text-white truncate">
                         {planTitleDisplay}
                       </span>
-                      <span className="text-[11px] text-zinc-400 truncate shrink-0">
+                      <span className="text-[11px] text-zinc-400 shrink-0 whitespace-nowrap">
                         · {nivelLabelDisplay} · {enfoqueLabelDisplay}
-                        {coachRequestCooldown.isLocked ? ' · Solicitud activa' : ''}
                       </span>
                     </div>
                     <div className="shrink-0 flex items-center gap-1 text-zinc-400">
@@ -8268,7 +8267,7 @@ export default function MemberPortalPage({
                         )}
                       </div>
 
-                      {/* Abajo: 2 botones simétricos (Conoce a tu Coach y Cambiar Coach) */}
+                      {/* Abajo: 2 botones cortos simétricos (Mi Coach y Cambiar rutina) */}
                       <div className="grid grid-cols-2 gap-2.5">
                         <button
                           type="button"
@@ -8276,302 +8275,25 @@ export default function MemberPortalPage({
                             setOsvaldoRequestFeedback('');
                             setOsvaldoCoachModalOpen(true);
                           }}
-                          className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 hover:border-[#DC2626] hover:text-white transition cursor-pointer"
+                          className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 hover:border-[#DC2626] hover:text-white transition cursor-pointer whitespace-nowrap"
                         >
                           <UserCheck className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
-                          <span className="truncate">Conoce a tu Coach</span>
+                          <span>Mi Coach</span>
                         </button>
 
                         <button
                           type="button"
-                          onClick={() => setIsCoachRequestExpanded((prev) => !prev)}
-                          className={`min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
-                            isCoachRequestExpanded
-                              ? 'border-white/30 bg-white/12 text-white'
-                              : 'border-white/15 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
-                          }`}
+                          onClick={() => setIsCoachRequestExpanded(true)}
+                          className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/[0.08] hover:text-white transition cursor-pointer whitespace-nowrap"
                         >
                           {coachRequestCooldown.isLocked ? (
                             <Lock className="h-3.5 w-3.5 shrink-0" />
-                          ) : null}
-                          <span className="truncate">Pedir rutina personalizada / cambiar</span>
-                          {isCoachRequestExpanded ? (
-                            <ChevronUp className="h-3.5 w-3.5 shrink-0" />
                           ) : (
-                            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                            <Send className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
                           )}
+                          <span>Cambiar rutina</span>
                         </button>
                       </div>
-
-                  {isCoachRequestExpanded && (
-                    <div
-                      id="coach-routine-request-panel"
-                      className="relative z-40 pt-3 border-t border-zinc-800 space-y-3.5"
-                    >
-                      <div className="space-y-0.5">
-                        <h3 className="text-xs sm:text-sm font-black text-white">
-                          Solicitar rutina personalizada o cambio
-                        </h3>
-                        <p className="text-[11px] text-zinc-400">
-                          Elige tu coach, objetivo y agrega cualquier indicación o molestia física.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOsvaldoRequestFeedback('');
-                          setOsvaldoCoachModalOpen(true);
-                        }}
-                        className="w-full rounded-xl border border-zinc-700 bg-zinc-900/90 px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:border-[#DC2626] transition cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {(() => {
-                            const osvaldoObj = activeCoachesList.find((c) => /osvaldo/i.test(c?.name || ''));
-                            const osvaldoAvatar = osvaldoObj?.photo_url || osvaldoObj?.avatar_url || '';
-                            return osvaldoAvatar ? (
-                              <img
-                                src={osvaldoAvatar}
-                                alt="Lic. Nutrición Osvaldo Sánchez"
-                                className="h-8 w-8 rounded-full object-cover border border-[#DC2626]/70 shrink-0"
-                              />
-                            ) : (
-                              <span className="h-8 w-8 rounded-full bg-[#DC2626] text-white text-xs font-black flex items-center justify-center shrink-0">
-                                OS
-                              </span>
-                            );
-                          })()}
-                          <div className="min-w-0">
-                            <div className="text-xs font-black text-white truncate">
-                              Conoce a tu Coach · Lic. Nutrición Osvaldo Sánchez
-                            </div>
-                            <div className="text-[11px] text-zinc-400 truncate">
-                              Nutrición Clínica y Deportiva · Ver especialidad y filosofía
-                            </div>
-                          </div>
-                        </div>
-                        <ArrowRight className="h-4 w-4 text-zinc-400 shrink-0" />
-                      </button>
-                      {coachRequestCooldown.isLocked ? (
-                        <div className="space-y-3">
-                          <div
-                            role="status"
-                            className="rounded-xl border border-amber-500/50 bg-amber-950/40 p-3 text-xs font-bold text-amber-200 flex items-start gap-2"
-                          >
-                            <Lock className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
-                            <span>
-                              Coach solicitado · Podrás pedir un nuevo cambio en{' '}
-                              {coachRequestCooldown.daysRemaining}{' '}
-                              {coachRequestCooldown.daysRemaining === 1 ? 'día' : 'días'}.
-                            </span>
-                          </div>
-
-                          <button
-                            type="button"
-                            disabled
-                            className="w-full rounded-xl bg-zinc-800 text-zinc-500 px-4 py-2.5 text-xs font-black cursor-not-allowed opacity-70 inline-flex items-center justify-center gap-2"
-                          >
-                            <Lock className="h-3.5 w-3.5" />
-                            Solicitud bloqueada por periodo de 30 días
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="space-y-2">
-                            <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                              1. Elige con quién entrenar
-                            </label>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {activeCoachesList.map((c) => {
-                                const isChosen = selectedCoachObj?.id === c.id;
-                                return (
-                                  <button
-                                    key={c.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedCoachId(c.id);
-                                      setFreqErrorMsg('');
-                                      setFreqStatusMsg('');
-                                    }}
-                                    className={`text-left rounded-xl border p-3 transition cursor-pointer ${
-                                      isChosen
-                                        ? 'border-[#E10600] bg-[#211013] ring-1 ring-[#E10600]/40'
-                                        : 'border-zinc-800 bg-zinc-950 hover:border-zinc-600'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <span className="text-xs sm:text-sm font-black text-white truncate">
-                                        {c.name}
-                                      </span>
-                                      {isChosen && (
-                                        <span className="rounded-full bg-[#E10600] px-2 py-0.5 text-[10px] font-extrabold text-white shrink-0">
-                                          Elegido
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">
-                                      {c.specialty || 'Entrenamiento y Coaching Personalizado'}
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedCoachId('__general__');
-                                  setFreqErrorMsg('');
-                                  setFreqStatusMsg('');
-                                }}
-                                className={`text-left rounded-xl border p-3 transition cursor-pointer ${
-                                  selectedCoachObj?.id === '__general__'
-                                    ? 'border-[#E10600] bg-[#211013] ring-1 ring-[#E10600]/40'
-                                    : 'border-zinc-800 bg-zinc-950 hover:border-zinc-600'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-xs sm:text-sm font-black text-white truncate">
-                                    Rutina General {tenantBrandName}
-                                  </span>
-                                  {selectedCoachObj?.id === '__general__' && (
-                                    <span className="rounded-full bg-[#E10600] px-2 py-0.5 text-[10px] font-extrabold text-white shrink-0">
-                                      Elegido
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">
-                                  Programa automatizado adaptado a tu objetivo y nivel
-                                </div>
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="space-y-2">
-                            <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                              2. Tu objetivo o cambio de rutina
-                            </label>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {ADVISORY_GOALS.map((goalOpt) => {
-                                const active = advisoryGoal === goalOpt;
-                                return (
-                                  <button
-                                    key={goalOpt}
-                                    type="button"
-                                    onClick={() => {
-                                      setAdvisoryGoal(goalOpt);
-                                      setFreqErrorMsg('');
-                                      setFreqStatusMsg('');
-                                    }}
-                                    className={`text-left rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
-                                      active
-                                        ? 'border-[#DC2626] bg-[#DC2626]/20 text-red-100'
-                                        : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600'
-                                    }`}
-                                  >
-                                    {goalOpt}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          <div className="space-y-2">
-                            <input
-                              type="text"
-                              value={freqNote}
-                              onChange={(e) => setFreqNote(e.target.value)}
-                              placeholder="Ej. Quiero enfocarme más en espalda/pierna, tengo una molestia en hombro, o quiero cambiar mi rutina actual..."
-                              className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white placeholder-zinc-500"
-                            />
-
-                            <button
-                              type="button"
-                              disabled={isSubmittingFreq || coachRequestCooldown.isLocked}
-                              onClick={handleFrequencySubmit}
-                              className="w-full rounded-xl bg-[#E10600] text-white px-4 py-2.5 text-xs sm:text-sm font-black hover:brightness-110 disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
-                            >
-                              <Send className="h-4 w-4" />
-                              {isSubmittingFreq
-                                ? 'Enviando solicitud...'
-                                : `Enviar solicitud a ${selectedCoachObj?.name || coachNombre}`}
-                            </button>
-                          </div>
-                        </>
-                      )}
-
-                      {freqErrorMsg && (
-                        <div className="rounded-xl border border-red-500/60 bg-red-950/60 p-2.5 text-xs font-semibold text-red-200">
-                          {freqErrorMsg}
-                        </div>
-                      )}
-                      {freqStatusMsg && (
-                        <div className="rounded-xl border border-[#DC2626]/60 bg-[#DC2626]/15 p-3 space-y-2.5 text-xs font-semibold text-red-100">
-                          <div>{freqStatusMsg}</div>
-                          {lastSubmittedCoachReq && (
-                            <a
-                              href={(() => {
-                                const coachDigits = normalizePhone(
-                                  lastSubmittedCoachReq.coachPhone ||
-                                    selectedCoachObj?.phone ||
-                                    gymConfig?.whatsappNumero ||
-                                    ''
-                                );
-                                const formattedTarget =
-                                  coachDigits.length === 10 ? `521${coachDigits}` : coachDigits;
-                                const coachTargetLabel =
-                                  lastSubmittedCoachReq.coachName || selectedCoachObj?.name || coachNombre;
-                                const waTarget =
-                                  /osvaldo/i.test(coachTargetLabel) && !formattedTarget
-                                    ? '5219711160394'
-                                    : formattedTarget || '5219711160394';
-                                const msg = `Hola ${coachTargetLabel}, soy ${member?.nombre || 'socio'} (${
-                                  member?.telefono || ''
-                                }). Acabo de enviarte una solicitud de asesoría (${
-                                  lastSubmittedCoachReq.request_type || advisoryGoal
-                                }) en ${tenantBrandName}.${
-                                  lastSubmittedCoachReq.nota ? ` Mensaje: ${lastSubmittedCoachReq.nota}` : ''
-                                }`;
-                                return `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`;
-                              })()}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#DC2626] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-red-700 transition shadow-sm"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                              Enviar WhatsApp directo a{' '}
-                              {lastSubmittedCoachReq.coachName || selectedCoachObj?.name || coachNombre}
-                            </a>
-                          )}
-                        </div>
-                      )}
-
-                      {memberFrequencyRequests.length > 0 && (
-                        <div className="space-y-1.5 pt-2 border-t border-zinc-800">
-                          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                            Tus solicitudes recientes
-                          </div>
-                          {memberFrequencyRequests.slice(0, 2).map((req) => (
-                            <div
-                              key={req.id}
-                              className="rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <span className="font-bold text-white block truncate">
-                                  {req.request_type || req.muscle || 'Asesoría personalizada'}
-                                </span>
-                                {(req.coach_name || req.coachName) && (
-                                  <span className="text-[11px] text-zinc-400">
-                                    Coach: {req.coach_name || req.coachName}
-                                  </span>
-                                )}
-                              </div>
-                              <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-[10px] font-bold uppercase text-zinc-200 shrink-0">
-                                {req.estado || req.status || 'pendiente'}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
                     </div>
                   )}
                 </section>
@@ -9737,17 +9459,7 @@ export default function MemberPortalPage({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsPlanCardExpanded(true);
-                      setIsCoachRequestExpanded(true);
-                      if (typeof document !== 'undefined') {
-                        setTimeout(() => {
-                          document
-                            .getElementById('coach-routine-request-panel')
-                            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        }, 80);
-                      }
-                    }}
+                    onClick={() => setIsCoachRequestExpanded(true)}
                     className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#DC2626]/60 bg-[#DC2626]/15 px-4 py-2 text-xs font-bold text-white hover:bg-[#DC2626] transition cursor-pointer"
                   >
                     <Send className="h-3.5 w-3.5 shrink-0" />
@@ -13852,6 +13564,271 @@ export default function MemberPortalPage({
             </div>
           </div>
         );
+      })()}
+
+      {/* Bottom Sheet Limpio: Solicitar rutina personalizada o cambio */}
+      {isCoachRequestExpanded && (() => {
+        const requestSheetNode = (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Solicitar rutina"
+            onClick={() => setIsCoachRequestExpanded(false)}
+            className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[#121214] border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl w-full max-w-md max-h-[88vh] overflow-y-auto p-5 pb-[max(2.5rem,env(safe-area-inset-bottom))] text-white shadow-2xl space-y-4"
+            >
+              {/* Cabecera sticky */}
+              <div className="sticky -top-5 -mx-5 px-5 pt-4 pb-3 bg-[#121214]/95 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-3 z-10">
+                <div>
+                  <h2 className="text-base font-black text-white tracking-tight">
+                    Solicitar rutina
+                  </h2>
+                  <p className="text-[11px] text-zinc-400">
+                    Personaliza tu entrenamiento con tu coach
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsCoachRequestExpanded(false)}
+                  aria-label="Cerrar modal de solicitar rutina"
+                  className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.05] inline-flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/[0.1] transition cursor-pointer shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {coachRequestCooldown.isLocked ? (
+                <div className="space-y-3 pt-1">
+                  <div
+                    role="status"
+                    className="rounded-xl border border-amber-500/50 bg-amber-950/40 p-3 text-xs font-bold text-amber-200 flex items-start gap-2"
+                  >
+                    <Lock className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
+                    <span>
+                      Coach solicitado · Podrás pedir un nuevo cambio en{' '}
+                      {coachRequestCooldown.daysRemaining}{' '}
+                      {coachRequestCooldown.daysRemaining === 1 ? 'día' : 'días'}.
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full rounded-xl bg-zinc-800 text-zinc-500 px-4 py-2.5 text-xs font-black cursor-not-allowed opacity-70 inline-flex items-center justify-center gap-2"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    Solicitud bloqueada por periodo de 30 días
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Paso 1 */}
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      1. Elige con quién entrenar
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {activeCoachesList.map((c) => {
+                        const isChosen = selectedCoachObj?.id === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedCoachId(c.id);
+                              setFreqErrorMsg('');
+                              setFreqStatusMsg('');
+                            }}
+                            className={`text-left rounded-xl border p-3 transition cursor-pointer ${
+                              isChosen
+                                ? 'border-[#E10600] bg-[#211013] ring-1 ring-[#E10600]/40'
+                                : 'border-zinc-800 bg-zinc-950 hover:border-zinc-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs sm:text-sm font-black text-white truncate">
+                                {c.name}
+                              </span>
+                              {isChosen && (
+                                <span className="rounded-full bg-[#E10600] px-2 py-0.5 text-[10px] font-extrabold text-white shrink-0">
+                                  Elegido
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">
+                              {c.specialty || 'Entrenamiento y Coaching Personalizado'}
+                            </div>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCoachId('__general__');
+                          setFreqErrorMsg('');
+                          setFreqStatusMsg('');
+                        }}
+                        className={`text-left rounded-xl border p-3 transition cursor-pointer ${
+                          selectedCoachObj?.id === '__general__'
+                            ? 'border-[#E10600] bg-[#211013] ring-1 ring-[#E10600]/40'
+                            : 'border-zinc-800 bg-zinc-950 hover:border-zinc-600'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs sm:text-sm font-black text-white truncate">
+                            Rutina General {tenantBrandName}
+                          </span>
+                          {selectedCoachObj?.id === '__general__' && (
+                            <span className="rounded-full bg-[#E10600] px-2 py-0.5 text-[10px] font-extrabold text-white shrink-0">
+                              Elegido
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">
+                          Programa automatizado adaptado a tu objetivo y nivel
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Paso 2 */}
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      2. ¿Qué objetivo buscas?
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {ADVISORY_GOALS.map((goalOpt) => {
+                        const active = advisoryGoal === goalOpt;
+                        return (
+                          <button
+                            key={goalOpt}
+                            type="button"
+                            onClick={() => {
+                              setAdvisoryGoal(goalOpt);
+                              setFreqErrorMsg('');
+                              setFreqStatusMsg('');
+                            }}
+                            className={`text-left rounded-xl border px-3 py-2 text-xs font-extrabold transition cursor-pointer ${
+                              active
+                                ? 'border-[#DC2626] bg-[#DC2626]/20 text-red-100'
+                                : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600'
+                            }`}
+                          >
+                            {goalOpt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Paso 3 */}
+                  <div className="space-y-2.5">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      3. Nota o molestia física (opcional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={freqNote}
+                      onChange={(e) => setFreqNote(e.target.value)}
+                      placeholder="Ej. Quiero enfocarme más en espalda/pierna, tengo una molestia en hombro, o quiero cambiar mi rutina actual..."
+                      className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-base sm:text-sm text-white placeholder-zinc-500 resize-none"
+                    />
+
+                    <button
+                      type="button"
+                      disabled={isSubmittingFreq || coachRequestCooldown.isLocked}
+                      onClick={handleFrequencySubmit}
+                      className="w-full rounded-xl bg-[#E10600] text-white px-4 py-3 text-sm font-black hover:brightness-110 disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                    >
+                      <Send className="h-4 w-4 shrink-0" />
+                      <span>{isSubmittingFreq ? 'Enviando solicitud...' : 'Enviar solicitud'}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {freqErrorMsg && (
+                <div className="rounded-xl border border-red-500/60 bg-red-950/60 p-2.5 text-xs font-semibold text-red-200">
+                  {freqErrorMsg}
+                </div>
+              )}
+              {freqStatusMsg && (
+                <div className="rounded-xl border border-[#DC2626]/60 bg-[#DC2626]/15 p-3 space-y-2.5 text-xs font-semibold text-red-100">
+                  <div>{freqStatusMsg}</div>
+                  {lastSubmittedCoachReq && (
+                    <a
+                      href={(() => {
+                        const coachDigits = normalizePhone(
+                          lastSubmittedCoachReq.coachPhone ||
+                            selectedCoachObj?.phone ||
+                            gymConfig?.whatsappNumero ||
+                            ''
+                        );
+                        const formattedTarget =
+                          coachDigits.length === 10 ? `521${coachDigits}` : coachDigits;
+                        const coachTargetLabel =
+                          lastSubmittedCoachReq.coachName || selectedCoachObj?.name || coachNombre;
+                        const waTarget =
+                          /osvaldo/i.test(coachTargetLabel) && !formattedTarget
+                            ? '5219711160394'
+                            : formattedTarget || '5219711160394';
+                        const msg = `Hola ${coachTargetLabel}, soy ${member?.nombre || 'socio'} (${
+                          member?.telefono || ''
+                        }). Acabo de enviarte una solicitud de asesoría (${
+                          lastSubmittedCoachReq.request_type || advisoryGoal
+                        }) en ${tenantBrandName}.${
+                          lastSubmittedCoachReq.nota ? ` Mensaje: ${lastSubmittedCoachReq.nota}` : ''
+                        }`;
+                        return `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`;
+                      })()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#DC2626] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-red-700 transition shadow-sm"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Enviar WhatsApp directo a{' '}
+                      {lastSubmittedCoachReq.coachName || selectedCoachObj?.name || coachNombre}
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {memberFrequencyRequests.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t border-zinc-800">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    Tus solicitudes recientes
+                  </div>
+                  {memberFrequencyRequests.slice(0, 2).map((req) => (
+                    <div
+                      key={req.id}
+                      className="rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-bold text-white block truncate">
+                          {req.request_type || req.muscle || 'Asesoría personalizada'}
+                        </span>
+                        {(req.coach_name || req.coachName) && (
+                          <span className="text-[11px] text-zinc-400">
+                            Coach: {req.coach_name || req.coachName}
+                          </span>
+                        )}
+                      </div>
+                      <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-[10px] font-bold uppercase text-zinc-200 shrink-0">
+                        {req.estado || req.status || 'pendiente'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+        return typeof document !== 'undefined'
+          ? createPortal(requestSheetNode, document.body)
+          : requestSheetNode;
       })()}
     </div>
   );
