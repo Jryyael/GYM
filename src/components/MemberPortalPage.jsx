@@ -11350,37 +11350,43 @@ export default function MemberPortalPage({
               </div>
             </div>
 
-            {/* Podio Top 3: #2 Plata | #1 Oro | #3 Bronce */}
+            {/* Podio Top 3 Animado: #2 Plata | #1 Oro | #3 Bronce */}
             {top3.length > 0 && (
-              <section className="rounded-3xl border border-white/[0.07] bg-[#101013] p-4 sm:p-5">
+              <section className="rounded-3xl border border-white/[0.08] bg-gradient-to-b from-[#131217] to-[#0E0E11] p-4 sm:p-5">
                 <div className="grid grid-cols-3 gap-2 items-end pt-3">
                   {[
                     {
                       entry: top3[1],
                       rank: 2,
                       medal: 'Plata',
-                      ring: 'border-slate-300',
+                      ring: 'border-slate-300 shadow-[0_0_14px_rgba(226,232,240,0.3)]',
                       badge: 'bg-slate-200 text-zinc-950',
-                      topAccent: 'border-t-2 border-t-slate-300/75',
+                      topAccent: 'border-t-2 border-t-slate-300/80',
+                      pedestalBg: 'from-slate-300/15 via-white/[0.04] to-transparent',
                       heightCls: 'h-24',
+                      delayMs: '90ms',
                     },
                     {
                       entry: top3[0],
                       rank: 1,
                       medal: 'Oro',
-                      ring: 'border-amber-400',
+                      ring: 'border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.42)]',
                       badge: 'bg-amber-400 text-zinc-950',
-                      topAccent: 'border-t-2 border-t-amber-400/85',
+                      topAccent: 'border-t-2 border-t-amber-400',
+                      pedestalBg: 'from-amber-400/20 via-amber-500/[0.05] to-transparent',
                       heightCls: 'h-32',
+                      delayMs: '0ms',
                     },
                     {
                       entry: top3[2],
                       rank: 3,
                       medal: 'Bronce',
-                      ring: 'border-amber-600',
+                      ring: 'border-amber-600 shadow-[0_0_14px_rgba(217,119,6,0.28)]',
                       badge: 'bg-amber-700 text-white',
-                      topAccent: 'border-t-2 border-t-amber-600/75',
+                      topAccent: 'border-t-2 border-t-amber-600/80',
+                      pedestalBg: 'from-amber-700/18 via-white/[0.04] to-transparent',
                       heightCls: 'h-20',
+                      delayMs: '170ms',
                     },
                   ].map((slot) => {
                     const item = slot.entry;
@@ -11392,43 +11398,59 @@ export default function MemberPortalPage({
                       );
                     }
                     const shortName = getFirstName(item.nombre);
+                    const isSelf = Boolean(item.isCurrentMember);
                     return (
-                      <div key={item.memberId} className="flex flex-col items-center text-center">
+                      <div
+                        key={item.memberId}
+                        style={{ animationDelay: slot.delayMs }}
+                        className="animate-bh-podium flex flex-col items-center text-center"
+                      >
                         {slot.rank === 1 && (
-                          <Crown className="h-5 w-5 text-amber-400 mb-1" />
+                          <Crown className="h-5 w-5 text-amber-400 mb-1 animate-float drop-shadow-[0_0_10px_rgba(251,191,36,0.6)]" />
                         )}
                         <div className="relative mb-2">
                           {item.fotoUrl ? (
                             <SafeImage
                               src={item.fotoUrl}
                               fallbackLabel={item.nombre}
-                              className={`h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} object-cover`}
+                              className={`h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} object-cover ${
+                                isSelf ? 'ring-2 ring-[#DC2626]/70 ring-offset-2 ring-offset-[#111115]' : ''
+                              }`}
                             />
                           ) : (
                             <div
-                              className={`h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} bg-zinc-800 flex items-center justify-center font-black text-sm text-white`}
+                              className={`h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} bg-zinc-800 flex items-center justify-center font-black text-sm text-white ${
+                                isSelf ? 'ring-2 ring-[#DC2626]/70 ring-offset-2 ring-offset-[#111115]' : ''
+                              }`}
                             >
                               {shortName.slice(0, 2).toUpperCase()}
                             </div>
                           )}
                           <span
-                            className={`absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full px-1.5 py-0.2 text-[10px] font-black ${slot.badge}`}
+                            className={`absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full px-1.5 py-0.2 text-[10px] font-black shadow ${slot.badge}`}
                           >
                             #{slot.rank}
                           </span>
                         </div>
-                        <div className="text-xs font-bold text-white truncate max-w-full px-1">
-                          {item.isCurrentMember ? `${shortName} (Tú)` : shortName}
+                        <div
+                          className={`text-xs font-bold truncate max-w-full px-1 ${
+                            isSelf ? 'text-amber-300' : 'text-white'
+                          }`}
+                        >
+                          {isSelf ? `${shortName} (Tú)` : shortName}
                         </div>
-                        <div className="text-[11px] font-semibold text-orange-400 mb-2 tabular-nums">
-                          🔥 {item.streakDays}d
+                        <div className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-orange-400 mb-2 tabular-nums">
+                          <Flame className="h-3 w-3 text-[#DC2626] fill-[#DC2626] animate-pulse" />
+                          <span>{item.streakDays}d</span>
                         </div>
                         <div
-                          className={`relative w-full overflow-hidden rounded-t-2xl border border-white/[0.07] ${slot.topAccent} bg-gradient-to-b from-white/[0.07] to-transparent flex flex-col items-center justify-center gap-0.5 ${slot.heightCls}`}
+                          className={`relative w-full overflow-hidden rounded-t-2xl border ${
+                            isSelf ? 'border-amber-400/50 ring-1 ring-[#DC2626]/50' : 'border-white/[0.08]'
+                          } ${slot.topAccent} bg-gradient-to-b ${slot.pedestalBg} flex flex-col items-center justify-center gap-0.5 ${slot.heightCls}`}
                         >
                           <span
                             aria-hidden="true"
-                            className="text-4xl font-black text-white/[0.08] leading-none select-none"
+                            className="text-4xl font-black text-white/[0.09] leading-none select-none"
                           >
                             {slot.rank}
                           </span>
@@ -11442,6 +11464,51 @@ export default function MemberPortalPage({
                 </div>
               </section>
             )}
+
+            {/* Clasificados Top 100 (chips compactos ordenados) */}
+            <section className="rounded-3xl border border-white/[0.07] bg-[#101013] p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-300 inline-flex items-center gap-1.5">
+                  <Users className="h-3.5 w-3.5 text-amber-400" />
+                  Clasificados Top 100
+                </span>
+                <span className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 tabular-nums">
+                  {rouletteEligibleParticipants.length} / 100
+                </span>
+              </div>
+              {rouletteEligibleParticipants.length === 0 ? (
+                <p className="text-xs text-zinc-400">
+                  Aún no hay socios clasificados este mes. Registra tu asistencia con huella para aparecer aquí.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-0.5">
+                  {rouletteEligibleParticipants.map((p, idx) => {
+                    const isSelf = member?.id && String(p.id) === String(member.id);
+                    const firstNm = getFirstName(p.nombre);
+                    return (
+                      <span
+                        key={`hof-top100-${p.id || idx}`}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold ${
+                          isSelf
+                            ? 'border-amber-400/70 bg-gradient-to-r from-[#DC2626]/25 to-amber-500/20 text-white ring-1 ring-[#DC2626]/40'
+                            : p.rank <= 3
+                            ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+                            : 'border-white/[0.08] bg-white/[0.03] text-zinc-200'
+                        }`}
+                      >
+                        <span className="font-mono text-[10px] text-zinc-400">#{p.rank || idx + 1}</span>
+                        <span className="truncate max-w-[96px]">
+                          {isSelf ? `${firstNm} (Tú)` : firstNm}
+                        </span>
+                        <span className="font-mono text-[10px] text-amber-400 tabular-nums">
+                          {p.streak || 0}d
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
 
             {/* Tabla de Clasificación #4 en adelante (filas limpias con separadores finos) */}
             <section className="rounded-3xl border border-white/[0.07] bg-[#101013] overflow-hidden">
