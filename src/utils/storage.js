@@ -164,6 +164,10 @@ export function sanitizeMemberForClientPortal(member = {}) {
     injury_severity: member.injury_severity || null,
     coach_id: member.coach_id || null,
     member_role: member.member_role || 'member',
+    unlocked_skins: Array.isArray(member.unlocked_skins) ? member.unlocked_skins : [],
+    active_skin: member.active_skin || null,
+    max_routines: Number.isFinite(Number(member.max_routines)) ? Number(member.max_routines) : 1,
+    champion_seasons: Array.isArray(member.champion_seasons) ? member.champion_seasons : [],
     updated_at: member.updated_at || '',
   };
 }
