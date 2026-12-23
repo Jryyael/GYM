@@ -540,7 +540,7 @@ export default function Navbar({
               }
             : undefined
         }
-        className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all cursor-pointer ${
+        className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1 2xl:gap-1.5 rounded-lg border px-2 2xl:px-3 text-[11px] 2xl:text-xs font-semibold transition-all cursor-pointer ${
           isActive
             ? 'shadow-sm shadow-[#E10600]/25'
             : 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:border-white/[0.08] hover:text-white'
@@ -567,14 +567,14 @@ export default function Navbar({
       style={{ backgroundColor: '#09090B', color: '#FFFFFF' }}
       className="sticky top-0 z-40 w-full max-w-full bg-[#09090B]/95 backdrop-blur-md text-white border-b border-white/[0.08] shadow-xs"
     >
-      <div className="mx-auto w-full max-w-[1720px] px-3 sm:px-5">
+      <div className="mx-auto w-full max-w-[1720px] px-2.5 sm:px-4 2xl:px-5">
         {/* Matte Black Top Bar with Refined Nav Tabs + Compact Hardware Pill + Operator + Cerrar Caja */}
-        <div className="flex items-center justify-between gap-3 h-[60px] py-2">
+        <div className="flex items-center justify-between gap-2 xl:gap-2.5 h-[60px] py-2">
           {/* Left: BLACK HORSE Logo */}
           <button
             type="button"
             onClick={() => onSelectTab('membresias')}
-            className="inline-flex items-center text-left cursor-pointer group shrink-0 py-0.5 md:pr-3 md:border-r md:border-zinc-800/80"
+            className="inline-flex items-center text-left cursor-pointer group shrink-0 py-0.5 md:pr-2 xl:pr-3 md:border-r md:border-zinc-800/80"
           >
             <BlackHorseLogo
               variant="auto"
@@ -591,11 +591,11 @@ export default function Navbar({
           {/* Center: Main Navigation (No clipping, hidden scrollbar) */}
           <div
             style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-            className="hidden md:flex flex-1 min-w-0 overflow-x-auto [&::-webkit-scrollbar]:hidden px-1"
+            className="hidden md:flex flex-1 min-w-0 justify-center md:overflow-x-auto lg:overflow-visible [&::-webkit-scrollbar]:hidden px-0.5"
           >
             <nav
               aria-label="Navegación principal"
-              className="flex items-center gap-1 mx-auto shrink-0"
+              className="flex items-center gap-0.5 xl:gap-1 mx-auto shrink-0"
             >
               {primaryDesktopNavItems.slice(0, 4).map(renderNavButton)}
               {gestionSubItems.length > 0 && (
@@ -623,7 +623,7 @@ export default function Navbar({
                           }
                         : undefined
                     }
-                    className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 xl:px-3 text-[11px] xl:text-xs font-semibold transition-all cursor-pointer ${
+                    className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1 2xl:gap-1.5 rounded-lg border px-2 2xl:px-3 text-[11px] 2xl:text-xs font-semibold transition-all cursor-pointer ${
                       isGestionTabActive
                         ? 'shadow-sm shadow-[#E10600]/25'
                         : 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:border-white/[0.08] hover:text-white'
@@ -696,7 +696,7 @@ export default function Navbar({
           </div>
 
           {/* Right: Notification Bell + Compact Hardware Pill + Active Shift/Operator Pill + Cerrar Caja */}
-          <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 pl-2.5 border-l border-zinc-800/80">
+          <div className="flex items-center justify-end gap-1.5 xl:gap-2 shrink-0 pl-2 xl:pl-2.5 border-l border-zinc-800/80">
             {/* Notification Bell Popover */}
             {(() => {
               const preregList = Array.isArray(pendingPreregistrations) ? pendingPreregistrations : [];

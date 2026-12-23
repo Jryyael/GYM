@@ -43,6 +43,71 @@ function getMemberInitials(fullName = '') {
   return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
 }
 
+const EXPIRY_MONTHS_ES = [
+  'ENE',
+  'FEB',
+  'MAR',
+  'ABR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AGO',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DIC',
+];
+
+function getMexicoTodayIso() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Mexico_City',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return getLocalDateString();
+  }
+}
+
+function extractExpiryIsoDate(rawVal) {
+  if (!rawVal) return '';
+  const str = String(rawVal).trim();
+  if (!str || str === '—' || str === '-') return '';
+  const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Mexico_City',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(parsed);
+  } catch {
+    return parsed.toISOString().slice(0, 10);
+  }
+}
+
+function addDaysToIsoDate(baseIso, days) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(baseIso || ''))) return '';
+  const delta = Math.round(Number(days) || 0);
+  const dt = new Date(`${baseIso}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return '';
+  dt.setUTCDate(dt.getUTCDate() + delta);
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatExpiryDateUpper(rawVal) {
+  const iso = extractExpiryIsoDate(rawVal);
+  if (!iso) return '—';
+  const [y, m, d] = iso.split('-').map((n) => parseInt(n, 10));
+  if (!y || !m || !d || m < 1 || m > 12) return iso;
+  return `${String(d).padStart(2, '0')} ${EXPIRY_MONTHS_ES[m - 1]} ${y}`;
+}
+
 function convertJsoCheckinToDisplay(evt) {
   if (!evt || typeof evt !== 'object') return null;
   const status = evt.status || (evt.active === false ? 'denied' : 'granted');
@@ -55,8 +120,27 @@ function convertJsoCheckinToDisplay(evt) {
       timestamp: evt.timestamp || Date.now(),
     };
   }
-  const expDate = rawM?.expires_at || rawM?.expiry_date || rawM?.fechaVencimiento || '';
-  const computedRemaining = expDate ? diffDaysFromToday(String(expDate).slice(0, 10)) : null;
+  const rawExp =
+    rawM?.fechaVencimiento ||
+    rawM?.fecha_vencimiento ||
+    rawM?.expires_at ||
+    rawM?.expiry_date ||
+    evt.fechaVencimiento ||
+    evt.fecha_vencimiento ||
+    evt.expires_at ||
+    evt.expiry_date ||
+    '';
+  let expDate = extractExpiryIsoDate(rawExp);
+  const rawEvtDays =
+    typeof evt.diasRestantes === 'number'
+      ? evt.diasRestantes
+      : typeof rawM?.diasRestantes === 'number'
+      ? rawM.diasRestantes
+      : null;
+  if (!expDate && rawEvtDays !== null && rawEvtDays > 0) {
+    expDate = addDaysToIsoDate(getMexicoTodayIso(), rawEvtDays);
+  }
+  const computedRemaining = expDate ? diffDaysFromToday(expDate) : null;
   return {
     allowed: status === 'granted' || evt.matched === true,
     detalle: evt.motivo || (status === 'denied' ? 'Membresía vencida' : 'Acceso concedido'),
@@ -66,6 +150,7 @@ function convertJsoCheckinToDisplay(evt) {
       fotoUrl: evt.foto || rawM?.fotoUrl || rawM?.photo_url || '',
       tarifaHabitual: evt.plan || rawM?.plan || 'Mensualidad',
       fechaVencimiento: expDate,
+      expires_at: expDate,
       streak: Number(evt.streak ?? rawM?.streak ?? rawM?.rachaActual ?? 0) || 0,
       diasRestantes:
         typeof evt.diasRestantes === 'number' && evt.diasRestantes !== 0
@@ -135,10 +220,9 @@ function formatMastheadClock12h(date) {
 }
 
 function isDateExpired(fechaStr) {
-  if (!fechaStr || !/^\d{4}-\d{2}-\d{2}/.test(String(fechaStr))) return false;
-  const iso = String(fechaStr).slice(0, 10);
-  const todayIso = getLocalDateString();
-  return iso < todayIso;
+  const iso = extractExpiryIsoDate(fechaStr);
+  if (!iso) return false;
+  return iso < getMexicoTodayIso();
 }
 
 function MemberSilhouetteSvg() {
@@ -736,11 +820,30 @@ export default function SecondMonitorView({
   const isDenied = Boolean(display && display.allowed === false);
   const isUnknownFingerprint = Boolean(isDenied && !matchedMember?.id);
   const adeudoMXN = Number(matchedMember?.adeudoMXN ?? rawMember?.adeudoMXN ?? 0) || 0;
-  const fechaVencimiento = matchedMember?.fechaVencimiento || rawMember?.fechaVencimiento || '—';
+  const rawExpiryCandidate =
+    matchedMember?.fechaVencimiento ||
+    matchedMember?.fecha_vencimiento ||
+    matchedMember?.expires_at ||
+    matchedMember?.expiry_date ||
+    rawMember?.fechaVencimiento ||
+    rawMember?.fecha_vencimiento ||
+    rawMember?.expires_at ||
+    rawMember?.expiry_date ||
+    display?.fechaVencimiento ||
+    display?.fecha_vencimiento ||
+    display?.expires_at ||
+    '';
+  const explicitRemainingDays =
+    matchedMember?.diasRestantes ?? rawMember?.diasRestantes ?? display?.diasRestantes;
+  let fechaVencimientoIso = extractExpiryIsoDate(rawExpiryCandidate);
+  if (!fechaVencimientoIso && Number(explicitRemainingDays) > 0) {
+    fechaVencimientoIso = addDaysToIsoDate(getMexicoTodayIso(), Number(explicitRemainingDays));
+  }
+  const fechaVencimiento = formatExpiryDateUpper(fechaVencimientoIso);
   const isExpired =
     Boolean(isDenied && !isUnknownFingerprint) ||
     matchedMember?.estadoVencimiento === 'vencido' ||
-    isDateExpired(fechaVencimiento);
+    isDateExpired(fechaVencimientoIso);
 
   const nameParts = useMemo(() => {
     if (!display) {
@@ -849,14 +952,15 @@ export default function SecondMonitorView({
     Math.max(0, Math.round((enGymAhora / capacidadMaxima) * 12))
   );
 
+  const computedDaysFromIso = fechaVencimientoIso
+    ? diffDaysFromToday(fechaVencimientoIso)
+    : null;
   const diasRestantes = Math.max(
     0,
     Number(
-      matchedMember?.diasRestantes ??
-        (fechaVencimiento && fechaVencimiento !== '—'
-          ? diffDaysFromToday(String(fechaVencimiento).slice(0, 10))
-          : 0) ??
-        0
+      (typeof explicitRemainingDays === 'number' && explicitRemainingDays > 0
+        ? explicitRemainingDays
+        : computedDaysFromIso ?? explicitRemainingDays) ?? 0
     ) || 0
   );
   const streakDays = Number(matchedMember?.streak ?? matchedMember?.rachaActual ?? 0) || 0;
