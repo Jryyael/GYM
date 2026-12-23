@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -7,6 +8,10 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: 900,
     rollupOptions: {
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        superAdmin: resolve(__dirname, 'super-admin.html'),
+      },
       output: {
         manualChunks(id) {
           const normalized = String(id || '').replace(/\\/g, '/');

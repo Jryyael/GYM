@@ -17,6 +17,8 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Trophy,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -33,7 +35,9 @@ import {
   updateMemberPrivilegesInCloud,
   updateSupportTicketReplyInCloud,
   updateUserPhoneAndPinInCloud,
+  uploadAnnouncementImagesToStorage,
   upsertMemberRoutineInCloud,
+  upsertSeasonRouletteSuperAdminInCloud,
   verifySuperAdminByEmailInCloud,
 } from '../services/syncEngine';
 import { getMexicoDateString } from '../utils/memberEnrich';
@@ -56,13 +60,14 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'users' | 'routines' | 'vip' | 'support'
+  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'users' | 'routines' | 'seasons' | 'vip' | 'support'
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const [gyms, setGyms] = useState([]);
   const [routines, setRoutines] = useState([]);
+  const [roulettes, setRoulettes] = useState([]);
   const [members, setMembers] = useState([]);
   const [coaches, setCoaches] = useState([]);
   const [checkinsToday, setCheckinsToday] = useState([]);
@@ -82,6 +87,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [usersGymFilter, setUsersGymFilter] = useState('all');
   const [usersRoleFilter, setUsersRoleFilter] = useState('all'); // 'all' | 'members' | 'coaches'
   const [usersSearch, setUsersSearch] = useState('');
+  const [selectedUserDetail, setSelectedUserDetail] = useState(null);
   const [editingUserEntry, setEditingUserEntry] = useState(null);
   const [userEditPhone, setUserEditPhone] = useState('');
   const [userEditPin, setUserEditPin] = useState('');
@@ -105,6 +111,22 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [ticketStatusFilter, setTicketStatusFilter] = useState('Todos');
   const [ticketStatusDrafts, setTicketStatusDrafts] = useState({});
   const [ticketReplyDrafts, setTicketReplyDrafts] = useState({});
+
+  // Temporadas / streak_roulettes (Premios)
+  const [seasonIdDraft, setSeasonIdDraft] = useState('');
+  const [seasonGymDraft, setSeasonGymDraft] = useState('default');
+  const [seasonLabelDraft, setSeasonLabelDraft] = useState('T01');
+  const [seasonTitleDraft, setSeasonTitleDraft] = useState('Temporada Black Horse');
+  const [seasonPrizeDraft, setSeasonPrizeDraft] = useState('Bote de Proteína + Mes Gratis');
+  const [seasonDescDraft, setSeasonDescDraft] = useState('');
+  const [seasonImgDraft, setSeasonImgDraft] = useState('');
+  const [seasonDateDraft, setSeasonDateDraft] = useState(() => {
+    const d = new Date(Date.now() + 30 * 86400000);
+    return d.toISOString().slice(0, 16);
+  });
+  const [seasonMinStreakDraft, setSeasonMinStreakDraft] = useState(5);
+  const [seasonStatusDraft, setSeasonStatusDraft] = useState('activa');
+  const [isUploadingPrizeImg, setIsUploadingPrizeImg] = useState(false);
 
   // Alta/edición de sucursal
   const [showGymForm, setShowGymForm] = useState(false);
@@ -145,6 +167,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
       }
       setGyms(res.gyms || []);
       setRoutines(res.routines || []);
+      setRoulettes(res.roulettes || []);
       setMembers(res.members || []);
       setCoaches(res.coaches || []);
       setCheckinsToday(res.checkinsToday || []);
@@ -509,6 +532,33 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     await loadDashboard();
   };
 
+  const handleSaveSeason = async (e) => {
+    e.preventDefault();
+    setFeedback('');
+    setErrorMsg('');
+    const res = await upsertSeasonRouletteSuperAdminInCloud({
+      id: seasonIdDraft || undefined,
+      gym_id: seasonGymDraft || 'default',
+      season_label: seasonLabelDraft,
+      title: seasonTitleDraft,
+      prize_name: seasonPrizeDraft,
+      prize_description: seasonDescDraft,
+      prize_image_url: seasonImgDraft,
+      scheduled_at: seasonDateDraft
+        ? new Date(seasonDateDraft).toISOString()
+        : new Date().toISOString(),
+      min_streak_days: seasonMinStreakDraft,
+      status: seasonStatusDraft,
+    });
+    if (!res.ok) {
+      setErrorMsg(res.message || 'Error guardando temporada.');
+      return;
+    }
+    setFeedback(res.message);
+    setSeasonIdDraft('');
+    await loadDashboard();
+  };
+
   const handleSaveVipPrivileges = async () => {
     if (!vipSelectedMember) return;
     setFeedback('');
@@ -601,7 +651,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   }
 
   return (
-    <div className="min-h-screen bg-[#0A0A0B] text-zinc-100 pb-24">
+    <div className="min-h-screen bg-[#0A0A0B] text-zinc-100 pb-28">
       <header className="sticky top-0 z-30 border-b border-zinc-800 bg-[#0A0A0B]/95 backdrop-blur-md">
         <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1019,6 +1069,13 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 pin: /^\d{4}$/.test(pinStr) ? pinStr : '',
                 missingPhone: digits.length < 10,
                 missingPin: !/^\d{4}$/.test(pinStr),
+                photoUrl: c.avatar_url || c.photo_url || '',
+                streak: 0,
+                status: c.active === false || c.is_active === false ? 'Inactivo' : 'Activo',
+                expiryDate: '',
+                unlockedSkins: [],
+                activeSkin: '',
+                plan: c.specialty || (c.role_type === 'receptionist' ? 'Recepción' : 'Coach'),
               };
             }),
             ...(members || []).map((m) => {
@@ -1034,6 +1091,13 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 pin: /^\d{4}$/.test(rawPinVal) ? rawPinVal : '',
                 missingPhone: rawDigits.length < 10,
                 missingPin: !/^\d{4}$/.test(rawPinVal),
+                photoUrl: m.avatar_url || m.photo_url || m.fotoUrl || '',
+                streak: Number(m.streak ?? m.rachaActual ?? 0) || 0,
+                status: m.estado || (m.status === 'inactive' ? 'Inactivo' : 'Activo'),
+                expiryDate: String(m.fechaVencimiento || m.expiry_date || '').slice(0, 10),
+                unlockedSkins: Array.isArray(m.unlocked_skins) ? m.unlocked_skins : [],
+                activeSkin: String(m.active_skin || '').trim(),
+                plan: m.plan || m.tarifaHabitual || 'Membresía',
               };
             }),
           ].filter((u) => {
@@ -1105,7 +1169,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 </div>
               </div>
 
-              <div className="space-y-2 max-h-[65vh] overflow-y-auto pr-0.5">
+              <div className="space-y-2">
                 {combinedUsers.slice(0, 120).map((u) => (
                   <div
                     key={`${u.targetType}-${u.id}`}
@@ -1115,43 +1179,60 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                         : 'border-zinc-800 bg-[#141417]'
                     }`}
                   >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-black uppercase ${
-                            u.targetType === 'gym_coach'
-                              ? 'bg-[#DC2626] text-white'
-                              : 'bg-zinc-800 text-zinc-200'
-                          }`}
-                        >
-                          {u.roleBadge}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedUserDetail(u)}
+                      className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer group"
+                    >
+                      {u.photoUrl ? (
+                        <img
+                          src={u.photoUrl}
+                          alt={u.name}
+                          className="h-10 w-10 rounded-full object-cover border border-zinc-700 shrink-0"
+                        />
+                      ) : (
+                        <span className="h-10 w-10 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-200 font-black text-sm flex items-center justify-center shrink-0">
+                          {String(u.name || '?').slice(0, 1).toUpperCase()}
                         </span>
-                        <span className="text-xs sm:text-sm font-black text-white truncate">
-                          {u.name}
-                        </span>
-                        <span className="font-mono text-[10px] text-zinc-500">{u.id}</span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                        <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
-                          <Phone className="h-3 w-3 text-zinc-500" />
-                          {u.phone || '—'}
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
-                          <KeyRound className="h-3 w-3 text-zinc-500" />
-                          NIP: {u.pin || '—'}
-                        </span>
-                        {u.missingPhone && (
-                          <span className="rounded bg-amber-950/70 border border-amber-500/50 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                            ⚠️ Sin teléfono
+                      )}
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-black uppercase ${
+                              u.targetType === 'gym_coach'
+                                ? 'bg-[#DC2626] text-white'
+                                : 'bg-zinc-800 text-zinc-200'
+                            }`}
+                          >
+                            {u.roleBadge}
                           </span>
-                        )}
-                        {u.missingPin && (
-                          <span className="rounded bg-rose-950/70 border border-rose-500/50 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
-                            ⚠️ Sin NIP
+                          <span className="text-xs sm:text-sm font-black text-white truncate group-hover:text-red-300 transition">
+                            {u.name}
                           </span>
-                        )}
+                          <span className="font-mono text-[10px] text-zinc-500">{u.id}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
+                            <Phone className="h-3 w-3 text-zinc-500" />
+                            {u.phone || '—'}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
+                            <KeyRound className="h-3 w-3 text-zinc-500" />
+                            NIP: {u.pin || '—'}
+                          </span>
+                          {u.missingPhone && (
+                            <span className="rounded bg-amber-950/70 border border-amber-500/50 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                              ⚠️ Sin teléfono
+                            </span>
+                          )}
+                          {u.missingPin && (
+                            <span className="rounded bg-rose-950/70 border border-rose-500/50 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
+                              ⚠️ Sin NIP
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    </button>
 
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <button
@@ -1382,7 +1463,146 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
           </section>
         )}
 
-        {/* TAB 4: VIP / SKINS & MULTI-RUTINAS (members) */}
+        {/* TAB 4: TEMPORADAS / PREMIOS (streak_roulettes) */}
+        {activeTab === 'seasons' && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-black uppercase tracking-wider text-white">
+              Temporadas y Premios
+            </h2>
+            <form
+              onSubmit={handleSaveSeason}
+              className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  value={seasonGymDraft}
+                  onChange={(e) => setSeasonGymDraft(e.target.value)}
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                >
+                  <option value="default">Sucursal Default</option>
+                  {gyms.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name || g.nombreGym}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={seasonLabelDraft}
+                  onChange={(e) => setSeasonLabelDraft(e.target.value)}
+                  placeholder="Etiqueta (ej. T01)"
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
+                />
+                <input
+                  type="text"
+                  required
+                  value={seasonTitleDraft}
+                  onChange={(e) => setSeasonTitleDraft(e.target.value)}
+                  placeholder="Título temporada"
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                />
+                <input
+                  type="text"
+                  required
+                  value={seasonPrizeDraft}
+                  onChange={(e) => setSeasonPrizeDraft(e.target.value)}
+                  placeholder="Premio (ej. Bote de Proteína)"
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                />
+                <input
+                  type="datetime-local"
+                  value={seasonDateDraft}
+                  onChange={(e) => setSeasonDateDraft(e.target.value)}
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
+                />
+                <select
+                  value={seasonStatusDraft}
+                  onChange={(e) => setSeasonStatusDraft(e.target.value)}
+                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                >
+                  <option value="activa">Activa</option>
+                  <option value="programada">Programada</option>
+                  <option value="finalizada">Finalizada</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={seasonImgDraft}
+                  onChange={(e) => setSeasonImgDraft(e.target.value)}
+                  placeholder="URL de foto del premio"
+                  className="flex-1 min-w-[200px] rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                />
+                <label className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-200 cursor-pointer">
+                  <Upload className="h-3.5 w-3.5 text-[#DC2626]" />
+                  {isUploadingPrizeImg ? 'Subiendo...' : 'Subir foto'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      setIsUploadingPrizeImg(true);
+                      const up = await uploadAnnouncementImagesToStorage(
+                        [f],
+                        seasonGymDraft || 'default'
+                      );
+                      if (up?.ok && up.urls?.[0]) setSeasonImgDraft(up.urls[0]);
+                      setIsUploadingPrizeImg(false);
+                    }}
+                  />
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full sm:w-auto rounded-xl bg-[#DC2626] px-4 py-2.5 text-xs font-black text-white cursor-pointer"
+              >
+                {seasonIdDraft ? 'Actualizar Temporada' : 'Crear / Guardar Temporada'}
+              </button>
+            </form>
+
+            <div className="space-y-2">
+              {roulettes.map((roul) => (
+                <div
+                  key={roul.id}
+                  className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-white truncate">
+                      {roul.season_label} · {roul.prize_name} ({roul.status})
+                    </div>
+                    <div className="text-[11px] font-mono text-zinc-400">
+                      {gymNameById.get(roul.gym_id) || roul.gym_id} · Cierre:{' '}
+                      {String(roul.scheduled_at || '').slice(0, 16).replace('T', ' ')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSeasonIdDraft(roul.id);
+                      setSeasonGymDraft(roul.gym_id || 'default');
+                      setSeasonLabelDraft(roul.season_label || 'T01');
+                      setSeasonTitleDraft(roul.title || '');
+                      setSeasonPrizeDraft(roul.prize_name || '');
+                      setSeasonDescDraft(roul.prize_description || '');
+                      setSeasonImgDraft(roul.prize_image_url || '');
+                      setSeasonMinStreakDraft(Number(roul.min_streak_days) || 5);
+                      setSeasonStatusDraft(roul.status || 'activa');
+                    }}
+                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                  >
+                    Editar
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* TAB 5: VIP / SKINS & MULTI-RUTINAS (members) */}
         {activeTab === 'vip' && (
           <section className="space-y-3">
             <h2 className="text-sm font-black uppercase tracking-wider text-white">
@@ -1539,7 +1759,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
           }}
         >
           <div
-            className="w-full max-w-2xl rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+            className="w-full max-w-2xl rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[85dvh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
@@ -1962,7 +2182,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 setIsSavingGymEdit(false);
               }
             }}
-            className="w-full max-w-md rounded-3xl border border-zinc-800 bg-[#141417] p-5 text-white shadow-2xl space-y-3"
+            className="w-full max-w-md rounded-3xl border border-zinc-800 bg-[#141417] p-5 pb-6 max-h-[85dvh] overflow-y-auto text-white shadow-2xl space-y-3"
           >
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div>
@@ -2044,6 +2264,156 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         </div>
       )}
 
+      {/* Modal Ficha Completa de Usuario (Foto + Datos + Racha + Skins) */}
+      {selectedUserDetail && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+          onClick={() => setSelectedUserDetail(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-zinc-800 bg-[#141417] p-5 pb-6 max-h-[85dvh] overflow-y-auto text-white shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3.5">
+              <div className="flex items-center gap-3 min-w-0">
+                {selectedUserDetail.photoUrl ? (
+                  <img
+                    src={selectedUserDetail.photoUrl}
+                    alt={selectedUserDetail.name}
+                    className="h-16 w-16 rounded-2xl object-cover border border-zinc-700 shrink-0"
+                  />
+                ) : (
+                  <span className="h-16 w-16 rounded-2xl border border-zinc-700 bg-zinc-900 text-zinc-200 font-black text-2xl flex items-center justify-center shrink-0">
+                    {String(selectedUserDetail.name || '?').slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <div className="min-w-0 space-y-1">
+                  <span
+                    className={`inline-block rounded px-2 py-0.5 text-[10px] font-black uppercase ${
+                      selectedUserDetail.targetType === 'gym_coach'
+                        ? 'bg-[#DC2626] text-white'
+                        : 'bg-zinc-800 text-zinc-200'
+                    }`}
+                  >
+                    {selectedUserDetail.roleBadge}
+                  </span>
+                  <h3 className="text-base font-black text-white truncate">
+                    {selectedUserDetail.name}
+                  </h3>
+                  <p className="text-[11px] font-mono text-zinc-400 truncate">
+                    {gymNameById.get(selectedUserDetail.gym_id) || selectedUserDetail.gym_id} · {selectedUserDetail.id}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedUserDetail(null)}
+                className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 cursor-pointer shrink-0"
+                aria-label="Cerrar ficha de usuario"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div className="text-[10px] font-bold uppercase text-zinc-400">Teléfono</div>
+                <div className="font-mono font-bold text-white mt-0.5">
+                  {selectedUserDetail.phone || 'Sin registrar'}
+                </div>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div className="text-[10px] font-bold uppercase text-zinc-400">NIP Actual</div>
+                <div className="font-mono font-bold text-white mt-0.5 tracking-widest">
+                  {selectedUserDetail.pin || 'Sin NIP'}
+                </div>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div className="text-[10px] font-bold uppercase text-zinc-400">Racha Actual</div>
+                <div className="font-mono font-bold text-amber-300 mt-0.5">
+                  {selectedUserDetail.targetType === 'member'
+                    ? `${selectedUserDetail.streak} ${selectedUserDetail.streak === 1 ? 'día' : 'días'}`
+                    : 'Staff'}
+                </div>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                <div className="text-[10px] font-bold uppercase text-zinc-400">Estatus</div>
+                <div className="font-bold text-white mt-0.5">
+                  {selectedUserDetail.status || 'Activo'}
+                </div>
+              </div>
+            </div>
+
+            {selectedUserDetail.targetType === 'member' && (
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-400 font-semibold">Plan / Membresía</span>
+                  <span className="font-bold text-white">{selectedUserDetail.plan || '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-400 font-semibold">Vencimiento</span>
+                  <span className="font-mono font-bold text-white">
+                    {selectedUserDetail.expiryDate || 'Sin fecha'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-400 font-semibold">Skin Activa</span>
+                  <span className="font-mono font-bold text-amber-300">
+                    {selectedUserDetail.activeSkin || 'Estándar'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-zinc-400 font-semibold block mb-1">
+                    Skins Desbloqueadas ({selectedUserDetail.unlockedSkins?.length || 0})
+                  </span>
+                  {selectedUserDetail.unlockedSkins?.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedUserDetail.unlockedSkins.map((sk) => (
+                        <span
+                          key={sk}
+                          className="rounded-full border border-amber-500/40 bg-amber-950/30 px-2.5 py-0.5 text-[10px] font-bold text-amber-200"
+                        >
+                          {AVAILABLE_SKINS.find((opt) => opt.id === sk)?.label || sk}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-zinc-500">Ninguna skin VIP desbloqueada</span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setSelectedUserDetail(null)}
+                className="flex-1 rounded-xl border border-zinc-700 py-2.5 text-xs font-bold text-zinc-300 cursor-pointer"
+              >
+                Cerrar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = selectedUserDetail;
+                  setSelectedUserDetail(null);
+                  setErrorMsg('');
+                  setFeedback('');
+                  setConfirmDeleteCoachId('');
+                  setEditingUserEntry(target);
+                  setUserEditPhone(target.phone || '');
+                  setUserEditPin(target.pin || '');
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#DC2626] py-2.5 text-xs font-black text-white hover:bg-red-700 cursor-pointer"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Editar Tel / NIP
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modal Editor Directo de Teléfono (10 dígitos) y NIP (4 dígitos) */}
       {editingUserEntry && (
         <div
@@ -2100,7 +2470,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 setIsSavingUserEdit(false);
               }
             }}
-            className="w-full max-w-sm rounded-3xl border border-zinc-800 bg-[#141417] p-5 text-white shadow-2xl space-y-3"
+            className="w-full max-w-sm rounded-3xl border border-zinc-800 bg-[#141417] p-5 pb-6 max-h-[85dvh] overflow-y-auto text-white shadow-2xl space-y-3"
           >
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div>
@@ -2170,16 +2540,17 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         </div>
       )}
 
-      {/* Navegación inferior Mobile-First (5 pestañas SaaS) */}
+      {/* Navegación inferior Mobile-First (6 pestañas SaaS) */}
       <nav
         aria-label="Navegación Super Admin"
-        className="fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800 bg-[#0A0A0B]/95 backdrop-blur-md pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+        className="fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800 bg-[#09090b]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="max-w-5xl mx-auto px-1 py-1.5 grid grid-cols-5 gap-0.5">
+        <div className="max-w-5xl mx-auto px-1 py-1.5 grid grid-cols-6 gap-0.5">
           {[
             { id: 'gyms', label: 'Gyms', icon: Building2 },
             { id: 'users', label: 'Usuarios', icon: Users },
             { id: 'routines', label: 'Rutinas', icon: Dumbbell },
+            { id: 'seasons', label: 'Premios', icon: Trophy },
             { id: 'vip', label: 'VIP', icon: Sparkles },
             { id: 'support', label: 'Soporte', icon: LifeBuoy, badge: openTicketsCount },
           ].map((tab) => {
