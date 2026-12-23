@@ -227,6 +227,7 @@ import {
   getSupabaseClient,
   hydrateMemberFromSupabaseRow,
   insertMemberToCloud,
+  isGymSubscriptionBlocked,
   isSupabaseConfigured,
   isValidUuid,
   loadCachedGymBranding,
@@ -1075,6 +1076,8 @@ export default function App() {
             ...extractOperationalConfigPatch(gymObj),
             status: gymObj.status || 'active',
             suspended: Boolean(gymObj.suspended),
+            expires_at: gymObj.expires_at ?? '',
+            vigenciaISO: gymObj.vigenciaISO ?? gymObj.expires_at ?? '',
             ...(gymObj.hardwareConfig ? { hardwareConfig: gymObj.hardwareConfig } : {}),
           },
         };
@@ -1403,6 +1406,8 @@ export default function App() {
                       ...extractOperationalConfigPatch(cloudGym),
                       status: cloudGym.status || 'active',
                       suspended: Boolean(cloudGym.suspended),
+                      expires_at: cloudGym.expires_at ?? '',
+                      vigenciaISO: cloudGym.vigenciaISO ?? cloudGym.expires_at ?? '',
                       ...(cloudGym.hardwareConfig ? { hardwareConfig: cloudGym.hardwareConfig } : {}),
                     }
                   : {}),
@@ -5440,12 +5445,8 @@ export default function App() {
     (g) => g.gym_id === activeGymId || (g.slug && g.slug === activeTenantSlug)
   );
   const isActiveGymSuspended = Boolean(
-    gymState.gymConfig?.status === 'suspended' ||
-      gymState.gymConfig?.suspended === true ||
-      (activeGymRecord &&
-        (activeGymRecord.status === 'suspended' ||
-          activeGymRecord.activo === false ||
-          activeGymRecord.suspended))
+    isGymSubscriptionBlocked(gymState.gymConfig) ||
+      isGymSubscriptionBlocked(activeGymRecord)
   );
 
   if (isActiveGymSuspended && !superAdminImpersonate) {

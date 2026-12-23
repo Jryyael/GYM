@@ -1,11 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   Building2,
   Check,
-  Copy,
   Crown,
-  DollarSign,
   Dumbbell,
   ExternalLink,
   KeyRound,
@@ -20,32 +17,26 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  Trophy,
-  Upload,
   Users,
-  Wrench,
   X,
 } from 'lucide-react';
 import {
+  deleteGymCoachInCloud,
+  deleteMemberRoutineInCloud,
   ensureValidUuid,
   fetchSuperAdminDashboardDataFromCloud,
   getSupabaseClient,
-  markMachineRepairedInCloud,
+  isGymSubscriptionBlocked,
   provisionNewGymSaasInCloud,
   signInSuperAdminWithSupabase,
   updateGymStatusAndExpiryInCloud,
   updateMemberPrivilegesInCloud,
   updateSupportTicketReplyInCloud,
   updateUserPhoneAndPinInCloud,
-  uploadAnnouncementImagesToStorage,
-  upsertGymExerciseInCloud,
   upsertMemberRoutineInCloud,
-  upsertSeasonRouletteSuperAdminInCloud,
   verifySuperAdminByEmailInCloud,
 } from '../services/syncEngine';
-import { buildRetentionFollowupMessage, computeRetentionRadar } from '../utils/attendanceUtils';
 import { getMexicoDateString } from '../utils/memberEnrich';
-import { formatMXN } from '../utils/storage';
 import { slugifyGymName } from '../utils/tenantRouting';
 import BlackHorseLogo from './BlackHorseLogo';
 
@@ -65,15 +56,13 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'users' | 'revenue' | 'routines' | 'support' | 'seasons' | 'vip'
+  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'users' | 'routines' | 'vip' | 'support'
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const [gyms, setGyms] = useState([]);
-  const [transactions, setTransactions] = useState([]);
   const [routines, setRoutines] = useState([]);
-  const [roulettes, setRoulettes] = useState([]);
   const [members, setMembers] = useState([]);
   const [coaches, setCoaches] = useState([]);
   const [checkinsToday, setCheckinsToday] = useState([]);
@@ -97,29 +86,25 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [userEditPhone, setUserEditPhone] = useState('');
   const [userEditPin, setUserEditPin] = useState('');
   const [isSavingUserEdit, setIsSavingUserEdit] = useState(false);
-
-  // Radar de retención
-  const [radarGymFilter, setRadarGymFilter] = useState('all');
+  const [confirmDeleteCoachId, setConfirmDeleteCoachId] = useState('');
+  const [isDeletingCoachId, setIsDeletingCoachId] = useState('');
 
   // Inspección / Edición / Clonación de rutina seleccionada
   const [selectedRoutine, setSelectedRoutine] = useState(null);
   const [routineDraft, setRoutineDraft] = useState(null);
+  const [routineCoachManualMode, setRoutineCoachManualMode] = useState(false);
   const [routineActiveDayIdx, setRoutineActiveDayIdx] = useState(0);
   const [routineCloneMemberQuery, setRoutineCloneMemberQuery] = useState('');
   const [routineCloneTargetId, setRoutineCloneTargetId] = useState('');
   const [routineExerciseSearch, setRoutineExerciseSearch] = useState('');
   const [isSavingRoutineModal, setIsSavingRoutineModal] = useState(false);
+  const [confirmDeleteRoutine, setConfirmDeleteRoutine] = useState(false);
+  const [isDeletingRoutine, setIsDeletingRoutine] = useState(false);
 
-  // Soporte & Catálogo gym_exercises
+  // Soporte (Tickets)
   const [ticketStatusFilter, setTicketStatusFilter] = useState('Todos');
   const [ticketStatusDrafts, setTicketStatusDrafts] = useState({});
   const [ticketReplyDrafts, setTicketReplyDrafts] = useState({});
-  const [newExName, setNewExName] = useState('');
-  const [newExMuscle, setNewExMuscle] = useState('Pecho');
-  const [newExEquip, setNewExEquip] = useState('Máquina');
-  const [newExMachine, setNewExMachine] = useState('');
-  const [exerciseSearchCatalog, setExerciseSearchCatalog] = useState('');
-  const [isSavingEx, setIsSavingEx] = useState(false);
 
   // Alta/edición de sucursal
   const [showGymForm, setShowGymForm] = useState(false);
@@ -142,22 +127,6 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [routineGymFilter, setRoutineGymFilter] = useState('all');
   const [routineSearch, setRoutineSearch] = useState('');
 
-  // Temporadas / streak_roulettes
-  const [seasonIdDraft, setSeasonIdDraft] = useState('');
-  const [seasonGymDraft, setSeasonGymDraft] = useState('default');
-  const [seasonLabelDraft, setSeasonLabelDraft] = useState('T01');
-  const [seasonTitleDraft, setSeasonTitleDraft] = useState('Temporada Black Horse');
-  const [seasonPrizeDraft, setSeasonPrizeDraft] = useState('Bote de Proteína + Mes Gratis');
-  const [seasonDescDraft, setSeasonDescDraft] = useState('');
-  const [seasonImgDraft, setSeasonImgDraft] = useState('');
-  const [seasonDateDraft, setSeasonDateDraft] = useState(() => {
-    const d = new Date(Date.now() + 30 * 86400000);
-    return d.toISOString().slice(0, 16);
-  });
-  const [seasonMinStreakDraft, setSeasonMinStreakDraft] = useState(5);
-  const [seasonStatusDraft, setSeasonStatusDraft] = useState('activa');
-  const [isUploadingPrizeImg, setIsUploadingPrizeImg] = useState(false);
-
   // VIP / Skins & Multi-rutinas
   const [vipSearch, setVipSearch] = useState('');
   const [vipSelectedMemberId, setVipSelectedMemberId] = useState('');
@@ -175,9 +144,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         return;
       }
       setGyms(res.gyms || []);
-      setTransactions(res.transactions || []);
       setRoutines(res.routines || []);
-      setRoulettes(res.roulettes || []);
       setMembers(res.members || []);
       setCoaches(res.coaches || []);
       setCheckinsToday(res.checkinsToday || []);
@@ -266,45 +233,31 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     return map;
   }, [gyms]);
 
-  const revenueStats = useMemo(() => {
-    let totalGlobal = 0;
-    let totalCash = 0;
-    let totalTransfer = 0;
-    const byGym = new Map();
-    for (const tx of transactions) {
-      if (tx?.is_cancelled === true) continue;
-      const amt = Number(tx?.amount) || 0;
-      const gid = String(tx?.gym_id || 'default');
-      const tipo = String(tx?.type || 'membership').toLowerCase();
-      const method = String(tx?.payment_method || '').toLowerCase();
-      totalGlobal += amt;
-      if (method.includes('transfer')) totalTransfer += amt;
-      else if (!method.includes('tarj')) totalCash += amt;
-      const entry = byGym.get(gid) || {
-        gymId: gid,
-        gymName: gymNameById.get(gid) || gid,
-        total: 0,
-        membershipTotal: 0,
-        posTotal: 0,
-        cashTotal: 0,
-        transferTotal: 0,
-        count: 0,
-      };
-      entry.total += amt;
-      entry.count += 1;
-      if (tipo === 'pos') entry.posTotal += amt;
-      else entry.membershipTotal += amt;
-      if (method.includes('transfer')) entry.transferTotal += amt;
-      else if (!method.includes('tarj')) entry.cashTotal += amt;
-      byGym.set(gid, entry);
+  const gymSubscriptionStats = useMemo(() => {
+    const todayMexico = getMexicoDateString();
+    const todayMs = new Date(`${todayMexico}T12:00:00`).getTime();
+    let activeCount = 0;
+    let expiringSoonCount = 0;
+    let blockedOrExpiredCount = 0;
+
+    for (const g of gyms) {
+      const blocked = isGymSubscriptionBlocked(g, todayMexico);
+      if (blocked) {
+        blockedOrExpiredCount += 1;
+        continue;
+      }
+      activeCount += 1;
+      const expISO = String(g.expires_at || g.vigenciaISO || '').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(expISO)) {
+        const expMs = new Date(`${expISO}T12:00:00`).getTime();
+        const diffDays = Math.round((expMs - todayMs) / 86400000);
+        if (diffDays >= 0 && diffDays <= 7) {
+          expiringSoonCount += 1;
+        }
+      }
     }
-    return {
-      totalGlobal,
-      totalCash,
-      totalTransfer,
-      branches: Array.from(byGym.values()).sort((a, b) => b.total - a.total),
-    };
-  }, [transactions, gymNameById]);
+    return { activeCount, expiringSoonCount, blockedOrExpiredCount };
+  }, [gyms]);
 
   const checkinsCountByGym = useMemo(() => {
     const map = new Map();
@@ -349,14 +302,6 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     [tickets]
   );
 
-  const retentionRadar = useMemo(() => {
-    const pool =
-      radarGymFilter === 'all'
-        ? members
-        : members.filter((m) => String(m?.gym_id || 'default') === radarGymFilter);
-    return computeRetentionRadar(pool, getMexicoDateString());
-  }, [members, radarGymFilter]);
-
   const cloneMemberCandidates = useMemo(() => {
     const q = String(routineCloneMemberQuery || '').trim().toLowerCase();
     if (!q) return members.slice(0, 15);
@@ -369,22 +314,6 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
       .slice(0, 15);
   }, [members, routineCloneMemberQuery]);
 
-  const soc584Member = useMemo(
-    () =>
-      members.find((m) => String(m.id || '').toUpperCase() === 'SOC-584') ||
-      members.find((m) => Number(m.max_routines) >= 4) ||
-      null,
-    [members]
-  );
-
-  const soc584ExistingRoutines = useMemo(
-    () =>
-      soc584Member
-        ? routines.filter((r) => String(r.member_id || '') === String(soc584Member.id))
-        : [],
-    [routines, soc584Member]
-  );
-
   const openRoutineInspector = (r) => {
     const cloned = {
       ...r,
@@ -395,12 +324,18 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
           }))
         : [],
     };
+    const currentCoachName = String(r.coach_name || '').trim().toLowerCase();
+    const matchesKnownCoach = coaches.some(
+      (c) => String(c.name || '').trim().toLowerCase() === currentCoachName
+    );
     setSelectedRoutine(r);
     setRoutineDraft(cloned);
+    setRoutineCoachManualMode(Boolean(currentCoachName) && !matchesKnownCoach);
     setRoutineActiveDayIdx(0);
     setRoutineCloneTargetId('');
     setRoutineCloneMemberQuery('');
     setRoutineExerciseSearch('');
+    setConfirmDeleteRoutine(false);
   };
 
   const handleSaveEditedRoutineModal = async () => {
@@ -409,7 +344,14 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     setFeedback('');
     setErrorMsg('');
     try {
-      const res = await upsertMemberRoutineInCloud(routineDraft, routineDraft.gym_id || 'default');
+      const nextCoachName = String(routineDraft.coach_name || '').trim();
+      const res = await upsertMemberRoutineInCloud(
+        {
+          ...routineDraft,
+          ...(nextCoachName ? { coach_name: nextCoachName, assigned_by_name: nextCoachName } : {}),
+        },
+        routineDraft.gym_id || 'default'
+      );
       if (!res.ok) {
         setErrorMsg(res.message || 'No se pudo actualizar la rutina.');
         return;
@@ -420,6 +362,48 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
       await loadDashboard();
     } finally {
       setIsSavingRoutineModal(false);
+    }
+  };
+
+  const handleDeleteRoutine = async () => {
+    if (!routineDraft?.id || isDeletingRoutine) return;
+    setIsDeletingRoutine(true);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      const res = await deleteMemberRoutineInCloud(routineDraft.id);
+      if (!res.ok) {
+        setErrorMsg(res.message);
+        return;
+      }
+      setRoutines((prev) => prev.filter((it) => String(it.id) !== String(routineDraft.id)));
+      setFeedback(res.message);
+      setConfirmDeleteRoutine(false);
+      setSelectedRoutine(null);
+      setRoutineDraft(null);
+      await loadDashboard();
+    } finally {
+      setIsDeletingRoutine(false);
+    }
+  };
+
+  const handleDeleteCoach = async (coachEntry) => {
+    if (!coachEntry?.id || isDeletingCoachId) return;
+    setIsDeletingCoachId(coachEntry.id);
+    setFeedback('');
+    setErrorMsg('');
+    try {
+      const res = await deleteGymCoachInCloud(coachEntry.id);
+      if (!res.ok) {
+        setErrorMsg(res.message);
+        return;
+      }
+      setCoaches((prev) => prev.filter((c) => String(c.id) !== String(coachEntry.id)));
+      setConfirmDeleteCoachId('');
+      setFeedback(`Coach "${coachEntry.name}" eliminado de Supabase ✓`);
+      await loadDashboard();
+    } finally {
+      setIsDeletingCoachId('');
     }
   };
 
@@ -525,72 +509,24 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     await loadDashboard();
   };
 
-  const handleSaveNewExercise = async (e) => {
-    e.preventDefault();
-    if (isSavingEx) return;
-    setIsSavingEx(true);
-    setFeedback('');
-    setErrorMsg('');
-    try {
-      const res = await upsertGymExerciseInCloud({
-        name: newExName,
-        muscle_group: newExMuscle,
-        equipment_type: newExEquip,
-        machine_name: newExMachine,
-        is_active: true,
-      });
-      if (!res.ok) {
-        setErrorMsg(res.message || 'Error guardando ejercicio.');
-        return;
-      }
-      setFeedback(res.message);
-      setNewExName('');
-      setNewExMachine('');
-      await loadDashboard();
-    } finally {
-      setIsSavingEx(false);
-    }
-  };
-
-  const handleSaveSeason = async (e) => {
-    e.preventDefault();
-    setFeedback('');
-    setErrorMsg('');
-    const res = await upsertSeasonRouletteSuperAdminInCloud({
-      id: seasonIdDraft || undefined,
-      gym_id: seasonGymDraft || 'default',
-      season_label: seasonLabelDraft,
-      title: seasonTitleDraft,
-      prize_name: seasonPrizeDraft,
-      prize_description: seasonDescDraft,
-      prize_image_url: seasonImgDraft,
-      scheduled_at: seasonDateDraft ? new Date(seasonDateDraft).toISOString() : new Date().toISOString(),
-      min_streak_days: seasonMinStreakDraft,
-      status: seasonStatusDraft,
-    });
-    if (!res.ok) {
-      setErrorMsg(res.message || 'Error guardando temporada.');
-      return;
-    }
-    setFeedback(res.message);
-    setSeasonIdDraft('');
-    await loadDashboard();
-  };
-
   const handleSaveVipPrivileges = async () => {
     if (!vipSelectedMember) return;
     setFeedback('');
     setErrorMsg('');
+    const finalSkins = vipActiveSkinDraft
+      ? Array.from(new Set([...vipSkinsDraft, vipActiveSkinDraft]))
+      : vipSkinsDraft;
     const res = await updateMemberPrivilegesInCloud({
       memberId: vipSelectedMember.id,
       max_routines: vipMaxRoutinesDraft,
-      unlocked_skins: vipSkinsDraft,
+      unlocked_skins: finalSkins,
       active_skin: vipActiveSkinDraft || null,
     });
     if (!res.ok) {
       setErrorMsg(res.message || 'Error actualizando privilegios.');
       return;
     }
+    setVipSkinsDraft(finalSkins);
     setFeedback(`${vipSelectedMember.nombre || vipSelectedMember.name}: ${res.message}`);
     await loadDashboard();
   };
@@ -720,12 +656,6 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
             <div className="text-xl font-black text-white font-mono mt-0.5">{gyms.length}</div>
           </div>
           <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">Ingresos Globales</div>
-            <div className="text-xl font-black text-[#DC2626] font-mono mt-0.5">
-              {formatMXN(revenueStats.totalGlobal)}
-            </div>
-          </div>
-          <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
             <div className="text-[10px] font-bold uppercase text-zinc-400">Socios Totales</div>
             <div className="text-xl font-black text-white font-mono mt-0.5">{members.length}</div>
           </div>
@@ -733,12 +663,47 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
             <div className="text-[10px] font-bold uppercase text-zinc-400">Rutinas en Nube</div>
             <div className="text-xl font-black text-white font-mono mt-0.5">{routines.length}</div>
           </div>
+          <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
+            <div className="text-[10px] font-bold uppercase text-zinc-400">Tickets Abiertos</div>
+            <div
+              className={`text-xl font-black font-mono mt-0.5 ${
+                openTicketsCount > 0 ? 'text-[#DC2626]' : 'text-emerald-400'
+              }`}
+            >
+              {openTicketsCount}
+            </div>
+          </div>
         </div>
 
         <div key={activeTab} className="animate-bh-tab">
-        {/* TAB 1: GIMNASIOS (PROVISIONING + CONTROL SAAS + RADAR RETENCIÓN) */}
+        {/* TAB 1: GIMNASIOS (PROVISIONING + CONTROL SAAS) */}
         {activeTab === 'gyms' && (
           <section className="space-y-4">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-2xl border border-emerald-500/30 bg-[#141417] p-3">
+                <div className="text-[10px] font-bold uppercase text-emerald-300">Gyms Activos</div>
+                <div className="text-lg font-black text-white font-mono mt-0.5">
+                  {gymSubscriptionStats.activeCount}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-amber-500/30 bg-[#141417] p-3">
+                <div className="text-[10px] font-bold uppercase text-amber-300">
+                  Por vencer (&le;7d)
+                </div>
+                <div className="text-lg font-black text-amber-300 font-mono mt-0.5">
+                  {gymSubscriptionStats.expiringSoonCount}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-rose-500/30 bg-[#141417] p-3">
+                <div className="text-[10px] font-bold uppercase text-rose-300">
+                  Suspendidos / Vencidos
+                </div>
+                <div className="text-lg font-black text-rose-300 font-mono mt-0.5">
+                  {gymSubscriptionStats.blockedOrExpiredCount}
+                </div>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-black uppercase tracking-wider text-white">
                 Gimnasios y Sucursales
@@ -1035,106 +1000,10 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 );
               })}
             </div>
-
-            {/* Radar Global de Retención y Fuga */}
-            <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-xs font-black uppercase tracking-wider text-white">
-                    Radar de Retención y Fuga
-                  </h3>
-                  <p className="text-[11px] text-zinc-400">
-                    En riesgo (7+ días sin check-in): {retentionRadar.atRisk.length} · Por vencer
-                    (≤3d): {retentionRadar.expiringSoon.length}
-                  </p>
-                </div>
-                <select
-                  value={radarGymFilter}
-                  onChange={(e) => setRadarGymFilter(e.target.value)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
-                >
-                  <option value="all">Todas las sucursales</option>
-                  {gyms.map((g) => (
-                    <option key={`radar-opt-${g.id}`} value={g.id}>
-                      {g.name || g.nombreGym}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-2 max-h-64 overflow-y-auto">
-                {retentionRadar.atRisk.slice(0, 8).map((m) => (
-                  <div
-                    key={`sa-risk-${m.id}`}
-                    className="rounded-xl border border-rose-500/30 bg-zinc-950 px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-bold text-white truncate">
-                        {m.nombre || m.name}{' '}
-                        <span className="font-mono text-[10px] text-zinc-400">
-                          ({gymNameById.get(m.gym_id) || m.gym_id})
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-rose-300">
-                        {m.daysSinceCheckin}d sin check-in · Racha {m.streak || 0}d
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const msg = buildRetentionFollowupMessage(
-                          m,
-                          'at_risk',
-                          gymNameById.get(m.gym_id) || 'BLACK HORSE'
-                        );
-                        await navigator.clipboard?.writeText(msg).catch(() => {});
-                        setFeedback(`Mensaje de seguimiento copiado para ${m.nombre || m.name}`);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-white hover:border-[#DC2626] shrink-0 cursor-pointer"
-                    >
-                      <Copy className="h-3 w-3" /> Copiar
-                    </button>
-                  </div>
-                ))}
-                {retentionRadar.expiringSoon.slice(0, 6).map((m) => (
-                  <div
-                    key={`sa-exp-${m.id}`}
-                    className="rounded-xl border border-amber-500/30 bg-zinc-950 px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-bold text-white truncate">
-                        {m.nombre || m.name}{' '}
-                        <span className="font-mono text-[10px] text-zinc-400">
-                          ({gymNameById.get(m.gym_id) || m.gym_id})
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-amber-300">
-                        Por vencer en {m.daysLeft}d ({m.expiryISO})
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const msg = buildRetentionFollowupMessage(
-                          m,
-                          'expiring_soon',
-                          gymNameById.get(m.gym_id) || 'BLACK HORSE'
-                        );
-                        await navigator.clipboard?.writeText(msg).catch(() => {});
-                        setFeedback(`Mensaje de renovación copiado para ${m.nombre || m.name}`);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-white hover:border-[#DC2626] shrink-0 cursor-pointer"
-                    >
-                      <Copy className="h-3 w-3" /> Copiar
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
           </section>
         )}
 
-        {/* TAB: USUARIOS Y NIPS (public.members y public.gym_coaches) */}
+        {/* TAB 2: USUARIOS Y NIPS (public.members y public.gym_coaches) */}
         {activeTab === 'users' && (() => {
           const combinedUsers = [
             ...(coaches || []).map((c) => {
@@ -1284,99 +1153,69 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setErrorMsg('');
-                        setFeedback('');
-                        setEditingUserEntry(u);
-                        setUserEditPhone(u.phone || '');
-                        setUserEditPin(u.pin || '');
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:border-[#DC2626] cursor-pointer shrink-0"
-                    >
-                      <Pencil className="h-3 w-3 text-[#DC2626]" />
-                      Editar Tel / NIP
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setErrorMsg('');
+                          setFeedback('');
+                          setConfirmDeleteCoachId('');
+                          setEditingUserEntry(u);
+                          setUserEditPhone(u.phone || '');
+                          setUserEditPin(u.pin || '');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white hover:border-[#DC2626] cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3 text-[#DC2626]" />
+                        Editar Tel / NIP
+                      </button>
+
+                      {u.targetType === 'gym_coach' && (
+                        confirmDeleteCoachId === u.id ? (
+                          <div className="inline-flex items-center gap-1 rounded-xl border border-rose-500/60 bg-rose-950/60 px-2 py-1">
+                            <span className="text-[10px] font-bold text-rose-200 px-1">
+                              ¿Eliminar?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isDeletingCoachId === u.id}
+                              onClick={() => handleDeleteCoach(u)}
+                              className="rounded-lg bg-rose-600 px-2 py-1 text-[10px] font-black text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              {isDeletingCoachId === u.id ? '...' : 'Sí'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeletingCoachId === u.id}
+                              onClick={() => setConfirmDeleteCoachId('')}
+                              className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-bold text-zinc-300 cursor-pointer"
+                            >
+                              No
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setErrorMsg('');
+                              setFeedback('');
+                              setConfirmDeleteCoachId(u.id);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/30 px-2.5 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-900/50 cursor-pointer"
+                            title="Eliminar coach de public.gym_coaches"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Eliminar
+                          </button>
+                        )
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
             </section>
           );
         })()}
-
-        {/* TAB 2: INGRESOS GLOBALES (gym_transactions) */}
-        {activeTab === 'revenue' && (
-          <section className="space-y-3">
-            <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Ingresos Globales en Tiempo Real
-            </h2>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-2xl border border-emerald-500/30 bg-[#141417] p-3.5">
-                <div className="text-[10px] font-bold uppercase text-emerald-300">Total Efectivo</div>
-                <div className="font-mono text-lg font-black text-white mt-0.5">
-                  {formatMXN(revenueStats.totalCash)}
-                </div>
-              </div>
-              <div className="rounded-2xl border border-blue-500/30 bg-[#141417] p-3.5">
-                <div className="text-[10px] font-bold uppercase text-blue-300">
-                  Total Transferencia
-                </div>
-                <div className="font-mono text-lg font-black text-white mt-0.5">
-                  {formatMXN(revenueStats.totalTransfer)}
-                </div>
-              </div>
-            </div>
-
-            {revenueStats.branches.length === 0 ? (
-              <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-6 text-center text-xs text-zinc-400">
-                Aún no hay transacciones registradas.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {revenueStats.branches.map((b) => (
-                  <div
-                    key={b.gymId}
-                    className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-black text-white">{b.gymName}</span>
-                      <span className="font-mono text-base font-black text-[#DC2626]">
-                        {formatMXN(b.total)}
-                      </span>
-                    </div>
-                    <div className="text-xs text-zinc-400 flex flex-wrap gap-3 font-mono">
-                      <span>Membresías: {formatMXN(b.membershipTotal)}</span>
-                      <span>POS: {formatMXN(b.posTotal)}</span>
-                      <span>Efec: {formatMXN(b.cashTotal)}</span>
-                      <span>Transf: {formatMXN(b.transferTotal)}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="rounded-2xl border border-zinc-800 bg-[#141417] divide-y divide-zinc-800 max-h-96 overflow-y-auto">
-              {transactions.slice(0, 60).map((tx) => (
-                <div key={tx.id} className={`px-4 py-2.5 flex items-center justify-between gap-2 text-xs ${tx?.is_cancelled ? 'opacity-50' : ''}`}>
-                  <div className="min-w-0">
-                    <div className={`font-bold truncate ${tx?.is_cancelled ? 'line-through text-zinc-400' : 'text-white'}`}>
-                      {tx.concept}{tx?.is_cancelled ? ' (Anulada)' : ''}
-                    </div>
-                    <div className="text-[11px] font-mono text-zinc-400">
-                      {gymNameById.get(tx.gym_id) || tx.gym_id} · {tx.payment_method}
-                      {tx.collected_by_name ? ` · Cobró: ${tx.collected_by_name}` : ''} ·{' '}
-                      {String(tx.created_at || '').slice(0, 16).replace('T', ' ')}
-                    </div>
-                  </div>
-                  <span className={`font-mono font-black shrink-0 ${tx?.is_cancelled ? 'line-through text-zinc-500' : 'text-white'}`}>
-                    {formatMXN(tx.amount)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
 
         {/* TAB 3: INSPECCIÓN, EDICIÓN Y CLONACIÓN DE RUTINAS */}
         {activeTab === 'routines' && (
@@ -1540,289 +1379,10 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 )}
               </div>
             </div>
-
-            {/* Alertas de Máquinas Reportadas / Dañadas */}
-            <div className="rounded-2xl border border-amber-500/40 bg-[#141417] p-4 space-y-2.5">
-              <h3 className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                <Wrench className="h-4 w-4" /> Máquinas Dañadas / Mantenimiento ({damagedMachines.length})
-              </h3>
-              {damagedMachines.length === 0 ? (
-                <p className="text-xs text-zinc-400">Todas las máquinas operan al 100%.</p>
-              ) : (
-                damagedMachines.map((mac) => (
-                  <div
-                    key={mac.id}
-                    className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-bold text-white truncate">
-                        {mac.name || mac.nombre} ·{' '}
-                        <span className="text-zinc-400 font-mono">
-                          {gymNameById.get(mac.gym_id) || mac.gym_id}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-amber-300">
-                        {mac.status || 'Mantenimiento'}
-                        {mac.reported_by ? ` · Reportó ${mac.reported_by}` : ''}
-                        {mac.issue_note ? ` — "${mac.issue_note}"` : ''}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await markMachineRepairedInCloud({ machine: mac, gymId: mac.gym_id });
-                        setFeedback(`✅ ${mac.name || mac.nombre} marcada como operativa.`);
-                        await loadDashboard();
-                      }}
-                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white shrink-0 cursor-pointer"
-                    >
-                      Reparada
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* Editor Global de public.gym_exercises */}
-            <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
-              <h3 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
-                <Dumbbell className="h-4 w-4 text-[#DC2626]" /> Catálogo Global de Ejercicios (
-                {exercises.length} ejercicios)
-              </h3>
-              <form onSubmit={handleSaveNewExercise} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                <input
-                  type="text"
-                  required
-                  value={newExName}
-                  onChange={(e) => setNewExName(e.target.value)}
-                  placeholder="Nombre del ejercicio"
-                  className="sm:col-span-2 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                />
-                <select
-                  value={newExMuscle}
-                  onChange={(e) => setNewExMuscle(e.target.value)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                >
-                  {['Pecho', 'Espalda', 'Hombro', 'Bíceps', 'Tríceps', 'Cuádriceps', 'Femoral', 'Glúteo', 'Pantorrilla', 'Abdomen', 'Cardio'].map((mg) => (
-                    <option key={mg} value={mg}>
-                      {mg}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={newExEquip}
-                  onChange={(e) => setNewExEquip(e.target.value)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                >
-                  {['Máquina', 'Barra', 'Mancuernas', 'Polea', 'Smith', 'Peso Corporal'].map((eq) => (
-                    <option key={eq} value={eq}>
-                      {eq}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={newExMachine}
-                  onChange={(e) => setNewExMachine(e.target.value)}
-                  placeholder="Máquina física opcional"
-                  className="sm:col-span-3 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                />
-                <button
-                  type="submit"
-                  disabled={isSavingEx}
-                  className="rounded-xl bg-[#DC2626] px-3 py-2 text-xs font-black text-white cursor-pointer"
-                >
-                  {isSavingEx ? 'Guardando...' : '+ Agregar'}
-                </button>
-              </form>
-
-              <input
-                type="text"
-                value={exerciseSearchCatalog}
-                onChange={(e) => setExerciseSearchCatalog(e.target.value)}
-                placeholder="Filtrar ejercicios activos en gym_exercises..."
-                className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-              />
-
-              <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                {exercises
-                  .filter((ex) => {
-                    const q = exerciseSearchCatalog.trim().toLowerCase();
-                    if (!q) return true;
-                    return `${ex.name || ''} ${ex.muscle_group || ''} ${ex.equipment_type || ''}`
-                      .toLowerCase()
-                      .includes(q);
-                  })
-                  .slice(0, 40)
-                  .map((ex) => (
-                    <div
-                      key={ex.id}
-                      className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold text-white truncate">{ex.name}</div>
-                        <div className="text-[10px] text-zinc-400">
-                          {ex.muscle_group} · {ex.equipment_type}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await upsertGymExerciseInCloud({ ...ex, is_active: ex.is_active === false });
-                          await loadDashboard();
-                        }}
-                        className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
-                          ex.is_active === false
-                            ? 'bg-zinc-800 text-zinc-400'
-                            : 'bg-emerald-950 text-emerald-300 border border-emerald-500/40'
-                        }`}
-                      >
-                        {ex.is_active === false ? 'Inactivo' : 'Activo'}
-                      </button>
-                    </div>
-                  ))}
-              </div>
-            </div>
           </section>
         )}
 
-        {/* TAB 4: TEMPORADAS / PREMIOS (streak_roulettes) */}
-        {activeTab === 'seasons' && (
-          <section className="space-y-3">
-            <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Temporadas y Premios
-            </h2>
-            <form
-              onSubmit={handleSaveSeason}
-              className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <select
-                  value={seasonGymDraft}
-                  onChange={(e) => setSeasonGymDraft(e.target.value)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-                >
-                  <option value="default">Sucursal Default</option>
-                  {gyms.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name || g.nombreGym}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={seasonLabelDraft}
-                  onChange={(e) => setSeasonLabelDraft(e.target.value)}
-                  placeholder="Etiqueta (ej. T01)"
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
-                />
-                <input
-                  type="text"
-                  required
-                  value={seasonTitleDraft}
-                  onChange={(e) => setSeasonTitleDraft(e.target.value)}
-                  placeholder="Título temporada"
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-                />
-                <input
-                  type="text"
-                  required
-                  value={seasonPrizeDraft}
-                  onChange={(e) => setSeasonPrizeDraft(e.target.value)}
-                  placeholder="Premio (ej. Bote de Proteína)"
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-                />
-                <input
-                  type="datetime-local"
-                  value={seasonDateDraft}
-                  onChange={(e) => setSeasonDateDraft(e.target.value)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
-                />
-                <select
-                  value={seasonStatusDraft}
-                  onChange={(e) => setSeasonStatusDraft(e.target.value)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-                >
-                  <option value="activa">Activa</option>
-                  <option value="programada">Programada</option>
-                  <option value="finalizada">Finalizada</option>
-                </select>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={seasonImgDraft}
-                  onChange={(e) => setSeasonImgDraft(e.target.value)}
-                  placeholder="URL de foto del premio"
-                  className="flex-1 min-w-[200px] rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                />
-                <label className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-200 cursor-pointer">
-                  <Upload className="h-3.5 w-3.5 text-[#DC2626]" />
-                  {isUploadingPrizeImg ? 'Subiendo...' : 'Subir foto'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      setIsUploadingPrizeImg(true);
-                      const up = await uploadAnnouncementImagesToStorage([f], seasonGymDraft || 'default');
-                      if (up?.ok && up.urls?.[0]) setSeasonImgDraft(up.urls[0]);
-                      setIsUploadingPrizeImg(false);
-                    }}
-                  />
-                </label>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full sm:w-auto rounded-xl bg-[#DC2626] px-4 py-2.5 text-xs font-black text-white cursor-pointer"
-              >
-                {seasonIdDraft ? 'Actualizar Temporada' : 'Crear / Guardar Temporada'}
-              </button>
-            </form>
-
-            <div className="space-y-2">
-              {roulettes.map((roul) => (
-                <div
-                  key={roul.id}
-                  className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-black text-white truncate">
-                      {roul.season_label} · {roul.prize_name} ({roul.status})
-                    </div>
-                    <div className="text-[11px] font-mono text-zinc-400">
-                      {gymNameById.get(roul.gym_id) || roul.gym_id} · Cierre:{' '}
-                      {String(roul.scheduled_at || '').slice(0, 16).replace('T', ' ')}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSeasonIdDraft(roul.id);
-                      setSeasonGymDraft(roul.gym_id || 'default');
-                      setSeasonLabelDraft(roul.season_label || 'T01');
-                      setSeasonTitleDraft(roul.title || '');
-                      setSeasonPrizeDraft(roul.prize_name || '');
-                      setSeasonDescDraft(roul.prize_description || '');
-                      setSeasonImgDraft(roul.prize_image_url || '');
-                      setSeasonMinStreakDraft(Number(roul.min_streak_days) || 5);
-                      setSeasonStatusDraft(roul.status || 'activa');
-                    }}
-                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
-                  >
-                    Editar
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* TAB 5: VIP / SKINS & MULTI-RUTINAS (members) */}
+        {/* TAB 4: VIP / SKINS & MULTI-RUTINAS (members) */}
         {activeTab === 'vip' && (
           <section className="space-y-3">
             <h2 className="text-sm font-black uppercase tracking-wider text-white">
@@ -1935,7 +1495,15 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                   </label>
                   <select
                     value={vipActiveSkinDraft}
-                    onChange={(e) => setVipActiveSkinDraft(e.target.value)}
+                    onChange={(e) => {
+                      const nextSkin = e.target.value;
+                      setVipActiveSkinDraft(nextSkin);
+                      if (nextSkin) {
+                        setVipSkinsDraft((prev) =>
+                          prev.includes(nextSkin) ? prev : [...prev, nextSkin]
+                        );
+                      }
+                    }}
                     className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
                   >
                     <option value="">Estándar Black Horse</option>
@@ -1996,20 +1564,87 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
 
             <div className="overflow-y-auto p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  type="text"
-                  value={routineDraft.title || ''}
-                  onChange={(e) => setRoutineDraft((p) => ({ ...p, title: e.target.value }))}
-                  placeholder="Título de rutina"
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                />
-                <input
-                  type="text"
-                  value={routineDraft.coach_name || ''}
-                  onChange={(e) => setRoutineDraft((p) => ({ ...p, coach_name: e.target.value }))}
-                  placeholder="Coach"
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                />
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-zinc-400 mb-1">
+                    Título de rutina
+                  </label>
+                  <input
+                    type="text"
+                    value={routineDraft.title || ''}
+                    onChange={(e) => setRoutineDraft((p) => ({ ...p, title: e.target.value }))}
+                    placeholder="Título de rutina"
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-zinc-400 mb-1">
+                    Coach asignado (gym_coaches)
+                  </label>
+                  <div className="space-y-1.5">
+                    <select
+                      value={
+                        routineCoachManualMode
+                          ? '__manual__'
+                          : coaches.find(
+                              (c) =>
+                                String(c.name || '').trim().toLowerCase() ===
+                                String(routineDraft.coach_name || '').trim().toLowerCase()
+                            )?.id || '__manual__'
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__manual__') {
+                          setRoutineCoachManualMode(true);
+                          return;
+                        }
+                        setRoutineCoachManualMode(false);
+                        const chosen = coaches.find((c) => String(c.id) === String(val));
+                        if (chosen) {
+                          setRoutineDraft((p) => ({
+                            ...p,
+                            coach_name: chosen.name,
+                            assigned_by_name: chosen.name,
+                          }));
+                        }
+                      }}
+                      className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                    >
+                      {coaches
+                        .slice()
+                        .sort((a, b) => {
+                          const aSame = String(a.gym_id) === String(routineDraft.gym_id) ? 0 : 1;
+                          const bSame = String(b.gym_id) === String(routineDraft.gym_id) ? 0 : 1;
+                          return aSame - bSame;
+                        })
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} · {gymNameById.get(c.gym_id) || c.gym_id}
+                          </option>
+                        ))}
+                      <option value="__manual__">Personalizado / Escribir manual...</option>
+                    </select>
+                    {(routineCoachManualMode ||
+                      !coaches.some(
+                        (c) =>
+                          String(c.name || '').trim().toLowerCase() ===
+                          String(routineDraft.coach_name || '').trim().toLowerCase()
+                      )) && (
+                      <input
+                        type="text"
+                        value={routineDraft.coach_name || ''}
+                        onChange={(e) =>
+                          setRoutineDraft((p) => ({
+                            ...p,
+                            coach_name: e.target.value,
+                            assigned_by_name: e.target.value,
+                          }))
+                        }
+                        placeholder="Nombre manual del coach"
+                        className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                      />
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Días de la rutina */}
@@ -2248,34 +1883,43 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                     Clonar rutina al socio seleccionado
                   </button>
                 )}
+              </div>
 
-                {soc584Member && (
-                  <div className="pt-2 border-t border-zinc-800 space-y-2">
-                    <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
-                      <Crown className="h-3.5 w-3.5" /> Asignación directa Slots VIP ({soc584Member.id})
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {[0, 1, 2, 3].map((slotIdx) => {
-                        const existingSlot = soc584ExistingRoutines[slotIdx] || null;
-                        return (
-                          <button
-                            key={`vip-slot-${slotIdx}`}
-                            type="button"
-                            disabled={isSavingRoutineModal}
-                            onClick={() =>
-                              handleCloneRoutineToMember(
-                                soc584Member.id,
-                                existingSlot?.id || null
-                              )
-                            }
-                            className="rounded-lg border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-900/50 truncate cursor-pointer"
-                          >
-                            Slot {slotIdx + 1}: {existingSlot ? existingSlot.title : 'Vacío (Asignar)'}
-                          </button>
-                        );
-                      })}
+              {/* Eliminar rutina de member_routines */}
+              <div className="pt-2 border-t border-zinc-800">
+                {confirmDeleteRoutine ? (
+                  <div className="rounded-xl border border-rose-500/60 bg-rose-950/50 p-3 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-rose-200">
+                      ¿Eliminar esta rutina permanentemente de Supabase?
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isDeletingRoutine}
+                        onClick={handleDeleteRoutine}
+                        className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-black text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isDeletingRoutine ? 'Eliminando...' : 'Sí, eliminar'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isDeletingRoutine}
+                        onClick={() => setConfirmDeleteRoutine(false)}
+                        className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-300 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
                     </div>
                   </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteRoutine(true)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-950/30 py-2.5 text-xs font-bold text-rose-200 hover:bg-rose-900/40 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Eliminar rutina de la nube
+                  </button>
                 )}
               </div>
             </div>
@@ -2526,20 +2170,18 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         </div>
       )}
 
-      {/* Navegación inferior Mobile-First (7 pestañas SaaS) */}
+      {/* Navegación inferior Mobile-First (5 pestañas SaaS) */}
       <nav
         aria-label="Navegación Super Admin"
         className="fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800 bg-[#0A0A0B]/95 backdrop-blur-md pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       >
-        <div className="max-w-5xl mx-auto px-1 py-1.5 grid grid-cols-7 gap-0.5">
+        <div className="max-w-5xl mx-auto px-1 py-1.5 grid grid-cols-5 gap-0.5">
           {[
             { id: 'gyms', label: 'Gyms', icon: Building2 },
             { id: 'users', label: 'Usuarios', icon: Users },
-            { id: 'revenue', label: 'Ingresos', icon: DollarSign },
             { id: 'routines', label: 'Rutinas', icon: Dumbbell },
-            { id: 'support', label: 'Soporte', icon: LifeBuoy, badge: openTicketsCount + damagedMachines.length },
-            { id: 'seasons', label: 'Premios', icon: Trophy },
             { id: 'vip', label: 'VIP', icon: Sparkles },
+            { id: 'support', label: 'Soporte', icon: LifeBuoy, badge: openTicketsCount },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;

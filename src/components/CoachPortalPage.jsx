@@ -44,11 +44,13 @@ import {
   fetchMemberRoutinesFromCloud,
   fetchMembershipPlansFromCloud,
   fetchProductsFromCloud,
+  isGymSubscriptionBlocked,
   isSupabaseConfigured,
   pullGymDataFromCloud,
   recordPosSaleAtomicInCloud,
   reportMachineFaultInCloud,
   resolveCoachRequestInCloud,
+  resolveGymBySlugOrIdFromCloud,
   saveMemberAthleticProfileToCloud,
   touchCoachFirstLoginInCloud,
   uploadCoachAvatarToStorageAndCloud,
@@ -163,6 +165,22 @@ export default function CoachPortalPage({
   const [isUploadingCoachAvatar, setIsUploadingCoachAvatar] = useState(false);
   const [coachAvatarMsg, setCoachAvatarMsg] = useState('');
   const [showCoachProfileMenu, setShowCoachProfileMenu] = useState(false);
+  const [remoteGymRecord, setRemoteGymRecord] = useState(null);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return undefined;
+    let active = true;
+    resolveGymBySlugOrIdFromCloud(tenantSlug || gymId)
+      .then((res) => {
+        if (active && res?.found && res.gym) {
+          setRemoteGymRecord(res.gym);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [tenantSlug, gymId]);
 
   useEffect(() => {
     if (!coachSession?.id) return undefined;
@@ -1012,6 +1030,55 @@ export default function CoachPortalPage({
       window.location.href = targetPath;
     }
   };
+
+  const activeCoachGymRecord = (gymState?.gyms || []).find(
+    (g) => g.gym_id === gymId || (g.slug && g.slug === tenantSlug)
+  );
+  const isCoachGymBlocked = Boolean(
+    isGymSubscriptionBlocked(remoteGymRecord) ||
+      isGymSubscriptionBlocked(gymConfig) ||
+      isGymSubscriptionBlocked(activeCoachGymRecord)
+  );
+
+  if (isCoachGymBlocked) {
+    const blockedGymName = resolveTenantBrandName(
+      remoteGymRecord?.nombreGym || gymConfig?.nombreGym,
+      gymState?.gymConfig?.nombreGym
+    );
+    return (
+      <div className="min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl border border-red-300 bg-white p-6 sm:p-8 text-center space-y-4 shadow-lg">
+          <div className="flex justify-center">
+            <BlackHorseLogo
+              variant="horizontal"
+              brandName={blockedGymName}
+              slogan={gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
+              logoUrl={gymConfig?.logoUrl || gymConfig?.logoMobileUrl || ''}
+              accentColor={gymConfig?.brandAccent || '#E10600'}
+              lightText={false}
+              size="md"
+            />
+          </div>
+          <h1 className="text-xl font-extrabold text-red-700">
+            Suscripción suspendida o vencida · Contacta a soporte
+          </h1>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            El panel de coaches para <strong>{blockedGymName}</strong> se encuentra temporalmente
+            suspendido. Comunícate con la administración de la plataforma.
+          </p>
+          {coachSession && (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full rounded-xl bg-zinc-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-zinc-700 cursor-pointer"
+            >
+              Cerrar sesión
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!coachSession) {
     const adminHref = tenantSlug && tenantSlug !== 'default' ? `/gym/${tenantSlug}/admin` : '/admin';

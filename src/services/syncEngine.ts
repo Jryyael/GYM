@@ -3592,6 +3592,23 @@ export async function flushOfflineQueueToSupabase({
   };
 }
 
+export function isGymSubscriptionBlocked(
+  gym?: Record<string, any> | null,
+  todayMexicoISO = getMexicoDateString()
+): boolean {
+  if (!gym || typeof gym !== 'object') return false;
+  const rawStatus = String(gym.status || '').trim().toLowerCase();
+  if (rawStatus === 'suspended' || gym.suspended === true || gym.activo === false) {
+    return true;
+  }
+  const rawExpiry = String(gym.expires_at || gym.vigenciaISO || gym.vigencia_iso || '').trim();
+  const expiryIso = rawExpiry ? rawExpiry.slice(0, 10) : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(expiryIso) && /^\d{4}-\d{2}-\d{2}$/.test(todayMexicoISO)) {
+    return expiryIso < todayMexicoISO;
+  }
+  return false;
+}
+
 export function hydrateGymFromSupabaseRow(row: Record<string, any> = {}) {
   const rawStatus = String(row.status || '').trim().toLowerCase();
   const isSuspended =
@@ -5326,12 +5343,12 @@ export async function authenticateMemberPortalInSupabase({
   try {
     const gymRes = await resolveGymBySlugOrIdFromCloud(slug || gymId);
     const resolvedGym = gymRes?.gym || null;
-    if (resolvedGym && (resolvedGym.status === 'suspended' || resolvedGym.suspended)) {
+    if (resolvedGym && isGymSubscriptionBlocked(resolvedGym)) {
       return {
         ok: false,
         gymSuspended: true,
         errorCode: 'GYM_SUSPENDED',
-        message: 'Suscripción suspendida · Contacta a soporte J$O',
+        message: 'Suscripción suspendida o vencida · Contacta a soporte J$O',
       };
     }
 
@@ -11326,5 +11343,69 @@ export function subscribeRealtimePreregistrations(
     };
   } catch {
     return () => {};
+  }
+}
+
+export async function deleteGymCoachInCloud(
+  coachId: string
+): Promise<{ ok: boolean; message: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(coachId || '').trim();
+  if (!client || !cleanId) {
+    return { ok: false, message: 'ID de coach requerido.' };
+  }
+  try {
+    const { data, error } = await client
+      .from('gym_coaches')
+      .delete()
+      .eq('id', cleanId)
+      .select('id');
+    if (error) {
+      return { ok: false, message: `Error eliminando coach en gym_coaches: ${error.message}` };
+    }
+    if (!Array.isArray(data) || data.length === 0) {
+      return {
+        ok: false,
+        message: 'No se eliminó ningún coach (0 filas afectadas o bloqueo RLS).',
+      };
+    }
+    return { ok: true, message: 'Coach eliminado de Supabase ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error eliminando coach.',
+    };
+  }
+}
+
+export async function deleteMemberRoutineInCloud(
+  routineId: string
+): Promise<{ ok: boolean; message: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(routineId || '').trim();
+  if (!client || !cleanId) {
+    return { ok: false, message: 'ID de rutina requerido.' };
+  }
+  try {
+    const { data, error } = await client
+      .from('member_routines')
+      .delete()
+      .eq('id', cleanId)
+      .select('id');
+    if (error) {
+      return { ok: false, message: `Error eliminando rutina en member_routines: ${error.message}` };
+    }
+    if (!Array.isArray(data) || data.length === 0) {
+      return {
+        ok: false,
+        message: 'No se eliminó ninguna rutina (0 filas afectadas o bloqueo RLS).',
+      };
+    }
+    return { ok: true, message: 'Rutina eliminada de Supabase ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error eliminando rutina.',
+    };
   }
 }
