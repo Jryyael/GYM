@@ -564,6 +564,14 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [cloudReachable, setCloudReachable] = useState(true);
   const [cloudSyncBanner, setCloudSyncBanner] = useState(null);
+
+  useEffect(() => {
+    if (!cloudSyncBanner) return undefined;
+    const timer = setTimeout(() => {
+      setCloudSyncBanner(null);
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [cloudSyncBanner]);
   const isFlushingCloudRef = React.useRef(false);
   const runCloudQueueWorkerRef = React.useRef(null);
   const [isSyncingMembersCloud, setIsSyncingMembersCloud] = useState(false);
@@ -5794,12 +5802,12 @@ export default function App() {
         {cloudSyncBanner && (
           <div
             role={cloudSyncBanner.ok ? 'status' : 'alert'}
-            className={`mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-bold shadow-xs ${
+            className={`fixed bottom-4 right-4 z-50 max-w-sm flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-bold shadow-lg backdrop-blur-sm ${
               cloudSyncBanner.ok
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                ? 'border-emerald-200 bg-emerald-50/95 text-emerald-900'
                 : cloudSyncBanner.isNetwork
-                ? 'border-amber-300 bg-amber-50 text-amber-950'
-                : 'border-red-300 bg-red-50 text-red-900'
+                ? 'border-amber-300 bg-amber-50/95 text-amber-950'
+                : 'border-red-300 bg-red-50/95 text-red-900'
             }`}
           >
             <span className="min-w-0 break-words">

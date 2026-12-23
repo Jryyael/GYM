@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   BellRing,
+  Bot,
   Check,
   Dumbbell,
   Flame,
   Globe,
+  Loader2,
   Mic,
   MicOff,
   Plus,
@@ -47,23 +50,84 @@ function cloneDays(days = []) {
   }
   return days.map((d, idx) => ({
     dayIndex: idx + 1,
-    label: d?.label || `Día ${idx + 1}`,
-    focus: d?.focus || '',
+    dayKey: d?.dayKey || '',
+    label: d?.dayLabel || d?.label || `Día ${idx + 1}`,
+    focus: d?.focusLabel || d?.focus || '',
+    grupos: Array.isArray(d?.grupos) ? d.grupos : [],
     exercises: Array.isArray(d?.exercises)
-      ? d.exercises.map((ex, eIdx) => ({
-          uid: ex?.uid || `EX-${idx + 1}-${eIdx + 1}-${Date.now()}`,
-          sourceType: ex?.sourceType === 'calistenia' || !ex?.machineId ? 'calistenia' : 'machine',
-          machineId: ex?.machineId || null,
-          category: ex?.category || '',
-          muscle_group: ex?.muscle_group || ex?.muscle || '',
-          equipment_type: ex?.equipment_type || '',
-          machine_name: ex?.machine_name || '',
-          name: ex?.name || ex?.nombre || 'Ejercicio',
-          series: String(ex?.series || '4'),
-          reps: String(ex?.reps || '12'),
-          rest: String(ex?.rest || ex?.descanso || '60s'),
-          notes: String(ex?.notes || ex?.notas || ''),
-        }))
+      ? d.exercises.map((ex, eIdx) => {
+          const restSecs = Number(ex?.rest_seconds ?? ex?.descansoSeg) || parseInt(String(ex?.rest || '60'), 10) || 60;
+          const noteStr = String(ex?.notes ?? ex?.notas ?? '');
+          return {
+            id: ex?.id ? String(ex.id) : undefined,
+            uid: ex?.uid || `EX-${idx + 1}-${eIdx + 1}-${Date.now()}`,
+            sourceType: ex?.sourceType === 'calistenia' || !ex?.machineId ? 'calistenia' : 'machine',
+            machineId: ex?.machineId || null,
+            category: ex?.category || ex?.muscle_group || ex?.grupoMuscular || '',
+            muscle_group: ex?.muscle_group || ex?.grupoMuscular || ex?.muscle || '',
+            grupoMuscular: ex?.grupoMuscular || ex?.muscle_group || '',
+            equipment_type: ex?.equipment_type || '',
+            machine_name: ex?.machine_name || '',
+            patronMovimiento: ex?.patronMovimiento || ex?.equipment_type || '',
+            name: ex?.name || ex?.nombre || ex?.ejercicio || ex?.exercise_name || 'Ejercicio',
+            series: String(ex?.series || '4'),
+            reps: String(ex?.reps || '12'),
+            rir: String(ex?.rir || ''),
+            rest: String(ex?.rest || ex?.descanso || `${restSecs}s`),
+            rest_seconds: restSecs,
+            descansoSeg: restSecs,
+            supersetGroup: ex?.supersetGroup ?? null,
+            notes: noteStr,
+            notas: noteStr,
+            ordenOriginal: Number(ex?.ordenOriginal) || eIdx + 1,
+            ordenFinal: Number(ex?.ordenFinal) || eIdx + 1,
+          };
+        })
+      : [],
+  }));
+}
+
+function mapAiDaysToBuilderDays(aiDays = []) {
+  if (!Array.isArray(aiDays) || aiDays.length === 0) {
+    return [createEmptyDay(1)];
+  }
+  return aiDays.map((d, dIdx) => ({
+    dayIndex: dIdx + 1,
+    dayKey: String(d?.dayKey || '').trim(),
+    label: String(d?.dayLabel || d?.label || `Día ${dIdx + 1}`).trim(),
+    focus: String(d?.focusLabel || d?.focus || '').trim(),
+    grupos: Array.isArray(d?.grupos) ? d.grupos : [],
+    exercises: Array.isArray(d?.exercises)
+      ? d.exercises.map((ex, eIdx) => {
+          const restSecs = Number(ex?.rest_seconds ?? ex?.descansoSeg) || 90;
+          const equip = String(ex?.equipment_type || '').trim();
+          const noteStr = String(ex?.notas ?? ex?.notes ?? '').trim();
+          const muscle = String(ex?.muscle_group || ex?.grupoMuscular || 'General').trim();
+          return {
+            id: ex?.id ? String(ex.id) : undefined,
+            uid: ex?.uid || `AI-${dIdx + 1}-${eIdx + 1}-${Date.now()}`,
+            sourceType: /peso corporal/i.test(equip) ? 'calistenia' : 'machine',
+            machineId: ex?.id ? String(ex.id) : null,
+            category: muscle,
+            muscle_group: muscle,
+            grupoMuscular: muscle,
+            equipment_type: equip,
+            machine_name: String(ex?.machine_name || '').trim(),
+            patronMovimiento: String(ex?.patronMovimiento || equip || '').trim(),
+            name: String(ex?.name || ex?.ejercicio || ex?.exercise_name || `Ejercicio ${eIdx + 1}`).trim(),
+            series: String(ex?.series ?? '4'),
+            reps: String(ex?.reps || '10-12'),
+            rir: String(ex?.rir || '').trim(),
+            rest: `${restSecs}s`,
+            rest_seconds: restSecs,
+            descansoSeg: restSecs,
+            supersetGroup: ex?.supersetGroup ?? null,
+            notes: noteStr,
+            notas: noteStr,
+            ordenOriginal: Number(ex?.ordenOriginal) || eIdx + 1,
+            ordenFinal: Number(ex?.ordenFinal) || eIdx + 1,
+          };
+        })
       : [],
   }));
 }
@@ -162,6 +226,8 @@ export default function GuidedRoutineBuilder({
   const [title, setTitle] = useState('Rutina General del Gimnasio');
   const [goal, setGoal] = useState('Hipertrofia');
   const [methodologyId, setMethodologyId] = useState('weider');
+  const [aiMethodologyName, setAiMethodologyName] = useState('');
+  const [routineNotes, setRoutineNotes] = useState('');
   const [days, setDays] = useState(() => [createEmptyDay(1)]);
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [selectedCategory, setSelectedCategory] = useState('Todos');
@@ -171,6 +237,14 @@ export default function GuidedRoutineBuilder({
   const [resolveOpenRequests, setResolveOpenRequests] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
+
+  // Copiloto IA (borrador para revisión del Coach)
+  const [aiDaysPerWeek, setAiDaysPerWeek] = useState(4);
+  const [aiSessionMinutes, setAiSessionMinutes] = useState(60);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiDraftBanner, setAiDraftBanner] = useState('');
 
   // Voice Dictation (es-MX) state
   const recognitionRef = useRef(null);
@@ -213,6 +287,9 @@ export default function GuidedRoutineBuilder({
 
   useEffect(() => {
     setFeedback(null);
+    setAiError('');
+    setAiDraftBanner('');
+    setAiMethodologyName('');
     if (currentLoadedRoutine) {
       const matchedMeth =
         ROUTINE_METHODOLOGIES.find(
@@ -221,12 +298,22 @@ export default function GuidedRoutineBuilder({
             m.id === currentLoadedRoutine.methodology
         ) || ROUTINE_METHODOLOGIES[0];
       setMethodologyId(matchedMeth.id);
+      if (
+        currentLoadedRoutine.methodology &&
+        normalizeText(matchedMeth.name) !== normalizeText(currentLoadedRoutine.methodology)
+      ) {
+        setAiMethodologyName(String(currentLoadedRoutine.methodology).trim());
+      }
       setGoal(currentLoadedRoutine.goal || matchedMeth.goal || 'Hipertrofia');
       setTitle(
         currentLoadedRoutine.title ||
           (targetType === 'general' ? 'Rutina General del Gimnasio' : 'Rutina Personalizada')
       );
-      setDays(cloneDays(currentLoadedRoutine.days));
+      setRoutineNotes(String(currentLoadedRoutine.notes || '').trim());
+      const cloned = cloneDays(currentLoadedRoutine.days);
+      setDays(cloned);
+      const loadedLen = Number(currentLoadedRoutine.days_per_week || cloned.length) || 4;
+      setAiDaysPerWeek([3, 4, 5, 6].includes(loadedLen) ? loadedLen : 4);
       setActiveDayIdx(0);
       if (!isCoachPanel) {
         if (currentLoadedRoutine.assigned_by_role === 'Admin' || /^admin$/i.test(currentLoadedRoutine.assigned_by_name || '')) {
@@ -246,7 +333,9 @@ export default function GuidedRoutineBuilder({
           ? 'Rutina General del Gimnasio'
           : `Rutina de ${selectedMember?.nombre || 'Socio'}`
       );
+      setRoutineNotes('');
       setDays([createEmptyDay(1)]);
+      setAiDaysPerWeek(4);
       setActiveDayIdx(0);
     }
   }, [targetType, selectedMemberId, currentLoadedRoutine?.id]);
@@ -273,6 +362,23 @@ export default function GuidedRoutineBuilder({
       return mid === String(selectedMemberId) && (st === 'pendiente' || st === 'en_proceso');
     });
   }, [frequencyRequests, targetType, selectedMemberId]);
+
+  const requestNoteSuggestion = useMemo(() => {
+    if (!openRequestsForSelectedMember.length) return '';
+    const latest = openRequestsForSelectedMember[0];
+    const parts = [
+      latest?.notes || latest?.nota || '',
+      latest?.request_type || latest?.requestType || '',
+    ]
+      .map((s) => String(s || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set(parts)).join(' · ').slice(0, 400);
+  }, [openRequestsForSelectedMember]);
+
+  useEffect(() => {
+    setAiError('');
+    setAiPrompt(requestNoteSuggestion);
+  }, [selectedMemberId, targetType, requestNoteSuggestion]);
 
   const resolvedAssignee = useMemo(() => {
     if (isCoachPanel) {
@@ -333,6 +439,9 @@ export default function GuidedRoutineBuilder({
 
   const handleApplyMethodologyTemplate = (tpl) => {
     setMethodologyId(tpl.id);
+    setAiMethodologyName('');
+    setAiDraftBanner('');
+    setAiError('');
     setGoal(tpl.goal);
     const nextDays = buildMethodologyRoutineDays({
       methodologyId: tpl.id,
@@ -526,6 +635,84 @@ export default function GuidedRoutineBuilder({
     }
   };
 
+  const handleGenerateAiDraft = async () => {
+    if (isGeneratingAi) return;
+    setAiError('');
+    setAiDraftBanner('');
+
+    if (targetType !== 'member' || !selectedMemberId) {
+      setAiError(
+        'Selecciona "Socio Específico" y elige un socio primero para generar un borrador personalizado con IA.'
+      );
+      return;
+    }
+
+    setIsGeneratingAi(true);
+    try {
+      const response = await fetch('/api/ai-routine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          gym_id: gymId || 'default',
+          member_id: selectedMemberId,
+          mode: 'coach_draft',
+          days_per_week: Number(aiDaysPerWeek) || 4,
+          session_minutes: Number(aiSessionMinutes) || 60,
+          user_prompt: aiPrompt.trim(),
+        }),
+      });
+
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
+      }
+
+      if (!response.ok || !payload?.ok || !payload?.routine) {
+        setAiError(
+          payload?.error ||
+            payload?.message ||
+            `No se pudo generar el borrador (HTTP ${response.status}).`
+        );
+        return;
+      }
+
+      const { routine } = payload;
+      const mappedDays = mapAiDaysToBuilderDays(routine.days);
+      const nextMethodology = String(routine.methodology || '').trim();
+      const matchedTpl = ROUTINE_METHODOLOGIES.find(
+        (m) =>
+          normalizeText(m.name) === normalizeText(nextMethodology) ||
+          normalizeText(nextMethodology).includes(normalizeText(m.name))
+      );
+
+      if (matchedTpl) {
+        setMethodologyId(matchedTpl.id);
+      }
+      setAiMethodologyName(nextMethodology);
+      setTitle(
+        String(routine.title || '').trim() ||
+          `${nextMethodology || 'Plan IA'} · ${selectedMember?.nombre || selectedMember?.name || 'Socio'}`
+      );
+      setRoutineNotes(String(routine.coach_summary || routine.notes || '').trim());
+      setDays(mappedDays);
+      setActiveDayIdx(0);
+      setFeedback(null);
+      setAiDraftBanner(
+        `Borrador IA cargado (${mappedDays.length} días${
+          nextMethodology ? ` · ${nextMethodology}` : ''
+        }). Revísalo, ajusta ejercicios o cargas y presiona "Guardar Rutina del Socio" cuando esté listo.`
+      );
+    } catch (err) {
+      setAiError(
+        err?.message || 'Error de red conectando con el Copiloto IA. Verifica tu conexión.'
+      );
+    } finally {
+      setIsGeneratingAi(false);
+    }
+  };
+
   const handleSave = async () => {
     setFeedback(null);
     if (targetType === 'member' && !selectedMemberId) {
@@ -545,8 +732,10 @@ export default function GuidedRoutineBuilder({
     try {
       const normalizedDaysConfig = nonEmptyDays.map((d, idx) => ({
         dayIndex: idx + 1,
+        dayKey: d.dayKey || '',
         label: d.label || `Día ${idx + 1}`,
         focus: d.focus || '',
+        grupos: Array.isArray(d.grupos) ? d.grupos : [],
         exercises: (d.exercises || []).map((ex, eIdx) => {
           const restSecs =
             Number(ex?.rest_seconds ?? parseInt(String(ex?.rest || '90'), 10)) || 90;
@@ -573,6 +762,8 @@ export default function GuidedRoutineBuilder({
         (selectedRoutineSlotId === '__new__' || existingMemberRoutines.length === 0) &&
         existingMemberRoutines.length < memberMaxRoutines;
 
+      const resolvedMethodology = aiMethodologyName || activeMethodology.name;
+
       const payload = {
         id:
           targetType === 'member' && selectedRoutineSlotId === '__new__'
@@ -589,7 +780,7 @@ export default function GuidedRoutineBuilder({
         coach_name: resolvedAssignee.name,
         assigned_by_role: resolvedAssignee.role,
         goal,
-        methodology: activeMethodology.name,
+        methodology: resolvedMethodology,
         days_per_week: normalizedDaysConfig.length,
         maxRoutines: memberMaxRoutines,
         createNewSlot: isCreatingSlot,
@@ -597,9 +788,10 @@ export default function GuidedRoutineBuilder({
           title.trim() ||
           (targetType === 'general'
             ? 'Rutina General del Gimnasio'
-            : `${activeMethodology.name} · ${selectedMember?.nombre || 'Socio'}`),
+            : `${resolvedMethodology} · ${selectedMember?.nombre || 'Socio'}`),
         days_config: normalizedDaysConfig,
         exercises: flattenedExercises,
+        notes: routineNotes.trim(),
       };
 
       const res = await onSaveMemberRoutine?.(payload, {
@@ -618,6 +810,7 @@ export default function GuidedRoutineBuilder({
         if (res?.routine?.id && targetType === 'member') {
           setSelectedRoutineSlotId(res.routine.id);
         }
+        setAiDraftBanner('');
         setFeedback({
           ok: true,
           message:
@@ -845,6 +1038,125 @@ export default function GuidedRoutineBuilder({
               className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
             />
           </div>
+        </div>
+
+        {/* Copiloto IA (Borrador rápido para revisión del Coach) */}
+        <div className="rounded-2xl border border-zinc-200 bg-slate-50/90 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#E10600] text-white shrink-0">
+                <Bot className="h-3.5 w-3.5" />
+              </span>
+              <div>
+                <div className="text-xs font-black text-zinc-900 flex flex-wrap items-center gap-1.5">
+                  <span>Copiloto IA (Borrador editable)</span>
+                  {aiMethodologyName && (
+                    <span className="rounded-md border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-extrabold text-[#E10600]">
+                      {aiMethodologyName}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-zinc-600">
+                  {targetType === 'member' && selectedMember
+                    ? `Usará perfil, lesiones, historial de ${selectedMember.nombre || selectedMember.name} y máquinas activas.`
+                    : 'Elige "Socio Específico" y un socio para generar un borrador personalizado.'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold text-zinc-700 mb-1">
+                Días / sem
+              </label>
+              <select
+                value={aiDaysPerWeek}
+                onChange={(e) => setAiDaysPerWeek(Number(e.target.value) || 4)}
+                disabled={isGeneratingAi}
+                className="w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-2 text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none disabled:opacity-60"
+              >
+                {[3, 4, 5, 6].map((dNum) => (
+                  <option key={dNum} value={dNum}>
+                    {dNum} días
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold text-zinc-700 mb-1">
+                Sesión
+              </label>
+              <select
+                value={aiSessionMinutes}
+                onChange={(e) => setAiSessionMinutes(Number(e.target.value) || 60)}
+                disabled={isGeneratingAi}
+                className="w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-2 text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none disabled:opacity-60"
+              >
+                {[45, 60, 75, 90].map((mins) => (
+                  <option key={mins} value={mins}>
+                    {mins} min
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-5">
+              <label className="block text-[11px] font-bold text-zinc-700 mb-1">
+                Indicaciones al Copiloto IA (opcional)
+              </label>
+              <input
+                type="text"
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                disabled={isGeneratingAi}
+                placeholder="Ej. Priorizar espalda y glúteo, evitar press militar por hombro"
+                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none disabled:opacity-60"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <button
+                type="button"
+                disabled={isGeneratingAi}
+                onClick={handleGenerateAiDraft}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#E10600] disabled:opacity-50 transition cursor-pointer shadow-xs"
+              >
+                {isGeneratingAi ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    <span>Generando con IA...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                    <span>Generar borrador con IA</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {aiError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 flex items-start gap-2"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{aiError}</span>
+            </div>
+          )}
+
+          {aiDraftBanner && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 flex items-start gap-2"
+            >
+              <Check className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{aiDraftBanner}</span>
+            </div>
+          )}
         </div>
 
         {/* Plantillas Base en 1 Clic */}
@@ -1275,6 +1587,20 @@ export default function GuidedRoutineBuilder({
               ))}
             </div>
           )}
+        </div>
+
+        {/* Resumen / Notas generales del plan (editable antes de guardar) */}
+        <div className="space-y-1.5 pt-2 border-t border-zinc-200">
+          <label className="block text-xs font-bold text-zinc-700">
+            Resumen y notas generales del plan (opcional · incluye resumen del Coach IA si aplica)
+          </label>
+          <textarea
+            rows={2}
+            value={routineNotes}
+            onChange={(e) => setRoutineNotes(e.target.value)}
+            placeholder="Indicaciones generales de progresión, RIR o cuidados para el socio..."
+            className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none resize-y"
+          />
         </div>
 
         {openRequestsForSelectedMember.length > 0 && (

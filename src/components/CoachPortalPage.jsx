@@ -44,11 +44,13 @@ import {
   fetchMemberRoutinesFromCloud,
   fetchMembershipPlansFromCloud,
   fetchProductsFromCloud,
+  getSupabaseClient,
   isGymSubscriptionBlocked,
   isSupabaseConfigured,
   pullGymDataFromCloud,
   recordPosSaleAtomicInCloud,
   reportMachineFaultInCloud,
+  resolveCloudGymFilterId,
   resolveCoachRequestInCloud,
   resolveGymBySlugOrIdFromCloud,
   saveMemberAthleticProfileToCloud,
@@ -290,6 +292,55 @@ export default function CoachPortalPage({
       active = false;
     };
   }, [coachSession?.id, gymId, tenantSlug]);
+
+  useEffect(() => {
+    if (!coachSession?.id || !isSupabaseConfigured()) return undefined;
+    const client = getSupabaseClient();
+    if (!client) return undefined;
+    let active = true;
+    const effectiveGymId = resolveCloudGymFilterId(gymId);
+    const gymFilter = `gym_id=eq.${effectiveGymId}`;
+    const channelName = `coach-realtime-${gymId || 'default'}`;
+
+    const channel = client
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'coach_requests', filter: gymFilter },
+        () => {
+          fetchCoachRequestsFromCloud(gymId)
+            .then((reqRes) => {
+              if (active && reqRes?.ok && Array.isArray(reqRes.requests)) {
+                setRemoteRequests(reqRes.requests);
+              }
+            })
+            .catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'member_routines', filter: gymFilter },
+        () => {
+          fetchMemberRoutinesFromCloud(gymId)
+            .then((routinesRes) => {
+              if (active && routinesRes?.ok && Array.isArray(routinesRes.routines)) {
+                setRemoteMemberRoutines(routinesRes.routines);
+              }
+            })
+            .catch(() => {});
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      try {
+        client.removeChannel(channel);
+      } catch {
+        // ignore channel cleanup error
+      }
+    };
+  }, [coachSession?.id, gymId]);
 
   const combinedRequests = useMemo(() => {
     const localReqs = filterCollectionByGymId(gymState?.frequencyRequests || [], gymId);
