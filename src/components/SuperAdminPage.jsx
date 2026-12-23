@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Check,
@@ -13,6 +13,7 @@ import {
   Phone,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -21,6 +22,8 @@ import {
   Upload,
   Users,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   deleteGymCoachInCloud,
@@ -60,7 +63,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'users' | 'routines' | 'seasons' | 'vip' | 'support'
+  const [activeTab, setActiveTab] = useState('gyms'); // 'gyms' | 'users' | 'routines' | 'seasons' | 'support'
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -149,12 +152,17 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [routineGymFilter, setRoutineGymFilter] = useState('all');
   const [routineSearch, setRoutineSearch] = useState('');
 
-  // VIP / Skins & Multi-rutinas
-  const [vipSearch, setVipSearch] = useState('');
-  const [vipSelectedMemberId, setVipSelectedMemberId] = useState('');
+  // Visor de foto con zoom y privilegios VIP integrados en ficha de usuario
+  const [photoZoomUrl, setPhotoZoomUrl] = useState('');
+  const [photoZoomName, setPhotoZoomName] = useState('');
+  const [photoZoomScale, setPhotoZoomScale] = useState(1);
+  const lastPhotoTapRef = useRef(0);
+
   const [vipMaxRoutinesDraft, setVipMaxRoutinesDraft] = useState(1);
   const [vipSkinsDraft, setVipSkinsDraft] = useState([]);
   const [vipActiveSkinDraft, setVipActiveSkinDraft] = useState('');
+  const [isSavingVipPrivileges, setIsSavingVipPrivileges] = useState(false);
+  const [vipDetailFeedback, setVipDetailFeedback] = useState('');
 
   const loadDashboard = useCallback(async () => {
     setIsLoadingData(true);
@@ -480,28 +488,19 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     });
   }, [routines, routineGymFilter, routineSearch]);
 
-  const vipFilteredMembers = useMemo(() => {
-    const q = String(vipSearch || '').trim().toLowerCase();
-    if (!q) return members.slice(0, 25);
-    return members
-      .filter((m) =>
-        `${m.nombre || m.name || ''} ${m.id || ''} ${m.telefono || m.phone || ''} ${m.email || ''}`
-          .toLowerCase()
-          .includes(q)
-      )
-      .slice(0, 25);
-  }, [members, vipSearch]);
+  const openUserDetailModal = (u) => {
+    setSelectedUserDetail(u);
+    setVipDetailFeedback('');
+    setVipMaxRoutinesDraft(Math.max(1, Math.min(4, Number(u?.maxRoutines) || 1)));
+    setVipSkinsDraft(Array.isArray(u?.unlockedSkins) ? u.unlockedSkins : []);
+    setVipActiveSkinDraft(String(u?.activeSkin || ''));
+  };
 
-  const vipSelectedMember = useMemo(
-    () => members.find((m) => m.id === vipSelectedMemberId) || null,
-    [members, vipSelectedMemberId]
-  );
-
-  const handleSelectVipMember = (m) => {
-    setVipSelectedMemberId(m.id);
-    setVipMaxRoutinesDraft(Math.max(1, Math.min(4, Number(m.max_routines) || 1)));
-    setVipSkinsDraft(Array.isArray(m.unlocked_skins) ? m.unlocked_skins : []);
-    setVipActiveSkinDraft(m.active_skin || '');
+  const openPhotoLightbox = (url, name = '') => {
+    if (!url) return;
+    setPhotoZoomUrl(url);
+    setPhotoZoomName(name);
+    setPhotoZoomScale(1);
   };
 
   const handleSaveGymForm = async (e) => {
@@ -560,30 +559,61 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   };
 
   const handleSaveVipPrivileges = async () => {
-    if (!vipSelectedMember) return;
+    if (!selectedUserDetail || selectedUserDetail.targetType !== 'member' || isSavingVipPrivileges) {
+      return;
+    }
+    setIsSavingVipPrivileges(true);
     setFeedback('');
     setErrorMsg('');
+    setVipDetailFeedback('');
     const finalSkins = vipActiveSkinDraft
       ? Array.from(new Set([...vipSkinsDraft, vipActiveSkinDraft]))
       : vipSkinsDraft;
-    const res = await updateMemberPrivilegesInCloud({
-      memberId: vipSelectedMember.id,
-      max_routines: vipMaxRoutinesDraft,
-      unlocked_skins: finalSkins,
-      active_skin: vipActiveSkinDraft || null,
-    });
-    if (!res.ok) {
-      setErrorMsg(res.message || 'Error actualizando privilegios.');
-      return;
+    try {
+      const res = await updateMemberPrivilegesInCloud({
+        memberId: selectedUserDetail.id,
+        max_routines: vipMaxRoutinesDraft,
+        unlocked_skins: finalSkins,
+        active_skin: vipActiveSkinDraft || null,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.message || 'Error actualizando privilegios.');
+        return;
+      }
+      setVipSkinsDraft(finalSkins);
+      setSelectedUserDetail((prev) =>
+        prev && prev.id === selectedUserDetail.id
+          ? {
+              ...prev,
+              maxRoutines: vipMaxRoutinesDraft,
+              unlockedSkins: finalSkins,
+              activeSkin: vipActiveSkinDraft || '',
+            }
+          : prev
+      );
+      setMembers((prev) =>
+        prev.map((m) =>
+          String(m.id) === String(selectedUserDetail.id)
+            ? {
+                ...m,
+                max_routines: vipMaxRoutinesDraft,
+                unlocked_skins: finalSkins,
+                active_skin: vipActiveSkinDraft || '',
+              }
+            : m
+        )
+      );
+      setVipDetailFeedback('Privilegios VIP y skins guardados en Supabase ✓');
+      setFeedback(`${selectedUserDetail.name}: ${res.message}`);
+      await loadDashboard();
+    } finally {
+      setIsSavingVipPrivileges(false);
     }
-    setVipSkinsDraft(finalSkins);
-    setFeedback(`${vipSelectedMember.nombre || vipSelectedMember.name}: ${res.message}`);
-    await loadDashboard();
   };
 
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-[#0A0A0B] text-white flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#0A0A0B] text-white flex items-center justify-center p-6 pt-[max(env(safe-area-inset-top),24px)]">
         <div className="text-center space-y-3">
           <BlackHorseLogo variant="horizontal" lightText size="lg" />
           <p className="text-xs text-zinc-400">Verificando autorización Super Admin...</p>
@@ -594,7 +624,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
 
   if (!authorizedEmail) {
     return (
-      <div className="min-h-screen bg-[#0A0A0B] text-white flex flex-col justify-center p-4 sm:p-6">
+      <div className="min-h-screen bg-[#0A0A0B] text-white flex flex-col justify-center p-4 sm:p-6 pt-[max(env(safe-area-inset-top),24px)]">
         <div className="w-full max-w-md mx-auto rounded-3xl border border-zinc-800 bg-[#141417] p-6 space-y-5 shadow-2xl">
           <div className="flex flex-col items-center gap-2 text-center">
             <BlackHorseLogo variant="horizontal" lightText size="md" />
@@ -652,8 +682,8 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
 
   return (
     <div className="min-h-screen bg-[#0A0A0B] text-zinc-100 pb-28">
-      <header className="sticky top-0 z-30 border-b border-zinc-800 bg-[#0A0A0B]/95 backdrop-blur-md">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-30 border-b border-zinc-800 bg-[#0A0A0B]/95 backdrop-blur-md pt-[max(env(safe-area-inset-top),12px)]">
+        <div className="max-w-5xl mx-auto px-4 pb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <BlackHorseLogo variant="compact" lightText size="sm" />
             <div className="min-w-0">
@@ -699,31 +729,33 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
           </div>
         )}
 
-        {/* KPIs Globales */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">Sucursales</div>
-            <div className="text-xl font-black text-white font-mono mt-0.5">{gyms.length}</div>
-          </div>
-          <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">Socios Totales</div>
-            <div className="text-xl font-black text-white font-mono mt-0.5">{members.length}</div>
-          </div>
-          <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">Rutinas en Nube</div>
-            <div className="text-xl font-black text-white font-mono mt-0.5">{routines.length}</div>
-          </div>
-          <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
-            <div className="text-[10px] font-bold uppercase text-zinc-400">Tickets Abiertos</div>
-            <div
-              className={`text-xl font-black font-mono mt-0.5 ${
-                openTicketsCount > 0 ? 'text-[#DC2626]' : 'text-emerald-400'
-              }`}
-            >
-              {openTicketsCount}
+        {/* KPIs Globales (solo en pestaña Gyms) */}
+        {activeTab === 'gyms' && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
+              <div className="text-[10px] font-bold uppercase text-zinc-400">Sucursales</div>
+              <div className="text-xl font-black text-white font-mono mt-0.5">{gyms.length}</div>
+            </div>
+            <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
+              <div className="text-[10px] font-bold uppercase text-zinc-400">Socios Totales</div>
+              <div className="text-xl font-black text-white font-mono mt-0.5">{members.length}</div>
+            </div>
+            <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
+              <div className="text-[10px] font-bold uppercase text-zinc-400">Rutinas en Nube</div>
+              <div className="text-xl font-black text-white font-mono mt-0.5">{routines.length}</div>
+            </div>
+            <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5">
+              <div className="text-[10px] font-bold uppercase text-zinc-400">Tickets Abiertos</div>
+              <div
+                className={`text-xl font-black font-mono mt-0.5 ${
+                  openTicketsCount > 0 ? 'text-[#DC2626]' : 'text-emerald-400'
+                }`}
+              >
+                {openTicketsCount}
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         <div key={activeTab} className="animate-bh-tab">
         {/* TAB 1: GIMNASIOS (PROVISIONING + CONTROL SAAS) */}
@@ -1075,6 +1107,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 expiryDate: '',
                 unlockedSkins: [],
                 activeSkin: '',
+                maxRoutines: 1,
                 plan: c.specialty || (c.role_type === 'receptionist' ? 'Recepción' : 'Coach'),
               };
             }),
@@ -1097,6 +1130,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 expiryDate: String(m.fechaVencimiento || m.expiry_date || '').slice(0, 10),
                 unlockedSkins: Array.isArray(m.unlocked_skins) ? m.unlocked_skins : [],
                 activeSkin: String(m.active_skin || '').trim(),
+                maxRoutines: Math.max(1, Math.min(4, Number(m.max_routines) || 1)),
                 plan: m.plan || m.tarifaHabitual || 'Membresía',
               };
             }),
@@ -1169,33 +1203,48 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {combinedUsers.slice(0, 120).map((u) => (
                   <div
                     key={`${u.targetType}-${u.id}`}
-                    className={`rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2 ${
+                    className={`rounded-2xl border p-3.5 space-y-3 ${
                       u.missingPhone || u.missingPin
                         ? 'border-amber-500/45 bg-[#141417]'
                         : 'border-zinc-800 bg-[#141417]'
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUserDetail(u)}
-                      className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer group"
-                    >
-                      {u.photoUrl ? (
-                        <img
-                          src={u.photoUrl}
-                          alt={u.name}
-                          className="h-10 w-10 rounded-full object-cover border border-zinc-700 shrink-0"
-                        />
-                      ) : (
-                        <span className="h-10 w-10 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-200 font-black text-sm flex items-center justify-center shrink-0">
-                          {String(u.name || '?').slice(0, 1).toUpperCase()}
-                        </span>
-                      )}
-                      <div className="min-w-0 space-y-1">
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          u.photoUrl ? openPhotoLightbox(u.photoUrl, u.name) : openUserDetailModal(u)
+                        }
+                        className="relative shrink-0 group cursor-pointer"
+                        title={u.photoUrl ? 'Ampliar foto' : 'Ver ficha'}
+                      >
+                        {u.photoUrl ? (
+                          <>
+                            <img
+                              src={u.photoUrl}
+                              alt={u.name}
+                              className="h-12 w-12 rounded-full object-cover border border-zinc-700"
+                            />
+                            <span className="absolute -bottom-0.5 -right-0.5 h-5 w-5 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center text-zinc-200 shadow">
+                              <ZoomIn className="h-2.5 w-2.5" />
+                            </span>
+                          </>
+                        ) : (
+                          <span className="h-12 w-12 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-200 font-black text-base flex items-center justify-center">
+                            {String(u.name || '?').slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openUserDetailModal(u)}
+                        className="flex-1 min-w-0 text-left space-y-1 cursor-pointer group"
+                      >
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
                             className={`rounded px-1.5 py-0.5 text-[10px] font-black uppercase ${
@@ -1206,17 +1255,26 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                           >
                             {u.roleBadge}
                           </span>
-                          <span className="text-xs sm:text-sm font-black text-white truncate group-hover:text-red-300 transition">
+                          {(u.activeSkin || u.unlockedSkins?.length > 0) && (
+                            <span className="rounded bg-amber-500/15 border border-amber-400/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                              ✨ VIP
+                            </span>
+                          )}
+                          <span className="text-sm font-black text-white break-words leading-snug group-hover:text-red-300 transition">
                             {u.name}
                           </span>
-                          <span className="font-mono text-[10px] text-zinc-500">{u.id}</span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                          <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
+
+                        <div className="text-[11px] font-mono text-zinc-400 break-all">
+                          {gymNameById.get(u.gym_id) || u.gym_id} · {u.id}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs pt-0.5">
+                          <span className="inline-flex items-center gap-1 font-mono text-zinc-200">
                             <Phone className="h-3 w-3 text-zinc-500" />
                             {u.phone || '—'}
                           </span>
-                          <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
+                          <span className="inline-flex items-center gap-1 font-mono text-zinc-200">
                             <KeyRound className="h-3 w-3 text-zinc-500" />
                             NIP: {u.pin || '—'}
                           </span>
@@ -1231,10 +1289,19 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                             </span>
                           )}
                         </div>
-                      </div>
-                    </button>
+                      </button>
+                    </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-zinc-800/80">
+                      <button
+                        type="button"
+                        onClick={() => openUserDetailModal(u)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900/90 px-3 py-1.5 text-xs font-bold text-zinc-100 hover:border-white cursor-pointer"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 text-zinc-300" />
+                        Ver ficha
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => {
@@ -1253,7 +1320,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
 
                       {u.targetType === 'gym_coach' && (
                         confirmDeleteCoachId === u.id ? (
-                          <div className="inline-flex items-center gap-1 rounded-xl border border-rose-500/60 bg-rose-950/60 px-2 py-1">
+                          <div className="ml-auto inline-flex items-center gap-1 rounded-xl border border-rose-500/60 bg-rose-950/60 px-2 py-1">
                             <span className="text-[10px] font-bold text-rose-200 px-1">
                               ¿Eliminar?
                             </span>
@@ -1282,7 +1349,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                               setFeedback('');
                               setConfirmDeleteCoachId(u.id);
                             }}
-                            className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/30 px-2.5 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-900/50 cursor-pointer"
+                            className="ml-auto inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/30 px-2.5 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-900/50 cursor-pointer"
                             title="Eliminar coach de public.gym_coaches"
                           >
                             <Trash2 className="h-3 w-3" />
@@ -1465,95 +1532,199 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
 
         {/* TAB 4: TEMPORADAS / PREMIOS (streak_roulettes) */}
         {activeTab === 'seasons' && (
-          <section className="space-y-3">
-            <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Temporadas y Premios
-            </h2>
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-black uppercase tracking-wider text-white">
+                Temporadas y Premios
+              </h2>
+              {seasonIdDraft && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSeasonIdDraft('');
+                    setSeasonTitleDraft('Temporada Black Horse');
+                    setSeasonPrizeDraft('Bote de Proteína + Mes Gratis');
+                    setSeasonImgDraft('');
+                    setSeasonStatusDraft('activa');
+                  }}
+                  className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-bold text-zinc-200 cursor-pointer"
+                >
+                  + Nueva temporada
+                </button>
+              )}
+            </div>
+
+            {/* Vista Previa en Vivo de la Temporada */}
+            <div className="rounded-2xl border border-amber-500/30 bg-gradient-to-br from-[#19140E] via-[#141417] to-[#111114] p-4 flex items-center gap-3.5 shadow-lg">
+              {seasonImgDraft ? (
+                <img
+                  src={seasonImgDraft}
+                  alt={seasonPrizeDraft || 'Premio'}
+                  className="h-16 w-16 rounded-2xl object-cover border border-amber-400/40 shrink-0 bg-black"
+                />
+              ) : (
+                <div className="h-16 w-16 rounded-2xl border border-amber-500/30 bg-amber-500/10 flex items-center justify-center shrink-0">
+                  <Trophy className="h-7 w-7 text-amber-400" />
+                </div>
+              )}
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase border ${
+                      seasonStatusDraft === 'activa'
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                        : seasonStatusDraft === 'programada'
+                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                        : 'border-zinc-600 bg-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    {seasonStatusDraft === 'activa'
+                      ? 'ACTIVA'
+                      : seasonStatusDraft === 'programada'
+                      ? 'PROGRAMADA'
+                      : 'INACTIVA'}
+                  </span>
+                  <span className="font-mono text-[10px] font-bold text-amber-300">
+                    {seasonLabelDraft || 'T01'} ·{' '}
+                    {seasonGymDraft === 'default'
+                      ? 'Sucursal Default'
+                      : gymNameById.get(seasonGymDraft) || seasonGymDraft}
+                  </span>
+                </div>
+                <div className="text-sm font-black text-white break-words leading-snug">
+                  {seasonTitleDraft || 'Temporada sin título'}
+                </div>
+                <div className="text-xs font-semibold text-amber-200 break-words">
+                  🎁 Premio: {seasonPrizeDraft || 'Sin premio definido'}
+                </div>
+              </div>
+            </div>
+
             <form
               onSubmit={handleSaveSeason}
               className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <select
-                  value={seasonGymDraft}
-                  onChange={(e) => setSeasonGymDraft(e.target.value)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-                >
-                  <option value="default">Sucursal Default</option>
-                  {gyms.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name || g.nombreGym}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={seasonLabelDraft}
-                  onChange={(e) => setSeasonLabelDraft(e.target.value)}
-                  placeholder="Etiqueta (ej. T01)"
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
-                />
-                <input
-                  type="text"
-                  required
-                  value={seasonTitleDraft}
-                  onChange={(e) => setSeasonTitleDraft(e.target.value)}
-                  placeholder="Título temporada"
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-                />
-                <input
-                  type="text"
-                  required
-                  value={seasonPrizeDraft}
-                  onChange={(e) => setSeasonPrizeDraft(e.target.value)}
-                  placeholder="Premio (ej. Bote de Proteína)"
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-                />
-                <input
-                  type="datetime-local"
-                  value={seasonDateDraft}
-                  onChange={(e) => setSeasonDateDraft(e.target.value)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
-                />
-                <select
-                  value={seasonStatusDraft}
-                  onChange={(e) => setSeasonStatusDraft(e.target.value)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-                >
-                  <option value="activa">Activa</option>
-                  <option value="programada">Programada</option>
-                  <option value="finalizada">Finalizada</option>
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                    Sucursal
+                  </label>
+                  <select
+                    value={seasonGymDraft}
+                    onChange={(e) => setSeasonGymDraft(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                  >
+                    <option value="default">Sucursal Default</option>
+                    {gyms.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name || g.nombreGym}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                    Código (ej. T01)
+                  </label>
+                  <input
+                    type="text"
+                    value={seasonLabelDraft}
+                    onChange={(e) => setSeasonLabelDraft(e.target.value)}
+                    placeholder="Ej. T01"
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                    Nombre de Temporada
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={seasonTitleDraft}
+                    onChange={(e) => setSeasonTitleDraft(e.target.value)}
+                    placeholder="Nombre de la temporada"
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                    Premio
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={seasonPrizeDraft}
+                    onChange={(e) => setSeasonPrizeDraft(e.target.value)}
+                    placeholder="Ej. Bote de Proteína + Mes Gratis"
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                    Fecha y hora de cierre
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={seasonDateDraft}
+                    onChange={(e) => setSeasonDateDraft(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-mono text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                    Estado
+                  </label>
+                  <select
+                    value={seasonStatusDraft}
+                    onChange={(e) => setSeasonStatusDraft(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                  >
+                    <option value="activa">Activa</option>
+                    <option value="programada">Programada</option>
+                    <option value="finalizada">Finalizada / Inactiva</option>
+                  </select>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={seasonImgDraft}
-                  onChange={(e) => setSeasonImgDraft(e.target.value)}
-                  placeholder="URL de foto del premio"
-                  className="flex-1 min-w-[200px] rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
-                />
-                <label className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-200 cursor-pointer">
-                  <Upload className="h-3.5 w-3.5 text-[#DC2626]" />
-                  {isUploadingPrizeImg ? 'Subiendo...' : 'Subir foto'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      setIsUploadingPrizeImg(true);
-                      const up = await uploadAnnouncementImagesToStorage(
-                        [f],
-                        seasonGymDraft || 'default'
-                      );
-                      if (up?.ok && up.urls?.[0]) setSeasonImgDraft(up.urls[0]);
-                      setIsUploadingPrizeImg(false);
-                    }}
-                  />
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                  Foto del premio (URL o Subir foto)
                 </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={seasonImgDraft}
+                    onChange={(e) => setSeasonImgDraft(e.target.value)}
+                    placeholder="https://... o sube una imagen"
+                    className="flex-1 min-w-[200px] rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                  />
+                  <label className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-200 cursor-pointer">
+                    <Upload className="h-3.5 w-3.5 text-[#DC2626]" />
+                    {isUploadingPrizeImg ? 'Subiendo...' : 'Subir foto'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setIsUploadingPrizeImg(true);
+                        const up = await uploadAnnouncementImagesToStorage(
+                          [f],
+                          seasonGymDraft || 'default'
+                        );
+                        if (up?.ok && up.urls?.[0]) setSeasonImgDraft(up.urls[0]);
+                        setIsUploadingPrizeImg(false);
+                      }}
+                    />
+                  </label>
+                </div>
               </div>
 
               <button
@@ -1570,13 +1741,29 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                   key={roul.id}
                   className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5 flex items-center justify-between gap-3"
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-black text-white truncate">
-                      {roul.season_label} · {roul.prize_name} ({roul.status})
-                    </div>
-                    <div className="text-[11px] font-mono text-zinc-400">
-                      {gymNameById.get(roul.gym_id) || roul.gym_id} · Cierre:{' '}
-                      {String(roul.scheduled_at || '').slice(0, 16).replace('T', ' ')}
+                  <div className="flex items-center gap-3 min-w-0">
+                    {roul.prize_image_url ? (
+                      <img
+                        src={roul.prize_image_url}
+                        alt={roul.prize_name || 'Premio'}
+                        className="h-12 w-12 rounded-xl object-cover border border-zinc-700 shrink-0 bg-black"
+                      />
+                    ) : (
+                      <span className="h-12 w-12 rounded-xl border border-zinc-800 bg-zinc-900 flex items-center justify-center shrink-0">
+                        <Trophy className="h-5 w-5 text-amber-400" />
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-black text-white break-words">
+                        {roul.season_label} · {roul.title || roul.prize_name} ({roul.status})
+                      </div>
+                      <div className="text-[11px] text-amber-300 truncate">
+                        Premio: {roul.prize_name}
+                      </div>
+                      <div className="text-[10px] font-mono text-zinc-400">
+                        {gymNameById.get(roul.gym_id) || roul.gym_id} · Cierre:{' '}
+                        {String(roul.scheduled_at || '').slice(0, 16).replace('T', ' ')}
+                      </div>
                     </div>
                   </div>
                   <button
@@ -1592,158 +1779,13 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                       setSeasonMinStreakDraft(Number(roul.min_streak_days) || 5);
                       setSeasonStatusDraft(roul.status || 'activa');
                     }}
-                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white cursor-pointer shrink-0"
                   >
                     Editar
                   </button>
                 </div>
               ))}
             </div>
-          </section>
-        )}
-
-        {/* TAB 5: VIP / SKINS & MULTI-RUTINAS (members) */}
-        {activeTab === 'vip' && (
-          <section className="space-y-3">
-            <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Skins VIP y Múltiples Rutinas
-            </h2>
-
-            <div className="relative">
-              <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={vipSearch}
-                onChange={(e) => setVipSearch(e.target.value)}
-                placeholder="Buscar socio (ej. SOC-584, nombre, teléfono o correo)..."
-                className="w-full rounded-xl border border-zinc-700 bg-[#141417] pl-9 pr-3 py-2.5 text-sm text-white"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto">
-              {vipFilteredMembers.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => handleSelectVipMember(m)}
-                  className={`text-left rounded-xl border p-3 transition cursor-pointer ${
-                    vipSelectedMemberId === m.id
-                      ? 'border-[#DC2626] bg-[#DC2626]/15'
-                      : 'border-zinc-800 bg-[#141417] hover:border-zinc-600'
-                  }`}
-                >
-                  <div className="text-xs font-black text-white truncate">
-                    {m.nombre || m.name}
-                  </div>
-                  <div className="text-[11px] font-mono text-zinc-400 truncate">
-                    {m.id} · max_routines: {m.max_routines || 1}
-                    {m.active_skin ? ` · skin: ${m.active_skin}` : ''}
-                  </div>
-                </button>
-              ))}
-            </div>
-
-            {vipSelectedMember && (
-              <div className="rounded-2xl border border-[#DC2626]/50 bg-[#141417] p-4 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-black text-white">
-                      {vipSelectedMember.nombre || vipSelectedMember.name}
-                    </div>
-                    <div className="text-xs font-mono text-zinc-400">{vipSelectedMember.id}</div>
-                  </div>
-                  <Crown className="h-5 w-5 text-amber-400" />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-zinc-300 mb-1.5">
-                    Límite de rutinas simultáneas (max_routines)
-                  </label>
-                  <div className="flex gap-2">
-                    {[1, 2, 3, 4].map((num) => (
-                      <button
-                        key={num}
-                        type="button"
-                        onClick={() => setVipMaxRoutinesDraft(num)}
-                        className={`flex-1 rounded-xl border py-2 text-xs font-black cursor-pointer ${
-                          vipMaxRoutinesDraft === num
-                            ? 'border-[#DC2626] bg-[#DC2626] text-white'
-                            : 'border-zinc-700 bg-zinc-950 text-zinc-300'
-                        }`}
-                      >
-                        {num} {num === 1 ? 'rutina' : 'rutinas'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="block text-xs font-bold text-zinc-300">
-                    Skins desbloqueadas (unlocked_skins)
-                  </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {AVAILABLE_SKINS.map((sk) => {
-                      const hasSkin = vipSkinsDraft.includes(sk.id);
-                      return (
-                        <button
-                          key={sk.id}
-                          type="button"
-                          onClick={() =>
-                            setVipSkinsDraft((prev) =>
-                              prev.includes(sk.id)
-                                ? prev.filter((x) => x !== sk.id)
-                                : [...prev, sk.id]
-                            )
-                          }
-                          className={`text-left rounded-xl border p-2.5 text-xs font-bold flex items-center justify-between cursor-pointer ${
-                            hasSkin
-                              ? 'border-amber-400 bg-amber-950/30 text-amber-200'
-                              : 'border-zinc-700 bg-zinc-950 text-zinc-400'
-                          }`}
-                        >
-                          <span>{sk.label}</span>
-                          <span>{hasSkin ? <Check className="h-4 w-4 text-amber-400" /> : sk.badge}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-zinc-300 mb-1">
-                    Skin activa (active_skin)
-                  </label>
-                  <select
-                    value={vipActiveSkinDraft}
-                    onChange={(e) => {
-                      const nextSkin = e.target.value;
-                      setVipActiveSkinDraft(nextSkin);
-                      if (nextSkin) {
-                        setVipSkinsDraft((prev) =>
-                          prev.includes(nextSkin) ? prev : [...prev, nextSkin]
-                        );
-                      }
-                    }}
-                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
-                  >
-                    <option value="">Estándar Black Horse</option>
-                    {AVAILABLE_SKINS.map((sk) => (
-                      <option key={sk.id} value={sk.id}>
-                        {sk.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSaveVipPrivileges}
-                  className="w-full rounded-xl bg-[#DC2626] py-3 text-xs font-black text-white hover:bg-red-700 cursor-pointer"
-                >
-                  Guardar privilegios VIP / Skins en Supabase
-                </button>
-              </div>
-            )}
           </section>
         )}
         </div>
@@ -2264,7 +2306,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         </div>
       )}
 
-      {/* Modal Ficha Completa de Usuario (Foto + Datos + Racha + Skins) */}
+      {/* Modal Ficha Completa de Usuario (Foto clicable + Datos + Racha + Privilegios VIP) */}
       {selectedUserDetail && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
@@ -2277,11 +2319,21 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
             <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3.5">
               <div className="flex items-center gap-3 min-w-0">
                 {selectedUserDetail.photoUrl ? (
-                  <img
-                    src={selectedUserDetail.photoUrl}
-                    alt={selectedUserDetail.name}
-                    className="h-16 w-16 rounded-2xl object-cover border border-zinc-700 shrink-0"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => openPhotoLightbox(selectedUserDetail.photoUrl, selectedUserDetail.name)}
+                    className="relative shrink-0 cursor-pointer group"
+                    title="Ver foto en pantalla completa"
+                  >
+                    <img
+                      src={selectedUserDetail.photoUrl}
+                      alt={selectedUserDetail.name}
+                      className="h-16 w-16 rounded-2xl object-cover border border-zinc-700 group-hover:border-white transition"
+                    />
+                    <span className="absolute -bottom-1 -right-1 h-6 w-6 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center text-white shadow">
+                      <ZoomIn className="h-3 w-3" />
+                    </span>
+                  </button>
                 ) : (
                   <span className="h-16 w-16 rounded-2xl border border-zinc-700 bg-zinc-900 text-zinc-200 font-black text-2xl flex items-center justify-center shrink-0">
                     {String(selectedUserDetail.name || '?').slice(0, 1).toUpperCase()}
@@ -2297,10 +2349,10 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                   >
                     {selectedUserDetail.roleBadge}
                   </span>
-                  <h3 className="text-base font-black text-white truncate">
+                  <h3 className="text-base font-black text-white break-words leading-snug">
                     {selectedUserDetail.name}
                   </h3>
-                  <p className="text-[11px] font-mono text-zinc-400 truncate">
+                  <p className="text-[11px] font-mono text-zinc-400 break-all">
                     {gymNameById.get(selectedUserDetail.gym_id) || selectedUserDetail.gym_id} · {selectedUserDetail.id}
                   </p>
                 </div>
@@ -2337,50 +2389,122 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 </div>
               </div>
               <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
-                <div className="text-[10px] font-bold uppercase text-zinc-400">Estatus</div>
+                <div className="text-[10px] font-bold uppercase text-zinc-400">Membresía / Estatus</div>
                 <div className="font-bold text-white mt-0.5">
                   {selectedUserDetail.status || 'Activo'}
+                  {selectedUserDetail.expiryDate ? ` · ${selectedUserDetail.expiryDate}` : ''}
                 </div>
               </div>
             </div>
 
             {selectedUserDetail.targetType === 'member' && (
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 space-y-2 text-xs">
+              <div className="rounded-2xl border border-amber-500/30 bg-zinc-950/80 p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-400 font-semibold">Plan / Membresía</span>
-                  <span className="font-bold text-white">{selectedUserDetail.plan || '—'}</span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-400 font-semibold">Vencimiento</span>
-                  <span className="font-mono font-bold text-white">
-                    {selectedUserDetail.expiryDate || 'Sin fecha'}
+                  <div className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                    <Crown className="h-4 w-4 text-amber-400" /> Privilegios VIP &amp; Skins
+                  </div>
+                  <span className="text-[10px] font-mono text-zinc-400">
+                    {selectedUserDetail.plan || 'Membresía'}
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-400 font-semibold">Skin Activa</span>
-                  <span className="font-mono font-bold text-amber-300">
-                    {selectedUserDetail.activeSkin || 'Estándar'}
-                  </span>
-                </div>
+
                 <div>
-                  <span className="text-zinc-400 font-semibold block mb-1">
-                    Skins Desbloqueadas ({selectedUserDetail.unlockedSkins?.length || 0})
-                  </span>
-                  {selectedUserDetail.unlockedSkins?.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectedUserDetail.unlockedSkins.map((sk) => (
-                        <span
-                          key={sk}
-                          className="rounded-full border border-amber-500/40 bg-amber-950/30 px-2.5 py-0.5 text-[10px] font-bold text-amber-200"
-                        >
-                          {AVAILABLE_SKINS.find((opt) => opt.id === sk)?.label || sk}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="text-[11px] text-zinc-500">Ninguna skin VIP desbloqueada</span>
-                  )}
+                  <label className="block text-[11px] font-bold text-zinc-300 mb-1.5">
+                    Límite de rutinas simultáneas (max_routines)
+                  </label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[1, 2, 3, 4].map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => setVipMaxRoutinesDraft(num)}
+                        className={`rounded-xl border py-2 text-xs font-black cursor-pointer ${
+                          vipMaxRoutinesDraft === num
+                            ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                            : 'border-zinc-700 bg-zinc-900 text-zinc-300'
+                        }`}
+                      >
+                        {num}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-zinc-300">
+                    Skins desbloqueadas (unlocked_skins)
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {AVAILABLE_SKINS.map((sk) => {
+                      const hasSkin = vipSkinsDraft.includes(sk.id);
+                      return (
+                        <button
+                          key={sk.id}
+                          type="button"
+                          onClick={() =>
+                            setVipSkinsDraft((prev) =>
+                              prev.includes(sk.id)
+                                ? prev.filter((x) => x !== sk.id)
+                                : [...prev, sk.id]
+                            )
+                          }
+                          className={`text-left rounded-xl border px-2.5 py-2 text-[11px] font-bold flex items-center justify-between gap-1 cursor-pointer ${
+                            hasSkin
+                              ? 'border-amber-400 bg-amber-950/30 text-amber-200'
+                              : 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                          }`}
+                        >
+                          <span className="truncate">{sk.label}</span>
+                          <span className="shrink-0">
+                            {hasSkin ? <Check className="h-3.5 w-3.5 text-amber-400" /> : sk.badge}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                    Skin activa (active_skin)
+                  </label>
+                  <select
+                    value={vipActiveSkinDraft}
+                    onChange={(e) => {
+                      const nextSkin = e.target.value;
+                      setVipActiveSkinDraft(nextSkin);
+                      if (nextSkin) {
+                        setVipSkinsDraft((prev) =>
+                          prev.includes(nextSkin) ? prev : [...prev, nextSkin]
+                        );
+                      }
+                    }}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="">Estándar Black Horse</option>
+                    {AVAILABLE_SKINS.map((sk) => (
+                      <option key={sk.id} value={sk.id}>
+                        {sk.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {vipDetailFeedback && (
+                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-[11px] font-bold text-emerald-200">
+                    {vipDetailFeedback}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={isSavingVipPrivileges}
+                  onClick={handleSaveVipPrivileges}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 text-zinc-950 py-2.5 text-xs font-black hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {isSavingVipPrivileges ? 'Guardando...' : 'Guardar privilegios VIP en Supabase'}
+                </button>
               </div>
             )}
 
@@ -2408,6 +2532,112 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
               >
                 <Pencil className="h-3.5 w-3.5" />
                 Editar Tel / NIP
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Visor de Foto en Pantalla Completa con Zoom */}
+      {photoZoomUrl && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/95 flex flex-col"
+          onClick={() => {
+            setPhotoZoomUrl('');
+            setPhotoZoomScale(1);
+          }}
+        >
+          <div
+            className="pt-[max(env(safe-area-inset-top),12px)] px-4 pb-3 flex items-center justify-between gap-3 shrink-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Foto de perfil
+              </div>
+              <div className="text-sm font-black text-white truncate">
+                {photoZoomName || 'Usuario'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPhotoZoomUrl('');
+                setPhotoZoomScale(1);
+              }}
+              aria-label="Cerrar visor de foto"
+              className="h-11 w-11 rounded-full border border-white/25 bg-white/15 text-white flex items-center justify-center hover:bg-white/25 active:scale-95 transition cursor-pointer shrink-0"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div
+            className="flex-1 overflow-auto flex items-center justify-center p-4 touch-pan-x touch-pan-y"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={photoZoomUrl}
+              alt={photoZoomName || 'Foto ampliada'}
+              onDoubleClick={() => setPhotoZoomScale((prev) => (prev === 1 ? 2 : 1))}
+              onTouchEnd={() => {
+                const now = Date.now();
+                if (now - lastPhotoTapRef.current < 300) {
+                  setPhotoZoomScale((prev) => (prev === 1 ? 2 : 1));
+                  lastPhotoTapRef.current = 0;
+                } else {
+                  lastPhotoTapRef.current = now;
+                }
+              }}
+              style={
+                photoZoomScale === 1
+                  ? { maxHeight: '72dvh', maxWidth: '100%', width: 'auto', height: 'auto' }
+                  : { width: `${Math.round(photoZoomScale * 90)}vw`, maxWidth: 'none', height: 'auto' }
+              }
+              className="m-auto rounded-2xl object-contain select-none transition-all duration-150 shadow-2xl"
+            />
+          </div>
+
+          <div
+            className="pb-[max(env(safe-area-inset-bottom),16px)] px-4 pt-2 flex justify-center shrink-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-zinc-900/90 backdrop-blur-md px-3 py-1.5 shadow-xl">
+              <button
+                type="button"
+                aria-label="Alejar"
+                onClick={() => {
+                  const steps = [1, 1.5, 2, 3];
+                  const idx = steps.indexOf(photoZoomScale);
+                  setPhotoZoomScale(steps[Math.max(0, (idx === -1 ? 0 : idx) - 1)]);
+                }}
+                disabled={photoZoomScale <= 1}
+                className="h-8 w-8 rounded-full bg-white/10 text-white flex items-center justify-center disabled:opacity-35 hover:bg-white/20 cursor-pointer"
+              >
+                <ZoomOut className="h-4 w-4" />
+              </button>
+              <span className="text-xs font-mono font-bold text-white min-w-[44px] text-center tabular-nums">
+                {Math.round(photoZoomScale * 100)}%
+              </span>
+              <button
+                type="button"
+                aria-label="Acercar"
+                onClick={() => {
+                  const steps = [1, 1.5, 2, 3];
+                  const idx = steps.indexOf(photoZoomScale);
+                  setPhotoZoomScale(steps[Math.min(steps.length - 1, (idx === -1 ? 0 : idx) + 1)]);
+                }}
+                disabled={photoZoomScale >= 3}
+                className="h-8 w-8 rounded-full bg-white/10 text-white flex items-center justify-center disabled:opacity-35 hover:bg-white/20 cursor-pointer"
+              >
+                <ZoomIn className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPhotoZoomScale(1)}
+                className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:bg-white/15 cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" /> Restablecer
               </button>
             </div>
           </div>
@@ -2540,18 +2770,17 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         </div>
       )}
 
-      {/* Navegación inferior Mobile-First (6 pestañas SaaS) */}
+      {/* Navegación inferior Mobile-First (5 pestañas SaaS) */}
       <nav
         aria-label="Navegación Super Admin"
         className="fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800 bg-[#09090b]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="max-w-5xl mx-auto px-1 py-1.5 grid grid-cols-6 gap-0.5">
+        <div className="max-w-5xl mx-auto px-1 py-1.5 grid grid-cols-5 gap-0.5">
           {[
             { id: 'gyms', label: 'Gyms', icon: Building2 },
             { id: 'users', label: 'Usuarios', icon: Users },
             { id: 'routines', label: 'Rutinas', icon: Dumbbell },
             { id: 'seasons', label: 'Premios', icon: Trophy },
-            { id: 'vip', label: 'VIP', icon: Sparkles },
             { id: 'support', label: 'Soporte', icon: LifeBuoy, badge: openTicketsCount },
           ].map((tab) => {
             const Icon = tab.icon;
