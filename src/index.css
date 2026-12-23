@@ -175,6 +175,36 @@
   animation: shiftSunsetGlow 3.2s ease-in-out infinite;
 }
 
+@keyframes bhFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bhPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-bh-tab {
+  animation: bhFadeSlideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-bh-pop {
+  animation: bhPopIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media print {
   @page {
     margin: 0 !important;
