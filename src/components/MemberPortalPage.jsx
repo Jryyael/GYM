@@ -8294,7 +8294,7 @@ export default function MemberPortalPage({
                           {coachRequestCooldown.isLocked ? (
                             <Lock className="h-3.5 w-3.5 shrink-0" />
                           ) : null}
-                          <span className="truncate">Cambiar Coach</span>
+                          <span className="truncate">Pedir rutina personalizada / cambiar</span>
                           {isCoachRequestExpanded ? (
                             <ChevronUp className="h-3.5 w-3.5 shrink-0" />
                           ) : (
@@ -8304,7 +8304,18 @@ export default function MemberPortalPage({
                       </div>
 
                   {isCoachRequestExpanded && (
-                    <div className="relative z-40 pt-3 border-t border-zinc-800 space-y-3.5">
+                    <div
+                      id="coach-routine-request-panel"
+                      className="relative z-40 pt-3 border-t border-zinc-800 space-y-3.5"
+                    >
+                      <div className="space-y-0.5">
+                        <h3 className="text-xs sm:text-sm font-black text-white">
+                          Solicitar rutina personalizada o cambio
+                        </h3>
+                        <p className="text-[11px] text-zinc-400">
+                          Elige tu coach, objetivo y agrega cualquier indicación o molestia física.
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
@@ -8467,7 +8478,7 @@ export default function MemberPortalPage({
                               type="text"
                               value={freqNote}
                               onChange={(e) => setFreqNote(e.target.value)}
-                              placeholder="Mensaje o nota opcional (ej. Quiero enfocarme en espalda y hombro)..."
+                              placeholder="Ej. Quiero enfocarme más en espalda/pierna, tengo una molestia en hombro, o quiero cambiar mi rutina actual..."
                               className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white placeholder-zinc-500"
                             />
 
@@ -9712,6 +9723,36 @@ export default function MemberPortalPage({
                       })()}
                     </div>
                   ) : null}
+                </section>
+
+                {/* CTA compacto al final de la rutina para pedir rutina personalizada o cambio */}
+                <section className="rounded-2xl border border-white/[0.08] bg-[#101013] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <h3 className="text-xs sm:text-sm font-black text-white">
+                      ¿Quieres una rutina personalizada o diferente?
+                    </h3>
+                    <p className="text-[11px] text-zinc-400">
+                      Pídele a tu coach un ajuste según tu objetivo o nivel.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlanCardExpanded(true);
+                      setIsCoachRequestExpanded(true);
+                      if (typeof document !== 'undefined') {
+                        setTimeout(() => {
+                          document
+                            .getElementById('coach-routine-request-panel')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }, 80);
+                      }
+                    }}
+                    className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#DC2626]/60 bg-[#DC2626]/15 px-4 py-2 text-xs font-bold text-white hover:bg-[#DC2626] transition cursor-pointer"
+                  >
+                    <Send className="h-3.5 w-3.5 shrink-0" />
+                    <span>Solicitar cambio de rutina</span>
+                  </button>
                 </section>
               </div>
             )}
