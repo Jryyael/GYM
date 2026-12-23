@@ -3087,8 +3087,9 @@ export default function App() {
   const handleSubmitPortalFrequencyRequest = async (payload, portalToken = '') => {
     try {
       const generatedId = `CREQ-${Date.now()}`;
+      let cloudReqRes = null;
       if (isSupabaseConfigured() && !isOfflineEffective) {
-        const cloudReqRes = await createCoachRequestInCloud({
+        cloudReqRes = await createCoachRequestInCloud({
           id: generatedId,
           gymId: activeGymId,
           memberId: payload.memberId,
@@ -3114,20 +3115,34 @@ export default function App() {
         }
       }
 
-      const res = submitMemberFrequencyRequest(gymStateRef.current, payload);
-      commitGymState(res.state);
-      if (res.message) showToast(res.message);
-      const syncRes = await syncOrQueueOperation(
-        'CREATE_FREQUENCY_REQUEST',
-        payload,
-        () => backendSync.createFrequencyRequest({ ...payload, gym_id: activeGymId }, portalToken)
+      const hasLocalMember = (gymStateRef.current?.members || []).some(
+        (m) => String(m?.id || '') === String(payload?.memberId || '')
       );
+      let res = null;
+      if (hasLocalMember) {
+        res = submitMemberFrequencyRequest(gymStateRef.current, payload);
+        commitGymState(res.state);
+        if (res.message) showToast(res.message);
+      } else if (cloudReqRes?.ok) {
+        showToast(cloudReqRes.message || 'Solicitud enviada al coach.');
+      }
+
+      let syncRes = null;
+      if (!cloudReqRes?.ok || hasLocalMember) {
+        syncRes = await syncOrQueueOperation(
+          'CREATE_FREQUENCY_REQUEST',
+          payload,
+          () => backendSync.createFrequencyRequest({ ...payload, gym_id: activeGymId }, portalToken)
+        );
+      }
+
       return {
         ok: true,
-        autoApplied: res.autoApplied,
-        request: syncRes?.request || res.request,
-        member: syncRes?.member || res.member,
-        message: res.message,
+        autoApplied: Boolean(res?.autoApplied),
+        request: syncRes?.request || cloudReqRes?.request || res?.request || null,
+        member: syncRes?.member || res?.member || null,
+        nextAllowedAt: cloudReqRes?.nextAllowedAt || null,
+        message: res?.message || cloudReqRes?.message || 'Solicitud enviada al coach.',
       };
     } catch (err) {
       const errMsg = err?.message || 'No se pudo procesar la solicitud.';

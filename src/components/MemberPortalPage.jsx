@@ -8085,18 +8085,7 @@ export default function MemberPortalPage({
         {activeTab === 'rutinas' && (
           <div className="space-y-4">
             {/* Cabecera compacta */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-xs font-bold text-zinc-300">
-                  ¡Hola, {firstName}! 🔥
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                  <span>Socio Activo · {currentStreak}D Racha</span>
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
                   <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
                     {activeDayPlan?.fromMemberRoutines && effectiveMemberRoutine?.title
@@ -8156,7 +8145,6 @@ export default function MemberPortalPage({
                     </div>
                   );
                 })()}
-              </div>
             </div>
 
             {/* Navegación Segmentada Sliding Pill: Hoy | Mi Progreso */}
@@ -8599,65 +8587,6 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
-                  {restTimerEndTs !== null && activeTimerState?.mode !== 'warmup' && (() => {
-                    const diffMs = restTimerEndTs - restNowTs;
-                    const isOvertime = diffMs <= 0;
-                    const absSecs = isOvertime
-                      ? Math.floor(Math.abs(diffMs) / 1000)
-                      : Math.ceil(diffMs / 1000);
-                    const mm = String(Math.floor(absSecs / 60)).padStart(2, '0');
-                    const ss = String(absSecs % 60).padStart(2, '0');
-                    const activeLabel = activeTimerState?.label || 'Descanso';
-                    return (
-                      <div
-                        role="status"
-                        style={{ top: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}
-                        className={`fixed inset-x-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-lg z-40 rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3 backdrop-blur-md shadow-2xl ${
-                          isOvertime
-                            ? 'border-amber-500/80 bg-amber-950/95'
-                            : 'border-[#DC2626]/80 bg-[#141417]/95'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 text-xs font-black text-white">
-                          <Timer
-                            className={`h-4 w-4 shrink-0 ${
-                              isOvertime
-                                ? 'text-amber-400 animate-bounce'
-                                : 'text-[#DC2626] animate-pulse'
-                            }`}
-                          />
-                          <span className="font-mono">
-                            {isOvertime
-                              ? `¡${activeLabel} cumplido! +${mm}:${ss} extra`
-                              : `${activeLabel}: ${mm}:${ss}`}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={toggleRestSoundMuted}
-                            aria-label={restSoundMuted ? 'Activar sonido del temporizador' : 'Silenciar sonido del temporizador'}
-                            title={restSoundMuted ? 'Sonido silenciado (clic para activar)' : 'Sonido activado (clic para silenciar)'}
-                            className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-200 hover:border-white cursor-pointer inline-flex items-center justify-center"
-                          >
-                            {restSoundMuted ? (
-                              <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
-                            ) : (
-                              <Volume2 className="h-3.5 w-3.5 text-amber-300" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={stopRestTimer}
-                            className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-white cursor-pointer shrink-0"
-                          >
-                            {isOvertime ? 'Listo' : 'Omitir'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })()}
-
                   {activeDayPlan ? (
                     <div
                       key={activeDayPlan?.dayKey || selectedDayKey}
@@ -8740,35 +8669,137 @@ export default function MemberPortalPage({
                                 </div>
                               </div>
 
+                              {/* Banner activo en flujo normal justo debajo de la píldora */}
+                              {isRestRunning && (() => {
+                                const diffMs = restTimerEndTs - restNowTs;
+                                const isOvertime = diffMs <= 0;
+                                const absSecs = isOvertime
+                                  ? Math.floor(Math.abs(diffMs) / 1000)
+                                  : Math.ceil(diffMs / 1000);
+                                const mm = String(Math.floor(absSecs / 60)).padStart(2, '0');
+                                const ss = String(absSecs % 60).padStart(2, '0');
+                                const activeLabel = activeTimerState?.label || 'Descanso';
+                                return (
+                                  <div
+                                    role="status"
+                                    className={`relative w-full my-2 rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 animate-bh-pop ${
+                                      isOvertime
+                                        ? 'border-amber-500/60 bg-amber-950/60'
+                                        : 'border-red-500/30 bg-[#181214]'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2.5 text-left min-w-0">
+                                      <Timer
+                                        className={`h-4 w-4 shrink-0 ${
+                                          isOvertime
+                                            ? 'text-amber-400 animate-bounce'
+                                            : 'text-[#DC2626] animate-pulse'
+                                        }`}
+                                      />
+                                      <span className="font-mono text-sm sm:text-base font-black text-white tabular-nums truncate">
+                                        {isOvertime
+                                          ? `¡${activeLabel} cumplido! +${mm}:${ss}`
+                                          : `${activeLabel}: ${mm}:${ss}`}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={toggleRestSoundMuted}
+                                        aria-label={restSoundMuted ? 'Activar sonido del temporizador' : 'Silenciar sonido del temporizador'}
+                                        title={restSoundMuted ? 'Sonido silenciado (clic para activar)' : 'Sonido activado (clic para silenciar)'}
+                                        className="rounded-lg border border-white/15 bg-black/30 px-2.5 py-1.5 text-zinc-200 hover:border-white cursor-pointer inline-flex items-center justify-center"
+                                      >
+                                        {restSoundMuted ? (
+                                          <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
+                                        ) : (
+                                          <Volume2 className="h-3.5 w-3.5 text-amber-300" />
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={stopRestTimer}
+                                        className="rounded-lg border border-white/15 bg-black/30 px-3 py-1.5 text-xs font-bold text-white hover:border-white cursor-pointer shrink-0"
+                                      >
+                                        {isOvertime ? 'Listo' : 'Omitir'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
+
                               {customTimerOpen && (
-                                <div className="max-w-md mx-auto rounded-2xl border border-zinc-800 bg-[#141416] p-3 flex flex-wrap items-center justify-center gap-2 text-xs animate-bh-pop">
-                                  <label className="inline-flex items-center gap-1 text-zinc-300 font-bold">
-                                    Min:
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      max={10}
-                                      value={customRestMin}
-                                      onChange={(e) =>
-                                        setCustomRestMin(Math.max(0, Math.min(10, Number(e.target.value) || 0)))
-                                      }
-                                      className="w-14 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-center font-mono text-white"
-                                    />
-                                  </label>
-                                  <label className="inline-flex items-center gap-1 text-zinc-300 font-bold">
-                                    Seg:
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      max={59}
-                                      step={5}
-                                      value={customRestSec}
-                                      onChange={(e) =>
-                                        setCustomRestSec(Math.max(0, Math.min(59, Number(e.target.value) || 0)))
-                                      }
-                                      className="w-14 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-center font-mono text-white"
-                                    />
-                                  </label>
+                                <div className="max-w-sm mx-auto mt-3 rounded-2xl border border-white/10 bg-[#141416] p-4 space-y-3 animate-bh-pop">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-black uppercase tracking-wider text-white">
+                                      Ajustar descanso
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setCustomTimerOpen(false)}
+                                      aria-label="Cerrar editor de descanso"
+                                      className="h-7 w-7 rounded-full border border-white/15 bg-white/[0.04] inline-flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                                    {[45, 60, 75, 90, 120].map((presetSecs) => {
+                                      const isSelectedPreset = Number(restDurationSecs) === presetSecs;
+                                      return (
+                                        <button
+                                          key={presetSecs}
+                                          type="button"
+                                          onClick={() => {
+                                            handleSelectRestDuration(presetSecs);
+                                            setCustomRestMin(Math.floor(presetSecs / 60));
+                                            setCustomRestSec(presetSecs % 60);
+                                          }}
+                                          className={`rounded-full px-3 py-1 text-[11px] font-bold border transition active:scale-95 cursor-pointer tabular-nums ${
+                                            isSelectedPreset
+                                              ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                                              : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white hover:border-white/30'
+                                          }`}
+                                        >
+                                          {presetSecs}s
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+
+                                  <div className="flex items-center justify-center gap-3 text-xs">
+                                    <label className="inline-flex items-center gap-1.5 text-zinc-300 font-bold">
+                                      <span>Min</span>
+                                      <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={0}
+                                        max={10}
+                                        value={customRestMin}
+                                        onChange={(e) =>
+                                          setCustomRestMin(Math.max(0, Math.min(10, Number(e.target.value) || 0)))
+                                        }
+                                        className="w-16 rounded-xl border border-white/15 bg-zinc-950 px-2 py-1.5 text-center font-mono text-base font-bold text-white"
+                                      />
+                                    </label>
+                                    <label className="inline-flex items-center gap-1.5 text-zinc-300 font-bold">
+                                      <span>Seg</span>
+                                      <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={0}
+                                        max={59}
+                                        step={5}
+                                        value={customRestSec}
+                                        onChange={(e) =>
+                                          setCustomRestSec(Math.max(0, Math.min(59, Number(e.target.value) || 0)))
+                                        }
+                                        className="w-16 rounded-xl border border-white/15 bg-zinc-950 px-2 py-1.5 text-center font-mono text-base font-bold text-white"
+                                      />
+                                    </label>
+                                  </div>
+
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -8777,7 +8808,7 @@ export default function MemberPortalPage({
                                       startRestTimer(total, 'rest', 'Descanso');
                                       setCustomTimerOpen(false);
                                     }}
-                                    className="rounded-xl bg-[#DC2626] px-3 py-1.5 font-black text-white hover:bg-red-700 cursor-pointer"
+                                    className="w-full rounded-full bg-[#DC2626] px-4 py-2.5 text-xs font-black text-white hover:bg-red-700 active:scale-[0.98] transition cursor-pointer"
                                   >
                                     Guardar e iniciar ({Math.max(15, customRestMin * 60 + customRestSec)}s)
                                   </button>
@@ -13200,12 +13231,22 @@ export default function MemberPortalPage({
                 <button
                   type="button"
                   disabled={osvaldoRequestBusy || coachRequestCooldown.isLocked}
-                  onClick={handleRequestOsvaldoCoach}
+                  onClick={() => {
+                    setOsvaldoRequestFeedback('');
+                    setFreqErrorMsg('');
+                    setFreqStatusMsg('');
+                    const osvaldoMatch = activeCoachesList.find((c) =>
+                      /osvaldo/i.test(String(c?.name || ''))
+                    );
+                    if (osvaldoMatch?.id) {
+                      setSelectedCoachId(osvaldoMatch.id);
+                    }
+                    setOsvaldoCoachModalOpen(false);
+                    setIsCoachRequestExpanded(true);
+                  }}
                   className="w-full rounded-xl bg-[#DC2626] py-3 px-4 text-xs sm:text-sm font-black text-white hover:bg-red-700 disabled:opacity-50 transition cursor-pointer"
                 >
-                  {osvaldoRequestBusy
-                    ? 'Enviando solicitud...'
-                    : coachRequestCooldown.isLocked
+                  {coachRequestCooldown.isLocked
                     ? `Podrás solicitar cambio en ${coachRequestCooldown.daysRemaining}d`
                     : 'Elegir como mi Coach / Solicitar valoración'}
                 </button>
