@@ -252,6 +252,25 @@ function formatRoutineDayPillLabels(day) {
 const BH_REST_MAX_EXPIRED_MS = 15 * 60 * 1000;
 const BH_WORKOUT_DONE_PREFIX = 'bh_workout_done_';
 
+function isRoutineDayCompletedForToday({
+  activeDayKey = '',
+  todayKey = '',
+  completedDayKeysToday = [],
+  legacyCompletedToday = false,
+}) {
+  const cleanActive = String(activeDayKey || '').trim();
+  const keys = Array.isArray(completedDayKeysToday)
+    ? completedDayKeysToday.map((k) => String(k || '').trim()).filter(Boolean)
+    : [];
+  if (keys.length > 0) {
+    return Boolean(cleanActive && keys.includes(cleanActive));
+  }
+  if (legacyCompletedToday) {
+    return Boolean(cleanActive && todayKey && cleanActive === todayKey);
+  }
+  return false;
+}
+
 const OSVALDO_SPECIALTIES = [
   'Pérdida de grasa y recomposición corporal',
   'Aumento de masa muscular',
@@ -1810,6 +1829,7 @@ export default function MemberPortalPage({
   const completedExercisesRef = useRef({});
   completedExercisesRef.current = completedExercises;
   const [localRoutineCompletedToday, setLocalRoutineCompletedToday] = useState(false);
+  const [completedDayKeysToday, setCompletedDayKeysToday] = useState([]);
   const [isCompletingRoutine, setIsCompletingRoutine] = useState(false);
   const [routineCompleteMessage, setRoutineCompleteMessage] = useState('');
   const [qrSubTab, setQrSubTab] = useState('escanear'); // 'escanear' | 'pase'
@@ -2386,10 +2406,50 @@ export default function MemberPortalPage({
         typeof window !== 'undefined' && window.localStorage
           ? window.localStorage.getItem(`gymflow_portal_routine_done_${member?.id}_${todayISO}`)
           : '';
-      const cloudDone = member?.routine?.completedDays?.[todayISO]?.status === 'completed';
-      setLocalRoutineCompletedToday(Boolean(bhDone === '1' || storedDone === '1' || cloudDone));
+      let storedDayKeys = [];
+      if (typeof window !== 'undefined' && window.localStorage && member?.id) {
+        const rawKeys = window.localStorage.getItem(
+          `gymflow_portal_routine_done_keys_${member.id}_${todayISO}`
+        );
+        if (rawKeys) {
+          const parsedKeys = JSON.parse(rawKeys);
+          if (Array.isArray(parsedKeys)) {
+            storedDayKeys = parsedKeys;
+          }
+        }
+      }
+      const cloudDayEntry = member?.routine?.completedDays?.[todayISO];
+      const cloudDone = cloudDayEntry?.status === 'completed';
+      const cloudDayKeys = [
+        ...(Array.isArray(cloudDayEntry?.completedDayKeys) ? cloudDayEntry.completedDayKeys : []),
+        ...(cloudDone && cloudDayEntry?.dayKey ? [cloudDayEntry.dayKey] : []),
+      ];
+      const mergedKeys = Array.from(
+        new Set(
+          [...storedDayKeys, ...cloudDayKeys]
+            .map((k) => String(k || '').trim())
+            .filter(Boolean)
+        )
+      );
+      setCompletedDayKeysToday(mergedKeys);
+      setLocalRoutineCompletedToday(
+        Boolean(bhDone === '1' || storedDone === '1' || cloudDone || mergedKeys.length > 0)
+      );
     } catch {
-      setLocalRoutineCompletedToday(Boolean(member?.routine?.completedDays?.[todayISO]?.status === 'completed'));
+      const cloudDayEntry = member?.routine?.completedDays?.[todayISO];
+      const cloudDone = cloudDayEntry?.status === 'completed';
+      const cloudDayKeys = Array.from(
+        new Set(
+          [
+            ...(Array.isArray(cloudDayEntry?.completedDayKeys) ? cloudDayEntry.completedDayKeys : []),
+            ...(cloudDone && cloudDayEntry?.dayKey ? [cloudDayEntry.dayKey] : []),
+          ]
+            .map((k) => String(k || '').trim())
+            .filter(Boolean)
+        )
+      );
+      setCompletedDayKeysToday(cloudDayKeys);
+      setLocalRoutineCompletedToday(Boolean(cloudDone || cloudDayKeys.length > 0));
     }
   }, [member?.id, member?.estaturaCm, member?.pesoHistorial, member?.weight_history, member?.routine, remoteMeasurements, todayISO]);
 
@@ -2902,8 +2962,15 @@ export default function MemberPortalPage({
   const handleLogExerciseStatus = async (ex, dayPlan, desiredStatus, exIdx) => {
     if (!member?.id || !dayPlan) return;
     const dayKey = dayPlan?.dayKey || 'lunes';
-    const isCompletedToday =
+    const fallbackTodayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
+    const legacyCompletedToday =
       localRoutineCompletedToday || member?.routine?.completedDays?.[todayISO]?.status === 'completed';
+    const isCompletedToday = isRoutineDayCompletedForToday({
+      activeDayKey: dayKey,
+      todayKey: fallbackTodayKey,
+      completedDayKeysToday,
+      legacyCompletedToday,
+    });
     if (isCompletedToday) {
       return;
     }
@@ -5391,18 +5458,38 @@ export default function MemberPortalPage({
   const handleFinishDailyRoutine = async (dayPlan, options = {}) => {
     const skipWorkoutSessionInsert = Boolean(options?.skipWorkoutSessionInsert);
     if (!member?.id || isCompletingRoutine) return;
-    if (localRoutineCompletedToday && skipWorkoutSessionInsert) return;
+    const targetDayKey = String(dayPlan?.dayKey || todayKey || '').trim();
+    if (
+      skipWorkoutSessionInsert &&
+      targetDayKey &&
+      completedDayKeysToday.includes(targetDayKey)
+    ) {
+      return;
+    }
     setIsCompletingRoutine(true);
     setRoutineCompleteMessage('');
     try {
       const baseRoutine = rawMember?.routine ?? rawMember?.rutinaSemanal ?? {};
+      const prevCloudEntry = baseRoutine?.completedDays?.[todayISO];
+      const nextCompletedDayKeys = Array.from(
+        new Set(
+          [
+            ...completedDayKeysToday,
+            ...(Array.isArray(prevCloudEntry?.completedDayKeys) ? prevCloudEntry.completedDayKeys : []),
+            ...(prevCloudEntry?.dayKey ? [prevCloudEntry.dayKey] : []),
+            targetDayKey,
+          ]
+            .map((k) => String(k || '').trim())
+            .filter(Boolean)
+        )
+      );
       const doneTotal = doneCount > 0 ? doneCount : Math.max(1, activeExercises.length);
       const cloudRes = isSupabaseConfigured()
         ? await completeMemberDailyRoutineInCloud({
             memberId: member.id,
             gymId,
             routine: baseRoutine,
-            dayKey: dayPlan?.dayKey || todayKey,
+            dayKey: targetDayKey,
             dateISO: todayISO,
             completedExercises,
           })
@@ -5429,15 +5516,20 @@ export default function MemberPortalPage({
       }
 
       const nowIso = new Date().toISOString();
-      const updatedRoutine = cloudRes?.routine || {
+      const baseUpdatedRoutine = cloudRes?.routine || {
         ...(typeof baseRoutine === 'object' ? baseRoutine : {}),
         lastCompletedDate: todayISO,
         lastWorkoutCompletedAt: nowIso,
         activeSessionDate: null,
+      };
+      const updatedRoutine = {
+        ...baseUpdatedRoutine,
         completedDays: {
-          ...(baseRoutine?.completedDays || {}),
+          ...(baseUpdatedRoutine?.completedDays || baseRoutine?.completedDays || {}),
           [todayISO]: {
-            dayKey: dayPlan?.dayKey || todayKey,
+            ...(baseUpdatedRoutine?.completedDays?.[todayISO] || {}),
+            dayKey: targetDayKey,
+            completedDayKeys: nextCompletedDayKeys,
             status: 'completed',
             completedAt: nowIso,
             exercises: completedExercises,
@@ -5449,11 +5541,16 @@ export default function MemberPortalPage({
         if (typeof window !== 'undefined' && window.localStorage) {
           window.localStorage.setItem(`${BH_WORKOUT_DONE_PREFIX}${member.id}_${todayISO}`, '1');
           window.localStorage.setItem(`gymflow_portal_routine_done_${member.id}_${todayISO}`, '1');
+          window.localStorage.setItem(
+            `gymflow_portal_routine_done_keys_${member.id}_${todayISO}`,
+            JSON.stringify(nextCompletedDayKeys)
+          );
         }
       } catch {
         // ignore
       }
       stopRestTimer();
+      setCompletedDayKeysToday(nextCompletedDayKeys);
       setLocalRoutineCompletedToday(true);
       setRoutineCompleteMessage('✓ Entrenamiento de hoy finalizado');
       const nextMember = sanitizeMemberForClientPortal({
@@ -5630,10 +5727,17 @@ export default function MemberPortalPage({
     monthlyDays.find((d) => Array.isArray(d.matchedWeekdays) && d.matchedWeekdays.includes(realTodayKey)) ||
     monthlyDays[0] ||
     null;
+  const activeDayKey = activeDayPlan?.dayKey || '';
   const isViewingToday = Boolean(activeDayPlan);
-  const isTodayRoutineCompleted =
+  const legacyRoutineCompletedToday =
     localRoutineCompletedToday ||
     member?.routine?.completedDays?.[todayISO]?.status === 'completed';
+  const isTodayRoutineCompleted = isRoutineDayCompletedForToday({
+    activeDayKey,
+    todayKey,
+    completedDayKeysToday,
+    legacyCompletedToday: legacyRoutineCompletedToday,
+  });
   const baseActiveExercises = activeDayPlan?.exercises ?? [];
   const activeExercises =
     activeDayPlan?.dayKey && Array.isArray(swappedDayExercises[activeDayPlan.dayKey])
@@ -7063,7 +7167,7 @@ export default function MemberPortalPage({
     setWorkoutPhotoStatusMsg('');
     try {
       const doneTotal = doneCount > 0 ? doneCount : Math.max(1, activeExercises.length);
-      if (!localRoutineCompletedToday) {
+      if (!isTodayRoutineCompleted) {
         await handleFinishDailyRoutine(activeDayPlan, { skipWorkoutSessionInsert: true });
       }
       if (hasCloudPortal && member?.id) {
@@ -9760,13 +9864,20 @@ export default function MemberPortalPage({
                             getMexicoDateString(s?.completed_at) === todayISO &&
                             Boolean(String(s?.photo_url || '').trim())
                         );
-                        const isRoutineDone =
+                        const hasLegacyWorkoutToday =
                           Boolean(localRoutineCompletedToday) ||
-                          Boolean(isTodayRoutineCompleted) ||
                           Boolean(
                             member?.lastWorkoutCompletedAt &&
                               getMexicoDateString(member.lastWorkoutCompletedAt) === todayISO
                           );
+                        const isRoutineDone =
+                          Boolean(isTodayRoutineCompleted) ||
+                          isRoutineDayCompletedForToday({
+                            activeDayKey,
+                            todayKey,
+                            completedDayKeysToday,
+                            legacyCompletedToday: hasLegacyWorkoutToday,
+                          });
                         const canFinishRoutine =
                           doneCount >= 1 && !isCompletingRoutine && !isRoutineDone;
                         const canSubmitWorkoutPhoto =
