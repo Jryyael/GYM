@@ -1,5 +1,5 @@
-export const DEFAULT_BRAND_NAME = 'BLACK HORSE';
-export const DEFAULT_BRAND_SLOGAN = 'WE MAKE PRO ATHLETES';
+export const DEFAULT_BRAND_NAME = 'J$O';
+export const DEFAULT_BRAND_SLOGAN = 'Gestión de Gimnasios';
 export const DEFAULT_BRAND_PRIMARY = '#E10600';
 export const DEFAULT_BRAND_ACCENT = '#E10600';
 
@@ -7,7 +7,7 @@ export const DEFAULT_ZONE_COLORS = {
   headerBg: '#09090B',
   headerText: '#FFFFFF', // 'auto' | '#FFFFFF' | '#0A0A0A'
   buttonBg: '#E10600',
-  buttonText: '#FFFFFF', // 'auto' | '#FFFFFF' | '#0A0A0A'
+  buttonText: 'auto', // 'auto' | '#FFFFFF' | '#0A0A0A'
   accentColor: '#E10600',
 };
 
@@ -81,16 +81,22 @@ export function resolveZoneTheme(gymConfig) {
   const accentColor = isValidHex(zones.accentColor) ? zones.accentColor.toUpperCase() : brandAccent;
 
   const headerFg = getContrastText(headerBg, zones.headerText);
-  const buttonFg = getContrastText(buttonBg, zones.buttonText);
+  const brandPrimaryFg = getContrastText(brandPrimary, 'auto');
+  const buttonFg = getContrastText(
+    buttonBg,
+    zones.buttonText === '#0A0A0A' ? '#0A0A0A' : 'auto'
+  );
   const accentFg = getContrastText(accentColor, 'auto');
 
   return {
     brandName: String(gymConfig?.nombreGym || DEFAULT_BRAND_NAME).trim() || DEFAULT_BRAND_NAME,
     brandSlogan: String(gymConfig?.eslogan ?? DEFAULT_BRAND_SLOGAN).trim() || DEFAULT_BRAND_SLOGAN,
     brandPrimary,
+    brandPrimaryFg,
     brandAccent,
     cssVars: {
       '--brand-primary': brandPrimary,
+      '--brand-primary-fg': brandPrimaryFg,
       '--brand-accent': brandAccent,
     },
     zones: {

@@ -91,6 +91,14 @@ export default function MemberFormModal({
   const [nivel, setNivel] = useState(
     () => normalizeCloudExperienceLevel(member?.experience_level, member?.nivel) || 'intermediate'
   );
+  const [injuryZone, setInjuryZone] = useState(() => String(member?.injury_zone || 'none'));
+  const [injurySeverity, setInjurySeverity] = useState(() => {
+    const raw = String(member?.injury_severity || 'none').trim().toLowerCase();
+    if (raw === 'recovery' || raw === 'moderate') return 'moderate';
+    if (raw === 'acute' || raw === 'severe') return 'severe';
+    if (raw === 'mild') return 'mild';
+    return 'none';
+  });
   const [estaturaCm, setEstaturaCm] = useState(
     member?.estaturaCm ? String(member.estaturaCm) : ''
   );
@@ -284,6 +292,8 @@ export default function MemberFormModal({
             ? 'Avanzado'
             : 'Intermedio',
         experience_level: normalizeCloudExperienceLevel(nivel) || 'intermediate',
+        injury_zone: injuryZone || 'none',
+        injury_severity: injuryZone === 'none' ? 'none' : injurySeverity || 'mild',
         estaturaCm:
           estaturaCm.trim() !== ''
             ? Math.min(250, Math.max(100, Math.round(Number(estaturaCm))))
@@ -506,6 +516,52 @@ export default function MemberFormModal({
               >
                 <option value="hombre">Hombre</option>
                 <option value="mujer">Mujer</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                Lesión / Zona a cuidar
+              </label>
+              <select
+                value={injuryZone}
+                onChange={(e) => {
+                  const nextZone = e.target.value;
+                  setInjuryZone(nextZone);
+                  if (nextZone === 'none') {
+                    setInjurySeverity('none');
+                  } else if (injurySeverity === 'none') {
+                    setInjurySeverity('mild');
+                  }
+                }}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none"
+              >
+                <option value="none">Ninguna</option>
+                <option value="knee">Rodilla</option>
+                <option value="lower_back">Espalda baja</option>
+                <option value="shoulder">Hombro</option>
+                <option value="wrist">Muñeca</option>
+                <option value="ankle">Tobillo</option>
+                <option value="neck">Cuello</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                Severidad de lesión
+              </label>
+              <select
+                value={injuryZone === 'none' ? 'none' : injurySeverity}
+                disabled={injuryZone === 'none'}
+                onChange={(e) => setInjurySeverity(e.target.value)}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none disabled:bg-neutral-100 disabled:text-neutral-500"
+              >
+                <option value="none">Ninguna</option>
+                <option value="mild">Leve</option>
+                <option value="moderate">Moderada</option>
+                <option value="severe">Severa</option>
               </select>
             </div>
           </div>

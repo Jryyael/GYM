@@ -371,8 +371,8 @@ export function createEmptyMobilePortalState(gymId = DEFAULT_GYM_ID) {
   return {
     gymConfig: {
       gym_id: gymId || DEFAULT_GYM_ID,
-      nombreGym: 'BLACK HORSE',
-      eslogan: 'WE MAKE PRO ATHLETES',
+      nombreGym: 'J$O',
+      eslogan: 'Gestión de Gimnasios',
     },
     gyms: [],
     members: [],

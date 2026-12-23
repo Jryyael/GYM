@@ -93,8 +93,8 @@ export const DEFAULT_WEEKLY_SPLITS = {
 export function createDefaultGymConfig() {
   return {
     gym_id: 'gym-centro-01',
-    nombreGym: 'BLACK HORSE',
-    eslogan: 'WE MAKE PRO ATHLETES',
+    nombreGym: 'J$O',
+    eslogan: 'Gestión de Gimnasios',
     brandPrimary: '#E10600',
     brandAccent: '#E10600',
     whatsappNumero: '525512345678',

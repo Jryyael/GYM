@@ -734,17 +734,6 @@ export default function CajaPage({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => {
-              setQuickExpError('');
-              setQuickExpOpen(true);
-            }}
-            className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-extrabold text-red-700 hover:bg-[#E10600] hover:text-white hover:border-[#E10600] transition cursor-pointer"
-          >
-            <MinusCircle className="h-3 w-3" />
-            <span>- Registrar Gasto</span>
-          </button>
-          <button
-            type="button"
             onClick={() => setShowTotalTurnoDetails((v) => !v)}
             className="w-auto whitespace-nowrap inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-bold text-zinc-800 hover:border-zinc-950 cursor-pointer"
           >
@@ -756,22 +745,6 @@ export default function CajaPage({
               <ChevronDown className="h-3 w-3" />
             )}
           </button>
-          {canViewCharts && (
-            <button
-              type="button"
-              onClick={() =>
-                exportCashRegisterToCSV({
-                  transactions: visibleTransactions,
-                  expenses: visibleExpenses,
-                  shiftHistory,
-                  cashSummary,
-                })
-              }
-              className="w-auto whitespace-nowrap rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-bold text-zinc-800 hover:border-zinc-950 cursor-pointer"
-            >
-              Exportar CSV
-            </button>
-          )}
         </div>
       </div>
 
@@ -1079,10 +1052,10 @@ export default function CajaPage({
                 setQuickExpError('');
                 setQuickExpOpen(true);
               }}
-              className="w-auto whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-red-700 hover:bg-[#E10600] hover:text-white hover:border-[#E10600] transition cursor-pointer"
+              className="w-auto whitespace-nowrap inline-flex items-center gap-2 rounded-xl bg-[#E10600] px-4 py-2.5 text-sm font-black text-white shadow-sm hover:bg-red-700 transition cursor-pointer"
             >
-              <MinusCircle className="h-3.5 w-3.5" />
-              <span>- Registrar Gasto</span>
+              <MinusCircle className="h-4 w-4 shrink-0" />
+              <span>Registrar Gasto</span>
             </button>
           </div>
         </nav>
@@ -1169,86 +1142,160 @@ export default function CajaPage({
                 </div>
               </div>
 
-              {/* Desglose Contable Exacto de 8 Conceptos */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                <div className="lg:col-span-7 rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between border-b border-zinc-200 pb-2">
-                    <span className="font-extrabold uppercase tracking-wider text-zinc-800">
-                      Desglose de Efectivo en Cajón
-                    </span>
-                    <span className="font-mono font-bold text-zinc-600">
-                      Turno {resolvedShift}
-                    </span>
-                  </div>
-
-                  {/* 1. + Fondo Inicial */}
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="corte-fondo-inicial" className="font-semibold text-zinc-700">
-                      1. + Fondo inicial en caja
-                    </label>
-                    <input
-                      id="corte-fondo-inicial"
-                      type="number"
-                      min={0}
-                      value={
-                        initialFloatOverrideInput === null
-                          ? String(fondoInicialMXN)
-                          : initialFloatOverrideInput
-                      }
-                      onChange={(e) => setInitialFloatOverrideInput(e.target.value)}
-                      className="w-32 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-right font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
-                    />
-                  </div>
-
-                  {/* 2. + Ingresos en Efectivo (Membresías + Productos) */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-semibold text-zinc-700">
-                        2. + Ingresos en Efectivo (Membresías + Productos)
-                      </div>
-                      <div className="text-[11px] text-zinc-600">
-                        Membresías {formatMXN(cashSummary.efectivoMembershipsMXN || 0)} · Productos{' '}
-                        {formatMXN(cashSummary.efectivoCounterMXN || 0)}
-                      </div>
-                    </div>
-                    <span className="font-mono text-sm font-extrabold text-emerald-700 shrink-0">
-                      +{formatMXN(efectivoIngresosTotal)}
-                    </span>
-                  </div>
-
-                  {/* 3. - Egresos en Efectivo */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-zinc-700">
-                      3. - Egresos / Salidas en Efectivo
-                    </span>
-                    <span className="font-mono text-sm font-extrabold text-red-700 shrink-0">
-                      -{formatMXN(cashExpensesEfectivo)}
-                    </span>
-                  </div>
-
-                  {voidedShiftStats.count > 0 && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-900">
-                      <span>
-                        Ventas anuladas del turno: {voidedShiftStats.count}
+              {/* Desglose Contable Exacto de 8 Conceptos (orden secuencial 1 -> 8) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+                <div className="lg:col-span-7 space-y-3">
+                  <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between border-b border-zinc-200 pb-2">
+                      <span className="font-extrabold uppercase tracking-wider text-zinc-800">
+                        Desglose de Efectivo en Cajón
                       </span>
-                      <span className="font-mono">
-                        {formatMXN(voidedShiftStats.total)}
+                      <span className="font-mono font-bold text-zinc-600">
+                        Turno {resolvedShift}
                       </span>
                     </div>
-                  )}
 
-                  {/* 4. = Efectivo Total Esperado en Cajón */}
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-950 bg-zinc-950 text-white px-3.5 py-2.5">
-                    <span className="text-xs font-extrabold uppercase tracking-wider">
-                      4. = Efectivo Total Esperado en Cajón
-                    </span>
-                    <span className="font-mono text-base font-black text-white">
-                      {formatMXN(expectedCashInDrawer)}
-                    </span>
+                    {/* 1. + Fondo Inicial */}
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="corte-fondo-inicial" className="font-semibold text-zinc-700">
+                        1. + Fondo inicial en caja
+                      </label>
+                      <input
+                        id="corte-fondo-inicial"
+                        type="number"
+                        min={0}
+                        value={
+                          initialFloatOverrideInput === null
+                            ? String(fondoInicialMXN)
+                            : initialFloatOverrideInput
+                        }
+                        onChange={(e) => setInitialFloatOverrideInput(e.target.value)}
+                        className="w-32 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-right font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
+                      />
+                    </div>
+
+                    {/* 2. + Ingresos en Efectivo (Membresías + Productos) */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-zinc-700">
+                          2. + Ingresos en Efectivo (Membresías + Productos)
+                        </div>
+                        <div className="text-[11px] text-zinc-600">
+                          Membresías {formatMXN(cashSummary.efectivoMembershipsMXN || 0)} · Productos{' '}
+                          {formatMXN(cashSummary.efectivoCounterMXN || 0)}
+                        </div>
+                      </div>
+                      <span className="font-mono text-sm font-extrabold text-emerald-700 shrink-0">
+                        +{formatMXN(efectivoIngresosTotal)}
+                      </span>
+                    </div>
+
+                    {/* 3. - Egresos en Efectivo */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-zinc-700">
+                        3. - Egresos / Salidas en Efectivo
+                      </span>
+                      <span className="font-mono text-sm font-extrabold text-red-700 shrink-0">
+                        -{formatMXN(cashExpensesEfectivo)}
+                      </span>
+                    </div>
+
+                    {voidedShiftStats.count > 0 && (
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-900">
+                        <span>
+                          Ventas anuladas del turno: {voidedShiftStats.count}
+                        </span>
+                        <span className="font-mono">
+                          {formatMXN(voidedShiftStats.total)}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* 4. = Efectivo Total Esperado en Cajón */}
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-950 bg-zinc-950 text-white px-3.5 py-2.5">
+                      <span className="text-xs font-extrabold uppercase tracking-wider">
+                        4. = Efectivo Total Esperado en Cajón
+                      </span>
+                      <span className="font-mono text-base font-black text-white">
+                        {formatMXN(expectedCashInDrawer)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Arqueo: 5. Efectivo Físico Contado, 6. Diferencia y Aguas */}
+                  <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-zinc-800">
+                          5. Efectivo físico contado en cajón ($ MXN) *
+                        </label>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <input
+                            type="number"
+                            min={0}
+                            value={physicalCashInput}
+                            onChange={(e) => setPhysicalCashInput(e.target.value)}
+                            placeholder={String(expectedCashInDrawer)}
+                            className="w-44 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-sm font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
+                          />
+                          {cashDifference !== null && (
+                            <span
+                              className={`rounded-xl px-3 py-1.5 text-xs font-mono font-extrabold ${
+                                cashDifference === 0
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : cashDifference > 0
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-red-100 text-red-800'
+                              }`}
+                            >
+                              6. Diferencia:{' '}
+                              {cashDifference === 0
+                                ? '$0.00 (Cuadra exacto ✓)'
+                                : cashDifference > 0
+                                ? `+${formatMXN(cashDifference)} sobrante`
+                                : `${formatMXN(cashDifference)} faltante`}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-zinc-800">
+                          Conteo físico de aguas restantes (Sistema: {expectedWaterStock}) *
+                        </label>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <input
+                            type="number"
+                            min={0}
+                            value={waterCountInput}
+                            onChange={(e) => setWaterCountInput(e.target.value)}
+                            placeholder={String(expectedWaterStock)}
+                            className="w-40 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-sm font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
+                          />
+                          {waterDifference !== null && (
+                            <span
+                              className={`rounded-xl px-3 py-1.5 text-xs font-mono font-extrabold ${
+                                waterDifference === 0
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : waterDifference > 0
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-red-100 text-red-800'
+                              }`}
+                            >
+                              {waterDifference === 0
+                                ? 'Inventario de aguas exacto ✓'
+                                : waterDifference > 0
+                                ? `+${waterDifference} sobrante(s)`
+                                : `${waterDifference} faltante(s)`}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                {/* Bloque derecho: Fondo siguiente turno, Retiro y Pagos Digitales */}
+                {/* Bloque derecho: 7. Fondo siguiente turno vs Retiro y 8. Pagos Digitales */}
                 <div className="lg:col-span-5 grid grid-cols-1 gap-3">
                   {/* 7. Fondo siguiente turno vs Efectivo a retirar */}
                   <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-2.5 text-xs">
@@ -1305,76 +1352,7 @@ export default function CajaPage({
                 </div>
               </div>
 
-              {/* Arqueo: 5. Efectivo Físico Contado, 6. Diferencia y Aguas */}
               <div className="rounded-2xl border border-zinc-200 bg-slate-50 p-4 space-y-3">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-zinc-800">
-                      5. Efectivo físico contado en cajón ($ MXN) *
-                    </label>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <input
-                        type="number"
-                        min={0}
-                        value={physicalCashInput}
-                        onChange={(e) => setPhysicalCashInput(e.target.value)}
-                        placeholder={String(expectedCashInDrawer)}
-                        className="w-44 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-sm font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
-                      />
-                      {cashDifference !== null && (
-                        <span
-                          className={`rounded-xl px-3 py-1.5 text-xs font-mono font-extrabold ${
-                            cashDifference === 0
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : cashDifference > 0
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-red-100 text-red-800'
-                          }`}
-                        >
-                          6. Diferencia:{' '}
-                          {cashDifference === 0
-                            ? '$0.00 (Cuadra exacto ✓)'
-                            : cashDifference > 0
-                            ? `+${formatMXN(cashDifference)} sobrante`
-                            : `${formatMXN(cashDifference)} faltante`}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-bold text-zinc-800">
-                      Conteo físico de aguas restantes (Sistema: {expectedWaterStock}) *
-                    </label>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <input
-                        type="number"
-                        min={0}
-                        value={waterCountInput}
-                        onChange={(e) => setWaterCountInput(e.target.value)}
-                        placeholder={String(expectedWaterStock)}
-                        className="w-40 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-sm font-mono font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
-                      />
-                      {waterDifference !== null && (
-                        <span
-                          className={`rounded-xl px-3 py-1.5 text-xs font-mono font-extrabold ${
-                            waterDifference === 0
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : waterDifference > 0
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-red-100 text-red-800'
-                          }`}
-                        >
-                          {waterDifference === 0
-                            ? 'Inventario de aguas exacto ✓'
-                            : waterDifference > 0
-                            ? `+${waterDifference} sobrante(s)`
-                            : `${waterDifference} faltante(s)`}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
 
                 <div className="pt-2 border-t border-zinc-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-1">

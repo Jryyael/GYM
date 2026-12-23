@@ -73,12 +73,12 @@ export default function MemberPreregistrationPage({ gymState, tenantSlug = '', t
       resolveTenantBrandName(
         cloudBranding?.gym_name,
         gymState?.gymConfig?.nombreGym,
-        'BLACK HORSE'
+        'J$O'
       ),
     [cloudBranding?.gym_name, gymState?.gymConfig?.nombreGym]
   );
   const effectiveGymSlogan =
-    cloudBranding?.tagline || gymState?.gymConfig?.eslogan || 'WE MAKE PRO ATHLETES';
+    cloudBranding?.tagline || gymState?.gymConfig?.eslogan || 'Gestión de Gimnasios';
   const effectiveLogoUrl =
     cloudBranding?.logo_mobile_url ||
     gymState?.gymConfig?.logoMobileUrl ||

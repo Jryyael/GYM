@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  Barcode,
   DoorOpen,
   Fingerprint,
   LogOut,
   Monitor,
+  Printer,
   Search,
+  Settings2,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -66,6 +69,9 @@ export default function TurnstilePage({
   onChangeExitMode,
   onOpenSecondMonitor,
   onGoToChargeMember,
+  hardwareStatus = null,
+  isAdmin = true,
+  onOpenHardwareSettings,
 }) {
   const { port: turnstilePort } = getTurnstileBadgeInfo(
     gymConfig?.turnstileUsb
@@ -511,6 +517,164 @@ export default function TurnstilePage({
 
   return (
     <div className="w-full max-w-full overflow-x-hidden space-y-4 text-zinc-900">
+      {/* 4 Periféricos de Recepción en Fila */}
+      {(() => {
+        const hwConfig = gymConfig?.hardwareConfig || {};
+        const fpStateUpper = String(hardwareStatus?.fingerprintState || bridgeStatus?.fingerprintState || '').toUpperCase();
+        const turnStateUpper = String(hardwareStatus?.turnstileState || bridgeStatus?.turnstileState || '').toUpperCase();
+        const fpOn = fpStateUpper
+          ? fpStateUpper === 'ONLINE'
+          : Boolean(bridgeLectorOnline || hardwareStatus?.fingerprintConnected || gymConfig?.usbReader?.conectado);
+        const fpRecovering = fpStateUpper === 'RECOVERING';
+        const turnOn = turnStateUpper
+          ? turnStateUpper === 'ONLINE'
+          : Boolean(
+              bridgeStatus?.turnstileConnected ??
+                hardwareStatus?.turnstileConnected ??
+                getTurnstileBadgeInfo(gymConfig?.turnstileUsb).connected
+            );
+        const turnRecovering = turnStateUpper === 'RECOVERING';
+        const scannerOn = Boolean(
+          hwConfig?.barcode?.enabled || hwConfig?.barcode?.conectado || bridgeStatus?.scannerConnected
+        );
+        const printerOn = Boolean(
+          hwConfig?.printer?.enabled ||
+            hwConfig?.printer?.conectado ||
+            hwConfig?.printer?.printerName ||
+            bridgeStatus?.printerConnected
+        );
+        const detectedPort =
+          hardwareStatus?.detectedComPort ||
+          bridgeStatus?.detectedComPort ||
+          hardwareStatus?.defaultPort ||
+          turnstilePort ||
+          'AUTO';
+
+        const cards = [
+          {
+            id: 'fingerprint',
+            title: 'Lector de Huella',
+            detail:
+              hardwareStatus?.readerLabel ||
+              bridgeStatus?.readerLabel ||
+              gymConfig?.usbReader?.puerto ||
+              'DigitalPersona U.are.U 4500',
+            connected: fpOn,
+            recovering: fpRecovering,
+            icon: Fingerprint,
+            actionLabel: 'Probar lector',
+            onAction: handleVerifyNativeReader,
+          },
+          {
+            id: 'turnstile',
+            title: 'Torniquete COM',
+            detail: `Puerto: ${detectedPort}`,
+            connected: turnOn,
+            recovering: turnRecovering,
+            icon: DoorOpen,
+            actionLabel: 'Probar pulso',
+            onAction: handleManualOpen,
+          },
+          {
+            id: 'scanner',
+            title: 'Pistola Escáner',
+            detail: hwConfig?.barcode?.mode || 'Modo teclado USB HID',
+            connected: scannerOn,
+            recovering: false,
+            icon: Barcode,
+            actionLabel: isAdmin && onOpenHardwareSettings ? 'Configurar' : 'Activo en POS',
+            onAction: isAdmin && onOpenHardwareSettings ? onOpenHardwareSettings : undefined,
+          },
+          {
+            id: 'printer',
+            title: 'Impresora de Tickets',
+            detail: hwConfig?.printer?.printerName || 'Térmica 58mm / 80mm',
+            connected: printerOn,
+            recovering: false,
+            icon: Printer,
+            actionLabel: isAdmin && onOpenHardwareSettings ? 'Configurar' : 'Térmica',
+            onAction: isAdmin && onOpenHardwareSettings ? onOpenHardwareSettings : undefined,
+          },
+        ];
+
+        return (
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {cards.map((card) => {
+              const Icon = card.icon;
+              const statusDotClass = card.recovering
+                ? 'bg-amber-500 animate-pulse'
+                : card.connected
+                ? 'bg-emerald-500'
+                : 'bg-zinc-400';
+              const statusBadgeClass = card.recovering
+                ? 'border-amber-200 bg-amber-50 text-amber-800'
+                : card.connected
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-zinc-200 bg-zinc-100 text-zinc-600';
+              const statusText = card.recovering
+                ? 'Reconectando'
+                : card.connected
+                ? 'Conectado'
+                : 'Desconectado';
+              return (
+                <div
+                  key={card.id}
+                  className="rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-2xs flex flex-col justify-between gap-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="h-8 w-8 rounded-xl bg-slate-100 border border-zinc-200 flex items-center justify-center shrink-0">
+                        <Icon className="h-4 w-4 text-zinc-800" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-zinc-900 truncate">
+                          {card.title}
+                        </div>
+                        <div className="text-[11px] font-medium text-zinc-500 truncate">
+                          {card.detail}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-100">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${statusBadgeClass}`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
+                      {statusText}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {card.onAction && (
+                        <button
+                          type="button"
+                          onClick={card.onAction}
+                          className="rounded-lg border border-zinc-200 bg-slate-50 px-2 py-1 text-[10px] font-bold text-zinc-800 hover:border-zinc-950 transition cursor-pointer"
+                        >
+                          {card.actionLabel}
+                        </button>
+                      )}
+                      {isAdmin &&
+                        onOpenHardwareSettings &&
+                        (card.id === 'fingerprint' || card.id === 'turnstile') && (
+                          <button
+                            type="button"
+                            onClick={onOpenHardwareSettings}
+                            title="Configurar en Ajustes"
+                            aria-label={`Configurar ${card.title}`}
+                            className="rounded-lg border border-zinc-200 bg-white p-1 text-zinc-500 hover:text-zinc-950 hover:border-zinc-400 transition cursor-pointer"
+                          >
+                            <Settings2 className="h-3 w-3" />
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+        );
+      })()}
+
       {/* Cabecera Operativa Diaria de Accesos */}
       <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -750,7 +914,8 @@ export default function TurnstilePage({
             <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
               {accessLogs.slice(0, 30).map((log, idx) => {
                 const isAllowed = log?.permitido !== false && log?.allowed !== false;
-                const who = log?.socioNombre || log?.member_name || log?.memberNombre || 'Socio';
+                const who =
+                  log?.nombre || log?.socioNombre || log?.member_name || log?.memberNombre || 'Socio';
                 const timeStr =
                   log?.hora || (log?.timestamp ? getMexicoDateTimeParts(log.timestamp).hora : '');
                 const methodStr = log?.metodo || log?.method || 'Puerta';

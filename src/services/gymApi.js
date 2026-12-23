@@ -394,7 +394,7 @@ export function updateGymConfig(state, patch) {
     eslogan:
       typeof patch.eslogan === 'string'
         ? patch.eslogan.trim()
-        : state.gymConfig.eslogan ?? 'WE MAKE PRO ATHLETES',
+        : state.gymConfig.eslogan ?? 'Gestión de Gimnasios',
     brandPrimary:
       typeof patch.brandPrimary === 'string' && patch.brandPrimary.trim()
         ? patch.brandPrimary.trim().toUpperCase()
@@ -602,6 +602,10 @@ export function saveMemberProfile(state, payload) {
         objetivo: payload.objetivo || m.objetivo,
         ...(payload.discipline !== undefined ? { discipline: payload.discipline } : {}),
         ...(payload.sub_goal !== undefined ? { sub_goal: payload.sub_goal } : {}),
+        ...(payload.injury_zone !== undefined ? { injury_zone: payload.injury_zone || 'none' } : {}),
+        ...(payload.injury_severity !== undefined
+          ? { injury_severity: payload.injury_severity || 'none' }
+          : {}),
         notasRecomendacion:
           typeof payload.notasRecomendacion === 'string'
             ? payload.notasRecomendacion.trim().slice(0, 300)
@@ -827,6 +831,10 @@ export function saveMemberProfile(state, payload) {
     objetivo: payload.objetivo || 'Ganar masa muscular',
     ...(payload.discipline !== undefined ? { discipline: payload.discipline } : {}),
     ...(payload.sub_goal !== undefined ? { sub_goal: payload.sub_goal } : {}),
+    ...(payload.injury_zone !== undefined ? { injury_zone: payload.injury_zone || 'none' } : {}),
+    ...(payload.injury_severity !== undefined
+      ? { injury_severity: payload.injury_severity || 'none' }
+      : {}),
     sexo: payload.sexo === 'mujer' ? 'mujer' : 'hombre',
     gender: payload.sexo === 'mujer' ? 'mujer' : 'hombre',
     historialRutinas: [
@@ -1730,7 +1738,7 @@ function generateAccessLogUuid() {
 
 export function validateTurnstileAccess(
   state,
-  { memberId, huellaId, method = 'Huella Biométrica', direction = 'auto' }
+  { memberId, huellaId, method = 'Huella Biométrica', direction = 'auto', checkinId = '' }
 ) {
   const cleanMemberId = String(memberId || '').trim().toUpperCase();
   const cleanHuellaToken = String(huellaId || '').trim().toUpperCase();
@@ -1812,7 +1820,7 @@ export function validateTurnstileAccess(
   }
 
   const logEntry = {
-    id: generateAccessLogUuid(),
+    id: checkinId ? String(checkinId).trim() : generateAccessLogUuid(),
     gym_id: state.gymConfig?.gym_id || DEFAULT_GYM_ID,
     fecha: toISODate(),
     timestamp: new Date().toISOString(),
@@ -2750,6 +2758,7 @@ export function registerGymOwnerLocal(
     ...(state?.gymConfig || {}),
     gym_id: gymId,
     nombreGym: cleanGymName,
+    eslogan: 'Gestión de Gimnasios',
     whatsappNumero: cleanPhone,
     ownerEmail: cleanEmail,
   };

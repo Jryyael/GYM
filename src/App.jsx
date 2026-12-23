@@ -382,7 +382,7 @@ function ViewSuspenseFallback({ compact = false }) {
           <div className="mx-auto h-7 w-7 rounded-full border-2 border-zinc-700 border-t-[#E10600] animate-spin" />
           <div className="space-y-1">
             <p className="text-[11px] font-black uppercase tracking-[0.2em] text-[#E10600]">
-              BLACK HORSE
+              J$O
             </p>
             <p className="text-xs font-semibold text-zinc-300">Cargando módulo...</p>
           </div>
@@ -396,7 +396,7 @@ function ViewSuspenseFallback({ compact = false }) {
         <div className="mx-auto h-8 w-8 rounded-full border-2 border-zinc-700 border-t-[#E10600] animate-spin" />
         <div className="space-y-1">
           <p className="text-[11px] font-black uppercase tracking-[0.22em] text-[#E10600]">
-            BLACK HORSE
+            J$O
           </p>
           <p className="text-xs font-semibold text-zinc-300">Cargando vista...</p>
         </div>
@@ -463,6 +463,7 @@ export default function App() {
 
   const [portalSession, setPortalSession] = useState(() => loadPortalSession());
   const [activeTab, setActiveTab] = useState('membresias');
+  const [initialSettingsSection, setInitialSettingsSection] = useState('branding');
   const [monitorMode, setMonitorMode] = useState(isMonitorQuery);
   const [portalMode, setPortalMode] = useState(initialRoute.mode === 'portal');
   const [registroMode, setRegistroMode] = useState(initialRoute.mode === 'registro');
@@ -731,9 +732,19 @@ export default function App() {
   useEffect(() => {
     if (typeof document === 'undefined' || !theme?.cssVars) return;
     document.documentElement.style.setProperty('--brand-primary', theme.brandPrimary || '#E10600');
+    document.documentElement.style.setProperty(
+      '--brand-primary-fg',
+      theme.brandPrimaryFg || '#FFFFFF'
+    );
     document.documentElement.style.setProperty('--brand-accent', theme.brandAccent || '#FFFFFF');
     document.documentElement.style.setProperty('--brand-bg', theme.headerBg || '#09090B');
   }, [theme]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const name = String(gymState.gymConfig?.nombreGym || 'J$O').trim() || 'J$O';
+    document.title = `${name} | Panel`;
+  }, [gymState.gymConfig?.nombreGym]);
 
   useEffect(() => {
     let active = true;
@@ -833,7 +844,7 @@ export default function App() {
           nombre: 'Super Admin (Dueño)',
           rol: 'Admin',
           gym_id: imp.gymId,
-          nombreGym: imp.gymName || imp.slug || 'BLACK HORSE',
+          nombreGym: imp.gymName || imp.slug || 'J$O',
         });
       }
     } catch {
@@ -1007,7 +1018,7 @@ export default function App() {
     const manifestLink = document.querySelector('link[rel="manifest"]');
     const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
     const slug = String(activeTenantSlug || 'default').trim().toLowerCase();
-    const gymName = String(gymState.gymConfig?.nombreGym || 'BLACK HORSE').trim() || 'BLACK HORSE';
+    const gymName = String(gymState.gymConfig?.nombreGym || 'J$O').trim() || 'J$O';
 
     if (appleTitle) {
       appleTitle.setAttribute('content', gymName.slice(0, 24));
@@ -2472,6 +2483,7 @@ export default function App() {
           const accessResult = handleSimulateCheckInRef.current?.({
             memberId: exactMatchedMember.id,
             huellaId: exactMatchedMember.fingerprint_id || exactMatchedMember.huellaId || cleanId,
+            checkinId: evt.checkinId || '',
             method: 'DigitalPersona U.are.U 4500 (Nativo)',
             direction: 'auto',
           });
@@ -2486,16 +2498,6 @@ export default function App() {
                 reason: 'native-biometric-checkin',
               });
             }
-            const latestLog = gymStateRef.current?.accessLogs?.[0] || null;
-            syncOrQueueOperation('CHECKIN_MEMBER', {
-              id: ensureValidUuid(evt.checkinId || latestLog?.id),
-              memberId: exactMatchedMember.id,
-              nombre: accessResult.member?.nombre || exactMatchedMember.nombre || evt.memberName || 'Socio',
-              metodo: 'DigitalPersona U.are.U 4500 (Nativo)',
-              permitido: true,
-              memberSnapshot: accessResult.member || exactMatchedMember,
-              updated_at: new Date().toISOString(),
-            });
             showToastRef.current?.(
               gateRes?.ok
                 ? `${accessResult.member?.nombre || exactMatchedMember.nombre || 'Socio'}: Acceso concedido · Torniquete abierto`
@@ -3928,12 +3930,19 @@ export default function App() {
     }
   };
 
-  const handleSimulateCheckIn = ({ memberId, huellaId, method, direction = 'entry' }) => {
+  const handleSimulateCheckIn = ({
+    memberId,
+    huellaId,
+    method,
+    direction = 'entry',
+    checkinId = '',
+  }) => {
     const { state: nextState, result } = validateTurnstileAccess(gymStateRef.current, {
       memberId,
       huellaId,
       method,
       direction,
+      checkinId,
     });
     commitGymState(nextState);
 
@@ -3973,7 +3982,7 @@ export default function App() {
       syncOrQueueOperation(
         'CHECKIN_MEMBER',
         {
-          id: ensureValidUuid(latestLog?.id),
+          id: ensureValidUuid(checkinId || latestLog?.id),
           memberId: result.memberId || memberId,
           nombre: enrichedMember?.nombre || latestLog?.nombre || 'Socio',
           franjaHoraria: gymState.timeSlot,
@@ -5479,7 +5488,7 @@ export default function App() {
             />
           </div>
           <h1 className="text-xl font-extrabold text-red-700">
-            Suscripción suspendida · Contacta a soporte BLACK HORSE
+            Suscripción suspendida · Contacta a soporte J$O
           </h1>
           <p className="text-xs text-neutral-600 leading-relaxed">
             El acceso operativo y portal de socios para{' '}
@@ -6196,6 +6205,11 @@ export default function App() {
             graceRuleEnabled={gymState.graceRuleEnabled}
             graceDaysLimit={gymState.graceDaysLimit}
             isAdmin={isAdmin}
+            hardwareStatus={nativeHardwareStatus}
+            onOpenHardwareSettings={() => {
+              setInitialSettingsSection('hardware');
+              setActiveTab('settings');
+            }}
             localBridgeOnline={localBridgeOnline}
             bridgeStatus={bridgeStatus}
             fingerprintState={fingerprintState}
@@ -6427,6 +6441,7 @@ export default function App() {
           <ErrorBoundary sectionName="Ajustes" compact resetKey={activeTab}>
             <Suspense fallback={<ViewSuspenseFallback compact />}>
               <SettingsPage
+                initialSection={initialSettingsSection}
                 gymState={gymState}
             gymConfig={gymState.gymConfig}
             members={scopedMembers}
@@ -6462,8 +6477,8 @@ export default function App() {
               }
               saveCachedGymBranding(resolveBrandingGymId(activeGymId), {
                 gym_id: resolveBrandingGymId(activeGymId),
-                gym_name: ok.gymConfig?.nombreGym || 'BLACK HORSE',
-                tagline: ok.gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES',
+                gym_name: ok.gymConfig?.nombreGym || 'J$O',
+                tagline: ok.gymConfig?.eslogan ?? 'Gestión de Gimnasios',
                 logo_url: ok.gymConfig?.logoUrl || '',
                 logo_mobile_url: ok.gymConfig?.logoMobileUrl || '',
                 primary_color: ok.gymConfig?.brandPrimary || '#E10600',
@@ -6577,7 +6592,7 @@ export default function App() {
       <footer className="border-t border-zinc-800 bg-[#09090B] py-4 px-4 sm:px-6">
         <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2 text-sm text-zinc-400">
           <span>
-            {gymState.gymConfig?.nombreGym || 'BLACK HORSE'} ·{' '}
+            {gymState.gymConfig?.nombreGym || 'J$O'} ·{' '}
             {backendOnline || isSupabaseConfigured() ? 'Híbrido Nube/Local' : 'Respaldo Local'}
           </span>
           <div className="flex flex-wrap items-center gap-3">
@@ -6589,7 +6604,9 @@ export default function App() {
               Reportar falla / Sugerencia
             </button>
             <span className="font-mono font-bold text-zinc-300 tracking-wide">
-              BLACK HORSE · WE MAKE PRO ATHLETES
+              {`${gymState.gymConfig?.nombreGym || 'J$O'} · ${
+                gymState.gymConfig?.eslogan || 'Gestión de Gimnasios'
+              }`}
             </span>
           </div>
         </div>
@@ -6891,7 +6908,7 @@ export default function App() {
       <SupportTicketModal
         isOpen={supportModalOpen}
         gymId={activeGymId}
-        gymName={gymState.gymConfig?.nombreGym || 'BLACK HORSE'}
+        gymName={gymState.gymConfig?.nombreGym || 'J$O'}
         currentRoute={typeof window !== 'undefined' ? window.location.pathname : '/admin'}
         onTicketCreated={(ticket) => {
           commitGymState((prev) => ({

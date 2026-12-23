@@ -180,9 +180,10 @@ export function normalizeCloudInjurySeverity(
   rawSeverity?: unknown
 ): 'none' | 'mild' | 'recovery' | 'acute' {
   const clean = String(rawSeverity ?? '').trim().toLowerCase();
-  if (clean === 'mild' || clean === 'recovery' || clean === 'acute' || clean === 'none') {
-    return clean;
-  }
+  if (clean === 'mild' || clean === 'leve') return 'mild';
+  if (clean === 'recovery' || clean === 'moderate' || clean === 'moderada') return 'recovery';
+  if (clean === 'acute' || clean === 'severe' || clean === 'severa') return 'acute';
+  if (clean === 'none' || clean === 'ninguna') return 'none';
   return 'none';
 }
 
@@ -5460,11 +5461,11 @@ export async function authenticateMemberPortalInSupabase({
           portalBrandingRes?.branding?.gym_name ||
           resolvedGym?.nombreGym ||
           phoneMatch.branch ||
-          'BLACK HORSE',
+          'J$O',
         eslogan:
           portalBrandingRes?.branding?.tagline ??
           resolvedGym?.eslogan ??
-          'WE MAKE PRO ATHLETES',
+          'Gestión de Gimnasios',
         logoUrl: portalBrandingRes?.branding?.logo_url ?? resolvedGym?.logoUrl ?? '',
         logoMobileUrl:
           portalBrandingRes?.branding?.logo_mobile_url ?? resolvedGym?.logoMobileUrl ?? '',
@@ -6039,8 +6040,8 @@ export async function saveGymBrandConfigToCloud(
 ): Promise<{ ok: boolean; errorCode?: string; message: string }> {
   await upsertGymBrandingToCloud({
     gym_id: brandConfig?.gym_id || gymId || 'default',
-    gym_name: brandConfig?.nombreGym || brandConfig?.gym_name || 'BLACK HORSE',
-    tagline: brandConfig?.eslogan ?? brandConfig?.tagline ?? 'WE MAKE PRO ATHLETES',
+    gym_name: brandConfig?.nombreGym || brandConfig?.gym_name || 'J$O',
+    tagline: brandConfig?.eslogan ?? brandConfig?.tagline ?? 'Gestión de Gimnasios',
     logo_url: brandConfig?.logoUrl ?? brandConfig?.logo_url ?? '',
     logo_mobile_url: brandConfig?.logoMobileUrl ?? brandConfig?.logo_mobile_url ?? '',
     primary_color: brandConfig?.brandPrimary || brandConfig?.primary_color || '#E10600',
@@ -6058,8 +6059,8 @@ export async function saveGymBrandConfigToCloud(
     ...(existingHardwareConfig || {}),
     brandConfig: {
       gymId: effectiveGymId,
-      nombreGym: String(brandConfig?.nombreGym || 'BLACK HORSE').trim() || 'BLACK HORSE',
-      eslogan: String(brandConfig?.eslogan ?? 'WE MAKE PRO ATHLETES').trim(),
+      nombreGym: String(brandConfig?.nombreGym || 'J$O').trim() || 'J$O',
+      eslogan: String(brandConfig?.eslogan ?? 'Gestión de Gimnasios').trim(),
       logoUrl: String(brandConfig?.logoUrl || ''),
       logoMobileUrl: String(brandConfig?.logoMobileUrl || brandConfig?.logo_mobile_url || ''),
       brandPrimary: String(brandConfig?.brandPrimary || '#E10600').toUpperCase(),

@@ -869,20 +869,24 @@ export default function RoutinesPage({
       {/* Barra del Socio Activo (tarjeta blanca limpia) */}
       <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 min-w-0">
-            {selectedMember?.foto ? (
-              <img
-                src={selectedMember.foto}
-                alt={memberName}
-                className="h-11 w-11 rounded-full object-cover border border-zinc-200 shrink-0"
-              />
-            ) : (
-              <div className="h-11 w-11 rounded-full bg-zinc-900 text-white font-black text-xs flex items-center justify-center shrink-0">
-                {getMemberInitials(memberName)}
-              </div>
-            )}
+          <div className="flex flex-wrap items-center gap-3.5 min-w-0">
+            {(() => {
+              const memberPhoto =
+                selectedMember?.photo_url || selectedMember?.fotoUrl || selectedMember?.foto || '';
+              return memberPhoto ? (
+                <img
+                  src={memberPhoto}
+                  alt={memberName}
+                  className="h-14 w-14 sm:h-16 sm:w-16 rounded-2xl object-cover border border-zinc-200 shadow-xs shrink-0"
+                />
+              ) : (
+                <div className="h-14 w-14 sm:h-16 sm:w-16 rounded-2xl bg-zinc-900 text-white font-black text-sm flex items-center justify-center border border-zinc-200 shrink-0">
+                  {getMemberInitials(memberName)}
+                </div>
+              );
+            })()}
 
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base sm:text-lg font-black text-zinc-950 truncate">
                   {memberName}
@@ -911,8 +915,20 @@ export default function RoutinesPage({
                   ))}
                 </select>
 
+                {selectedMember && (
+                  <span className="rounded-full border border-zinc-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-bold text-zinc-700">
+                    Nivel:{' '}
+                    {selectedMember.experience_level === 'beginner'
+                      ? 'Principiante'
+                      : selectedMember.experience_level === 'advanced'
+                      ? 'Avanzado'
+                      : selectedMember.nivel || 'Intermedio'}
+                  </span>
+                )}
+
                 <span className="rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-zinc-600">
-                  {activeMethodology.name}
+                  {activeMethodology.name} · {activeDays.length}{' '}
+                  {activeDays.length === 1 ? 'día' : 'días'}
                 </span>
 
                 {memberInjuryLabel && (
@@ -1202,7 +1218,14 @@ export default function RoutinesPage({
               const isDayActive = idx === selectedDayIdx;
               const shortFocus = String(d?.focus || '').trim();
               return (
-                <div key={`${d.label}-${idx}`} className="inline-flex items-center">
+                <div
+                  key={`${d.label}-${idx}`}
+                  className={`inline-flex items-center rounded-full border transition ${
+                    isDayActive
+                      ? 'border-[#E10600] bg-[#E10600] text-white shadow-sm'
+                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:text-zinc-950'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => {
@@ -1210,10 +1233,10 @@ export default function RoutinesPage({
                       setEditingCell(null);
                       setEditingNoteUid(null);
                     }}
-                    className={`rounded-full border px-4 py-2 text-xs sm:text-sm font-extrabold transition cursor-pointer ${
-                      isDayActive
-                        ? 'border-[#E10600] bg-[#E10600] text-white shadow-sm'
-                        : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:text-zinc-950'
+                    className={`py-2 text-xs sm:text-sm font-extrabold cursor-pointer ${
+                      canEditCoach && activeDays.length > 1 && isDayActive
+                        ? 'pl-4 pr-2'
+                        : 'px-4'
                     }`}
                   >
                     {d.label}
@@ -1222,11 +1245,20 @@ export default function RoutinesPage({
                   {canEditCoach && activeDays.length > 1 && isDayActive && (
                     <button
                       type="button"
-                      onClick={() => handleRemoveDraftDay(idx)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (
+                          typeof window === 'undefined' ||
+                          window.confirm(`¿Eliminar ${d.label} de la rutina?`)
+                        ) {
+                          handleRemoveDraftDay(idx);
+                        }
+                      }}
                       title={`Quitar ${d.label}`}
-                      className="ml-1 rounded-full p-1 text-zinc-400 hover:bg-red-50 hover:text-[#E10600] cursor-pointer"
+                      aria-label={`Quitar ${d.label}`}
+                      className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-white hover:bg-white/35 transition cursor-pointer"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-3 w-3" />
                     </button>
                   )}
                 </div>
@@ -1240,7 +1272,7 @@ export default function RoutinesPage({
                 className="inline-flex items-center gap-1 rounded-full border border-dashed border-zinc-300 bg-white px-3.5 py-2 text-xs font-extrabold text-zinc-700 hover:border-[#E10600] hover:text-[#E10600] transition cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>+ Día</span>
+                <span>Día</span>
               </button>
             )}
           </div>
@@ -1296,7 +1328,11 @@ export default function RoutinesPage({
                           <div className="text-[11px] font-semibold text-zinc-500">
                             {ex.muscle_group || ex.category || EXERCISE_GROUP_CALISTHENICS}
                             {ex.equipment_type ? ` · ${ex.equipment_type}` : ''}
-                            {ex.machine_name ? ` · ${ex.machine_name}` : ''}
+                            {ex.machine_name &&
+                            String(ex.machine_name).trim().toLowerCase() !==
+                              String(exName).trim().toLowerCase()
+                              ? ` · ${ex.machine_name}`
+                              : ''}
                           </div>
                           {noteText && !isEditingNote && (
                             <p className="text-xs text-zinc-600 italic">&ldquo;{noteText}&rdquo;</p>

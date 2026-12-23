@@ -1,7 +1,7 @@
 import React from 'react';
 
-export const DEFAULT_BRAND_NAME = 'BLACK HORSE';
-export const DEFAULT_BRAND_SLOGAN = 'WE MAKE PRO ATHLETES';
+export const DEFAULT_BRAND_NAME = 'J$O';
+export const DEFAULT_BRAND_SLOGAN = 'Gestión de Gimnasios';
 export const DEFAULT_BRAND_PRIMARY = '#E10600';
 export const DEFAULT_BRAND_ACCENT = '#E10600';
 

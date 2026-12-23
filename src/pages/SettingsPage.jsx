@@ -114,8 +114,14 @@ export default function SettingsPage({
   onClearLocalCache,
   onResetDatabaseCloudAndLocal,
   onAnnouncementsChange,
+  initialSection = '',
 }) {
-  const [activeSection, setActiveSection] = useState('branding');
+  const [activeSection, setActiveSection] = useState(initialSection || 'branding');
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection);
+    }
+  }, [initialSection]);
   const [showNewUserForm, setShowNewUserForm] = useState(false);
   const [showAdvancedHardware, setShowAdvancedHardware] = useState(false);
   const [showHardwareGuide, setShowHardwareGuide] = useState(false);

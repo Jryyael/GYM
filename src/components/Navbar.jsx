@@ -525,6 +525,8 @@ export default function Navbar({
   const renderNavButton = (item) => {
     const Icon = item.icon;
     const isActive = normalizedActiveTab === item.id;
+    const activeFg = theme?.brandPrimaryFg || 'var(--brand-primary-fg, #FFFFFF)';
+    const headerLight = theme?.headerIsDark === false;
     return (
       <button
         key={item.id}
@@ -535,18 +537,29 @@ export default function Navbar({
           isActive
             ? {
                 backgroundColor: 'var(--brand-primary, #E10600)',
-                color: '#FFFFFF',
-                borderColor: 'rgba(255, 255, 255, 0.14)',
+                color: activeFg,
+                borderColor: headerLight ? 'rgba(9, 9, 11, 0.14)' : 'rgba(255, 255, 255, 0.14)',
               }
             : undefined
         }
         className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1 2xl:gap-1.5 rounded-lg border px-2 2xl:px-3 text-[11px] 2xl:text-xs font-semibold transition-all cursor-pointer ${
           isActive
             ? 'shadow-sm shadow-[#E10600]/25'
+            : headerLight
+            ? 'border-transparent text-zinc-700 hover:bg-black/[0.06] hover:border-black/[0.08] hover:text-zinc-950'
             : 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:border-white/[0.08] hover:text-white'
         }`}
       >
-        <Icon className={`bh-nav-icon h-3.5 w-3.5 shrink-0 ${isActive ? 'text-white' : 'text-zinc-400 group-hover:text-white'}`} />
+        <Icon
+          style={isActive ? { color: activeFg } : undefined}
+          className={`bh-nav-icon h-3.5 w-3.5 shrink-0 ${
+            isActive
+              ? ''
+              : headerLight
+              ? 'text-zinc-600 group-hover:text-zinc-950'
+              : 'text-zinc-400 group-hover:text-white'
+          }`}
+        />
         <span>{item.label}</span>
         {item.id === 'routines' && pendingCoachRequestsCount > 0 && (
           <span
@@ -564,13 +577,13 @@ export default function Navbar({
   return (
     <>
     <header
-      style={{ backgroundColor: '#09090B', color: '#FFFFFF' }}
-      className="sticky top-0 z-40 w-full max-w-full bg-[#09090B]/95 backdrop-blur-md text-white border-b border-white/[0.08] shadow-xs"
+      style={theme?.headerStyle || { backgroundColor: '#09090B', color: '#FFFFFF' }}
+      className="sticky top-0 z-40 w-full max-w-full backdrop-blur-md border-b border-white/[0.1] shadow-xs transition-colors"
     >
       <div className="mx-auto w-full max-w-[1720px] px-2.5 sm:px-4 2xl:px-5">
-        {/* Matte Black Top Bar with Refined Nav Tabs + Compact Hardware Pill + Operator + Cerrar Caja */}
+        {/* Top Bar with Refined Nav Tabs + Compact Hardware Pill + Operator + Cerrar Caja */}
         <div className="flex items-center justify-between gap-2 xl:gap-2.5 h-[60px] py-2">
-          {/* Left: BLACK HORSE Logo */}
+          {/* Left: Gym Logo */}
           <button
             type="button"
             onClick={() => onSelectTab('membresias')}
@@ -578,12 +591,12 @@ export default function Navbar({
           >
             <BlackHorseLogo
               variant="auto"
-              brandName={theme?.brandName || gymConfig?.nombreGym || 'BLACK HORSE'}
-              slogan={theme?.brandSlogan || gymConfig?.eslogan || 'WE MAKE PRO ATHLETES'}
+              brandName={theme?.brandName || gymConfig?.nombreGym || 'J$O'}
+              slogan={theme?.brandSlogan || gymConfig?.eslogan || 'Gestión de Gimnasios'}
               logoUrl={gymConfig?.logoUrl || gymConfig?.logoMobileUrl || ''}
               primaryColor={theme?.brandPrimary || '#E10600'}
               accentColor={theme?.brandAccent || '#FFFFFF'}
-              lightText={true}
+              lightText={theme?.headerIsDark !== false}
               size="sm"
             />
           </button>
@@ -618,20 +631,34 @@ export default function Navbar({
                       isGestionTabActive
                         ? {
                             backgroundColor: 'var(--brand-primary, #E10600)',
-                            color: '#FFFFFF',
-                            borderColor: 'rgba(255, 255, 255, 0.14)',
+                            color: theme?.brandPrimaryFg || 'var(--brand-primary-fg, #FFFFFF)',
+                            borderColor:
+                              theme?.headerIsDark === false
+                                ? 'rgba(9, 9, 11, 0.14)'
+                                : 'rgba(255, 255, 255, 0.14)',
                           }
                         : undefined
                     }
                     className={`bh-nav-tab group whitespace-nowrap shrink-0 h-8 inline-flex items-center justify-center gap-1 2xl:gap-1.5 rounded-lg border px-2 2xl:px-3 text-[11px] 2xl:text-xs font-semibold transition-all cursor-pointer ${
                       isGestionTabActive
                         ? 'shadow-sm shadow-[#E10600]/25'
+                        : theme?.headerIsDark === false
+                        ? 'border-transparent text-zinc-700 hover:bg-black/[0.06] hover:border-black/[0.08] hover:text-zinc-950'
                         : 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:border-white/[0.08] hover:text-white'
                     }`}
                   >
                     <Wrench
+                      style={
+                        isGestionTabActive
+                          ? { color: theme?.brandPrimaryFg || 'var(--brand-primary-fg, #FFFFFF)' }
+                          : undefined
+                      }
                       className={`h-3.5 w-3.5 shrink-0 ${
-                        isGestionTabActive ? 'text-white' : 'text-zinc-400 group-hover:text-white'
+                        isGestionTabActive
+                          ? ''
+                          : theme?.headerIsDark === false
+                          ? 'text-zinc-600 group-hover:text-zinc-950'
+                          : 'text-zinc-400 group-hover:text-white'
                       }`}
                     />
                     <span>Gestión</span>
@@ -1546,7 +1573,14 @@ export default function Navbar({
               type="button"
               data-active={isActive ? 'true' : 'false'}
               onClick={() => onSelectTab(item.id)}
-              style={isActive ? { backgroundColor: 'var(--brand-primary, #E10600)', color: '#FFFFFF' } : undefined}
+              style={
+                isActive
+                  ? {
+                      backgroundColor: 'var(--brand-primary, #E10600)',
+                      color: theme?.brandPrimaryFg || 'var(--brand-primary-fg, #FFFFFF)',
+                    }
+                  : undefined
+              }
               className={`bh-nav-tab min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-bold transition cursor-pointer ${
                 isActive ? 'shadow-xs' : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'
               }`}
