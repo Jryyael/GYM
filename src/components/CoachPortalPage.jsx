@@ -1306,6 +1306,7 @@ export default function CoachPortalPage({
           </div>
         )}
 
+        <div key={activeTab} className="animate-bh-tab">
         {activeTab === 'requests' && isCoachRoleType ? (
           <div className="space-y-4">
             {/* Tarjeta de identidad del Coach + KPIs compactos (solo visible en Inicio) */}
@@ -2310,6 +2311,7 @@ export default function CoachPortalPage({
             )}
           </div>
         )}
+        </div>
       </main>
 
       {/* Modal Tutorial Guiado de 4 pasos (auto-ocultado a los 30 días desde first_login_at) */}
@@ -2429,7 +2431,7 @@ export default function CoachPortalPage({
               <button
                 type="button"
                 onClick={() => setActiveTab('requests')}
-                className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all duration-200 active:scale-90 cursor-pointer ${
                   activeTab === 'requests' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -2447,7 +2449,7 @@ export default function CoachPortalPage({
               <button
                 type="button"
                 onClick={() => setActiveTab('assign')}
-                className="flex flex-col items-center justify-center gap-1 -mt-4 cursor-pointer group"
+                className="flex flex-col items-center justify-center gap-1 -mt-4 transition-all duration-200 active:scale-90 cursor-pointer group"
               >
                 <span
                   className={`h-12 w-14 rounded-2xl flex items-center justify-center shadow-lg transition ${
@@ -2470,7 +2472,7 @@ export default function CoachPortalPage({
               <button
                 type="button"
                 onClick={() => setActiveTab('routines')}
-                className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all duration-200 active:scale-90 cursor-pointer ${
                   activeTab === 'routines' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -2484,7 +2486,7 @@ export default function CoachPortalPage({
             <button
               type="button"
               onClick={() => setActiveTab('pos')}
-              className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+              className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all duration-200 active:scale-90 cursor-pointer ${
                 activeTab === 'pos' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
@@ -2496,7 +2498,7 @@ export default function CoachPortalPage({
           <button
             type="button"
             onClick={() => setActiveTab('machines')}
-            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all duration-200 active:scale-90 cursor-pointer ${
               activeTab === 'machines' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >

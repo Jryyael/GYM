@@ -735,6 +735,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
           </div>
         </div>
 
+        <div key={activeTab} className="animate-bh-tab">
         {/* TAB 1: GIMNASIOS (PROVISIONING + CONTROL SAAS + RADAR RETENCIÓN) */}
         {activeTab === 'gyms' && (
           <section className="space-y-4">
@@ -1957,6 +1958,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
             )}
           </section>
         )}
+        </div>
       </main>
 
       {/* Modal Inspector / Editor / Clonador de Rutina */}
@@ -2546,7 +2548,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-extrabold cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[10px] font-extrabold transition-all duration-200 active:scale-90 cursor-pointer ${
                   active ? 'text-[#DC2626]' : 'text-zinc-400 hover:text-white'
                 }`}
               >

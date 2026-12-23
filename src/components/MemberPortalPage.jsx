@@ -7414,6 +7414,7 @@ export default function MemberPortalPage({
           </div>
         )}
 
+        <div key={activeTab} className="animate-bh-tab">
         {/* ==================== TAB 1: INICIO ==================== */}
         {activeTab === 'inicio' && (
           <div className="space-y-4">
@@ -10126,8 +10127,14 @@ export default function MemberPortalPage({
               </p>
             </div>
 
-            {/* Sub-pestañas QR: píldora monocromática limpia */}
-            <div className="max-w-sm mx-auto grid grid-cols-2 gap-1 rounded-full border border-white/10 bg-[#121215]/90 p-1 backdrop-blur-xl">
+            {/* Sub-pestañas QR: sliding pill monocromática */}
+            <div className="relative max-w-sm mx-auto grid grid-cols-2 rounded-full border border-white/10 bg-[#121215]/90 p-1 backdrop-blur-xl">
+              <div
+                aria-hidden="true"
+                className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
+                  qrSubTab === 'pase' ? 'translate-x-full' : 'translate-x-0'
+                }`}
+              />
               <button
                 type="button"
                 onClick={() => {
@@ -10135,9 +10142,9 @@ export default function MemberPortalPage({
                   setScannerError('');
                   setQrSubTab('escanear');
                 }}
-                className={`rounded-full py-2 px-3 text-xs transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                className={`relative z-10 rounded-full py-2 px-3 text-xs transition-all duration-200 active:scale-95 cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                   qrSubTab === 'escanear'
-                    ? 'bg-white text-zinc-950 font-semibold shadow-sm'
+                    ? 'text-zinc-950 font-semibold'
                     : 'text-zinc-400 font-medium hover:text-white'
                 }`}
               >
@@ -10150,9 +10157,9 @@ export default function MemberPortalPage({
                   stopQrCamera();
                   setQrSubTab('pase');
                 }}
-                className={`rounded-full py-2 px-3 text-xs transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                className={`relative z-10 rounded-full py-2 px-3 text-xs transition-all duration-200 active:scale-95 cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                   qrSubTab === 'pase'
-                    ? 'bg-white text-zinc-950 font-semibold shadow-sm'
+                    ? 'text-zinc-950 font-semibold'
                     : 'text-zinc-400 font-medium hover:text-white'
                 }`}
               >
@@ -10162,7 +10169,10 @@ export default function MemberPortalPage({
             </div>
 
             {qrSubTab === 'escanear' ? (
-              <section className="rounded-3xl border border-white/10 bg-gradient-to-b from-[#151519] to-[#0B0B0E] p-5 space-y-4 shadow-2xl max-w-sm mx-auto">
+              <section
+                key="escanear"
+                className="rounded-3xl border border-white/10 bg-gradient-to-b from-[#151519] to-[#0B0B0E] p-5 space-y-4 shadow-2xl max-w-sm mx-auto animate-bh-tab"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span
@@ -10325,7 +10335,10 @@ export default function MemberPortalPage({
                 )}
               </section>
             ) : (
-              <section className="rounded-3xl border border-white/10 bg-gradient-to-b from-[#151519] via-[#101013] to-[#0A0A0D] p-6 space-y-5 shadow-2xl max-w-sm mx-auto">
+              <section
+                key="pase"
+                className="rounded-3xl border border-white/10 bg-gradient-to-b from-[#151519] via-[#101013] to-[#0A0A0D] p-6 space-y-5 shadow-2xl max-w-sm mx-auto animate-bh-tab"
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     {member?.fotoUrl ? (
@@ -10425,19 +10438,25 @@ export default function MemberPortalPage({
         {/* ==================== TAB 4: COMUNIDAD (RANKING DE RACHAS + MURO SOCIAL) ==================== */}
         {activeTab === 'comunidad' && (
           <div className="space-y-4">
-            {/* Switch Comunidad: Salón de la Fama | Muro del Día */}
+            {/* Switch Comunidad Sliding Pill: Salón de la Fama | Muro del Día */}
             <div className="flex justify-center">
-              <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.05] p-1 text-xs">
+              <div className="relative grid grid-cols-2 w-full max-w-sm rounded-full border border-white/[0.08] bg-white/[0.05] p-1 text-xs">
+                <div
+                  aria-hidden="true"
+                  className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
+                    communityTabMode === 'muro' ? 'translate-x-full' : 'translate-x-0'
+                  }`}
+                />
                 <button
                   type="button"
                   onClick={() => setCommunityTabMode('ranking')}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 transition cursor-pointer ${
+                  className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-2 transition-all duration-200 active:scale-95 cursor-pointer ${
                     communityTabMode === 'ranking'
-                      ? 'bg-white text-zinc-950 font-semibold shadow-sm'
+                      ? 'text-zinc-950 font-semibold'
                       : 'font-medium text-zinc-400 hover:text-white'
                   }`}
                 >
-                  <Trophy className="h-3.5 w-3.5" /> Salón de la Fama
+                  <Trophy className="h-3.5 w-3.5 shrink-0" /> Salón de la Fama
                 </button>
                 <button
                   type="button"
@@ -10445,13 +10464,13 @@ export default function MemberPortalPage({
                     setCommunityTabMode('muro');
                     loadWorkoutWall();
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 transition cursor-pointer ${
+                  className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-2 transition-all duration-200 active:scale-95 cursor-pointer ${
                     communityTabMode === 'muro'
-                      ? 'bg-white text-zinc-950 font-semibold shadow-sm'
+                      ? 'text-zinc-950 font-semibold'
                       : 'font-medium text-zinc-400 hover:text-white'
                   }`}
                 >
-                  <Flame className="h-3.5 w-3.5" /> Muro del Día ({workoutWallSessions.filter((s) => getMexicoDateString(s.completed_at) === todayISO).length})
+                  <Flame className="h-3.5 w-3.5 shrink-0" /> Muro del Día ({workoutWallSessions.filter((s) => getMexicoDateString(s.completed_at) === todayISO).length})
                 </button>
               </div>
             </div>
@@ -10468,7 +10487,7 @@ export default function MemberPortalPage({
               const viewerId = String(member?.id || sessionMemberId || '');
 
               return (
-              <section className="space-y-3">
+              <section key="muro" className="space-y-3 animate-bh-tab">
                 <div className="flex items-center justify-between gap-2 px-1">
                   <div>
                     <h2 className="text-base font-black text-white flex items-center gap-1.5">
@@ -10604,7 +10623,7 @@ export default function MemberPortalPage({
               </section>
               );
             })() : (
-              <>
+              <div key="ranking" className="space-y-4 animate-bh-tab">
             {/* Título Centrado Dorado Metálico */}
             <div className="flex justify-center pt-0.5">
               <h1 className="text-center text-xl sm:text-2xl font-black tracking-tight flex items-center justify-center gap-2">
@@ -10643,7 +10662,7 @@ export default function MemberPortalPage({
                 <button
                   type="button"
                   onClick={() => setCommunityScope('mes')}
-                  className={`rounded-full px-4 py-1.5 transition cursor-pointer ${
+                  className={`rounded-full px-4 py-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
                     communityScope === 'mes'
                       ? 'bg-white text-zinc-950 font-semibold'
                       : 'font-medium text-zinc-400 hover:text-white'
@@ -10654,7 +10673,7 @@ export default function MemberPortalPage({
                 <button
                   type="button"
                   onClick={() => setCommunityScope('historico')}
-                  className={`rounded-full px-4 py-1.5 transition cursor-pointer ${
+                  className={`rounded-full px-4 py-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
                     communityScope === 'historico'
                       ? 'bg-white text-zinc-950 font-semibold'
                       : 'font-medium text-zinc-400 hover:text-white'
@@ -10853,7 +10872,7 @@ export default function MemberPortalPage({
                 <div className="text-[10px] text-zinc-400 tabular-nums">de {myPosition.totalMembers}</div>
               </div>
             </section>
-              </>
+              </div>
             )}
           </div>
         )}
@@ -11973,6 +11992,7 @@ export default function MemberPortalPage({
             )}
           </div>
         )}
+        </div>
       </main>
 
       {/* Floating Liquid Glass Bottom Dock */}
@@ -12002,14 +12022,14 @@ export default function MemberPortalPage({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`rounded-full py-2 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                  className={`rounded-full py-2 px-1 flex flex-col items-center justify-center gap-0.5 transition-all duration-200 active:scale-90 cursor-pointer ${
                     active
-                      ? `transition-all ${
+                      ? `${
                           activeVipSkinTheme
                             ? activeVipSkinTheme.dockActiveTabClass
                             : 'bg-white/14 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
                         }`
-                      : 'text-zinc-400 hover:text-zinc-200 transition-colors'
+                      : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
                   <Icon className="h-4 w-4" />
@@ -12023,7 +12043,7 @@ export default function MemberPortalPage({
             type="button"
             aria-label="Acceso QR"
             onClick={() => setActiveTab('qr')}
-            className={`h-[58px] w-[58px] shrink-0 rounded-full flex flex-col items-center justify-center gap-0.5 border backdrop-blur-2xl transition-all active:scale-95 cursor-pointer shadow-[0_14px_36px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.16)] ${
+            className={`h-[58px] w-[58px] shrink-0 rounded-full flex flex-col items-center justify-center gap-0.5 border backdrop-blur-2xl transition-all duration-200 active:scale-90 cursor-pointer shadow-[0_14px_36px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.16)] ${
               activeTab === 'qr'
                 ? activeVipSkinTheme
                   ? activeVipSkinTheme.dockQrBtnActiveClass
