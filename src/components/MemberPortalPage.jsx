@@ -1159,6 +1159,116 @@ function resolveShortEquipmentLabel(ex) {
   return 'Máquina';
 }
 
+const PROGRESS_MONTHS_ES = [
+  'Ene',
+  'Feb',
+  'Mar',
+  'Abr',
+  'May',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dic',
+];
+
+function extractIsoDateKey(rawVal) {
+  if (!rawVal) return '';
+  const str = String(rawVal).trim();
+  const match = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (match) return match[1];
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return getMexicoDateString(parsed);
+}
+
+function formatShortDateEs(rawVal) {
+  const iso = extractIsoDateKey(rawVal);
+  if (!iso) return 'Reciente';
+  const [, m, d] = iso.split('-').map((n) => parseInt(n, 10));
+  if (!m || !d || m < 1 || m > 12) return iso;
+  return `${d} ${PROGRESS_MONTHS_ES[m - 1]}`;
+}
+
+function formatHumanDateEs(rawVal) {
+  const iso = extractIsoDateKey(rawVal);
+  if (!iso) return 'Reciente';
+  const [y, m, d] = iso.split('-').map((n) => parseInt(n, 10));
+  if (!y || !m || !d || m < 1 || m > 12) return iso;
+  return `${d} ${PROGRESS_MONTHS_ES[m - 1]} ${y}`;
+}
+
+function addDaysToIsoString(baseIso, deltaDays) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(baseIso || ''))) return '';
+  const dt = new Date(`${baseIso}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return '';
+  dt.setUTCDate(dt.getUTCDate() + Math.round(Number(deltaDays) || 0));
+  return dt.toISOString().slice(0, 10);
+}
+
+function filterSeriesByRange(items, range, todayIso) {
+  const list = Array.isArray(items) ? items : [];
+  if (range === 'semana') {
+    const cutoff = addDaysToIsoString(todayIso, -6);
+    return cutoff ? list.filter((it) => String(it.fecha || '') >= cutoff) : list;
+  }
+  if (range === 'mes') {
+    const cutoff = addDaysToIsoString(todayIso, -29);
+    return cutoff ? list.filter((it) => String(it.fecha || '') >= cutoff) : list;
+  }
+  return list;
+}
+
+function buildAreaChartCoords(items, valueKey = 'pesoKg', minFloor = null) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) {
+    return { pointsStr: '', areaPointsStr: '', dots: [], guidesY: [], baselineY: 96 };
+  }
+  const vals = list.map((it) => Number(it?.[valueKey] ?? 0));
+  const rawMin = Math.min(...vals);
+  const rawMax = Math.max(...vals);
+  const padVal = Math.max(1, (rawMax - rawMin) * 0.22);
+  let minV = rawMin - padVal;
+  if (minFloor !== null && minV < minFloor) minV = minFloor;
+  const maxV = rawMax + padVal;
+  const span = Math.max(2, maxV - minV);
+  const width = 320;
+  const height = 118;
+  const padX = 24;
+  const padTop = 18;
+  const padBottom = 22;
+  const plotH = height - padTop - padBottom;
+  const baselineY = height - padBottom;
+  const dots = list.map((it, idx) => {
+    const val = Number(it?.[valueKey] ?? 0);
+    const x =
+      list.length === 1
+        ? width / 2
+        : padX + (idx / (list.length - 1)) * (width - padX * 2);
+    const y = padTop + (1 - (val - minV) / span) * plotH;
+    return {
+      x: Number(x.toFixed(1)),
+      y: Number(y.toFixed(1)),
+      fecha: String(it?.fecha || ''),
+      shortDate: formatShortDateEs(it?.fecha),
+      value: Math.round(val * 10) / 10,
+    };
+  });
+  const pointsStr = dots.map((d) => `${d.x},${d.y}`).join(' ');
+  const areaPointsStr =
+    dots.length > 1
+      ? `${dots[0].x},${baselineY} ${pointsStr} ${dots[dots.length - 1].x},${baselineY}`
+      : '';
+  const guidesY = [
+    Number((padTop + plotH * 0.2).toFixed(1)),
+    Number((padTop + plotH * 0.55).toFixed(1)),
+    Number((padTop + plotH * 0.9).toFixed(1)),
+  ];
+  return { pointsStr, areaPointsStr, dots, guidesY, baselineY };
+}
+
 export default function MemberPortalPage({
   gymState,
   tenantSlug = '',
@@ -1789,6 +1899,11 @@ export default function MemberPortalPage({
   const [weightError, setWeightError] = useState('');
   const [isSavingWeight, setIsSavingWeight] = useState(false);
   const [showMeasurementsForm, setShowMeasurementsForm] = useState(false);
+  const [weightRange, setWeightRange] = useState('mes'); // 'semana' | 'mes' | 'todo'
+  const [strengthRange, setStrengthRange] = useState('mes'); // 'semana' | 'mes' | 'todo'
+  const [selectedStrengthExercise, setSelectedStrengthExercise] = useState('');
+  const [strengthHistoryRows, setStrengthHistoryRows] = useState([]);
+  const [isLoadingStrengthHistory, setIsLoadingStrengthHistory] = useState(false);
 
   // Buzón de Quejas y Sugerencias (solo socios, sin reporte de máquinas)
   const [feedbackCategory, setFeedbackCategory] = useState('Sugerencia');
@@ -4443,43 +4558,137 @@ export default function MemberPortalPage({
       .slice(0, 15);
   }, [effectiveAccessLogsList, remoteAttendance?.checkedInDates, member?.id, member?.last_checkin, todayISO]);
 
+  const normalizedRemoteMeasurements = useMemo(() => {
+    if (!Array.isArray(remoteMeasurements) || remoteMeasurements.length === 0) return [];
+    return [...remoteMeasurements]
+      .filter((m) => m && (m.fecha || m.measured_at || m.created_at))
+      .map((m) => {
+        const fecha = extractIsoDateKey(m.fecha || m.measured_at || m.created_at) || '';
+        const sortTs = Date.parse(m.created_at || m.measured_at || `${fecha}T12:00:00Z`) || 0;
+        return { ...m, fecha, sortTs };
+      })
+      .filter((m) => m.fecha)
+      .sort((a, b) => {
+        const byFecha = String(a.fecha).localeCompare(String(b.fecha));
+        if (byFecha !== 0) return byFecha;
+        return a.sortTs - b.sortTs;
+      });
+  }, [remoteMeasurements]);
+
   const weightHistory = useMemo(() => {
     const byDate = new Map();
-    const rawHist =
-      Array.isArray(rawMember?.weight_history) && rawMember.weight_history.length > 0
-        ? rawMember.weight_history
-        : Array.isArray(member?.pesoHistorial)
-        ? member.pesoHistorial
-        : [];
-    rawHist.forEach((w) => {
-      if (w && w.fecha && Number(w.pesoKg) > 0) {
-        byDate.set(w.fecha, w);
-      }
-    });
-    (remoteMeasurements || []).forEach((m) => {
-      if (m && m.fecha && Number(m.weight_kg) > 0) {
-        byDate.set(m.fecha, {
-          fecha: m.fecha,
-          pesoKg: Number(m.weight_kg),
-          estaturaCm: Number(m.height_cm) || member?.estaturaCm || null,
-          bicepsCm: m.biceps_cm,
-          chestCm: m.chest_cm,
-          waistCm: m.waist_cm,
-          thighCm: m.thigh_cm,
-        });
-      }
-    });
+    if (normalizedRemoteMeasurements.length > 0) {
+      normalizedRemoteMeasurements.forEach((m) => {
+        if (m.fecha && Number(m.weight_kg) > 0) {
+          byDate.set(m.fecha, {
+            fecha: m.fecha,
+            pesoKg: Number(m.weight_kg),
+            estaturaCm: Number(m.height_cm) || member?.estaturaCm || null,
+            bicepsCm: m.biceps_cm,
+            chestCm: m.chest_cm,
+            waistCm: m.waist_cm,
+            thighCm: m.thigh_cm,
+          });
+        }
+      });
+    } else {
+      const rawHist =
+        Array.isArray(rawMember?.weight_history) && rawMember.weight_history.length > 0
+          ? rawMember.weight_history
+          : Array.isArray(member?.pesoHistorial)
+          ? member.pesoHistorial
+          : [];
+      rawHist.forEach((w) => {
+        const fecha = extractIsoDateKey(w?.fecha);
+        if (fecha && Number(w?.pesoKg) > 0) {
+          byDate.set(fecha, {
+            ...w,
+            fecha,
+            pesoKg: Number(w.pesoKg),
+          });
+        }
+      });
+    }
     return Array.from(byDate.values()).sort((a, b) =>
       String(a.fecha).localeCompare(String(b.fecha))
     );
-  }, [rawMember?.weight_history, member?.pesoHistorial, member?.estaturaCm, remoteMeasurements]);
+  }, [
+    normalizedRemoteMeasurements,
+    rawMember?.weight_history,
+    member?.pesoHistorial,
+    member?.estaturaCm,
+  ]);
 
   const latestMeasurementEntry = useMemo(() => {
-    if (Array.isArray(remoteMeasurements) && remoteMeasurements.length > 0) {
-      return remoteMeasurements[remoteMeasurements.length - 1];
+    if (normalizedRemoteMeasurements.length > 0) {
+      return normalizedRemoteMeasurements[normalizedRemoteMeasurements.length - 1];
     }
     return null;
-  }, [remoteMeasurements]);
+  }, [normalizedRemoteMeasurements]);
+
+  const strengthExercisesList = useMemo(() => {
+    const entries = Object.values(exerciseLoadSummary || {}).filter(
+      (entry) => entry && (entry.exercise_name || entry.exercise_key)
+    );
+    return entries
+      .map((entry) => ({
+        key: String(entry.exercise_key || normalizeExerciseLogKey(entry.exercise_name || '')),
+        name: String(entry.exercise_name || entry.exercise_key || '').trim(),
+        lastWeight: Number(entry.last_weight_kg ?? 0),
+        lastReps: Number(entry.last_reps ?? 0),
+        prWeight: Number(entry.pr_weight_kg ?? 0),
+        prReps: Number(entry.pr_reps ?? 0),
+      }))
+      .filter((x) => x.name)
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }, [exerciseLoadSummary]);
+
+  useEffect(() => {
+    if (strengthExercisesList.length === 0) {
+      if (selectedStrengthExercise) setSelectedStrengthExercise('');
+      return;
+    }
+    const stillExists = strengthExercisesList.some(
+      (item) => item.name === selectedStrengthExercise
+    );
+    if (!selectedStrengthExercise || !stillExists) {
+      setSelectedStrengthExercise(strengthExercisesList[0].name);
+    }
+  }, [strengthExercisesList, selectedStrengthExercise]);
+
+  useEffect(() => {
+    if (!member?.id || !selectedStrengthExercise || !hasCloudPortal) {
+      setStrengthHistoryRows([]);
+      return undefined;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return undefined;
+    }
+    let active = true;
+    setIsLoadingStrengthHistory(true);
+    fetchMemberExerciseHistoryFromCloud(
+      member?.gym_id || gymId,
+      member.id,
+      selectedStrengthExercise
+    )
+      .then((res) => {
+        if (!active) return;
+        if (res?.ok && Array.isArray(res.history)) {
+          setStrengthHistoryRows(res.history);
+        } else {
+          setStrengthHistoryRows([]);
+        }
+      })
+      .catch(() => {
+        if (active) setStrengthHistoryRows([]);
+      })
+      .finally(() => {
+        if (active) setIsLoadingStrengthHistory(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [member?.id, member?.gym_id, gymId, selectedStrengthExercise, hasCloudPortal, exerciseLoadSummary]);
 
   const dailyQuote = useMemo(
     () =>
@@ -6651,18 +6860,17 @@ export default function MemberPortalPage({
 
   const todayWeightEntry = weightHistory.find((w) => w.fecha === todayISO) || null;
   const latestWeightKg =
-    weightHistory.length > 0 ? weightHistory[weightHistory.length - 1].pesoKg : null;
+    weightHistory.length > 0 ? Number(weightHistory[weightHistory.length - 1].pesoKg) : null;
   const previousWeightKg =
-    weightHistory.length >= 2 ? weightHistory[weightHistory.length - 2].pesoKg : null;
+    weightHistory.length >= 2 ? Number(weightHistory[weightHistory.length - 2].pesoKg) : null;
   const weightDeltaPrevKg =
     latestWeightKg !== null && previousWeightKg !== null
-      ? Math.round((Number(latestWeightKg) - Number(previousWeightKg)) * 10) / 10
+      ? Math.round((latestWeightKg - previousWeightKg) * 10) / 10
       : null;
   const effectiveBmiWeightKg = (() => {
     const typed = Number(weightInput);
     if (Number.isFinite(typed) && typed > 0) return typed;
-    const rec = Number(latestMeasurementEntry?.weight_kg ?? latestWeightKg);
-    return Number.isFinite(rec) && rec > 0 ? rec : null;
+    return Number.isFinite(latestWeightKg) && latestWeightKg > 0 ? latestWeightKg : null;
   })();
   const effectiveBmiHeightCm = (() => {
     const typed = Number(heightInput);
@@ -6677,30 +6885,10 @@ export default function MemberPortalPage({
       : null;
   const bmiValue = bmiRaw && Number.isFinite(bmiRaw) ? bmiRaw.toFixed(1) : null;
 
-  const recentWeightSeries = weightHistory.slice(-10);
-  const weightChartCoords = (() => {
-    if (recentWeightSeries.length === 0) return { pointsStr: '', dots: [] };
-    const vals = recentWeightSeries.map((w) => Number(w.pesoKg));
-    const minW = Math.min(...vals) - 1;
-    const maxW = Math.max(...vals) + 1;
-    const span = Math.max(2, maxW - minW);
-    const width = 320;
-    const height = 88;
-    const padX = 16;
-    const padY = 14;
-    const dots = recentWeightSeries.map((w, idx) => {
-      const x =
-        recentWeightSeries.length === 1
-          ? width / 2
-          : padX + (idx / (recentWeightSeries.length - 1)) * (width - padX * 2);
-      const y = padY + (1 - (Number(w.pesoKg) - minW) / span) * (height - padY * 2);
-      return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), fecha: w.fecha, pesoKg: w.pesoKg };
-    });
-    return {
-      pointsStr: dots.map((d) => `${d.x},${d.y}`).join(' '),
-      dots,
-    };
-  })();
+  const filteredWeightSeries = filterSeriesByRange(weightHistory, weightRange, todayISO);
+  const recentWeightSeries =
+    weightRange === 'todo' ? filteredWeightSeries.slice(-24) : filteredWeightSeries;
+  const weightChartCoords = buildAreaChartCoords(recentWeightSeries, 'pesoKg', null);
 
   const hasPendingNotice = memberPendingNotices.length > 0;
   const currentStreak = resolveCanonicalMemberStreak(member, attendanceStats?.rachaActual ?? 0);
@@ -9783,8 +9971,8 @@ export default function MemberPortalPage({
                         <Scale className="h-4 w-4 text-[#DC2626]" />
                         {todayWeightEntry
                           ? `Peso de hoy: ${todayWeightEntry.pesoKg} kg`
-                          : latestMeasurementEntry?.weight_kg ?? latestWeightKg
-                          ? `Último peso: ${latestMeasurementEntry?.weight_kg ?? latestWeightKg} kg`
+                          : latestWeightKg !== null
+                          ? `Último peso: ${latestWeightKg} kg`
                           : 'Composición Corporal y Medidas'}
                       </h2>
                       <p className="text-xs text-zinc-400 mt-0.5">
@@ -9805,14 +9993,56 @@ export default function MemberPortalPage({
                     {weightDeltaPrevKg !== null && (
                       <span
                         className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-extrabold border ${
-                          weightDeltaPrevKg !== 0
-                            ? 'border-[#DC2626]/50 bg-[#DC2626]/15 text-red-200'
+                          weightDeltaPrevKg < 0
+                            ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                            : weightDeltaPrevKg > 0
+                            ? 'border-amber-500/40 bg-amber-500/12 text-amber-300'
                             : 'border-zinc-700 bg-zinc-800 text-zinc-300'
                         }`}
                       >
                         {weightDeltaPrevKg > 0 ? `+${weightDeltaPrevKg}` : weightDeltaPrevKg} kg vs anterior
                       </span>
                     )}
+                  </div>
+
+                  {/* 3 mini KPIs centrados arriba de la gráfica */}
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-2.5 py-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        Actual
+                      </div>
+                      <div className="font-mono text-sm sm:text-base font-black text-white mt-0.5 tabular-nums">
+                        {latestWeightKg !== null ? `${latestWeightKg} kg` : '—'}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-2.5 py-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        Cambio
+                      </div>
+                      <div
+                        className={`font-mono text-sm sm:text-base font-black mt-0.5 tabular-nums ${
+                          weightDeltaPrevKg === null
+                            ? 'text-zinc-400'
+                            : weightDeltaPrevKg < 0
+                            ? 'text-emerald-300'
+                            : weightDeltaPrevKg > 0
+                            ? 'text-amber-300'
+                            : 'text-zinc-200'
+                        }`}
+                      >
+                        {weightDeltaPrevKg === null
+                          ? '—'
+                          : `${weightDeltaPrevKg > 0 ? `+${weightDeltaPrevKg}` : weightDeltaPrevKg} kg`}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-2.5 py-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        IMC
+                      </div>
+                      <div className="font-mono text-sm sm:text-base font-black text-white mt-0.5 tabular-nums">
+                        {bmiValue || '—'}
+                      </div>
+                    </div>
                   </div>
 
                   <button
@@ -10027,27 +10257,96 @@ export default function MemberPortalPage({
                   </form>
                   )}
 
-                  {/* Gráfica de evolución de peso (#DC2626) */}
-                  <div className="pt-2 border-t border-zinc-800 space-y-2">
-                    <div className="flex items-center justify-between">
+                  {/* Gráfica de evolución de peso (#DC2626) con filtro Semana / Mes / Todo */}
+                  <div className="pt-2 border-t border-zinc-800 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-black text-white flex items-center gap-1.5">
                         <Activity className="h-3.5 w-3.5 text-[#DC2626]" /> Evolución de Peso
                       </span>
-                      <span className="text-[11px] font-mono text-zinc-400">
-                        {weightHistory.length} registro(s)
-                      </span>
+                      <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] p-0.5 text-[11px]">
+                        {[
+                          { id: 'semana', label: 'Semana' },
+                          { id: 'mes', label: 'Mes' },
+                          { id: 'todo', label: 'Todo' },
+                        ].map((opt) => (
+                          <button
+                            key={`wt-rng-${opt.id}`}
+                            type="button"
+                            onClick={() => setWeightRange(opt.id)}
+                            className={`rounded-full px-2.5 py-1 font-bold transition-all active:scale-95 cursor-pointer ${
+                              weightRange === opt.id
+                                ? 'bg-white text-zinc-950 shadow-xs'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    {recentWeightSeries.length === 0 ? (
+
+                    {weightHistory.length === 0 ? (
                       <p className="text-xs text-zinc-400">
                         Registra tu peso para visualizar tu tendencia privada.
                       </p>
+                    ) : weightRange === 'semana' && recentWeightSeries.length < 2 && weightHistory.length >= 2 ? (
+                      <div className="rounded-2xl border border-white/[0.07] bg-zinc-950/75 p-4 text-center space-y-2.5">
+                        <p className="text-xs text-zinc-300">
+                          {recentWeightSeries.length === 1
+                            ? `Solo tienes 1 registro esta semana (${recentWeightSeries[0].pesoKg} kg · ${formatShortDateEs(recentWeightSeries[0].fecha)}).`
+                            : 'Aún no hay registros suficientes esta semana para trazar la tendencia.'}
+                        </p>
+                        <div className="flex items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setWeightRange('mes')}
+                            className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-[11px] font-bold text-white hover:bg-white/[0.12] cursor-pointer"
+                          >
+                            Ver Mes
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setWeightRange('todo')}
+                            className="rounded-full border border-[#DC2626]/50 bg-[#DC2626]/15 px-3 py-1 text-[11px] font-bold text-red-100 hover:bg-[#DC2626]/30 cursor-pointer"
+                          >
+                            Ver Todo
+                          </button>
+                        </div>
+                      </div>
+                    ) : recentWeightSeries.length === 0 ? (
+                      <p className="text-xs text-zinc-400">
+                        Sin registros en el periodo seleccionado. Prueba viendo &ldquo;Todo&rdquo;.
+                      </p>
                     ) : (
                       <svg
-                        viewBox="0 0 320 88"
-                        className="w-full h-24 rounded-2xl border border-zinc-800 bg-zinc-950"
+                        viewBox="0 0 320 118"
+                        className="w-full h-32 rounded-2xl border border-zinc-800 bg-zinc-950"
                         role="img"
                         aria-label="Gráfica de evolución de peso"
                       >
+                        <defs>
+                          <linearGradient id="bhWeightAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#DC2626" stopOpacity="0.32" />
+                            <stop offset="100%" stopColor="#DC2626" stopOpacity="0" />
+                          </linearGradient>
+                        </defs>
+                        {weightChartCoords.guidesY.map((gy, gIdx) => (
+                          <line
+                            key={`wg-${gIdx}`}
+                            x1="14"
+                            y1={gy}
+                            x2="306"
+                            y2={gy}
+                            stroke="rgba(255,255,255,0.06)"
+                            strokeDasharray="3 3"
+                          />
+                        ))}
+                        {weightChartCoords.areaPointsStr && (
+                          <polygon
+                            fill="url(#bhWeightAreaGrad)"
+                            points={weightChartCoords.areaPointsStr}
+                          />
+                        )}
                         {weightChartCoords.dots.length > 1 && (
                           <polyline
                             fill="none"
@@ -10058,38 +10357,59 @@ export default function MemberPortalPage({
                             points={weightChartCoords.pointsStr}
                           />
                         )}
-                        {weightChartCoords.dots.map((dot) => (
-                          <g key={dot.fecha}>
-                            <circle cx={dot.x} cy={dot.y} r="4" fill="#DC2626" />
-                            <text
-                              x={dot.x}
-                              y={dot.y - 7}
-                              textAnchor="middle"
-                              fontSize="9"
-                              fontWeight="700"
-                              fill="#F4F4F5"
-                              fontFamily="ui-monospace, monospace"
-                            >
-                              {dot.pesoKg}
-                            </text>
-                          </g>
-                        ))}
+                        {weightChartCoords.dots.map((dot, idx) => {
+                          const totalDots = weightChartCoords.dots.length;
+                          const step = totalDots <= 5 ? 1 : Math.ceil((totalDots - 1) / 3);
+                          const showXLabel = idx === 0 || idx === totalDots - 1 || idx % step === 0;
+                          const showValLabel = totalDots <= 8 || idx === 0 || idx === totalDots - 1 || idx % 2 === 0;
+                          return (
+                            <g key={`${dot.fecha}-${idx}`}>
+                              <circle cx={dot.x} cy={dot.y} r="3.8" fill="#DC2626" stroke="#18181B" strokeWidth="1.2" />
+                              {showValLabel && (
+                                <text
+                                  x={dot.x}
+                                  y={Math.max(11, dot.y - 7)}
+                                  textAnchor="middle"
+                                  fontSize="9.5"
+                                  fontWeight="800"
+                                  fill="#F4F4F5"
+                                  fontFamily="ui-monospace, monospace"
+                                >
+                                  {dot.value}
+                                </text>
+                              )}
+                              {showXLabel && (
+                                <text
+                                  x={dot.x}
+                                  y={112}
+                                  textAnchor="middle"
+                                  fontSize="8.5"
+                                  fontWeight="600"
+                                  fill="#A1A1AA"
+                                  fontFamily="Inter, system-ui, sans-serif"
+                                >
+                                  {dot.shortDate}
+                                </text>
+                              )}
+                            </g>
+                          );
+                        })}
                       </svg>
                     )}
                   </div>
 
                   {/* Mini-historial fechado de mediciones registradas */}
-                  {Array.isArray(remoteMeasurements) && remoteMeasurements.length > 0 && (
+                  {normalizedRemoteMeasurements.length > 0 && (
                     <div className="pt-2 border-t border-zinc-800 space-y-2">
                       <div className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
                         Historial reciente de medidas
                       </div>
                       <div className="space-y-1.5">
-                        {[...remoteMeasurements]
+                        {[...normalizedRemoteMeasurements]
                           .slice(-6)
                           .reverse()
                           .map((m, idx) => {
-                            const dateTxt = String(m.measured_at || m.created_at || '').slice(0, 10);
+                            const dateTxt = formatHumanDateEs(m.fecha || m.measured_at || m.created_at);
                             const chips = [
                               m.weight_kg ? `${m.weight_kg} kg` : null,
                               m.biceps_cm ? `Bíc ${m.biceps_cm}` : null,
@@ -10099,11 +10419,11 @@ export default function MemberPortalPage({
                             ].filter(Boolean);
                             return (
                               <div
-                                key={m.id || `${dateTxt}-${idx}`}
+                                key={m.id || `${m.fecha}-${idx}`}
                                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/70 px-3 py-2 text-[11px]"
                               >
-                                <span className="font-mono font-bold text-zinc-300">
-                                  {dateTxt || 'Reciente'}
+                                <span className="font-semibold text-zinc-300">
+                                  {dateTxt}
                                 </span>
                                 <span className="font-mono font-semibold text-zinc-400">
                                   {chips.join(' · ') || 'Registro guardado'}
@@ -10115,6 +10435,266 @@ export default function MemberPortalPage({
                     </div>
                   )}
                 </section>
+
+                {/* Nueva Tarjeta: Progreso de Fuerza (Pesos en Ejercicios) */}
+                {(() => {
+                  const selectedSummary =
+                    strengthExercisesList.find((x) => x.name === selectedStrengthExercise) || null;
+                  const normalizedStrengthRows = [...(strengthHistoryRows || [])]
+                    .map((row) => {
+                      const fecha = extractIsoDateKey(row?.logged_date || row?.created_at);
+                      const sortTs =
+                        Date.parse(row?.created_at || `${fecha}T12:00:00Z`) || 0;
+                      return {
+                        ...row,
+                        fecha,
+                        sortTs,
+                        weightKg: Number(row?.weight_kg ?? 0),
+                        reps: Number(row?.reps ?? 0),
+                      };
+                    })
+                    .filter((r) => r.fecha)
+                    .sort((a, b) => {
+                      const byF = String(a.fecha).localeCompare(String(b.fecha));
+                      if (byF !== 0) return byF;
+                      return a.sortTs - b.sortTs;
+                    });
+                  const filteredStrengthRows = filterSeriesByRange(
+                    normalizedStrengthRows,
+                    strengthRange,
+                    todayISO
+                  );
+                  const chartStrengthRows =
+                    strengthRange === 'todo'
+                      ? filteredStrengthRows.slice(-24)
+                      : filteredStrengthRows;
+                  const strengthCoords = buildAreaChartCoords(
+                    chartStrengthRows,
+                    'weightKg',
+                    0
+                  );
+                  const latestRow =
+                    normalizedStrengthRows.length > 0
+                      ? normalizedStrengthRows[normalizedStrengthRows.length - 1]
+                      : null;
+                  const latestDisplay = latestRow
+                    ? `${latestRow.weightKg} kg × ${latestRow.reps || selectedSummary?.lastReps || 0}`
+                    : selectedSummary
+                    ? `${selectedSummary.lastWeight} kg × ${selectedSummary.lastReps}`
+                    : '—';
+                  const prVal = selectedSummary
+                    ? selectedSummary.prWeight
+                    : normalizedStrengthRows.length > 0
+                    ? Math.max(...normalizedStrengthRows.map((r) => r.weightKg))
+                    : null;
+                  const progressSeries =
+                    chartStrengthRows.length >= 2 ? chartStrengthRows : normalizedStrengthRows;
+                  const strengthDeltaKg =
+                    progressSeries.length >= 2
+                      ? Math.round(
+                          (progressSeries[progressSeries.length - 1].weightKg -
+                            progressSeries[0].weightKg) *
+                            10
+                        ) / 10
+                      : null;
+
+                  return (
+                    <section className="bg-[#141416] border border-white/[0.07] rounded-2xl p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-1.5">
+                          <TrendingUp className="h-4 w-4 text-[#DC2626]" />
+                          <span>Progreso de Fuerza</span>
+                        </h2>
+                        <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] p-0.5 text-[11px]">
+                          {[
+                            { id: 'semana', label: 'Semana' },
+                            { id: 'mes', label: 'Mes' },
+                            { id: 'todo', label: 'Todo' },
+                          ].map((opt) => (
+                            <button
+                              key={`str-rng-${opt.id}`}
+                              type="button"
+                              onClick={() => setStrengthRange(opt.id)}
+                              className={`rounded-full px-2.5 py-1 font-bold transition-all active:scale-95 cursor-pointer ${
+                                strengthRange === opt.id
+                                  ? 'bg-white text-zinc-950 shadow-xs'
+                                  : 'text-zinc-400 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {strengthExercisesList.length === 0 ? (
+                        <div className="rounded-2xl border border-dashed border-white/10 bg-zinc-950/60 p-4 text-center text-xs text-zinc-400 leading-relaxed">
+                          Aún no registras pesos. Toca &ldquo;+ Peso&rdquo; en cualquier ejercicio de tu rutina para ver tu progreso aquí.
+                        </div>
+                      ) : (
+                        <>
+                          <div>
+                            <label htmlFor="bh-strength-ex-select" className="sr-only">
+                              Seleccionar ejercicio para ver progreso de fuerza
+                            </label>
+                            <select
+                              id="bh-strength-ex-select"
+                              value={selectedStrengthExercise}
+                              onChange={(e) => setSelectedStrengthExercise(e.target.value)}
+                              className="w-full rounded-xl border border-white/12 bg-zinc-950 px-3 py-2 text-xs sm:text-sm font-bold text-white focus:border-[#DC2626] focus:outline-none cursor-pointer"
+                            >
+                              {strengthExercisesList.map((exItem) => (
+                                <option key={exItem.key} value={exItem.name}>
+                                  {exItem.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 text-center">
+                            <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-2 py-2">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                                Último
+                              </div>
+                              <div className="font-mono text-xs sm:text-sm font-black text-white mt-0.5 tabular-nums truncate">
+                                {latestDisplay}
+                              </div>
+                            </div>
+                            <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-2 py-2">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                                Récord (PR)
+                              </div>
+                              <div className="font-mono text-xs sm:text-sm font-black text-amber-200 mt-0.5 tabular-nums">
+                                {prVal !== null ? `${prVal} kg` : '—'}
+                              </div>
+                            </div>
+                            <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-2 py-2">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                                Progreso
+                              </div>
+                              <div
+                                className={`font-mono text-xs sm:text-sm font-black mt-0.5 tabular-nums ${
+                                  strengthDeltaKg === null
+                                    ? 'text-zinc-400'
+                                    : strengthDeltaKg > 0
+                                    ? 'text-emerald-300'
+                                    : strengthDeltaKg < 0
+                                    ? 'text-amber-300'
+                                    : 'text-zinc-200'
+                                }`}
+                              >
+                                {strengthDeltaKg === null
+                                  ? '—'
+                                  : `${strengthDeltaKg >= 0 ? `+${strengthDeltaKg}` : strengthDeltaKg} kg`}
+                              </div>
+                            </div>
+                          </div>
+
+                          {isLoadingStrengthHistory ? (
+                            <div className="h-32 rounded-2xl border border-zinc-800 bg-zinc-950 animate-pulse flex items-center justify-center text-xs text-zinc-500">
+                              Cargando historial...
+                            </div>
+                          ) : chartStrengthRows.length === 0 ? (
+                            <div className="rounded-2xl border border-white/[0.07] bg-zinc-950/75 p-4 text-center space-y-2">
+                              <p className="text-xs text-zinc-400">
+                                {normalizedStrengthRows.length > 0
+                                  ? 'Sin cargas registradas en este periodo.'
+                                  : 'Guarda otra sesión con peso para trazar la curva de progreso.'}
+                              </p>
+                              {normalizedStrengthRows.length > 0 && strengthRange !== 'todo' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setStrengthRange('todo')}
+                                  className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-[11px] font-bold text-white hover:bg-white/[0.12] cursor-pointer"
+                                >
+                                  Ver Todo
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <svg
+                              viewBox="0 0 320 118"
+                              className="w-full h-32 rounded-2xl border border-zinc-800 bg-zinc-950"
+                              role="img"
+                              aria-label={`Gráfica de progreso de fuerza para ${selectedStrengthExercise}`}
+                            >
+                              <defs>
+                                <linearGradient id="bhStrengthAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                                  <stop offset="0%" stopColor="#DC2626" stopOpacity="0.32" />
+                                  <stop offset="100%" stopColor="#DC2626" stopOpacity="0" />
+                                </linearGradient>
+                              </defs>
+                              {strengthCoords.guidesY.map((gy, gIdx) => (
+                                <line
+                                  key={`sg-${gIdx}`}
+                                  x1="14"
+                                  y1={gy}
+                                  x2="306"
+                                  y2={gy}
+                                  stroke="rgba(255,255,255,0.06)"
+                                  strokeDasharray="3 3"
+                                />
+                              ))}
+                              {strengthCoords.areaPointsStr && (
+                                <polygon
+                                  fill="url(#bhStrengthAreaGrad)"
+                                  points={strengthCoords.areaPointsStr}
+                                />
+                              )}
+                              {strengthCoords.dots.length > 1 && (
+                                <polyline
+                                  fill="none"
+                                  stroke="#DC2626"
+                                  strokeWidth="2.5"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  points={strengthCoords.pointsStr}
+                                />
+                              )}
+                              {strengthCoords.dots.map((dot, idx) => {
+                                const totalDots = strengthCoords.dots.length;
+                                const step = totalDots <= 5 ? 1 : Math.ceil((totalDots - 1) / 3);
+                                const showXLabel = idx === 0 || idx === totalDots - 1 || idx % step === 0;
+                                const showValLabel = totalDots <= 8 || idx === 0 || idx === totalDots - 1 || idx % 2 === 0;
+                                return (
+                                  <g key={`sd-${dot.fecha}-${idx}`}>
+                                    <circle cx={dot.x} cy={dot.y} r="3.8" fill="#DC2626" stroke="#18181B" strokeWidth="1.2" />
+                                    {showValLabel && (
+                                      <text
+                                        x={dot.x}
+                                        y={Math.max(11, dot.y - 7)}
+                                        textAnchor="middle"
+                                        fontSize="9.5"
+                                        fontWeight="800"
+                                        fill="#F4F4F5"
+                                        fontFamily="ui-monospace, monospace"
+                                      >
+                                        {dot.value}
+                                      </text>
+                                    )}
+                                    {showXLabel && (
+                                      <text
+                                        x={dot.x}
+                                        y={112}
+                                        textAnchor="middle"
+                                        fontSize="8.5"
+                                        fontWeight="600"
+                                        fill="#A1A1AA"
+                                        fontFamily="Inter, system-ui, sans-serif"
+                                      >
+                                        {dot.shortDate}
+                                      </text>
+                                    )}
+                                  </g>
+                                );
+                              })}
+                            </svg>
+                          )}
+                        </>
+                      )}
+                    </section>
+                  );
+                })()}
 
                 {weeklySummary && (
                   <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
