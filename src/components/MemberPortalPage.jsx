@@ -1859,6 +1859,7 @@ export default function MemberPortalPage({
   completedExercisesRef.current = completedExercises;
   const [localRoutineCompletedToday, setLocalRoutineCompletedToday] = useState(false);
   const [completedDayKeysToday, setCompletedDayKeysToday] = useState([]);
+  const [reopenedDayKeysToday, setReopenedDayKeysToday] = useState([]);
   const [isCompletingRoutine, setIsCompletingRoutine] = useState(false);
   const [routineCompleteMessage, setRoutineCompleteMessage] = useState('');
   const [qrSubTab, setQrSubTab] = useState('escanear'); // 'escanear' | 'pase'
@@ -5585,6 +5586,9 @@ export default function MemberPortalPage({
         stopRestTimer();
         setSessionStartedAt(null);
         setOwnRoutineMode(false);
+        setReopenedDayKeysToday((prev) =>
+          (prev || []).filter((k) => String(k || '').trim() !== targetDayKey)
+        );
         setLocalRoutineCompletedToday(true);
         setExternalWorkoutMsg(extRes?.message || 'Entreno con rutina propia guardado hoy.');
         setRoutineCompleteMessage('✓ Rutina propia finalizada hoy');
@@ -5685,6 +5689,9 @@ export default function MemberPortalPage({
       }
       stopRestTimer();
       setSessionStartedAt(null);
+      setReopenedDayKeysToday((prev) =>
+        (prev || []).filter((k) => String(k || '').trim() !== targetDayKey)
+      );
       setCompletedDayKeysToday(nextCompletedDayKeys);
       setLocalRoutineCompletedToday(true);
       setRoutineCompleteMessage('✓ Entrenamiento de hoy finalizado');
@@ -5700,6 +5707,66 @@ export default function MemberPortalPage({
       }
     } finally {
       setIsCompletingRoutine(false);
+    }
+  };
+
+  const handleReopenDailySession = (dayKey) => {
+    const cleanKey = String(dayKey || todayKey || '').trim();
+    const nextKeys = (completedDayKeysToday || []).filter(
+      (k) => String(k || '').trim() !== cleanKey
+    );
+    setCompletedDayKeysToday(nextKeys);
+    if (cleanKey) {
+      setReopenedDayKeysToday((prev) =>
+        Array.from(new Set([...(prev || []), cleanKey].filter(Boolean)))
+      );
+    }
+    if (nextKeys.length === 0) {
+      setLocalRoutineCompletedToday(false);
+    }
+    setRoutineCompleteMessage('');
+    try {
+      if (typeof window !== 'undefined' && window.localStorage && member?.id) {
+        if (nextKeys.length > 0) {
+          window.localStorage.setItem(
+            `gymflow_portal_routine_done_keys_${member.id}_${todayISO}`,
+            JSON.stringify(nextKeys)
+          );
+        } else {
+          window.localStorage.removeItem(`${BH_WORKOUT_DONE_PREFIX}${member.id}_${todayISO}`);
+          window.localStorage.removeItem(`gymflow_portal_routine_done_${member.id}_${todayISO}`);
+          window.localStorage.removeItem(
+            `gymflow_portal_routine_done_keys_${member.id}_${todayISO}`
+          );
+        }
+      }
+    } catch {
+      // ignore
+    }
+    const baseRoutine = rawMember?.routine ?? member?.routine;
+    if (baseRoutine && typeof baseRoutine === 'object') {
+      const prevEntry = baseRoutine?.completedDays?.[todayISO];
+      if (prevEntry && typeof prevEntry === 'object') {
+        const filteredCloudKeys = (
+          Array.isArray(prevEntry.completedDayKeys) ? prevEntry.completedDayKeys : []
+        ).filter((k) => String(k || '').trim() !== cleanKey);
+        const nextRoutine = {
+          ...baseRoutine,
+          completedDays: {
+            ...(baseRoutine.completedDays || {}),
+            [todayISO]: {
+              ...prevEntry,
+              completedDayKeys: filteredCloudKeys,
+              ...(filteredCloudKeys.length === 0 ? { status: 'reopened', dayKey: '' } : {}),
+            },
+          },
+        };
+        const nextMember = sanitizeMemberForClientPortal({
+          ...(rawMember || member),
+          routine: nextRoutine,
+        });
+        setRemoteMember(nextMember);
+      }
     }
   };
 
@@ -5864,15 +5931,22 @@ export default function MemberPortalPage({
     null;
   const activeDayKey = activeDayPlan?.dayKey || '';
   const isViewingToday = Boolean(activeDayPlan);
+  const isDayExplicitlyReopened = Boolean(
+    activeDayKey &&
+      reopenedDayKeysToday.includes(activeDayKey) &&
+      !completedDayKeysToday.includes(activeDayKey)
+  );
   const legacyRoutineCompletedToday =
     localRoutineCompletedToday ||
     member?.routine?.completedDays?.[todayISO]?.status === 'completed';
-  const isTodayRoutineCompleted = isRoutineDayCompletedForToday({
-    activeDayKey,
-    todayKey,
-    completedDayKeysToday,
-    legacyCompletedToday: legacyRoutineCompletedToday,
-  });
+  const isTodayRoutineCompleted =
+    !isDayExplicitlyReopened &&
+    isRoutineDayCompletedForToday({
+      activeDayKey,
+      todayKey,
+      completedDayKeysToday,
+      legacyCompletedToday: legacyRoutineCompletedToday,
+    });
   const baseActiveExercises = activeDayPlan?.exercises ?? [];
   const activeExercises =
     activeDayPlan?.dayKey && Array.isArray(swappedDayExercises[activeDayPlan.dayKey])
@@ -9949,14 +10023,15 @@ export default function MemberPortalPage({
                         const hasExternalWorkoutDone =
                           member?.routine?.completedDays?.[todayISO]?.status === 'external';
                         const isRoutineDone =
-                          Boolean(isTodayRoutineCompleted) ||
-                          hasExternalWorkoutDone ||
-                          isRoutineDayCompletedForToday({
-                            activeDayKey,
-                            todayKey,
-                            completedDayKeysToday,
-                            legacyCompletedToday: hasLegacyWorkoutToday,
-                          });
+                          !isDayExplicitlyReopened &&
+                          (Boolean(isTodayRoutineCompleted) ||
+                            hasExternalWorkoutDone ||
+                            isRoutineDayCompletedForToday({
+                              activeDayKey,
+                              todayKey,
+                              completedDayKeysToday,
+                              legacyCompletedToday: hasLegacyWorkoutToday,
+                            }));
                         const canFinishRoutine =
                           (doneCount >= 1 || ownRoutineMode) && !isCompletingRoutine && !isRoutineDone;
                         const canSubmitWorkoutPhoto =
@@ -9978,9 +10053,18 @@ export default function MemberPortalPage({
                             />
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                               {isRoutineDone ? (
-                                <div className="w-full rounded-full border border-emerald-500/35 bg-emerald-500/12 py-3 px-4 text-center text-xs sm:text-sm font-semibold text-emerald-200 inline-flex items-center justify-center gap-2">
-                                  <Check className="h-4 w-4 shrink-0" />
-                                  <span>Rutina finalizada hoy</span>
+                                <div className="space-y-1.5 text-center">
+                                  <div className="w-full rounded-full border border-emerald-500/35 bg-emerald-500/12 py-3 px-4 text-center text-xs sm:text-sm font-semibold text-emerald-200 inline-flex items-center justify-center gap-2">
+                                    <Check className="h-4 w-4 shrink-0" />
+                                    <span>Rutina finalizada hoy</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReopenDailySession(activeDayKey)}
+                                    className="text-[11px] font-semibold text-zinc-400 hover:text-white underline underline-offset-2 transition cursor-pointer"
+                                  >
+                                    ¿Te faltó algún ejercicio? Reabrir sesión
+                                  </button>
                                 </div>
                               ) : (
                                 <button
@@ -9988,6 +10072,13 @@ export default function MemberPortalPage({
                                   disabled={!canFinishRoutine}
                                   onClick={() => {
                                     if (!canFinishRoutine) return;
+                                    if (!ownRoutineMode && doneCount < activeExercises.length) {
+                                      const missingCount = activeExercises.length - doneCount;
+                                      const confirmed = window.confirm(
+                                        `Te falta(n) ${missingCount} ejercicio(s) por completar. ¿Seguro que quieres finalizar tu rutina de hoy?`
+                                      );
+                                      if (!confirmed) return;
+                                    }
                                     handleFinishDailyRoutine(activeDayPlan);
                                   }}
                                   className={`w-full rounded-full py-3.5 px-4 text-sm font-semibold transition inline-flex items-center justify-center gap-2 ${
@@ -11845,9 +11936,11 @@ export default function MemberPortalPage({
             {/* Cabecera Editorial Centrada del Miembro (estilo Nike) */}
             {(() => {
               const rawJoinDate = String(
-                member?.fechaInicioGym || member?.createdAt || ''
+                member?.fechaInicioGym || member?.createdAt || member?.created_at || ''
               ).slice(0, 10);
-              const joinYear = /^\d{4}/.test(rawJoinDate) ? rawJoinDate.slice(0, 4) : '';
+              const joinYear = /^\d{4}/.test(rawJoinDate)
+                ? rawJoinDate.slice(0, 4)
+                : todayISO.slice(0, 4);
               return (
                 <section
                   className={`rounded-3xl border px-5 py-6 text-center space-y-4 ${
@@ -11921,8 +12014,7 @@ export default function MemberPortalPage({
                     </h1>
 
                     <p className="mt-1 text-xs text-zinc-400">
-                      <span className="font-mono text-zinc-300">{memberDisplayCodeLine}</span>
-                      {joinYear ? ` · Miembro desde ${joinYear}` : ''}
+                      Miembro desde {joinYear}
                     </p>
 
                     <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
