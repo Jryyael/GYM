@@ -2281,6 +2281,8 @@ export default function MemberPortalPage({
   const [customWeekSchedule, setCustomWeekSchedule] = useState({});
   const [useCustomWeek, setUseCustomWeek] = useState(false);
   const [editingWeekDayKey, setEditingWeekDayKey] = useState(null);
+  const [todayOverrideWorkout, setTodayOverrideWorkout] = useState(null);
+  const [todaySwapModalOpen, setTodaySwapModalOpen] = useState(false);
   const [pushUiState, setPushUiState] = useState({
     supported: false,
     isIosSafariPrompt: false,
@@ -2955,6 +2957,30 @@ export default function MemberPortalPage({
     member?.routine?.customWeekSchedule,
     member?.routine?.useCustomWeek,
   ]);
+
+  useEffect(() => {
+    if (!member?.id || !todayISO) {
+      setTodayOverrideWorkout(null);
+      return;
+    }
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(
+          `bh_today_workout_override_${member.id}_${todayISO}`
+        );
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.dateISO === todayISO) {
+            setTodayOverrideWorkout(parsed);
+            return;
+          }
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setTodayOverrideWorkout(null);
+  }, [member?.id, todayISO]);
 
   const workoutProgressStatus = useMemo(
     () =>
@@ -6331,10 +6357,44 @@ export default function MemberPortalPage({
         existsIdx >= 0
           ? customTemplates.map((t, idx) => (idx === existsIdx ? nextItem : t))
           : [nextItem, ...customTemplates];
-      await persistCustomTemplates(nextList);
+      const assignDayKey = templateModalState.assignToWeekDayKey || '';
+      if (assignDayKey) {
+        const nextSched = {
+          ...(customWeekSchedule || {}),
+          [assignDayKey]: nextItem.id,
+        };
+        await persistRoutinePreferences({
+          nextTemplates: nextList,
+          nextSchedule: nextSched,
+        });
+      } else {
+        await persistCustomTemplates(nextList);
+      }
       setTemplateModalState(null);
     } finally {
       setIsSavingTemplate(false);
+    }
+  };
+
+  const applyTodayOverrideWorkout = (nextOverride) => {
+    const cleanOverride =
+      nextOverride && typeof nextOverride === 'object'
+        ? { ...nextOverride, dateISO: todayISO }
+        : null;
+    setTodayOverrideWorkout(cleanOverride);
+    if (member?.id && todayISO) {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          const storageKey = `bh_today_workout_override_${member.id}_${todayISO}`;
+          if (cleanOverride) {
+            window.localStorage.setItem(storageKey, JSON.stringify(cleanOverride));
+          } else {
+            window.localStorage.removeItem(storageKey);
+          }
+        }
+      } catch {
+        // ignore storage quota errors
+      }
     }
   };
 
@@ -6660,6 +6720,56 @@ export default function MemberPortalPage({
       )
   );
   const routineBottomPadClass = isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-28';
+  const todayOverrideResolvedDay = (() => {
+    if (!todayOverrideWorkout || todayOverrideWorkout.dateISO !== todayISO) return null;
+    if (todayOverrideWorkout.kind === 'template') {
+      const tplMatch =
+        customTemplates.find((t) => String(t.id) === String(todayOverrideWorkout.sourceId)) ||
+        readyGymTemplates.find((t) => String(t.id) === String(todayOverrideWorkout.sourceId)) ||
+        null;
+      const resolvedExercises = Array.isArray(tplMatch?.exercises)
+        ? tplMatch.exercises
+        : Array.isArray(todayOverrideWorkout.exercises)
+        ? todayOverrideWorkout.exercises
+        : [];
+      const titleName =
+        tplMatch?.name || todayOverrideWorkout.focusLabel || todayOverrideWorkout.label || 'Entreno de hoy';
+      return {
+        dayKey: `ovr-${todayISO}-tpl-${todayOverrideWorkout.sourceId || 'custom'}`,
+        dayLabel: todayOverrideWorkout.label || titleName,
+        focusLabel: titleName,
+        templateName: titleName,
+        overrideLabel: titleName,
+        isTodayOverride: true,
+        isCustomTemplate: true,
+        exercises: resolvedExercises,
+      };
+    }
+    const dayMatch =
+      monthlyDays.find((d) => String(d.dayKey) === String(todayOverrideWorkout.sourceId)) || null;
+    const resolvedExercises = Array.isArray(dayMatch?.exercises)
+      ? dayMatch.exercises
+      : Array.isArray(todayOverrideWorkout.exercises)
+      ? todayOverrideWorkout.exercises
+      : [];
+    return {
+      ...(dayMatch || {}),
+      dayKey: `ovr-${todayISO}-day-${todayOverrideWorkout.sourceId || 'alt'}`,
+      dayLabel: dayMatch?.dayLabel || todayOverrideWorkout.label || 'Entreno de hoy',
+      focusLabel:
+        dayMatch?.focusLabel || todayOverrideWorkout.focusLabel || todayOverrideWorkout.label || 'Entreno de hoy',
+      overrideLabel:
+        dayMatch?.focusLabel ||
+        dayMatch?.dayLabel ||
+        todayOverrideWorkout.focusLabel ||
+        todayOverrideWorkout.label ||
+        'Entreno alterno',
+      isTodayOverride: true,
+      isCustomTemplate: Boolean(todayOverrideWorkout.isCustomTemplate),
+      exercises: resolvedExercises,
+    };
+  })();
+
   const activeDayPlan = activeCustomTemplate
     ? {
         dayKey: `tpl-${activeCustomTemplate.id}`,
@@ -6670,7 +6780,7 @@ export default function MemberPortalPage({
           ? activeCustomTemplate.exercises
           : [],
       }
-    : customWeekResolvedDay || selectedPlanDay;
+    : todayOverrideResolvedDay || customWeekResolvedDay || selectedPlanDay;
   const activeDayKey = activeDayPlan?.dayKey || '';
   const isViewingToday = Boolean(activeDayPlan);
   const isDayExplicitlyReopened = Boolean(
@@ -9476,7 +9586,9 @@ export default function MemberPortalPage({
                   {useCustomWeek
                     ? CUSTOM_WEEK_DAYS.map((wd) => {
                         const active =
-                          !activeCustomTemplate && activeCustomWeekShortKey === wd.key;
+                          !activeCustomTemplate &&
+                          !activeDayPlan?.isTodayOverride &&
+                          activeCustomWeekShortKey === wd.key;
                         const hasAssigned =
                           Boolean(customWeekSchedule?.[wd.key]) &&
                           customWeekSchedule[wd.key] !== 'rest';
@@ -9486,6 +9598,7 @@ export default function MemberPortalPage({
                             type="button"
                             onClick={() => {
                               setActiveCustomTemplateId('');
+                              applyTodayOverrideWorkout(null);
                               userPickedDayRef.current = true;
                               setSelectedDayKey(wd.key);
                             }}
@@ -9506,7 +9619,10 @@ export default function MemberPortalPage({
                         );
                       })
                     : monthlyDays.map((d) => {
-                        const active = !activeCustomTemplate && d.dayKey === activeDayPlan?.dayKey;
+                        const active =
+                          !activeCustomTemplate &&
+                          !activeDayPlan?.isTodayOverride &&
+                          d.dayKey === activeDayPlan?.dayKey;
                         const { shortLabel } = formatRoutineDayPillLabels(d);
                         const ultraShort =
                           shortLabel === 'Lun'
@@ -9530,6 +9646,7 @@ export default function MemberPortalPage({
                             type="button"
                             onClick={() => {
                               setActiveCustomTemplateId('');
+                              applyTodayOverrideWorkout(null);
                               userPickedDayRef.current = true;
                               setSelectedDayKey(d.dayKey);
                             }}
@@ -9774,6 +9891,8 @@ export default function MemberPortalPage({
                       : 'ENTRENAMIENTO DE HOY';
                     const planTitleDisplay = activeCustomTemplate
                       ? activeCustomTemplate.name
+                      : activeDayPlan?.isTodayOverride
+                      ? activeDayPlan?.overrideLabel || activeDayPlan?.templateName || 'Entreno alterno'
                       : activeDayPlan?.fromCustomWeek
                       ? activeDayPlan?.templateName || 'Mi Semana'
                       : personalCoachRoutine
@@ -9878,30 +9997,41 @@ export default function MemberPortalPage({
 
                           <div className="relative space-y-2">
                             <div className="flex flex-col items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveCustomTemplateId('');
-                                  persistRoutinePreferences({ nextUseCustomWeek: !useCustomWeek });
-                                }}
-                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] transition active:scale-95 cursor-pointer ${
-                                  useCustomWeek
-                                    ? 'border-sky-400/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20'
-                                    : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
-                                }`}
-                              >
-                                <span
-                                  aria-hidden="true"
-                                  className={`h-1.5 w-1.5 rounded-full ${
-                                    useCustomWeek ? 'bg-sky-400' : 'bg-red-500'
+                              {activeDayPlan?.isTodayOverride ? (
+                                <button
+                                  type="button"
+                                  onClick={() => applyTodayOverrideWorkout(null)}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-amber-500/15 px-3 py-0.5 text-[10px] font-black uppercase tracking-[0.12em] text-amber-200 hover:bg-amber-500/25 transition active:scale-95 cursor-pointer"
+                                >
+                                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                                  <span>Cambiado por hoy · Restaurar</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveCustomTemplateId('');
+                                    persistRoutinePreferences({ nextUseCustomWeek: !useCustomWeek });
+                                  }}
+                                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] transition active:scale-95 cursor-pointer ${
+                                    useCustomWeek
+                                      ? 'border-sky-400/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20'
+                                      : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
                                   }`}
-                                />
-                                <span>
-                                  {useCustomWeek
-                                    ? 'MI SEMANA · Cambiar a Plan del Coach'
-                                    : 'PLAN DEL COACH · Usar Mi Semana'}
-                                </span>
-                              </button>
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className={`h-1.5 w-1.5 rounded-full ${
+                                      useCustomWeek ? 'bg-sky-400' : 'bg-red-500'
+                                    }`}
+                                  />
+                                  <span>
+                                    {useCustomWeek
+                                      ? 'MI SEMANA · Cambiar a Plan del Coach'
+                                      : 'PLAN DEL COACH · Usar Mi Semana'}
+                                  </span>
+                                </button>
+                              )}
                               <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400 truncate max-w-full">
                                 {planTitleDisplay} · {completedWorkoutsCount}{' '}
                                 {completedWorkoutsCount === 1 ? 'entreno' : 'entrenos'}
@@ -9988,21 +10118,139 @@ export default function MemberPortalPage({
                             </div>
                           )}
 
-                          {activeExercises.length > 0 && (
+                          <div className="relative space-y-2">
+                            {activeExercises.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRequestStartWorkout(currentStartTarget)}
+                                className="relative w-full rounded-full bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] py-3.5 px-5 text-sm font-black tracking-tight transition shadow-[0_0_24px_rgba(255,255,255,0.2)] inline-flex items-center justify-center gap-2 cursor-pointer"
+                              >
+                                <Play className="h-4 w-4 fill-current shrink-0" />
+                                <span>
+                                  {isSameActiveSession
+                                    ? 'Reanudar entrenamiento'
+                                    : 'Empezar entrenamiento'}
+                                </span>
+                              </button>
+                            )}
+
                             <button
                               type="button"
-                              onClick={() => handleRequestStartWorkout(currentStartTarget)}
-                              className="relative w-full rounded-full bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] py-3.5 px-5 text-sm font-black tracking-tight transition shadow-[0_0_24px_rgba(255,255,255,0.2)] inline-flex items-center justify-center gap-2 cursor-pointer"
+                              onClick={() => setTodaySwapModalOpen(true)}
+                              className="w-full rounded-full border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] py-2 px-4 text-[11px] font-bold text-zinc-200 hover:text-white transition inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
                             >
-                              <Play className="h-4 w-4 fill-current shrink-0" />
+                              <span>⇄ Cambiar entreno de hoy</span>
+                            </button>
+                          </div>
+                        </section>
+
+                        {/* Botón Verde Futurista "Ya entrené con mi propia rutina" arriba de Tips · Coach · Plan */}
+                        <div className="space-y-2">
+                          <input
+                            id="bh-preview-wall-photo-input"
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (file) handleDirectWorkoutPhotoSelect(file);
+                            }}
+                          />
+                          {hasExternalWorkoutToday ? (
+                            <div className="w-full rounded-2xl border border-emerald-500/40 bg-emerald-500/15 py-2.5 px-4 text-xs font-bold text-emerald-300 inline-flex items-center justify-center gap-1.5">
+                              <span>✓ Entrenamiento registrado hoy</span>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isCompletingRoutine || isUploadingWorkoutPhoto}
+                              aria-pressed={ownRoutineMode}
+                              onClick={() => {
+                                if (!hasCheckinToday) {
+                                  setOwnRoutineMode(false);
+                                  setExternalWorkoutMsg(
+                                    'Registra tu huella en recepción para poder contar tu racha de hoy.'
+                                  );
+                                  return;
+                                }
+                                setExternalWorkoutMsg('');
+                                setOwnRoutineMode((prev) => !prev);
+                              }}
+                              className={`w-full rounded-2xl py-2.5 px-4 text-xs font-bold disabled:opacity-50 transition cursor-pointer inline-flex items-center justify-center gap-1.5 active:scale-[0.99] ${
+                                ownRoutineMode
+                                  ? 'bg-emerald-500/25 border border-emerald-400/60 text-emerald-200 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
+                                  : 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                              }`}
+                            >
                               <span>
-                                {isSameActiveSession
-                                  ? 'Reanudar entrenamiento'
-                                  : 'Empezar entrenamiento'}
+                                {ownRoutineMode
+                                  ? '✓ Modo rutina propia activo (toca para desactivar)'
+                                  : '✓ Ya entrené con mi propia rutina'}
                               </span>
                             </button>
                           )}
-                        </section>
+
+                          {externalWorkoutMsg && (
+                            <p className="text-center text-[11px] font-semibold text-amber-200">
+                              {externalWorkoutMsg}
+                            </p>
+                          )}
+
+                          {(ownRoutineMode || isPreviewRoutineDone) && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
+                              {isPreviewRoutineDone ? (
+                                <div className="space-y-1.5 text-center">
+                                  <div className="w-full rounded-2xl border border-emerald-500/40 bg-emerald-500/15 py-2.5 px-4 text-center text-xs sm:text-sm font-semibold text-emerald-200 inline-flex items-center justify-center gap-2">
+                                    <Check className="h-4 w-4 shrink-0" />
+                                    <span>Rutina finalizada hoy</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReopenDailySession(activeDayKey)}
+                                    className="text-[11px] font-semibold text-zinc-400 hover:text-white underline underline-offset-2 transition cursor-pointer"
+                                  >
+                                    ¿Te faltó algún ejercicio? Reabrir sesión
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isCompletingRoutine}
+                                  onClick={() => handleFinishDailyRoutine(activeDayPlan)}
+                                  className="w-full rounded-2xl py-3 px-4 text-xs sm:text-sm font-black bg-white text-zinc-950 hover:bg-zinc-200 cursor-pointer shadow-lg transition inline-flex items-center justify-center gap-2"
+                                >
+                                  <Check className="h-4 w-4 shrink-0" />
+                                  <span>
+                                    {isCompletingRoutine ? 'Guardando rutina...' : 'Finalizar rutina'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {hasPostedToday ? (
+                                <div className="w-full rounded-2xl border border-[#DC2626]/45 bg-[#DC2626]/15 py-2.5 px-4 text-center text-xs sm:text-sm font-semibold text-red-100 inline-flex items-center justify-center gap-2">
+                                  <Camera className="h-4 w-4 shrink-0" />
+                                  <span>¡Foto publicada en el Muro!</span>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isCompletingRoutine || isUploadingWorkoutPhoto}
+                                  onClick={() => document.getElementById('bh-preview-wall-photo-input')?.click()}
+                                  className="w-full rounded-2xl border border-white/15 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.08] py-3 px-4 text-xs sm:text-sm font-semibold transition inline-flex items-center justify-center gap-2 cursor-pointer"
+                                >
+                                  <Camera className="h-4 w-4 shrink-0" />
+                                  <span>
+                                    {isUploadingWorkoutPhoto
+                                      ? 'Subiendo foto...'
+                                      : 'Subir foto al Muro (Opcional)'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
 
                         {/* Barra de 3 acciones de cristal debajo de la Hero Card */}
                         <div className="space-y-2">
@@ -10078,6 +10326,7 @@ export default function MemberPortalPage({
                                   type="button"
                                   onClick={() => {
                                     setActiveCustomTemplateId('');
+                                    applyTodayOverrideWorkout(null);
                                     setSelectedDayKey(monthlyDays[0].dayKey);
                                   }}
                                   className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-4 py-2 text-xs font-bold text-white hover:bg-white/[0.1] cursor-pointer"
@@ -10128,7 +10377,7 @@ export default function MemberPortalPage({
                                         </div>
                                       </div>
                                     </button>
-                                    {!activeCustomTemplate && (
+                                    {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
                                       <button
                                         type="button"
                                         aria-label={`Reemplazar ${exName}`}
@@ -10163,101 +10412,6 @@ export default function MemberPortalPage({
                             )}
                           </div>
                         )}
-
-                        {/* Rutina propia + Finalizar / Subir foto desde vista previa */}
-                        <div className="space-y-2.5 pt-1">
-                          {(ownRoutineMode || isPreviewRoutineDone) && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                              {isPreviewRoutineDone ? (
-                                <div className="space-y-1.5 text-center">
-                                  <div className="w-full rounded-full border border-emerald-500/35 bg-emerald-500/12 py-3 px-4 text-center text-xs sm:text-sm font-semibold text-emerald-200 inline-flex items-center justify-center gap-2">
-                                    <Check className="h-4 w-4 shrink-0" />
-                                    <span>Rutina finalizada hoy</span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleReopenDailySession(activeDayKey)}
-                                    className="text-[11px] font-semibold text-zinc-400 hover:text-white underline underline-offset-2 transition cursor-pointer"
-                                  >
-                                    ¿Te faltó algún ejercicio? Reabrir sesión
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={isCompletingRoutine}
-                                  onClick={() => handleFinishDailyRoutine(activeDayPlan)}
-                                  className="w-full rounded-full py-3.5 px-4 text-sm font-semibold bg-white text-zinc-950 hover:bg-zinc-200 cursor-pointer shadow-lg transition inline-flex items-center justify-center gap-2"
-                                >
-                                  <Check className="h-4 w-4 shrink-0" />
-                                  <span>
-                                    {isCompletingRoutine ? 'Guardando rutina...' : 'Finalizar rutina'}
-                                  </span>
-                                </button>
-                              )}
-
-                              {hasPostedToday ? (
-                                <div className="w-full rounded-full border border-[#DC2626]/45 bg-[#DC2626]/15 py-3 px-4 text-center text-xs sm:text-sm font-semibold text-red-100 inline-flex items-center justify-center gap-2">
-                                  <Camera className="h-4 w-4 shrink-0" />
-                                  <span>¡Foto publicada en el Muro!</span>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={isCompletingRoutine || isUploadingWorkoutPhoto}
-                                  onClick={() => directWorkoutPhotoInputRef.current?.click()}
-                                  className="w-full rounded-full border border-white/15 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.08] py-3.5 px-4 text-xs sm:text-sm font-semibold transition inline-flex items-center justify-center gap-2 cursor-pointer"
-                                >
-                                  <Camera className="h-4 w-4 shrink-0" />
-                                  <span>
-                                    {isUploadingWorkoutPhoto
-                                      ? 'Subiendo foto...'
-                                      : 'Subir foto al Muro (Opcional)'}
-                                  </span>
-                                </button>
-                              )}
-                            </div>
-                          )}
-
-                          {hasExternalWorkoutToday ? (
-                            <div className="w-full rounded-full border border-emerald-500/35 bg-emerald-500/12 py-2.5 px-4 text-xs font-bold text-emerald-200 inline-flex items-center justify-center gap-1.5">
-                              <span>✓ Entrenamiento registrado hoy</span>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isCompletingRoutine || isUploadingWorkoutPhoto}
-                              aria-pressed={ownRoutineMode}
-                              onClick={() => {
-                                if (!hasCheckinToday) {
-                                  setOwnRoutineMode(false);
-                                  setExternalWorkoutMsg(
-                                    'Registra tu huella en recepción para poder contar tu racha de hoy.'
-                                  );
-                                  return;
-                                }
-                                setExternalWorkoutMsg('');
-                                setOwnRoutineMode((prev) => !prev);
-                              }}
-                              className={`w-full rounded-full border py-2.5 px-4 text-xs font-semibold disabled:opacity-50 transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
-                                ownRoutineMode
-                                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/20'
-                                  : 'border-white/12 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07] hover:text-white'
-                              }`}
-                            >
-                              <span>
-                                {ownRoutineMode
-                                  ? '✓ Modo rutina propia activo (toca para desactivar)'
-                                  : '✓ Ya entrené con mi propia rutina'}
-                              </span>
-                            </button>
-                          )}
-                          {externalWorkoutMsg && (
-                            <p className="text-center text-[11px] font-semibold text-amber-200">
-                              {externalWorkoutMsg}
-                            </p>
-                          )}
-                        </div>
                       </div>
                     );
                   })() : (
@@ -11479,7 +11633,13 @@ export default function MemberPortalPage({
                         <div className="min-w-0 truncate text-zinc-300">
                           <span className="font-bold text-white">{summaryDayMeta.label}:</span>{' '}
                           <span className={summaryAssignedTpl ? 'text-zinc-200 font-semibold' : 'text-zinc-500'}>
-                            {summaryAssignedTpl ? summaryAssignedTpl.name : 'Descanso'}
+                            {summaryAssignedTpl
+                              ? `${summaryAssignedTpl.name} (${
+                                  Array.isArray(summaryAssignedTpl.exercises)
+                                    ? summaryAssignedTpl.exercises.length
+                                    : 0
+                                } ej.)`
+                              : 'Descanso'}
                           </span>
                         </div>
                         <button
@@ -11491,48 +11651,175 @@ export default function MemberPortalPage({
                           }
                           className="shrink-0 text-[11px] font-bold text-[#EF4444] hover:text-red-300 cursor-pointer"
                         >
-                          {editingWeekDayKey === summaryDayMeta.key ? '[Cerrar]' : '[Cambiar]'}
+                          {editingWeekDayKey === summaryDayMeta.key ? '[Cerrar]' : '[Editar día]'}
                         </button>
                       </div>
 
-                      {/* Selector rápido inline de 1 toque */}
+                      {/* Panel editor completo por día al tocar cualquier día */}
                       {editingWeekDayKey && (() => {
                         const currentAssigned = customWeekSchedule?.[summaryDayMeta.key] || null;
+                        const assignedExercises = Array.isArray(summaryAssignedTpl?.exercises)
+                          ? summaryAssignedTpl.exercises
+                          : [];
+                        const matchedCustomOwner = summaryAssignedTpl
+                          ? customTemplates.find(
+                              (t) => String(t.id) === String(summaryAssignedTpl.id)
+                            ) || null
+                          : null;
+
                         const selectWeekOption = (val) => {
                           const nextSched = {
                             ...(customWeekSchedule || {}),
                             [summaryDayMeta.key]: val,
                           };
                           persistRoutinePreferences({ nextSchedule: nextSched });
-                          setEditingWeekDayKey('');
                         };
-                        return (
-                          <div className="rounded-2xl border border-white/12 bg-[#07070A] p-2.5 space-y-2 max-h-60 overflow-y-auto animate-bh-pop">
-                            <button
-                              type="button"
-                              onClick={() => selectWeekOption('rest')}
-                              className={`w-full rounded-xl border px-3 py-2 text-left text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                                !currentAssigned || currentAssigned === 'rest'
-                                  ? 'border-white/30 bg-white/10 text-white'
-                                  : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
-                              }`}
-                            >
-                              <span>Descanso</span>
-                              {(!currentAssigned || currentAssigned === 'rest') && (
-                                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              )}
-                            </button>
 
-                            {customTemplates.length > 0 && (
+                        const openCreateOrEditDayExercises = () => {
+                          if (matchedCustomOwner) {
+                            setTemplateModalState({
+                              mode: 'edit',
+                              id: matchedCustomOwner.id,
+                              name: matchedCustomOwner.name || `Rutina ${summaryDayMeta.label}`,
+                              searchQuery: '',
+                              muscleFilter: 'Todos',
+                              assignToWeekDayKey: summaryDayMeta.key,
+                              exercises: assignedExercises.map((e, idx) => ({
+                                ...e,
+                                uid: e?.uid || `TPL-EX-${Date.now()}-${idx}`,
+                              })),
+                            });
+                          } else {
+                            setTemplateModalState({
+                              mode: 'create',
+                              id: '',
+                              name: summaryAssignedTpl
+                                ? `${summaryAssignedTpl.name} (${summaryDayMeta.label})`
+                                : `Rutina ${summaryDayMeta.label}`,
+                              searchQuery: '',
+                              muscleFilter: 'Todos',
+                              assignToWeekDayKey: summaryDayMeta.key,
+                              exercises: assignedExercises.map((e, idx) => ({
+                                ...e,
+                                uid: `TPL-EX-${Date.now()}-${idx}`,
+                              })),
+                            });
+                          }
+                        };
+
+                        return (
+                          <div className="rounded-2xl border border-white/12 bg-[#07070A] p-3 space-y-3 animate-bh-pop">
+                            {/* Cabecera y ejercicios programados actualmente para ese día */}
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                                    Programado para {summaryDayMeta.label}
+                                  </div>
+                                  <div className="text-xs font-black text-white truncate">
+                                    {summaryAssignedTpl ? summaryAssignedTpl.name : 'Descanso'}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingWeekDayKey('')}
+                                  className="text-[11px] font-semibold text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                                >
+                                  Listo
+                                </button>
+                              </div>
+
+                              {assignedExercises.length > 0 ? (
+                                <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] divide-y divide-white/[0.05] max-h-36 overflow-y-auto">
+                                  {assignedExercises.map((ex, eIdx) => (
+                                    <div
+                                      key={ex?.uid || `day-ex-${eIdx}`}
+                                      className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                                    >
+                                      <span className="text-zinc-200 font-semibold truncate">
+                                        <span className="font-mono text-zinc-500 mr-1.5">
+                                          {eIdx + 1}.
+                                        </span>
+                                        {ex?.name || ex?.ejercicio || `Ejercicio ${eIdx + 1}`}
+                                      </span>
+                                      <span className="font-mono text-[10px] text-zinc-400 shrink-0">
+                                        {Math.max(1, Number(ex?.series ?? 4) || 4)}×{ex?.reps || '10–12'}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[11px] text-zinc-400">
+                                  Descanso · Elige una plantilla abajo o crea ejercicios propios para este día.
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Acción 1 y Acción 3: Crear/Editar ejercicios + Marcar Descanso */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={openCreateOrEditDayExercises}
+                                className="w-full rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 px-3 py-2 text-xs font-black transition active:scale-[0.99] cursor-pointer inline-flex items-center justify-center gap-1.5"
+                              >
+                                <span>✎ Crear / Editar ejercicios de este día</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => selectWeekOption('rest')}
+                                className={`w-full rounded-xl border px-3 py-2 text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                                  !currentAssigned || currentAssigned === 'rest'
+                                    ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                                    : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
+                                }`}
+                              >
+                                <Shield className="h-3.5 w-3.5 shrink-0" />
+                                <span>Marcar como Descanso</span>
+                              </button>
+                            </div>
+
+                            {/* Acción 2: Elegir una plantilla existente */}
+                            <div className="space-y-2 max-h-52 overflow-y-auto pr-0.5 pt-1 border-t border-white/[0.07]">
+                              {customTemplates.length > 0 && (
+                                <div className="space-y-1">
+                                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1">
+                                    Elegir de Mis plantillas
+                                  </div>
+                                  {customTemplates.map((tpl) => {
+                                    const isSel = String(currentAssigned) === String(tpl.id);
+                                    return (
+                                      <button
+                                        key={`pick-custom-${tpl.id}`}
+                                        type="button"
+                                        onClick={() => selectWeekOption(tpl.id)}
+                                        className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
+                                          isSel
+                                            ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-white font-bold'
+                                            : 'border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07] font-semibold'
+                                        }`}
+                                      >
+                                        <span className="truncate">{tpl.name}</span>
+                                        <span className="shrink-0 text-[10px] text-zinc-400 inline-flex items-center gap-1">
+                                          <span>
+                                            {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
+                                          </span>
+                                          {isSel && <Check className="h-3 w-3 text-[#EF4444]" />}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
                               <div className="space-y-1">
                                 <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1">
-                                  Mis plantillas
+                                  Elegir plantilla lista del gym
                                 </div>
-                                {customTemplates.map((tpl) => {
+                                {readyGymTemplates.map((tpl) => {
                                   const isSel = String(currentAssigned) === String(tpl.id);
                                   return (
                                     <button
-                                      key={`pick-custom-${tpl.id}`}
+                                      key={`pick-ready-${tpl.id}`}
                                       type="button"
                                       onClick={() => selectWeekOption(tpl.id)}
                                       className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
@@ -11542,39 +11829,16 @@ export default function MemberPortalPage({
                                       }`}
                                     >
                                       <span className="truncate">{tpl.name}</span>
-                                      <span className="shrink-0 text-[10px] text-zinc-400">
-                                        {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
+                                      <span className="shrink-0 text-[10px] text-zinc-400 inline-flex items-center gap-1">
+                                        <span>
+                                          {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
+                                        </span>
+                                        {isSel && <Check className="h-3 w-3 text-[#EF4444]" />}
                                       </span>
                                     </button>
                                   );
                                 })}
                               </div>
-                            )}
-
-                            <div className="space-y-1">
-                              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1">
-                                Plantillas listas del gym
-                              </div>
-                              {readyGymTemplates.map((tpl) => {
-                                const isSel = String(currentAssigned) === String(tpl.id);
-                                return (
-                                  <button
-                                    key={`pick-ready-${tpl.id}`}
-                                    type="button"
-                                    onClick={() => selectWeekOption(tpl.id)}
-                                    className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
-                                      isSel
-                                        ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-white font-bold'
-                                        : 'border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07] font-semibold'
-                                    }`}
-                                  >
-                                    <span className="truncate">{tpl.name}</span>
-                                    <span className="shrink-0 text-[10px] text-zinc-400">
-                                      {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
-                                    </span>
-                                  </button>
-                                );
-                              })}
                             </div>
                           </div>
                         );
@@ -17095,6 +17359,193 @@ export default function MemberPortalPage({
           </div>
         );
         return typeof document !== 'undefined' ? createPortal(conflictNode, document.body) : conflictNode;
+      })()}
+
+      {/* Modal / Bottom-Sheet Cambiar Entreno de Hoy al Vuelo */}
+      {todaySwapModalOpen && (() => {
+        const weekDayOptions = useCustomWeek
+          ? CUSTOM_WEEK_DAYS.map((wd) => {
+              const assignedId = customWeekSchedule?.[wd.key] || null;
+              const tpl =
+                assignedId && assignedId !== 'rest'
+                  ? customTemplates.find((t) => String(t.id) === String(assignedId)) ||
+                    readyGymTemplates.find((t) => String(t.id) === String(assignedId)) ||
+                    null
+                  : null;
+              return {
+                key: wd.key,
+                dayLabel: wd.label,
+                focusLabel: tpl ? tpl.name : 'Descanso',
+                exercises: Array.isArray(tpl?.exercises) ? tpl.exercises : [],
+                isCustomTemplate: Boolean(tpl),
+                sourceId: wd.key,
+              };
+            }).filter((opt) => opt.exercises.length > 0)
+          : (Array.isArray(monthlyDays) ? monthlyDays : [])
+              .filter((d) => Array.isArray(d?.exercises) && d.exercises.length > 0)
+              .map((d) => ({
+                key: d.dayKey,
+                dayLabel: d.dayLabel || d.dayKey,
+                focusLabel: d.focusLabel || d.dayLabel || 'Entreno',
+                exercises: d.exercises,
+                isCustomTemplate: Boolean(d.isCustomTemplate),
+                sourceId: d.dayKey,
+              }));
+
+        const selectDayForToday = (dayOpt) => {
+          setActiveCustomTemplateId('');
+          setActiveExerciseIdx(0);
+          setActiveSupersetPartIdx(0);
+          applyTodayOverrideWorkout({
+            kind: 'day',
+            sourceId: dayOpt.sourceId,
+            dayKey: dayOpt.key,
+            label: dayOpt.dayLabel,
+            focusLabel: dayOpt.focusLabel,
+            isCustomTemplate: dayOpt.isCustomTemplate,
+            exercises: dayOpt.exercises,
+          });
+          setTodaySwapModalOpen(false);
+        };
+
+        const selectTemplateForToday = (tpl) => {
+          setActiveCustomTemplateId('');
+          setActiveExerciseIdx(0);
+          setActiveSupersetPartIdx(0);
+          applyTodayOverrideWorkout({
+            kind: 'template',
+            sourceId: tpl.id,
+            dayKey: `tpl-${tpl.id}`,
+            label: tpl.name,
+            focusLabel: tpl.name,
+            isCustomTemplate: true,
+            exercises: Array.isArray(tpl.exercises) ? tpl.exercises : [],
+          });
+          setTodaySwapModalOpen(false);
+        };
+
+        const swapModalNode = (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Cambiar entreno de hoy"
+            onClick={() => setTodaySwapModalOpen(false)}
+            className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/10 bg-[#0B0B0F] text-white shadow-2xl overflow-hidden animate-bh-pop"
+            >
+              <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                <div>
+                  <h2 className="text-base font-black text-white">Cambiar entreno de hoy</h2>
+                  <p className="text-[11px] text-zinc-400">
+                    Solo aplica por hoy ({todayISO}). Mañana volverá tu día normal.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTodaySwapModalOpen(false)}
+                  aria-label="Cerrar selector de entreno"
+                  className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="p-4 pb-[max(env(safe-area-inset-bottom),1rem)] space-y-4 overflow-y-auto flex-1">
+                {todayOverrideWorkout && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      applyTodayOverrideWorkout(null);
+                      setTodaySwapModalOpen(false);
+                    }}
+                    className="w-full rounded-2xl border border-amber-400/40 bg-amber-500/12 hover:bg-amber-500/20 px-3.5 py-2.5 text-xs font-bold text-amber-200 flex items-center justify-between gap-2 transition cursor-pointer"
+                  >
+                    <span>↺ Volver a mi entrenamiento original de hoy</span>
+                  </button>
+                )}
+
+                {/* Sección 1: Otros días de tu semana */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 px-1">
+                    Otros días de tu semana
+                  </div>
+                  {weekDayOptions.length === 0 ? (
+                    <p className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-3 py-2.5 text-xs text-zinc-400">
+                      Sin otros días con ejercicios asignados esta semana.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {weekDayOptions.map((dOpt) => (
+                        <button
+                          key={`swap-day-${dOpt.key}`}
+                          type="button"
+                          onClick={() => selectDayForToday(dOpt)}
+                          className="w-full rounded-2xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition active:scale-[0.99] cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-black text-white truncate">
+                              {dOpt.dayLabel}: {dOpt.focusLabel}
+                            </div>
+                            <div className="text-[10px] font-mono text-zinc-400">
+                              {dOpt.exercises.length}{' '}
+                              {dOpt.exercises.length === 1 ? 'ejercicio' : 'ejercicios'}
+                            </div>
+                          </div>
+                          <ArrowRight className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Sección 2: Tus plantillas y las plantillas listas del gym */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 px-1">
+                    Tus plantillas y plantillas del gym
+                  </div>
+                  <div className="space-y-1.5">
+                    {customTemplates.map((tpl) => (
+                      <button
+                        key={`swap-custom-${tpl.id}`}
+                        type="button"
+                        onClick={() => selectTemplateForToday(tpl)}
+                        className="w-full rounded-2xl border border-[#EF4444]/30 bg-[#EF4444]/[0.07] hover:bg-[#EF4444]/15 px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition active:scale-[0.99] cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white truncate">{tpl.name}</div>
+                          <div className="text-[10px] font-mono text-red-200/80">
+                            Mi plantilla · {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
+                          </div>
+                        </div>
+                        <ArrowRight className="h-3.5 w-3.5 text-red-300 shrink-0" />
+                      </button>
+                    ))}
+                    {readyGymTemplates.map((tpl) => (
+                      <button
+                        key={`swap-ready-${tpl.id}`}
+                        type="button"
+                        onClick={() => selectTemplateForToday(tpl)}
+                        className="w-full rounded-2xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition active:scale-[0.99] cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white truncate">{tpl.name}</div>
+                          <div className="text-[10px] font-mono text-zinc-400">
+                            Gym · {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
+                          </div>
+                        </div>
+                        <ArrowRight className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+        return typeof document !== 'undefined' ? createPortal(swapModalNode, document.body) : swapModalNode;
       })()}
 
       {/* Modal Creador / Editor de Plantillas Propias */}
