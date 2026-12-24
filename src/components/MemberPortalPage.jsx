@@ -559,6 +559,66 @@ function buildReadyGymTemplates(catalog = []) {
   ];
 }
 
+const CUSTOM_WEEK_DAYS = [
+  { short: 'lun', full: 'lunes', pill: 'Lun', label: 'Lunes' },
+  { short: 'mar', full: 'martes', pill: 'Mar', label: 'Martes' },
+  { short: 'mie', full: 'miercoles', pill: 'Mié', label: 'Miércoles' },
+  { short: 'jue', full: 'jueves', pill: 'Jue', label: 'Jueves' },
+  { short: 'vie', full: 'viernes', pill: 'Vie', label: 'Viernes' },
+  { short: 'sab', full: 'sabado', pill: 'Sáb', label: 'Sábado' },
+  { short: 'dom', full: 'domingo', pill: 'Dom', label: 'Domingo' },
+];
+
+function normalizeDayKeyToShort(dayKey = '', dayLabel = '') {
+  const k = String(dayKey || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const l = String(dayLabel || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const hay = `${k} ${l}`;
+  if (hay.includes('lunes') || /\blun\b/.test(hay)) return 'lun';
+  if (hay.includes('martes') || /\bmar\b/.test(hay)) return 'mar';
+  if (hay.includes('miercoles') || /\bmie\b/.test(hay)) return 'mie';
+  if (hay.includes('jueves') || /\bjue\b/.test(hay)) return 'jue';
+  if (hay.includes('viernes') || /\bvie\b/.test(hay)) return 'vie';
+  if (hay.includes('sabado') || /\bsab\b/.test(hay)) return 'sab';
+  if (hay.includes('domingo') || /\bdom\b/.test(hay)) return 'dom';
+  const dayNum = k.match(/dia-(\d+)/)?.[1] || l.match(/dia\s*(\d+)/)?.[1];
+  if (dayNum) {
+    const idx = Math.max(0, Math.min(6, Number(dayNum) - 1));
+    return CUSTOM_WEEK_DAYS[idx]?.short || 'lun';
+  }
+  return 'lun';
+}
+
+function resolveExerciseAnimationUrl(exercise, remoteExercises = [], altName = '') {
+  const direct = String(exercise?.animation_url || '').trim();
+  if (direct) return direct;
+  const list = Array.isArray(remoteExercises) ? remoteExercises : [];
+  if (list.length === 0) return '';
+  const exId = exercise?.id || exercise?.machineId || exercise?.machine_id || '';
+  if (exId) {
+    const byId = list.find((r) => r && String(r.id) === String(exId) && r.animation_url);
+    if (byId?.animation_url) return String(byId.animation_url).trim();
+  }
+  const candidates = [
+    altName,
+    exercise?.name,
+    exercise?.ejercicio,
+    exercise?.exercise_name,
+  ]
+    .map((s) => normalizeText(s || ''))
+    .filter(Boolean);
+  for (const target of candidates) {
+    const byName = list.find((r) => r && normalizeText(r.name || r.nombre || '') === target && r.animation_url);
+    if (byName?.animation_url) return String(byName.animation_url).trim();
+  }
+  return '';
+}
+
 const OSVALDO_SPECIALTIES = [
   'Pérdida de grasa y recomposición corporal',
   'Aumento de masa muscular',
@@ -2190,6 +2250,9 @@ export default function MemberPortalPage({
   const [selectedRankZone, setSelectedRankZone] = useState('Pecho');
   const [showAllPreviewExercises, setShowAllPreviewExercises] = useState(false);
   const [planCooldownNotice, setPlanCooldownNotice] = useState('');
+  const [customWeekSchedule, setCustomWeekSchedule] = useState({});
+  const [useCustomWeek, setUseCustomWeek] = useState(false);
+  const [editingWeekDayKey, setEditingWeekDayKey] = useState(null);
   const [pushUiState, setPushUiState] = useState({
     supported: false,
     isIosSafariPrompt: false,
@@ -2788,33 +2851,82 @@ export default function MemberPortalPage({
   useEffect(() => {
     if (!member?.id) {
       setCustomTemplates([]);
+      setCustomWeekSchedule({});
+      setUseCustomWeek(false);
       return;
     }
     const cloudTpls = Array.isArray(member?.routine?.customTemplates)
       ? member.routine.customTemplates
       : null;
+    const cloudWeekSchedule =
+      member?.routine?.customWeekSchedule &&
+      typeof member.routine.customWeekSchedule === 'object' &&
+      !Array.isArray(member.routine.customWeekSchedule)
+        ? member.routine.customWeekSchedule
+        : null;
+    const cloudUseCustomWeek =
+      typeof member?.routine?.useCustomWeek === 'boolean'
+        ? member.routine.useCustomWeek
+        : null;
+
     let localTpls = [];
+    let localWeekSchedule = {};
+    let localUseCustomWeek = false;
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         const raw = window.localStorage.getItem(`bh_custom_templates_${member.id}`);
         const parsed = raw ? JSON.parse(raw) : [];
         if (Array.isArray(parsed)) localTpls = parsed;
+
+        const rawWeek = window.localStorage.getItem(`bh_custom_week_schedule_${member.id}`);
+        const parsedWeek = rawWeek ? JSON.parse(rawWeek) : {};
+        if (parsedWeek && typeof parsedWeek === 'object' && !Array.isArray(parsedWeek)) {
+          localWeekSchedule = parsedWeek;
+        }
+
+        const rawUseWeek = window.localStorage.getItem(`bh_use_custom_week_${member.id}`);
+        if (rawUseWeek === 'true' || rawUseWeek === 'false') {
+          localUseCustomWeek = rawUseWeek === 'true';
+        }
       }
     } catch {
       // ignore
     }
     const chosen = cloudTpls !== null ? cloudTpls : localTpls;
+    const chosenSchedule = cloudWeekSchedule !== null ? cloudWeekSchedule : localWeekSchedule;
+    const chosenUseWeek = cloudUseCustomWeek !== null ? cloudUseCustomWeek : localUseCustomWeek;
+
     setCustomTemplates(chosen);
-    if (cloudTpls !== null) {
-      try {
-        if (typeof window !== 'undefined' && window.localStorage) {
+    setCustomWeekSchedule(chosenSchedule);
+    setUseCustomWeek(chosenUseWeek);
+
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        if (cloudTpls !== null) {
           window.localStorage.setItem(`bh_custom_templates_${member.id}`, JSON.stringify(cloudTpls));
         }
-      } catch {
-        // ignore
+        if (cloudWeekSchedule !== null) {
+          window.localStorage.setItem(
+            `bh_custom_week_schedule_${member.id}`,
+            JSON.stringify(cloudWeekSchedule)
+          );
+        }
+        if (cloudUseCustomWeek !== null) {
+          window.localStorage.setItem(
+            `bh_use_custom_week_${member.id}`,
+            String(cloudUseCustomWeek)
+          );
+        }
       }
+    } catch {
+      // ignore
     }
-  }, [member?.id, member?.routine?.customTemplates]);
+  }, [
+    member?.id,
+    member?.routine?.customTemplates,
+    member?.routine?.customWeekSchedule,
+    member?.routine?.useCustomWeek,
+  ]);
 
   const workoutProgressStatus = useMemo(
     () =>
@@ -6083,15 +6195,37 @@ export default function MemberPortalPage({
     }
   };
 
-  const persistCustomTemplates = async (nextTemplates) => {
-    const cleanList = Array.isArray(nextTemplates) ? nextTemplates : [];
-    setCustomTemplates(cleanList);
+  const persistRoutinePreferences = async ({
+    nextTemplates,
+    nextSchedule,
+    nextUseCustomWeek,
+  } = {}) => {
+    const cleanTemplates = Array.isArray(nextTemplates) ? nextTemplates : customTemplates;
+    const cleanSchedule =
+      nextSchedule && typeof nextSchedule === 'object' && !Array.isArray(nextSchedule)
+        ? nextSchedule
+        : customWeekSchedule;
+    const cleanUseWeek =
+      typeof nextUseCustomWeek === 'boolean' ? nextUseCustomWeek : useCustomWeek;
+
+    if (Array.isArray(nextTemplates)) setCustomTemplates(cleanTemplates);
+    if (nextSchedule !== undefined) setCustomWeekSchedule(cleanSchedule);
+    if (typeof nextUseCustomWeek === 'boolean') setUseCustomWeek(cleanUseWeek);
+
     if (member?.id) {
       try {
         if (typeof window !== 'undefined' && window.localStorage) {
           window.localStorage.setItem(
             `bh_custom_templates_${member.id}`,
-            JSON.stringify(cleanList)
+            JSON.stringify(cleanTemplates)
+          );
+          window.localStorage.setItem(
+            `bh_custom_week_schedule_${member.id}`,
+            JSON.stringify(cleanSchedule)
+          );
+          window.localStorage.setItem(
+            `bh_use_custom_week_${member.id}`,
+            String(cleanUseWeek)
           );
         }
       } catch {
@@ -6099,9 +6233,14 @@ export default function MemberPortalPage({
       }
     }
     const baseRoutine = rawMember?.routine ?? member?.routine ?? {};
+    const nextBaseRoutine = {
+      ...(typeof baseRoutine === 'object' && baseRoutine ? baseRoutine : {}),
+      customWeekSchedule: cleanSchedule,
+      useCustomWeek: cleanUseWeek,
+    };
     const nextRoutine = {
-      ...(typeof baseRoutine === 'object' ? baseRoutine : {}),
-      customTemplates: cleanList,
+      ...nextBaseRoutine,
+      customTemplates: cleanTemplates,
     };
     const nextMember = sanitizeMemberForClientPortal({
       ...(rawMember || member),
@@ -6117,10 +6256,14 @@ export default function MemberPortalPage({
       await saveMemberCustomTemplatesInCloud({
         memberId: member.id,
         gymId: member?.gym_id || gymId,
-        existingRoutine: baseRoutine,
-        customTemplates: cleanList,
+        existingRoutine: nextBaseRoutine,
+        customTemplates: cleanTemplates,
       });
     }
+  };
+
+  const persistCustomTemplates = async (nextTemplates) => {
+    await persistRoutinePreferences({ nextTemplates });
   };
 
   const handleSaveTemplateModal = async () => {
@@ -6429,6 +6572,54 @@ export default function MemberPortalPage({
       readyGymTemplates.find((t) => String(t.id) === String(activeCustomTemplateId)) ||
       null
     : null;
+  const activeCustomWeekShortKey =
+    normalizeDayKeyToShort(
+      selectedDayKey || sequentialDefaultDayKey || realTodayKey || 'lun',
+      selectedPlanDay?.dayLabel
+    ) || 'lun';
+  const customWeekResolvedDay = (() => {
+    if (!useCustomWeek) return null;
+    const weekMeta =
+      CUSTOM_WEEK_DAYS.find((d) => d.key === activeCustomWeekShortKey) || CUSTOM_WEEK_DAYS[0];
+    const assignedId = customWeekSchedule?.[weekMeta.key] || null;
+    if (!assignedId || assignedId === 'rest') {
+      return {
+        dayKey: `week-${weekMeta.key}`,
+        shortKey: weekMeta.key,
+        dayLabel: weekMeta.label,
+        focusLabel: 'Descanso / Recuperación',
+        fromCustomWeek: true,
+        isRestDay: true,
+        exercises: [],
+      };
+    }
+    const matchedTemplate =
+      customTemplates.find((t) => String(t.id) === String(assignedId)) ||
+      readyGymTemplates.find((t) => String(t.id) === String(assignedId)) ||
+      null;
+    if (!matchedTemplate) {
+      return {
+        dayKey: `week-${weekMeta.key}`,
+        shortKey: weekMeta.key,
+        dayLabel: weekMeta.label,
+        focusLabel: 'Día sin plantilla asignada',
+        fromCustomWeek: true,
+        isRestDay: true,
+        exercises: [],
+      };
+    }
+    return {
+      dayKey: `week-${weekMeta.key}-${matchedTemplate.id}`,
+      shortKey: weekMeta.key,
+      dayLabel: weekMeta.label,
+      focusLabel: matchedTemplate.name || weekMeta.label,
+      templateName: matchedTemplate.name || weekMeta.label,
+      templateId: matchedTemplate.id,
+      fromCustomWeek: true,
+      isCustomTemplate: true,
+      exercises: Array.isArray(matchedTemplate.exercises) ? matchedTemplate.exercises : [],
+    };
+  })();
   const isFloatingWorkoutBarVisible = Boolean(
     activeWorkoutContext &&
       !(
@@ -6451,7 +6642,7 @@ export default function MemberPortalPage({
           ? activeCustomTemplate.exercises
           : [],
       }
-    : selectedPlanDay;
+    : customWeekResolvedDay || selectedPlanDay;
   const activeDayKey = activeDayPlan?.dayKey || '';
   const isViewingToday = Boolean(activeDayPlan);
   const isDayExplicitlyReopened = Boolean(
@@ -9254,44 +9445,76 @@ export default function MemberPortalPage({
               <div key="entrenar" className={`space-y-4 ${routineBottomPadClass} animate-bh-tab`}>
                 {/* Selector minimalista centrado de días L M Mié J V S D */}
                 <div className="flex items-center justify-center gap-1.5 px-1">
-                  {monthlyDays.map((d) => {
-                    const active = !activeCustomTemplate && d.dayKey === activeDayPlan?.dayKey;
-                    const { shortLabel } = formatRoutineDayPillLabels(d);
-                    const ultraShort =
-                      shortLabel === 'Lun'
-                        ? 'L'
-                        : shortLabel === 'Mar'
-                        ? 'M'
-                        : shortLabel === 'Mié'
-                        ? 'Mié'
-                        : shortLabel === 'Jue'
-                        ? 'J'
-                        : shortLabel === 'Vie'
-                        ? 'V'
-                        : shortLabel === 'Sáb'
-                        ? 'S'
-                        : shortLabel === 'Dom'
-                        ? 'D'
-                        : shortLabel;
-                    return (
-                      <button
-                        key={d.dayKey}
-                        type="button"
-                        onClick={() => {
-                          setActiveCustomTemplateId('');
-                          userPickedDayRef.current = true;
-                          setSelectedDayKey(d.dayKey);
-                        }}
-                        className={`min-w-[38px] flex-1 max-w-[48px] rounded-full py-1.5 px-1 text-center text-xs transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
-                          active
-                            ? 'bg-white text-zinc-950 font-black shadow-[0_0_20px_rgba(255,255,255,0.35)]'
-                            : 'bg-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06] font-semibold'
-                        }`}
-                      >
-                        {ultraShort}
-                      </button>
-                    );
-                  })}
+                  {useCustomWeek
+                    ? CUSTOM_WEEK_DAYS.map((wd) => {
+                        const active =
+                          !activeCustomTemplate && activeCustomWeekShortKey === wd.key;
+                        const hasAssigned =
+                          Boolean(customWeekSchedule?.[wd.key]) &&
+                          customWeekSchedule[wd.key] !== 'rest';
+                        return (
+                          <button
+                            key={wd.key}
+                            type="button"
+                            onClick={() => {
+                              setActiveCustomTemplateId('');
+                              userPickedDayRef.current = true;
+                              setSelectedDayKey(wd.key);
+                            }}
+                            className={`relative min-w-[38px] flex-1 max-w-[48px] rounded-full py-1.5 px-1 text-center text-xs transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
+                              active
+                                ? 'bg-white text-zinc-950 font-black shadow-[0_0_20px_rgba(255,255,255,0.35)]'
+                                : 'bg-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06] font-semibold'
+                            }`}
+                          >
+                            {wd.short}
+                            {hasAssigned && !active && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-red-500/80"
+                              />
+                            )}
+                          </button>
+                        );
+                      })
+                    : monthlyDays.map((d) => {
+                        const active = !activeCustomTemplate && d.dayKey === activeDayPlan?.dayKey;
+                        const { shortLabel } = formatRoutineDayPillLabels(d);
+                        const ultraShort =
+                          shortLabel === 'Lun'
+                            ? 'L'
+                            : shortLabel === 'Mar'
+                            ? 'M'
+                            : shortLabel === 'Mié'
+                            ? 'Mié'
+                            : shortLabel === 'Jue'
+                            ? 'J'
+                            : shortLabel === 'Vie'
+                            ? 'V'
+                            : shortLabel === 'Sáb'
+                            ? 'S'
+                            : shortLabel === 'Dom'
+                            ? 'D'
+                            : shortLabel;
+                        return (
+                          <button
+                            key={d.dayKey}
+                            type="button"
+                            onClick={() => {
+                              setActiveCustomTemplateId('');
+                              userPickedDayRef.current = true;
+                              setSelectedDayKey(d.dayKey);
+                            }}
+                            className={`min-w-[38px] flex-1 max-w-[48px] rounded-full py-1.5 px-1 text-center text-xs transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
+                              active
+                                ? 'bg-white text-zinc-950 font-black shadow-[0_0_20px_rgba(255,255,255,0.35)]'
+                                : 'bg-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06] font-semibold'
+                            }`}
+                          >
+                            {ultraShort}
+                          </button>
+                        );
+                      })}
                 </div>
 
                 {activeCustomTemplate && (
@@ -9523,6 +9746,8 @@ export default function MemberPortalPage({
                       : 'ENTRENAMIENTO DE HOY';
                     const planTitleDisplay = activeCustomTemplate
                       ? activeCustomTemplate.name
+                      : activeDayPlan?.fromCustomWeek
+                      ? activeDayPlan?.templateName || 'Mi Semana'
                       : personalCoachRoutine
                       ? personalCoachRoutine.title || `Rutina Coach ${coachNombre}`
                       : activeDayPlan?.fromMemberRoutines &&
@@ -9624,9 +9849,35 @@ export default function MemberPortalPage({
                           />
 
                           <div className="relative space-y-2">
-                            <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400 truncate">
-                              {planTitleDisplay} · {completedWorkoutsCount}{' '}
-                              {completedWorkoutsCount === 1 ? 'entreno' : 'entrenos'}
+                            <div className="flex flex-col items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveCustomTemplateId('');
+                                  persistRoutinePreferences({ nextUseCustomWeek: !useCustomWeek });
+                                }}
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] transition active:scale-95 cursor-pointer ${
+                                  useCustomWeek
+                                    ? 'border-sky-400/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20'
+                                    : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
+                                }`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    useCustomWeek ? 'bg-sky-400' : 'bg-red-500'
+                                  }`}
+                                />
+                                <span>
+                                  {useCustomWeek
+                                    ? 'MI SEMANA · Cambiar a Plan del Coach'
+                                    : 'PLAN DEL COACH · Usar Mi Semana'}
+                                </span>
+                              </button>
+                              <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400 truncate max-w-full">
+                                {planTitleDisplay} · {completedWorkoutsCount}{' '}
+                                {completedWorkoutsCount === 1 ? 'entreno' : 'entrenos'}
+                              </div>
                             </div>
 
                             <h2 className="text-2xl font-extrabold tracking-tight text-white leading-tight">
@@ -9640,9 +9891,20 @@ export default function MemberPortalPage({
                                   {activeExercises.length === 1 ? 'ejercicio' : 'ejercicios'}
                                 </span>
                               ) : (
-                                <span className="text-zinc-400">
-                                  Día de descanso o movilidad ligera
-                                </span>
+                                <div className="flex flex-col items-center gap-2">
+                                  <span className="text-zinc-400">
+                                    Día de descanso o movilidad ligera
+                                  </span>
+                                  {useCustomWeek && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setRoutineSubTab('plantillas')}
+                                      className="rounded-full border border-white/15 bg-white/[0.05] px-3 py-1 text-[11px] font-bold text-zinc-200 hover:bg-white/[0.1] hover:text-white transition cursor-pointer"
+                                    >
+                                      Asignar plantilla en Plantillas →
+                                    </button>
+                                  )}
+                                </div>
                               )}
                               {activeDayPlan?.medicalAlert && injuryLabel && (
                                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
@@ -10282,6 +10544,7 @@ export default function MemberPortalPage({
                         const stageAnimationUrl =
                           (!isMultiPartSuperset && ex?.animation_url) ||
                           matchedRemoteEx?.animation_url ||
+                          resolveExerciseAnimationUrl(ex, remoteExercises, activeTargetName) ||
                           ex?.animation_url ||
                           '';
                         const loadSummaryEntry =
@@ -11087,9 +11350,235 @@ export default function MemberPortalPage({
               </div>
             )}
 
-            {/* Sub-tab 2: Plantillas (Mis plantillas + Plantillas listas del gym) */}
+            {/* Sub-tab 2: Plantillas (Configurar Mi Semana + Mis plantillas + Plantillas listas del gym) */}
             {routineSubTab === 'plantillas' && (
               <div key="plantillas" className={`space-y-5 ${routineBottomPadClass} animate-bh-tab`}>
+                {/* Sección 0: Configurar Mi Semana (L-D) con Switch Coach / Mi Semana */}
+                <section className="rounded-3xl bg-[#0B0B0F]/95 border border-white/10 p-4 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <Calendar className="h-4 w-4 text-[#EF4444] shrink-0" />
+                        <h3 className="text-sm font-black text-white tracking-tight">
+                          Configurar Mi Semana
+                        </h3>
+                      </div>
+                      <p className="text-[11px] text-zinc-400 leading-snug">
+                        Asigna qué plantilla entrenar cada día (L–D) sin perder la rutina del coach.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={useCustomWeek}
+                      onClick={() => {
+                        setActiveCustomTemplateId('');
+                        persistRoutinePreferences({ nextUseCustomWeek: !useCustomWeek });
+                      }}
+                      className={`shrink-0 inline-flex items-center gap-2 rounded-full border px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
+                        useCustomWeek
+                          ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                          : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <span>{useCustomWeek ? 'Activa' : 'Usar'}</span>
+                      <span
+                        aria-hidden="true"
+                        className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                          useCustomWeek ? 'bg-emerald-500' : 'bg-zinc-700'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                            useCustomWeek ? 'translate-x-3.5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 rounded-2xl bg-white/[0.03] border border-white/[0.07] px-3 py-2">
+                    <span className="text-[11px] font-semibold text-zinc-200">
+                      Activar Mi Semana en Entrenar
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider ${
+                        useCustomWeek ? 'text-emerald-300' : 'text-zinc-500'
+                      }`}
+                    >
+                      {useCustomWeek ? 'Modo Mi Semana' : 'Modo Plan del Coach'}
+                    </span>
+                  </div>
+
+                  {/* Selector de 7 días (Lun - Dom) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {CUSTOM_WEEK_DAYS.map((wd) => {
+                      const assignedId = customWeekSchedule?.[wd.key] || null;
+                      const assignedTpl =
+                        assignedId && assignedId !== 'rest'
+                          ? customTemplates.find((t) => String(t.id) === String(assignedId)) ||
+                            readyGymTemplates.find((t) => String(t.id) === String(assignedId)) ||
+                            null
+                          : null;
+                      const isEditingDay = editingWeekDayKey === wd.key;
+                      return (
+                        <button
+                          key={`week-cfg-${wd.key}`}
+                          type="button"
+                          onClick={() =>
+                            setEditingWeekDayKey((prev) => (prev === wd.key ? '' : wd.key))
+                          }
+                          className={`w-full rounded-2xl border px-3 py-2.5 text-left transition flex items-center justify-between gap-2 cursor-pointer active:scale-[0.99] ${
+                            isEditingDay
+                              ? 'border-[#EF4444]/60 bg-[#EF4444]/10'
+                              : assignedTpl
+                              ? 'border-white/15 bg-white/[0.04] hover:bg-white/[0.07]'
+                              : 'border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`h-7 w-7 rounded-xl flex items-center justify-center text-[11px] font-black shrink-0 ${
+                                assignedTpl
+                                  ? 'bg-[#DC2626] text-white'
+                                  : 'bg-white/[0.06] text-zinc-400'
+                              }`}
+                            >
+                              {wd.short}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-white leading-tight">
+                                {wd.label}
+                              </div>
+                              <div
+                                className={`text-[11px] truncate ${
+                                  assignedTpl ? 'text-zinc-200 font-semibold' : 'text-zinc-500'
+                                }`}
+                              >
+                                {assignedTpl
+                                  ? `${assignedTpl.name} (${
+                                      Array.isArray(assignedTpl.exercises)
+                                        ? assignedTpl.exercises.length
+                                        : 0
+                                    } ej.)`
+                                  : 'Descanso'}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                            {isEditingDay ? 'Cerrar' : 'Elegir'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Picker inline para asignar plantilla o descanso al día elegido */}
+                  {editingWeekDayKey && (() => {
+                    const editingDayMeta =
+                      CUSTOM_WEEK_DAYS.find((d) => d.key === editingWeekDayKey) ||
+                      CUSTOM_WEEK_DAYS[0];
+                    const currentAssigned = customWeekSchedule?.[editingDayMeta.key] || null;
+                    const selectWeekOption = (val) => {
+                      const nextSched = {
+                        ...(customWeekSchedule || {}),
+                        [editingDayMeta.key]: val,
+                      };
+                      persistRoutinePreferences({ nextSchedule: nextSched });
+                      setEditingWeekDayKey('');
+                    };
+                    return (
+                      <div className="rounded-2xl border border-white/15 bg-[#121217] p-3 space-y-2.5 animate-bh-pop">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black text-white">
+                            Plantilla para {editingDayMeta.label}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setEditingWeekDayKey('')}
+                            className="text-[11px] font-semibold text-zinc-400 hover:text-white cursor-pointer"
+                          >
+                            Cerrar
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => selectWeekOption('rest')}
+                          className={`w-full rounded-xl border px-3 py-2 text-left text-xs font-bold transition flex items-center justify-between cursor-pointer ${
+                            !currentAssigned || currentAssigned === 'rest'
+                              ? 'border-white/30 bg-white/10 text-white'
+                              : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
+                          }`}
+                        >
+                          <span>Descanso / Día libre</span>
+                          {(!currentAssigned || currentAssigned === 'rest') && (
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          )}
+                        </button>
+
+                        {customTemplates.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                              Mis plantillas
+                            </div>
+                            <div className="grid grid-cols-1 gap-1.5">
+                              {customTemplates.map((tpl) => {
+                                const isSel = String(currentAssigned) === String(tpl.id);
+                                return (
+                                  <button
+                                    key={`pick-custom-${tpl.id}`}
+                                    type="button"
+                                    onClick={() => selectWeekOption(tpl.id)}
+                                    className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
+                                      isSel
+                                        ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-white font-bold'
+                                        : 'border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07] font-semibold'
+                                    }`}
+                                  >
+                                    <span className="truncate">{tpl.name}</span>
+                                    <span className="shrink-0 text-[10px] text-zinc-400">
+                                      {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                            Plantillas listas del gym
+                          </div>
+                          <div className="grid grid-cols-1 gap-1.5">
+                            {readyGymTemplates.map((tpl) => {
+                              const isSel = String(currentAssigned) === String(tpl.id);
+                              return (
+                                <button
+                                  key={`pick-ready-${tpl.id}`}
+                                  type="button"
+                                  onClick={() => selectWeekOption(tpl.id)}
+                                  className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
+                                    isSel
+                                      ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-white font-bold'
+                                      : 'border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07] font-semibold'
+                                  }`}
+                                >
+                                  <span className="truncate">{tpl.name}</span>
+                                  <span className="shrink-0 text-[10px] text-zinc-400">
+                                    {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </section>
+
                 {/* Sección 1: Mis plantillas */}
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
@@ -16809,6 +17298,11 @@ export default function MemberPortalPage({
                       filteredCatalog.map((catItem, cIdx) => {
                         const cName = catItem.name || catItem.nombre || 'Ejercicio';
                         const cMuscle = catItem.muscle_group || catItem.zonaMuscular || 'General';
+                        const resolvedCatAnimationUrl = resolveExerciseAnimationUrl(
+                          catItem,
+                          remoteExercises,
+                          cName
+                        );
                         return (
                           <button
                             key={catItem.id || `cat-${cIdx}`}
@@ -16827,7 +17321,8 @@ export default function MemberPortalPage({
                                           ejercicio: cName,
                                           muscle_group: cMuscle,
                                           equipment_type: catItem.equipment_type || 'Máquina',
-                                          animation_url: catItem.animation_url || '',
+                                          animation_url:
+                                            resolvedCatAnimationUrl || catItem.animation_url || '',
                                           series: 4,
                                           reps: '10–12 reps',
                                           descansoSeg: 90,
@@ -16837,11 +17332,19 @@ export default function MemberPortalPage({
                                   : prev
                               )
                             }
-                            className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-white/[0.05] transition cursor-pointer"
+                            className="w-full px-3 py-2 flex items-center justify-between gap-2.5 text-left hover:bg-white/[0.05] transition cursor-pointer"
                           >
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-white truncate">{cName}</div>
-                              <div className="text-[10px] text-zinc-400 truncate">{cMuscle}</div>
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <ExerciseAnimationStage
+                                exercise={catItem}
+                                animationUrl={resolvedCatAnimationUrl}
+                                muscleGroup={cMuscle}
+                                mini
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-white truncate">{cName}</div>
+                                <div className="text-[10px] text-zinc-400 truncate">{cMuscle}</div>
+                              </div>
                             </div>
                             <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[10px] font-black text-white">
                               <Plus className="h-3 w-3" /> Agregar

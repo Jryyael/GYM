@@ -41,15 +41,155 @@ function resolveMuscleHighlightFlags(muscleGroup = '', exerciseName = '') {
   };
 }
 
+function resolveMovementPattern(exerciseName = '', muscleGroup = '', equipmentType = '') {
+  const raw = `${exerciseName} ${muscleGroup} ${equipmentType}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  if (/jalon|pulldown|dominada|polea alta/.test(raw)) return 'pulldown';
+  if (/remo|row/.test(raw)) return 'row';
+  if (/sentadilla|prensa|extension|desplante|pelvis|hip|femoral|gluteo|zancada|bulgara|pantorrilla|gemelo|pierna/.test(raw)) {
+    return 'legs';
+  }
+  if (/press|banca|militar|pecho|apertura|peck|empuje/.test(raw)) return 'press';
+  if (/curl|bicep|tricep|copa|fondo|lateral|elevacion/.test(raw)) return 'arms';
+  return 'press';
+}
+
+function MovementLoopSvg({ pattern = 'press', neon = '#38BDF8', mini = false }) {
+  const sizeCls = mini ? 'h-10 w-10' : 'h-24 sm:h-28 w-24 sm:w-28';
+  return (
+    <svg
+      viewBox="0 0 96 96"
+      className={`${sizeCls} shrink-0 select-none`}
+      aria-hidden="true"
+    >
+      <rect x="6" y="6" width="84" height="84" rx="18" fill="#0E0F14" stroke="#222430" strokeWidth="1.2" />
+
+      {pattern === 'pulldown' && (
+        <g>
+          {/* Estructura polea */}
+          <line x1="22" y1="18" x2="74" y2="18" stroke="#3F3F46" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="48" y1="18" x2="48" y2="30" stroke="#52525B" strokeWidth="1.5" />
+          {/* Barra bajando y subiendo */}
+          <g>
+            <animateTransform
+              attributeName="transform"
+              type="translate"
+              values="0 0; 0 22; 0 0"
+              dur="2.1s"
+              repeatCount="indefinite"
+            />
+            <line x1="26" y1="30" x2="70" y2="30" stroke={neon} strokeWidth="3.2" strokeLinecap="round" />
+            <circle cx="32" cy="34" r="3.2" fill="#E4E4E7" />
+            <circle cx="64" cy="34" r="3.2" fill="#E4E4E7" />
+          </g>
+          {/* Dorsal iluminado */}
+          <path d="M35 54 L61 54 L56 76 L40 76 Z" fill={neon} fillOpacity="0.28" stroke={neon} strokeWidth="1.4" />
+        </g>
+      )}
+
+      {pattern === 'row' && (
+        <g>
+          {/* Polea frontal */}
+          <line x1="20" y1="22" x2="20" y2="74" stroke="#3F3F46" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="20" y1="48" x2="40" y2="48" stroke="#52525B" strokeWidth="1.5" strokeDasharray="3 2" />
+          {/* Maneral jalando horizontalmente */}
+          <g>
+            <animateTransform
+              attributeName="transform"
+              type="translate"
+              values="0 0; 20 0; 0 0"
+              dur="2s"
+              repeatCount="indefinite"
+            />
+            <rect x="34" y="40" width="8" height="16" rx="3" fill={neon} />
+            <circle cx="44" cy="48" r="3.5" fill="#E4E4E7" />
+          </g>
+          {/* Espalda media iluminada */}
+          <rect x="64" y="34" width="12" height="32" rx="5" fill={neon} fillOpacity="0.28" stroke={neon} strokeWidth="1.4" />
+        </g>
+      )}
+
+      {pattern === 'press' && (
+        <g>
+          {/* Banco base */}
+          <rect x="26" y="66" width="44" height="7" rx="3.5" fill="#27272A" />
+          {/* Pecho / Hombro iluminado */}
+          <ellipse cx="48" cy="56" rx="14" ry="7" fill={neon} fillOpacity="0.25" stroke={neon} strokeWidth="1.3" />
+          {/* Barra subiendo y bajando */}
+          <g>
+            <animateTransform
+              attributeName="transform"
+              type="translate"
+              values="0 0; 0 -20; 0 0"
+              dur="2.1s"
+              repeatCount="indefinite"
+            />
+            <line x1="20" y1="46" x2="76" y2="46" stroke="#E4E4E7" strokeWidth="2.6" strokeLinecap="round" />
+            <rect x="18" y="39" width="6" height="14" rx="2" fill={neon} />
+            <rect x="72" y="39" width="6" height="14" rx="2" fill={neon} />
+          </g>
+        </g>
+      )}
+
+      {pattern === 'legs' && (
+        <g>
+          {/* Eje cadera/rodilla */}
+          <circle cx="34" cy="34" r="5" fill="#27272A" stroke="#52525B" strokeWidth="1.4" />
+          <line x1="34" y1="34" x2="54" y2="46" stroke={neon} strokeWidth="5" strokeLinecap="round" />
+          {/* Pierna en flexión/extensión */}
+          <g>
+            <animateTransform
+              attributeName="transform"
+              type="rotate"
+              values="0 54 46; -40 54 46; 0 54 46"
+              dur="2.1s"
+              repeatCount="indefinite"
+            />
+            <line x1="54" y1="46" x2="54" y2="74" stroke="#E4E4E7" strokeWidth="4.5" strokeLinecap="round" />
+            <circle cx="54" cy="74" r="5" fill={neon} />
+          </g>
+          <circle cx="54" cy="46" r="4" fill={neon} />
+        </g>
+      )}
+
+      {pattern === 'arms' && (
+        <g>
+          {/* Brazo superior */}
+          <line x1="36" y1="26" x2="36" y2="54" stroke="#52525B" strokeWidth="5.5" strokeLinecap="round" />
+          <ellipse cx="36" cy="40" rx="5" ry="10" fill={neon} fillOpacity="0.28" stroke={neon} strokeWidth="1.2" />
+          {/* Antebrazo + mancuerna en flexión */}
+          <g>
+            <animateTransform
+              attributeName="transform"
+              type="rotate"
+              values="0 36 54; -52 36 54; 0 36 54"
+              dur="1.9s"
+              repeatCount="indefinite"
+            />
+            <line x1="36" y1="54" x2="62" y2="54" stroke="#E4E4E7" strokeWidth="4.5" strokeLinecap="round" />
+            <rect x="60" y="47" width="8" height="14" rx="2.5" fill={neon} />
+          </g>
+          <circle cx="36" cy="54" r="4" fill={neon} />
+        </g>
+      )}
+    </svg>
+  );
+}
+
 /**
- * Escenario visual del ejercicio activo: muestra video/GIF real cuando existe
- * `animation_url` o un mapa muscular anatómico oscuro minimalista iluminado en neón.
+ * Escenario visual del ejercicio activo: prioridad absoluta para video/GIF real (`animation_url`),
+ * o fallback dual animado (patrón de movimiento SVG en loop + mapa muscular anatómico).
+ * Soporta `mini` para miniaturas compactas en buscadores/plantillas.
  */
 export default function ExerciseAnimationStage({
   exercise,
   animationUrl = '',
   muscleGroup = '',
   accentColor = '#38BDF8',
+  mini = false,
   className = '',
 }) {
   const cleanUrl = String(animationUrl || exercise?.animation_url || '').trim();
@@ -59,13 +199,57 @@ export default function ExerciseAnimationStage({
     muscleGroup || exercise?.muscle_group || '',
     exTitle
   );
+  const pattern = resolveMovementPattern(
+    exTitle,
+    muscleGroup || exercise?.muscle_group || '',
+    exercise?.equipment_type || ''
+  );
   const neon = accentColor || '#38BDF8';
   const showBackPrimary = flags.back || flags.hamstrings || flags.glutes || flags.triceps;
+
+  if (mini) {
+    if (cleanUrl) {
+      return (
+        <div
+          className={`relative w-14 h-14 rounded-xl border border-white/10 bg-[#07070A] overflow-hidden flex items-center justify-center shrink-0 ${className}`}
+        >
+          {isVideo ? (
+            <video
+              src={cleanUrl}
+              autoPlay
+              loop
+              muted
+              playsInline
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <img
+              src={cleanUrl}
+              alt={exTitle}
+              className="w-full h-full object-cover"
+              loading="lazy"
+            />
+          )}
+          <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 py-[1px] text-[7px] font-black tracking-wider text-white">
+            ▶ LOOP
+          </span>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className={`relative w-14 h-14 rounded-xl border border-white/10 bg-[#07070A] overflow-hidden flex items-center justify-center shrink-0 ${className}`}
+      >
+        <MovementLoopSvg pattern={pattern} neon={neon} mini />
+      </div>
+    );
+  }
 
   if (cleanUrl) {
     return (
       <div
-        className={`relative w-full h-32 sm:h-36 rounded-2xl border border-white/[0.08] bg-[#07070A] overflow-hidden flex items-center justify-center ${className}`}
+        className={`relative w-full h-40 rounded-2xl border border-white/[0.08] bg-[#07070A] overflow-hidden flex items-center justify-center ${className}`}
       >
         {isVideo ? (
           <video
@@ -74,13 +258,13 @@ export default function ExerciseAnimationStage({
             loop
             muted
             playsInline
-            className="h-32 sm:h-36 w-full object-contain"
+            className="h-40 w-full object-contain"
           />
         ) : (
           <img
             src={cleanUrl}
             alt={exTitle}
-            className="h-32 sm:h-36 w-full object-contain"
+            className="h-40 w-full object-contain"
             loading="lazy"
           />
         )}
@@ -95,7 +279,7 @@ export default function ExerciseAnimationStage({
 
   return (
     <div
-      className={`relative w-full h-32 sm:h-36 rounded-2xl border border-white/[0.08] bg-[#07070A] overflow-hidden flex items-center justify-center ${className}`}
+      className={`relative w-full h-40 rounded-2xl border border-white/[0.08] bg-[#07070A] overflow-hidden flex items-center justify-center gap-3 px-4 ${className}`}
     >
       {/* Resplandor sutil ambiental */}
       <div
@@ -114,6 +298,8 @@ export default function ExerciseAnimationStage({
       <span className="absolute top-2.5 right-2.5 rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-widest text-zinc-500">
         {showBackPrimary ? 'Posterior' : 'Frontal'}
       </span>
+
+      <MovementLoopSvg pattern={pattern} neon={neon} />
 
       <svg
         viewBox="0 0 260 176"
