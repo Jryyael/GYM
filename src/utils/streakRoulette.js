@@ -94,20 +94,23 @@ export function computeSeasonTop100Ranking({
     scope: 'mes',
   });
 
-  const ranking = (result?.ranking || []).map((entry) => {
-    const rawMember = memberById.get(String(entry.memberId));
-    return {
-      id: String(entry.memberId),
-      nombre: String(entry.nombre || rawMember?.nombre || 'Socio').trim(),
-      folio: String(rawMember?.huellaId || rawMember?.fingerprint_id || entry.memberId || '').trim(),
-      streak: Number(entry.streakDays) || 0,
-      rank: Number(entry.rank) || 0,
-      diasMes: Number(entry.diasMes) || 0,
-      fotoUrl: entry.fotoUrl || rawMember?.fotoUrl || '',
-      plan: rawMember?.tarifaHabitual || rawMember?.plan || 'Mensualidad',
-      inTop100: Number(entry.rank) >= 1 && Number(entry.rank) <= 100,
-    };
-  });
+  const ranking = (result?.ranking || [])
+    .filter((entry) => Number(entry?.streakDays ?? entry?.streak ?? entry?.racha ?? 0) > 0)
+    .map((entry, idx) => {
+      const rawMember = memberById.get(String(entry.memberId));
+      const cleanRank = idx + 1;
+      return {
+        id: String(entry.memberId),
+        nombre: String(entry.nombre || rawMember?.nombre || 'Socio').trim(),
+        folio: String(rawMember?.huellaId || rawMember?.fingerprint_id || entry.memberId || '').trim(),
+        streak: Number(entry.streakDays ?? entry?.streak ?? 0) || 0,
+        rank: cleanRank,
+        diasMes: Number(entry.diasMes) || 0,
+        fotoUrl: entry.fotoUrl || rawMember?.fotoUrl || '',
+        plan: rawMember?.tarifaHabitual || rawMember?.plan || 'Mensualidad',
+        inTop100: cleanRank >= 1 && cleanRank <= 100,
+      };
+    });
 
   const top100Participants = ranking.slice(0, 100);
   const currentEntry = currentMemberId

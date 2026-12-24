@@ -150,6 +150,7 @@ import {
 import {
   computeSeasonTop100Ranking,
   normalizeChampionSeasons,
+  normalizeSeasonLabel,
   pickActiveNextAndLastRoulettes,
 } from '../utils/streakRoulette';
 import StreakRouletteWidget from './StreakRouletteWidget';
@@ -8820,7 +8821,7 @@ export default function MemberPortalPage({
         <div key={activeTab} className="animate-bh-tab">
         {/* ==================== TAB 1: INICIO ==================== */}
         {activeTab === 'inicio' && (
-          <div className="space-y-3">
+          <div className={`space-y-3.5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
             {/* 1. Frase del Día al Tope (Protagonista) */}
             {dailyQuote && (() => {
               const rawAuthor = String(dailyQuote.autor || '').trim();
@@ -8828,9 +8829,13 @@ export default function MemberPortalPage({
                 ? tenantBrandName
                 : rawAuthor;
               return (
-                <section className="bg-gradient-to-br from-[#181214] to-[#121214] border border-red-500/15 rounded-2xl p-4 shadow-lg animate-bh-pop space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 border border-red-500/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-red-400">
+                <section className="relative overflow-hidden bg-[#0B0B0F]/90 border border-white/10 rounded-3xl p-4 shadow-[inset_0_1px_0_rgba(239,68,68,0.28)] animate-bh-pop space-y-2.5">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full bg-[#EF4444]/12 blur-2xl"
+                  />
+                  <div className="relative flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#EF4444]/12 border border-[#EF4444]/30 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-red-300">
                       ⚡ FRASE DEL DÍA
                     </span>
                     <button
@@ -8843,10 +8848,10 @@ export default function MemberPortalPage({
                       <RefreshCw className="h-3 w-3" />
                     </button>
                   </div>
-                  <p className="text-lg md:text-xl font-bold leading-snug text-white text-center px-1">
+                  <p className="relative text-lg md:text-xl font-bold leading-snug text-white text-center px-1">
                     &ldquo;{dailyQuote.texto}&rdquo;
                   </p>
-                  <div className="text-[11px] font-medium text-zinc-400 text-center">
+                  <div className="relative text-[11px] font-medium text-zinc-400 text-center">
                     — {cleanAuthor || tenantBrandName}
                   </div>
                 </section>
@@ -8872,10 +8877,10 @@ export default function MemberPortalPage({
               const todayReadable = formatEditorialDateEs(todayISO) || todayISO;
               return (
                 <section
-                  className={`rounded-2xl border p-4 shadow-md relative overflow-hidden space-y-3 ${
+                  className={`rounded-3xl border p-4.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] relative overflow-hidden space-y-3 ${
                     activeVipSkinTheme
                       ? activeVipSkinTheme.cardClass
-                      : 'bg-white/[0.03] border-white/[0.08]'
+                      : 'bg-[#0B0B0F]/90 border-white/10'
                   }`}
                 >
                   <div
@@ -8905,7 +8910,7 @@ export default function MemberPortalPage({
                           {heroFocusTitle}
                         </h1>
                         <p className="text-xs font-medium text-zinc-400 inline-flex items-center gap-1.5">
-                          <Dumbbell className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
+                          <Dumbbell className="h-3.5 w-3.5 text-[#EF4444] shrink-0" />
                           <span>{heroProgressText}</span>
                         </p>
                       </>
@@ -8915,7 +8920,7 @@ export default function MemberPortalPage({
                   {isTodayRoutineHydrating ? (
                     <div
                       aria-hidden="true"
-                      className="relative w-full h-11 rounded-xl bg-white/10 animate-pulse"
+                      className="relative w-full h-11 rounded-full bg-white/10 animate-pulse"
                     />
                   ) : (
                     <button
@@ -8924,7 +8929,7 @@ export default function MemberPortalPage({
                         setActiveTab('rutinas');
                         setRoutineSubTab('hoy');
                       }}
-                      className="relative w-full rounded-xl bg-white text-zinc-950 font-bold py-3 text-sm tracking-tight active:scale-[0.98] transition-transform inline-flex items-center justify-center gap-2 hover:bg-zinc-100 shadow-lg cursor-pointer"
+                      className="relative w-full rounded-full bg-white text-zinc-950 font-black py-3 text-sm tracking-tight active:scale-[0.98] transition-transform inline-flex items-center justify-center gap-2 hover:bg-zinc-200 shadow-[0_0_24px_rgba(255,255,255,0.16)] cursor-pointer"
                     >
                       <span>Mi entrenamiento</span>
                       <ArrowRight className="h-4 w-4 shrink-0" />
@@ -8938,7 +8943,7 @@ export default function MemberPortalPage({
             {todayClosedAnnouncement && (
               <section
                 role="status"
-                className="rounded-2xl border border-amber-500/35 bg-gradient-to-br from-amber-950/45 via-[#14110C] to-[#121214] p-4 space-y-2.5"
+                className="rounded-3xl border border-amber-500/35 bg-gradient-to-br from-amber-950/45 via-[#0B0B0F] to-[#0B0B0F] p-4 space-y-2.5 shadow-[inset_0_1px_0_rgba(251,191,36,0.2)]"
               >
                 <div className="flex items-start gap-2.5">
                   <Lock className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
@@ -8958,8 +8963,8 @@ export default function MemberPortalPage({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   {member?.routine?.completedDays?.[todayISO]?.status === 'external' ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DC2626]/50 bg-[#DC2626]/15 px-3 py-1 text-[11px] font-semibold text-red-200">
-                      <Check className="h-3.5 w-3.5 text-[#DC2626]" /> Entreno por tu cuenta registrado hoy
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#EF4444]/50 bg-[#EF4444]/15 px-3 py-1 text-[11px] font-semibold text-red-200">
+                      <Check className="h-3.5 w-3.5 text-[#EF4444]" /> Entreno por tu cuenta registrado hoy
                     </span>
                   ) : (
                     <button
@@ -8983,11 +8988,11 @@ export default function MemberPortalPage({
 
             {/* Tarjeta Compacta de Notificaciones Push */}
             {pushUiState.checked && pushUiState.supported && !pushUiState.isSubscribed && (
-              <section className="rounded-2xl border border-white/[0.07] bg-[#121214] p-3.5 space-y-2">
+              <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-3.5 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                 {pushUiState.isIosSafariPrompt ? (
                   <div className="flex items-start gap-2.5">
-                    <span className="h-8 w-8 rounded-full border border-[#DC2626]/35 bg-[#DC2626]/10 flex items-center justify-center shrink-0">
-                      <Share className="h-3.5 w-3.5 text-[#DC2626]" />
+                    <span className="h-8 w-8 rounded-full border border-[#EF4444]/35 bg-[#EF4444]/10 flex items-center justify-center shrink-0">
+                      <Share className="h-3.5 w-3.5 text-[#EF4444]" />
                     </span>
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="text-xs font-bold uppercase tracking-wider text-white">
@@ -9003,8 +9008,8 @@ export default function MemberPortalPage({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="h-8 w-8 rounded-full border border-[#DC2626]/35 bg-[#DC2626]/10 flex items-center justify-center shrink-0">
-                          <Bell className="h-3.5 w-3.5 text-[#DC2626]" />
+                        <span className="h-8 w-8 rounded-full border border-[#EF4444]/35 bg-[#EF4444]/10 flex items-center justify-center shrink-0">
+                          <Bell className="h-3.5 w-3.5 text-[#EF4444]" />
                         </span>
                         <div className="min-w-0">
                           <div className="text-xs font-bold text-white truncate">
@@ -9076,13 +9081,13 @@ export default function MemberPortalPage({
                 <div className="space-y-3">
                   <div className="grid grid-cols-2 gap-3">
                     {/* Bento Izquierdo: Aforo en Vivo */}
-                    <section className="rounded-2xl border border-white/[0.07] bg-[#121214] p-3.5 min-h-[7rem] flex flex-col justify-between gap-2">
+                    <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-3.5 min-h-[7rem] flex flex-col justify-between gap-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                       <div className="flex items-center justify-between gap-1.5">
                         <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-400 truncate">
                           AFORO EN VIVO
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.05] border border-white/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-zinc-200 shrink-0">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626] animate-pulse" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#EF4444] animate-pulse" />
                           LIVE
                         </span>
                       </div>
@@ -9099,7 +9104,7 @@ export default function MemberPortalPage({
                           <div
                             className={`h-full rounded-full transition-all ${
                               occupancyPct >= 75
-                                ? 'bg-[#DC2626]'
+                                ? 'bg-[#EF4444]'
                                 : occupancyPct >= 45
                                 ? 'bg-amber-400'
                                 : 'bg-white/80'
@@ -9119,7 +9124,7 @@ export default function MemberPortalPage({
                     </section>
 
                     {/* Bento Derecho: Membresía */}
-                    <section className="rounded-2xl border border-white/[0.07] bg-[#121214] p-3.5 min-h-[7rem] flex flex-col justify-between gap-1.5">
+                    <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-3.5 min-h-[7rem] flex flex-col justify-between gap-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                       <div className="flex items-center justify-between gap-1.5">
                         <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-400 truncate">
                           MEMBRESÍA
@@ -9157,7 +9162,7 @@ export default function MemberPortalPage({
 
                   {/* Aviso de renovación: visible solo cuando falta <= 7 días, está vencido o ya hay un aviso */}
                   {shouldShowRenewCta && (
-                    <div className="rounded-2xl border border-white/[0.07] bg-[#121214] p-3.5 space-y-2.5">
+                    <div className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-3.5 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                       <button
                         type="button"
                         disabled={hasPendingNotice}
@@ -9169,7 +9174,7 @@ export default function MemberPortalPage({
                         }}
                         className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.09] text-white py-2 text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer"
                       >
-                        <BellRing className="h-3.5 w-3.5 text-[#DC2626]" />
+                        <BellRing className="h-3.5 w-3.5 text-[#EF4444]" />
                         {hasPendingNotice
                           ? 'Ya tienes un aviso pendiente de confirmación'
                           : 'Voy a renovar / Avisar pago'}
@@ -9194,7 +9199,7 @@ export default function MemberPortalPage({
                         const pendingNotice = memberPendingNotices[0];
                         const isConfirmingCancel = confirmingCancelNoticeId === pendingNotice?.id;
                         return (
-                          <div className="rounded-xl border border-white/10 border-dashed bg-white/[0.02] p-3 space-y-2">
+                          <div className="rounded-2xl border border-white/10 border-dashed bg-white/[0.02] p-3 space-y-2">
                             <div className="space-y-0.5">
                               <div className="text-xs font-bold text-white flex items-center gap-1.5">
                                 <Clock className="h-3.5 w-3.5 text-amber-400" /> Aviso pendiente en recepción
@@ -9246,7 +9251,7 @@ export default function MemberPortalPage({
                       {showNoticeForm && !hasPendingNotice && (
                         <form
                           onSubmit={handleSubmitNotice}
-                          className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3.5 space-y-2.5"
+                          className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5 space-y-2.5"
                         >
                           <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-300">
                             Aviso de pago en recepción (sin cargo automático)
@@ -9259,7 +9264,7 @@ export default function MemberPortalPage({
                               <select
                                 value={cuandoPaga}
                                 onChange={(e) => setCuandoPaga(e.target.value)}
-                                className="w-full rounded-xl border border-white/12 bg-zinc-950 px-2.5 py-2 text-xs font-semibold text-white"
+                                className="w-full rounded-xl border border-white/12 bg-[#07070A] px-2.5 py-2 text-xs font-semibold text-white"
                               >
                                 <option value="Hoy">Hoy</option>
                                 <option value="Mañana">Mañana</option>
@@ -9274,7 +9279,7 @@ export default function MemberPortalPage({
                                 type="time"
                                 value={horaLlegada}
                                 onChange={(e) => setHoraLlegada(e.target.value)}
-                                className="w-full rounded-xl border border-white/12 bg-zinc-950 px-2.5 py-2 text-xs font-mono font-bold text-white"
+                                className="w-full rounded-xl border border-white/12 bg-[#07070A] px-2.5 py-2 text-xs font-mono font-bold text-white"
                               />
                             </div>
                           </div>
@@ -9286,7 +9291,7 @@ export default function MemberPortalPage({
                               <select
                                 value={metodoPago}
                                 onChange={(e) => setMetodoPago(e.target.value)}
-                                className="w-full rounded-xl border border-white/12 bg-zinc-950 px-2.5 py-2 text-xs font-semibold text-white"
+                                className="w-full rounded-xl border border-white/12 bg-[#07070A] px-2.5 py-2 text-xs font-semibold text-white"
                               >
                                 <option value="Efectivo">Efectivo</option>
                                 <option value="Transferencia">Transferencia</option>
@@ -9299,7 +9304,7 @@ export default function MemberPortalPage({
                               <select
                                 value={tarifaNotice}
                                 onChange={(e) => setTarifaNotice(e.target.value)}
-                                className="w-full rounded-xl border border-white/12 bg-zinc-950 px-2.5 py-2 text-xs font-semibold text-white"
+                                className="w-full rounded-xl border border-white/12 bg-[#07070A] px-2.5 py-2 text-xs font-semibold text-white"
                               >
                                 {activeMembershipPlans.map((plan) => (
                                   <option key={plan.id || plan.name} value={plan.name}>
@@ -9334,10 +9339,10 @@ export default function MemberPortalPage({
             })()}
 
             {/* 4. Tarjeta Compacta de Racha */}
-            <section className="rounded-2xl border border-white/[0.07] bg-[#121214] p-4 space-y-2.5">
+            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-2.5 shadow-[inset_0_1px_0_rgba(239,68,68,0.2)]">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0 text-xs font-bold text-white">
-                  <Flame className="h-4 w-4 text-[#DC2626] fill-[#DC2626] shrink-0" />
+                  <Flame className="h-4 w-4 text-[#EF4444] fill-[#EF4444] shrink-0" />
                   <span className="truncate tabular-nums">
                     {currentStreak} {currentStreak === 1 ? 'día' : 'días'} · Rango {streakRank.title}
                   </span>
@@ -9349,7 +9354,7 @@ export default function MemberPortalPage({
 
               <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#DC2626] transition-all"
+                  className="h-full rounded-full bg-[#EF4444] transition-all shadow-[0_0_8px_rgba(239,68,68,0.6)]"
                   style={{ width: `${streakProgressPct}%` }}
                 />
               </div>
@@ -9375,7 +9380,7 @@ export default function MemberPortalPage({
                         }
                         className={`h-5 w-5 rounded-md border flex items-center justify-center ${
                           day.attended
-                            ? 'border-[#DC2626]/70 bg-[#DC2626]/15 text-[#DC2626]'
+                            ? 'border-[#EF4444]/70 bg-[#EF4444]/15 text-[#EF4444]'
                             : day.isClosed
                             ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
                             : day.isToday
@@ -9384,7 +9389,7 @@ export default function MemberPortalPage({
                         }`}
                       >
                         {day.attended ? (
-                          <Flame className="h-3 w-3 fill-[#DC2626] text-[#DC2626]" />
+                          <Flame className="h-3 w-3 fill-[#EF4444] text-[#EF4444]" />
                         ) : day.isClosed ? (
                           <Shield className="h-2.5 w-2.5 text-amber-300" />
                         ) : (
@@ -9402,11 +9407,29 @@ export default function MemberPortalPage({
               </div>
             </section>
 
-            {/* 5. Avisos y Eventos (Carrusel horizontal compacto) */}
+            {/* 5. Avisos y Eventos (Feed Vertical tipo Facebook/Instagram sin recorte) */}
             {(() => {
-              const noticeSlides =
-                gymNotices.length > 0
-                  ? gymNotices
+              const closedId = todayClosedAnnouncement?.id
+                ? String(todayClosedAnnouncement.id)
+                : '';
+              const filteredRealNotices = gymNotices.filter((n) => {
+                if (!n) return false;
+                if (closedId && String(n.id || '') === closedId) return false;
+                if (
+                  todayClosedAnnouncement &&
+                  String(n.day_status || '').toLowerCase() === 'closed' &&
+                  String(n.fecha || '') === todayISO
+                ) {
+                  return false;
+                }
+                return true;
+              });
+
+              const feedNotices =
+                filteredRealNotices.length > 0
+                  ? filteredRealNotices
+                  : todayClosedAnnouncement
+                  ? []
                   : [
                       {
                         id: 'default-schedule',
@@ -9419,119 +9442,100 @@ export default function MemberPortalPage({
                         isFallback: true,
                       },
                     ];
-              const totalSlides = noticeSlides.length;
-              const safeIdx = ((noticeCarouselIdx % totalSlides) + totalSlides) % totalSlides;
-              const activeNotice = noticeSlides[safeIdx];
-              const coverUrl = activeNotice?.images?.[0] || '';
-              const extraCount = Math.max(0, (activeNotice?.images?.length || 0) - 1);
-              const noticeDateText = /^\d{4}-\d{2}-\d{2}/.test(String(activeNotice?.fecha || ''))
-                ? formatReadableDateEs(activeNotice.fecha)
-                : activeNotice?.fecha;
+
+              if (feedNotices.length === 0) return null;
 
               return (
-                <section className="rounded-2xl border border-white/[0.07] bg-[#121214] overflow-hidden">
-                  <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.07]">
-                    <h2 className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-300 flex items-center gap-1.5">
-                      <Calendar className="h-3.5 w-3.5 text-[#DC2626]" />
+                <section className="space-y-3 pt-1">
+                  <div className="flex items-center justify-between px-1">
+                    <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
+                      <Calendar className="h-3.5 w-3.5 text-[#EF4444]" />
                       <span>AVISOS Y EVENTOS</span>
                     </h2>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-semibold text-zinc-400 tabular-nums">
-                        {safeIdx + 1}/{totalSlides}
-                      </span>
-                      {totalSlides > 1 && (
-                        <>
-                          <div className="flex items-center gap-1">
-                            {noticeSlides.map((slide, idx) => (
-                              <button
-                                key={slide.id || idx}
-                                type="button"
-                                aria-label={`Ir al aviso ${idx + 1}`}
-                                onClick={() => setNoticeCarouselIdx(idx)}
-                                className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                                  idx === safeIdx ? 'w-3 bg-[#DC2626]' : 'w-1.5 bg-white/20 hover:bg-white/40'
-                                }`}
-                              />
-                            ))}
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              aria-label="Aviso anterior"
-                              onClick={() =>
-                                setNoticeCarouselIdx((prev) => (prev - 1 + totalSlides) % totalSlides)
-                              }
-                              className="h-6 w-6 rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white inline-flex items-center justify-center transition cursor-pointer"
-                            >
-                              <ChevronLeft className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label="Siguiente aviso"
-                              onClick={() => setNoticeCarouselIdx((prev) => (prev + 1) % totalSlides)}
-                              className="h-6 w-6 rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white inline-flex items-center justify-center transition cursor-pointer"
-                            >
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
+                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] font-bold text-zinc-400 tabular-nums">
+                      {feedNotices.length}
+                    </span>
                   </div>
 
-                  <button
-                    key={activeNotice?.id || safeIdx}
-                    type="button"
-                    onClick={() => {
-                      if (activeNotice?.isFallback) return;
-                      setSelectedNoticeModal(activeNotice);
-                      setSelectedNoticePhotoIdx(0);
-                    }}
-                    className={`w-full text-left animate-bh-pop transition block ${
-                      activeNotice?.isFallback ? 'cursor-default' : 'hover:bg-white/[0.03] cursor-pointer'
-                    }`}
-                  >
-                    {coverUrl && (
-                      <div className="relative h-32 w-full bg-black overflow-hidden">
-                        <img
-                          src={coverUrl}
-                          alt={activeNotice.titulo}
-                          className="h-full w-full object-cover"
-                        />
-                        {extraCount > 0 && (
-                          <span className="absolute bottom-2 right-2.5 rounded-full bg-black/75 border border-white/15 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md">
-                            +{extraCount} {extraCount === 1 ? 'foto' : 'fotos'}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    <div className="p-4 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                            activeNotice?.day_status === 'closed'
-                              ? 'bg-red-500/15 border-red-500/40 text-red-200'
-                              : activeNotice?.day_status === 'special_hours'
-                              ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-                              : 'bg-white/[0.05] border-white/10 text-zinc-300'
-                          }`}
+                  <div className="space-y-3.5">
+                    {feedNotices.map((noticeItem, nIdx) => {
+                      const coverUrl = noticeItem?.images?.[0] || '';
+                      const extraCount = Math.max(0, (noticeItem?.images?.length || 0) - 1);
+                      const noticeDateText = /^\d{4}-\d{2}-\d{2}/.test(
+                        String(noticeItem?.fecha || '')
+                      )
+                        ? formatReadableDateEs(noticeItem.fecha)
+                        : noticeItem?.fecha;
+
+                      return (
+                        <article
+                          key={noticeItem?.id || `feed-notice-${nIdx}`}
+                          className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                         >
-                          {activeNotice?.tipo || 'Aviso'}
-                        </span>
-                        <span className="text-[11px] text-zinc-500 tabular-nums">
-                          {noticeDateText}
-                        </span>
-                      </div>
-                      <div className="text-sm font-bold text-white leading-snug">
-                        {activeNotice?.titulo}
-                      </div>
-                      {activeNotice?.detalle && (
-                        <p className="text-xs text-zinc-400 leading-relaxed line-clamp-2">
-                          {activeNotice.detalle}
-                        </p>
-                      )}
-                    </div>
-                  </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (noticeItem?.isFallback) return;
+                              setSelectedNoticeModal(noticeItem);
+                              setSelectedNoticePhotoIdx(0);
+                            }}
+                            className={`w-full text-left block transition ${
+                              noticeItem?.isFallback
+                                ? 'cursor-default'
+                                : 'hover:bg-white/[0.025] cursor-pointer'
+                            }`}
+                          >
+                            <div className="px-4 pt-4 pb-3 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                                    noticeItem?.day_status === 'closed'
+                                      ? 'bg-red-500/15 border-red-500/40 text-red-200'
+                                      : noticeItem?.day_status === 'special_hours'
+                                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                                      : 'bg-white/[0.05] border-white/10 text-zinc-300'
+                                  }`}
+                                >
+                                  {noticeItem?.tipo || 'Aviso'}
+                                </span>
+                                <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                                  {noticeDateText}
+                                </span>
+                              </div>
+
+                              <h3 className="text-base font-black text-white leading-snug">
+                                {noticeItem?.titulo}
+                              </h3>
+
+                              {noticeItem?.detalle && (
+                                <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed whitespace-pre-line">
+                                  {noticeItem.detalle}
+                                </p>
+                              )}
+                            </div>
+
+                            {coverUrl && (
+                              <div className="px-3 pb-3">
+                                <div className="relative rounded-2xl overflow-hidden bg-black/70 border border-white/[0.06]">
+                                  <img
+                                    src={coverUrl}
+                                    alt={noticeItem.titulo}
+                                    loading="lazy"
+                                    className="w-full max-h-[420px] object-contain bg-black/70 rounded-2xl"
+                                  />
+                                  {extraCount > 0 && (
+                                    <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/80 border border-white/15 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-md">
+                                      +{extraCount} {extraCount === 1 ? 'foto' : 'fotos'}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </button>
+                        </article>
+                      );
+                    })}
+                  </div>
                 </section>
               );
             })()}
@@ -13624,7 +13628,7 @@ export default function MemberPortalPage({
 
         {/* ==================== TAB 4: COMUNIDAD (RANKING DE RACHAS + MURO SOCIAL) ==================== */}
         {activeTab === 'comunidad' && (
-          <div className={`space-y-4 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'}`}>
+          <div className={`space-y-4 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
             {/* Switch Comunidad Sliding Pill: Salón de la Fama | Muro del Día */}
             <div className="flex justify-center">
               <div className="relative grid grid-cols-2 w-full max-w-sm rounded-full border border-white/10 bg-white/[0.05] p-1 text-xs">
@@ -13761,6 +13765,18 @@ export default function MemberPortalPage({
                       const postAuthor = (effectiveMembersList ?? []).find(
                         (m) => String(m.id) === String(post.member_id)
                       );
+                      const matchedLiveMember =
+                        (member && String(member.id) === String(post.member_id) ? member : null) ||
+                        postAuthor ||
+                        (Array.isArray(gymState?.members)
+                          ? gymState.members.find((m) => String(m?.id) === String(post.member_id))
+                          : null);
+                      const liveStreak = matchedLiveMember
+                        ? resolveCanonicalMemberStreak(matchedLiveMember, 0)
+                        : 0;
+                      const displayPostStreak = isTodayPost
+                        ? Math.max(Number(post.streak_after || 0), liveStreak)
+                        : Number(post.streak_after || 0);
                       const fireActors = Array.isArray(post.fireActors) ? post.fireActors : [];
                       const reactedByMe = fireActors.includes(viewerId);
                       const fireTotal = Number(post.fireCount ?? fireActors.length) || 0;
@@ -13807,9 +13823,9 @@ export default function MemberPortalPage({
                                   <span>
                                     · {Number(post.exercises_completed) || 0} ejercicios
                                   </span>
-                                  {Number(post.streak_after) > 0 && (
+                                  {displayPostStreak > 0 && (
                                     <span className="font-bold text-red-300">
-                                      · 🔥 {post.streak_after}d
+                                      · 🔥 {displayPostStreak}d
                                     </span>
                                   )}
                                 </div>
@@ -13880,7 +13896,7 @@ export default function MemberPortalPage({
               </div>
             )}
 
-            {/* Selector Este Mes | Histórico debajo del Pase de Temporada y encima del Podio */}
+            {/* Selector Este Mes | Histórico */}
             <div className="flex justify-center">
               <div className="inline-flex rounded-full border border-white/10 bg-white/[0.05] p-1 text-xs">
                 <button
@@ -13908,245 +13924,336 @@ export default function MemberPortalPage({
               </div>
             </div>
 
-            {/* Podio Top 3 3D Cristal Oscuro con halos Oro / Plata / Bronce */}
-            {top3.length > 0 && (
-              <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 sm:p-5 shadow-[inset_0_1px_0_rgba(251,191,36,0.2)]">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-28 w-52 rounded-full bg-amber-400/12 blur-3xl"
-                />
-                <div className="relative grid grid-cols-3 gap-2 items-end pt-3">
-                  {[
-                    {
-                      entry: top3[1],
-                      rank: 2,
-                      medal: 'Plata',
-                      haloBg: 'bg-slate-300/20',
-                      ring: 'border-slate-300 shadow-[0_0_18px_rgba(226,232,240,0.38)]',
-                      badge: 'bg-slate-200 text-zinc-950',
-                      topAccent: 'border-t-2 border-t-slate-300/80',
-                      pedestalBg: 'from-slate-300/18 via-white/[0.04] to-transparent',
-                      heightCls: 'h-24',
-                      delayMs: '90ms',
-                    },
-                    {
-                      entry: top3[0],
-                      rank: 1,
-                      medal: 'Oro',
-                      haloBg: 'bg-amber-400/25',
-                      ring: 'border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.48)]',
-                      badge: 'bg-amber-400 text-zinc-950',
-                      topAccent: 'border-t-2 border-t-amber-400',
-                      pedestalBg: 'from-amber-400/24 via-amber-500/[0.06] to-transparent',
-                      heightCls: 'h-32',
-                      delayMs: '0ms',
-                    },
-                    {
-                      entry: top3[2],
-                      rank: 3,
-                      medal: 'Bronce',
-                      haloBg: 'bg-amber-600/22',
-                      ring: 'border-amber-600 shadow-[0_0_18px_rgba(217,119,6,0.34)]',
-                      badge: 'bg-amber-700 text-white',
-                      topAccent: 'border-t-2 border-t-amber-600/80',
-                      pedestalBg: 'from-amber-700/20 via-white/[0.04] to-transparent',
-                      heightCls: 'h-20',
-                      delayMs: '170ms',
-                    },
-                  ].map((slot) => {
-                    const item = slot.entry;
-                    if (!item) {
-                      return (
-                        <div key={`podium-empty-${slot.rank}`} className="text-center opacity-30">
-                          <div className={`rounded-t-2xl border border-white/[0.06] bg-white/[0.02] ${slot.heightCls}`} />
-                        </div>
-                      );
-                    }
-                    const shortName = getFirstName(item.nombre);
-                    const isSelf = Boolean(item.isCurrentMember);
-                    return (
-                      <div
-                        key={item.memberId}
-                        style={{ animationDelay: slot.delayMs }}
-                        className="animate-bh-podium flex flex-col items-center text-center"
-                      >
-                        {slot.rank === 1 && (
-                          <Crown className="h-5 w-5 text-amber-400 mb-1 animate-float drop-shadow-[0_0_10px_rgba(251,191,36,0.65)]" />
-                        )}
-                        <div className="relative mb-2">
-                          <span
-                            aria-hidden="true"
-                            className={`pointer-events-none absolute -inset-1.5 rounded-full blur-md ${slot.haloBg}`}
-                          />
-                          {item.fotoUrl ? (
-                            <SafeImage
-                              src={item.fotoUrl}
-                              fallbackLabel={item.nombre}
-                              className={`relative h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} object-cover ${
-                                isSelf ? 'ring-2 ring-[#EF4444]/80 ring-offset-2 ring-offset-[#0B0B0F]' : ''
-                              }`}
-                            />
-                          ) : (
+            {communityScope === 'historico' ? (() => {
+              const finishedHistory = Array.isArray(rouletteSelection?.finishedHistory)
+                ? rouletteSelection.finishedHistory
+                : [];
+              const historicActiveRecords = (communityRanking?.ranking || []).filter(
+                (row) => Number(row?.streakDays || 0) > 0
+              );
+
+              return (
+                <div className="space-y-4">
+                  {/* Salón de Campeones (Temporadas cerradas) */}
+                  <section className="rounded-3xl border border-amber-500/25 bg-gradient-to-br from-amber-500/10 via-[#0B0B0F] to-[#0B0B0F] p-4 space-y-3 shadow-[inset_0_1px_0_rgba(251,191,36,0.25)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black uppercase tracking-[0.14em] text-amber-300 inline-flex items-center gap-1.5">
+                        <Crown className="h-4 w-4 text-amber-400" />
+                        <span>Salón de Campeones</span>
+                      </span>
+                      <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                        {finishedHistory.length}{' '}
+                        {finishedHistory.length === 1 ? 'temporada' : 'temporadas'}
+                      </span>
+                    </div>
+
+                    {finishedHistory.length === 0 ? (
+                      <div className="rounded-2xl border border-amber-500/20 bg-black/40 p-4 text-center text-xs text-amber-100/80 leading-relaxed">
+                        Temporada 01 en curso · Los campeones quedarán inmortalizados aquí al cierre
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {finishedHistory.map((season, sIdx) => {
+                          const sTag = normalizeSeasonLabel(season?.season_label, sIdx + 1);
+                          return (
                             <div
-                              className={`relative h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} bg-zinc-900 flex items-center justify-center font-black text-sm text-white ${
-                                isSelf ? 'ring-2 ring-[#EF4444]/80 ring-offset-2 ring-offset-[#0B0B0F]' : ''
+                              key={season.id || `champ-${sIdx}`}
+                              className="rounded-2xl border border-amber-400/30 bg-gradient-to-br from-amber-500/[0.09] via-[#0B0B0F] to-[#07070A] p-3.5 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="rounded-full border border-amber-400/45 bg-amber-400/15 px-2.5 py-0.5 font-mono text-[10px] font-black text-amber-200">
+                                  {sTag}
+                                </span>
+                                <span className="text-[11px] font-semibold text-zinc-400 truncate">
+                                  {season?.prize_name || `Premio ${sTag}`}
+                                </span>
+                              </div>
+                              <div className="space-y-1 text-xs">
+                                <div className="font-bold text-amber-200 flex items-center gap-1.5">
+                                  <span>👑 Campeón #1:</span>
+                                  <span className="text-white truncate">
+                                    {season?.rank1_winner_name || 'Por definir'}
+                                  </span>
+                                </div>
+                                <div className="font-semibold text-zinc-300 flex items-center gap-1.5">
+                                  <span>🎟 Ganador Sorteo:</span>
+                                  <span className="text-amber-300 truncate">
+                                    {season?.winner_name || 'Sin ganador registrado'}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Récords Históricos de Racha (> 0d) */}
+                  <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                    <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.06]">
+                      <span className="text-xs font-bold uppercase tracking-[0.14em] text-zinc-300 inline-flex items-center gap-1.5">
+                        <Flame className="h-3.5 w-3.5 text-[#EF4444]" />
+                        <span>Récords Históricos de Racha</span>
+                      </span>
+                      <span className="text-[11px] text-zinc-500 tabular-nums">
+                        {historicActiveRecords.length} atletas
+                      </span>
+                    </div>
+
+                    {historicActiveRecords.length === 0 ? (
+                      <div className="px-4 py-5 text-xs text-zinc-400 text-center">
+                        Aún no hay récords históricos de racha registrados.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-white/[0.06]">
+                        {historicActiveRecords.map((row, rIdx) => (
+                          <div
+                            key={`hist-rec-${row.memberId}`}
+                            className={`px-4 py-3 flex items-center justify-between gap-2 ${
+                              row.isCurrentMember ? 'bg-[#EF4444]/[0.09]' : ''
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="font-mono text-xs font-bold text-zinc-400 w-6 text-center shrink-0 tabular-nums">
+                                #{rIdx + 1}
+                              </span>
+                              {row.fotoUrl ? (
+                                <SafeImage
+                                  src={row.fotoUrl}
+                                  fallbackLabel={row.nombre}
+                                  className="h-9 w-9 rounded-full border border-white/12 shrink-0 object-cover"
+                                />
+                              ) : (
+                                <div className="h-9 w-9 rounded-full bg-zinc-800 border border-white/12 flex items-center justify-center font-bold text-xs text-white shrink-0">
+                                  {getFirstName(row.nombre).slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-xs sm:text-sm font-semibold text-white truncate">
+                                  {row.nombre}
+                                  {row.isCurrentMember && (
+                                    <span className="ml-1.5 text-[10px] font-bold text-red-400 uppercase">
+                                      (Tú)
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-zinc-500 tabular-nums">
+                                  {row.totalVisitas} asistencias totales
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-1 text-xs font-bold text-amber-200 shrink-0 tabular-nums">
+                              Récord: {row.streakDays}d
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              );
+            })() : (() => {
+              const monthActiveTop3 = top3.filter((item) => Number(item?.streakDays || 0) > 0);
+              return (
+                <>
+                  {/* Podio Top 3 3D Cristal Oscuro con halos Oro / Plata / Bronce */}
+                  {monthActiveTop3.length > 0 && (
+                    <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 sm:p-5 shadow-[inset_0_1px_0_rgba(251,191,36,0.2)]">
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-28 w-52 rounded-full bg-amber-400/12 blur-3xl"
+                      />
+                      <div className="relative grid grid-cols-3 gap-2 items-end pt-3">
+                        {[
+                          {
+                            entry: monthActiveTop3[1],
+                            rank: 2,
+                            medal: 'Plata',
+                            haloBg: 'bg-slate-300/20',
+                            ring: 'border-slate-300 shadow-[0_0_18px_rgba(226,232,240,0.38)]',
+                            badge: 'bg-slate-200 text-zinc-950',
+                            topAccent: 'border-t-2 border-t-slate-300/80',
+                            pedestalBg: 'from-slate-300/18 via-white/[0.04] to-transparent',
+                            heightCls: 'h-24',
+                            delayMs: '90ms',
+                          },
+                          {
+                            entry: monthActiveTop3[0],
+                            rank: 1,
+                            medal: 'Oro',
+                            haloBg: 'bg-amber-400/25',
+                            ring: 'border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.48)]',
+                            badge: 'bg-amber-400 text-zinc-950',
+                            topAccent: 'border-t-2 border-t-amber-400',
+                            pedestalBg: 'from-amber-400/24 via-amber-500/[0.06] to-transparent',
+                            heightCls: 'h-32',
+                            delayMs: '0ms',
+                          },
+                          {
+                            entry: monthActiveTop3[2],
+                            rank: 3,
+                            medal: 'Bronce',
+                            haloBg: 'bg-amber-600/22',
+                            ring: 'border-amber-600 shadow-[0_0_18px_rgba(217,119,6,0.34)]',
+                            badge: 'bg-amber-700 text-white',
+                            topAccent: 'border-t-2 border-t-amber-600/80',
+                            pedestalBg: 'from-amber-700/20 via-white/[0.04] to-transparent',
+                            heightCls: 'h-20',
+                            delayMs: '170ms',
+                          },
+                        ].map((slot) => {
+                          const item = slot.entry;
+                          if (!item) {
+                            return (
+                              <div key={`podium-empty-${slot.rank}`} className="text-center opacity-30">
+                                <div className={`rounded-t-2xl border border-white/[0.06] bg-white/[0.02] ${slot.heightCls}`} />
+                              </div>
+                            );
+                          }
+                          const shortName = getFirstName(item.nombre);
+                          const isSelf = Boolean(item.isCurrentMember);
+                          return (
+                            <div
+                              key={item.memberId}
+                              style={{ animationDelay: slot.delayMs }}
+                              className="animate-bh-podium flex flex-col items-center text-center"
+                            >
+                              {slot.rank === 1 && (
+                                <Crown className="h-5 w-5 text-amber-400 mb-1 animate-float drop-shadow-[0_0_10px_rgba(251,191,36,0.65)]" />
+                              )}
+                              <div className="relative mb-2">
+                                <span
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute -inset-1.5 rounded-full blur-md ${slot.haloBg}`}
+                                />
+                                {item.fotoUrl ? (
+                                  <SafeImage
+                                    src={item.fotoUrl}
+                                    fallbackLabel={item.nombre}
+                                    className={`relative h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} object-cover ${
+                                      isSelf ? 'ring-2 ring-[#EF4444]/80 ring-offset-2 ring-offset-[#0B0B0F]' : ''
+                                    }`}
+                                  />
+                                ) : (
+                                  <div
+                                    className={`relative h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} bg-zinc-900 flex items-center justify-center font-black text-sm text-white ${
+                                      isSelf ? 'ring-2 ring-[#EF4444]/80 ring-offset-2 ring-offset-[#0B0B0F]' : ''
+                                    }`}
+                                  >
+                                    {shortName.slice(0, 2).toUpperCase()}
+                                  </div>
+                                )}
+                                <span
+                                  className={`absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full px-1.5 py-0.2 text-[10px] font-black shadow ${slot.badge}`}
+                                >
+                                  #{slot.rank}
+                                </span>
+                              </div>
+                              <div
+                                className={`text-xs font-bold truncate max-w-full px-1 ${
+                                  isSelf ? 'text-amber-300' : 'text-white'
+                                }`}
+                              >
+                                {isSelf ? `${shortName} (Tú)` : shortName}
+                              </div>
+                              <div className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-orange-400 mb-2 tabular-nums">
+                                <Flame className="h-3 w-3 text-[#EF4444] fill-[#EF4444] animate-pulse" />
+                                <span>{item.streakDays}d</span>
+                              </div>
+                              <div
+                                className={`relative w-full overflow-hidden rounded-t-2xl border backdrop-blur-md ${
+                                  isSelf ? 'border-amber-400/50 ring-1 ring-[#EF4444]/50' : 'border-white/10'
+                                } ${slot.topAccent} bg-gradient-to-b ${slot.pedestalBg} flex flex-col items-center justify-center gap-0.5 ${slot.heightCls}`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="text-4xl font-black text-white/[0.1] leading-none select-none"
+                                >
+                                  {slot.rank}
+                                </span>
+                                <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-300">
+                                  {slot.medal}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* ÚNICA Lista Limpia: Clasificados Top 100 (> 0d) */}
+                  <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                    <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.06]">
+                      <span className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-300 inline-flex items-center gap-1.5">
+                        <Users className="h-3.5 w-3.5 text-amber-400" />
+                        <span>Clasificados Top 100</span>
+                      </span>
+                      <span className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 tabular-nums">
+                        {rouletteEligibleParticipants.length} / 100
+                      </span>
+                    </div>
+
+                    {rouletteEligibleParticipants.length === 0 ? (
+                      <div className="px-4 py-5 text-xs text-zinc-400 text-center">
+                        Aún no hay socios clasificados con racha activa este mes. Registra tu asistencia con huella para entrar al Top 100.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-white/[0.06]">
+                        {rouletteEligibleParticipants.map((p, idx) => {
+                          const isSelf = member?.id && String(p.id) === String(member.id);
+                          return (
+                            <div
+                              key={`top100-row-${p.id || idx}`}
+                              className={`px-4 py-3 flex items-center justify-between gap-2 ${
+                                isSelf ? 'bg-[#EF4444]/[0.09]' : ''
                               }`}
                             >
-                              {shortName.slice(0, 2).toUpperCase()}
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span className="font-mono text-xs font-bold text-zinc-400 w-6 text-center shrink-0 tabular-nums">
+                                  #{p.rank || idx + 1}
+                                </span>
+                                {p.fotoUrl ? (
+                                  <SafeImage
+                                    src={p.fotoUrl}
+                                    fallbackLabel={p.nombre}
+                                    className="h-9 w-9 rounded-full border border-white/12 shrink-0 object-cover"
+                                  />
+                                ) : (
+                                  <div className="h-9 w-9 rounded-full bg-zinc-800 border border-white/12 flex items-center justify-center font-bold text-xs text-white shrink-0">
+                                    {getFirstName(p.nombre).slice(0, 2).toUpperCase()}
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="text-xs sm:text-sm font-semibold text-white truncate">
+                                    {p.nombre}
+                                    {isSelf && (
+                                      <span className="ml-1.5 text-[10px] font-bold text-red-400 uppercase">
+                                        (Tú)
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-zinc-500 tabular-nums">
+                                    {p.diasMes || 0}{' '}
+                                    {Number(p.diasMes || 0) === 1 ? 'entreno' : 'entrenos'} este mes
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="rounded-full border border-orange-500/35 bg-orange-500/15 px-2.5 py-1 text-xs font-bold text-orange-300 shrink-0 tabular-nums">
+                                🔥 {p.streak}d
+                              </div>
                             </div>
-                          )}
-                          <span
-                            className={`absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full px-1.5 py-0.2 text-[10px] font-black shadow ${slot.badge}`}
-                          >
-                            #{slot.rank}
-                          </span>
-                        </div>
-                        <div
-                          className={`text-xs font-bold truncate max-w-full px-1 ${
-                            isSelf ? 'text-amber-300' : 'text-white'
-                          }`}
-                        >
-                          {isSelf ? `${shortName} (Tú)` : shortName}
-                        </div>
-                        <div className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-orange-400 mb-2 tabular-nums">
-                          <Flame className="h-3 w-3 text-[#EF4444] fill-[#EF4444] animate-pulse" />
-                          <span>{item.streakDays}d</span>
-                        </div>
-                        <div
-                          className={`relative w-full overflow-hidden rounded-t-2xl border backdrop-blur-md ${
-                            isSelf ? 'border-amber-400/50 ring-1 ring-[#EF4444]/50' : 'border-white/10'
-                          } ${slot.topAccent} bg-gradient-to-b ${slot.pedestalBg} flex flex-col items-center justify-center gap-0.5 ${slot.heightCls}`}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="text-4xl font-black text-white/[0.1] leading-none select-none"
-                          >
-                            {slot.rank}
-                          </span>
-                          <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-300">
-                            {slot.medal}
-                          </span>
-                        </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {/* Clasificados Top 100 (chips compactos ordenados) */}
-            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-300 inline-flex items-center gap-1.5">
-                  <Users className="h-3.5 w-3.5 text-amber-400" />
-                  Clasificados Top 100
-                </span>
-                <span className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 tabular-nums">
-                  {rouletteEligibleParticipants.length} / 100
-                </span>
-              </div>
-              {rouletteEligibleParticipants.length === 0 ? (
-                <p className="text-xs text-zinc-400">
-                  Aún no hay socios clasificados este mes. Registra tu asistencia con huella para aparecer aquí.
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-0.5">
-                  {rouletteEligibleParticipants.map((p, idx) => {
-                    const isSelf = member?.id && String(p.id) === String(member.id);
-                    const firstNm = getFirstName(p.nombre);
-                    return (
-                      <span
-                        key={`hof-top100-${p.id || idx}`}
-                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold ${
-                          isSelf
-                            ? 'border-amber-400/70 bg-gradient-to-r from-[#DC2626]/25 to-amber-500/20 text-white ring-1 ring-[#DC2626]/40'
-                            : p.rank <= 3
-                            ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
-                            : 'border-white/[0.08] bg-white/[0.03] text-zinc-200'
-                        }`}
-                      >
-                        <span className="font-mono text-[10px] text-zinc-400">#{p.rank || idx + 1}</span>
-                        <span className="truncate max-w-[96px]">
-                          {isSelf ? `${firstNm} (Tú)` : firstNm}
-                        </span>
-                        <span className="font-mono text-[10px] text-amber-400 tabular-nums">
-                          {p.streak || 0}d
-                        </span>
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* Tabla de Clasificación #4 en adelante (filas limpias con separadores finos) */}
-            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-              <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.06]">
-                <span className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-400">
-                  Tabla de Clasificación
-                </span>
-                <span className="text-[11px] text-zinc-500 tabular-nums">
-                  {communityRanking?.ranking?.length ?? 0} socios
-                </span>
-              </div>
-
-              {restRanking.length === 0 ? (
-                <div className="px-4 py-5 text-xs text-zinc-400 text-center">
-                  Todos los participantes activos están actualmente en el Podio Top 3.
-                </div>
-              ) : (
-                <div className="divide-y divide-white/[0.06]">
-                  {restRanking.map((row) => (
-                    <div
-                      key={row.memberId}
-                      className={`px-4 py-3 flex items-center justify-between gap-2 ${
-                        row.isCurrentMember ? 'bg-[#EF4444]/[0.09]' : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="font-mono text-xs font-bold text-zinc-400 w-6 text-center shrink-0 tabular-nums">
-                          #{row.rank}
-                        </span>
-                        {row.fotoUrl ? (
-                          <SafeImage
-                            src={row.fotoUrl}
-                            fallbackLabel={row.nombre}
-                            className="h-9 w-9 rounded-full border border-white/12 shrink-0 object-cover"
-                          />
-                        ) : (
-                          <div className="h-9 w-9 rounded-full bg-zinc-800 border border-white/12 flex items-center justify-center font-bold text-xs text-white shrink-0">
-                            {getFirstName(row.nombre).slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-semibold text-white truncate">
-                            {row.nombre}
-                            {row.isCurrentMember && (
-                              <span className="ml-1.5 text-[10px] font-bold text-red-400 uppercase">
-                                (Tú)
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-zinc-500 tabular-nums">
-                            {row.diasMes} entrenos este mes
-                          </div>
-                        </div>
-                      </div>
-
-                      {Number(row.streakDays) >= 1 ? (
-                        <div className="rounded-full border border-orange-500/35 bg-orange-500/15 px-2.5 py-1 text-xs font-bold text-orange-300 shrink-0 tabular-nums">
-                          🔥 {row.streakDays} {Number(row.streakDays) === 1 ? 'día' : 'días'}
-                        </div>
-                      ) : (
-                        <div className="rounded-full bg-white/[0.04] border border-white/[0.06] px-2.5 py-1 text-xs font-medium text-zinc-500 shrink-0 tabular-nums">
-                          0 días
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+                    )}
+                  </section>
+                </>
+              );
+            })()}
 
             {/* Tarjeta fija de Tu Posición */}
             <section className="rounded-3xl border border-[#EF4444]/40 bg-gradient-to-r from-[#EF4444]/15 via-[#0B0B0F] to-[#0B0B0F] p-4 flex items-center justify-between gap-3">
@@ -14181,8 +14288,8 @@ export default function MemberPortalPage({
 
         {/* ==================== TAB 5: PERFIL ==================== */}
         {activeTab === 'perfil' && (
-          <div className="space-y-5">
-            {/* Cabecera Editorial Centrada del Miembro (estilo Nike) */}
+          <div className={`space-y-4 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
+            {/* Cabecera Futurista del Socio */}
             {(() => {
               const rawJoinDate = String(
                 member?.fechaInicioGym || member?.createdAt || member?.created_at || ''
@@ -14192,13 +14299,17 @@ export default function MemberPortalPage({
                 : todayISO.slice(0, 4);
               return (
                 <section
-                  className={`rounded-3xl border px-5 py-6 text-center space-y-4 ${
+                  className={`relative overflow-hidden rounded-3xl border px-5 py-6 text-center space-y-4 backdrop-blur-md ${
                     activeVipSkinTheme
                       ? activeVipSkinTheme.cardClass
-                      : 'border-white/[0.07] bg-[#101013]'
+                      : 'border-white/10 bg-[#0B0B0F]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_20px_50px_-24px_rgba(0,0,0,0.8)]'
                   }`}
                 >
-                  <div className="flex flex-col items-center">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-40 w-56 rounded-full bg-[#DC2626]/12 blur-3xl"
+                  />
+                  <div className="relative flex flex-col items-center">
                     <button
                       type="button"
                       onClick={() => avatarFileInputRef.current?.click()}
@@ -14213,7 +14324,7 @@ export default function MemberPortalPage({
                           className={`h-24 w-24 rounded-full object-cover ${
                             activeVipSkinTheme
                               ? activeVipSkinTheme.avatarRingClass
-                              : 'border border-white/15 group-hover:border-white/40'
+                              : 'border-2 border-white/15 group-hover:border-white/40 shadow-[0_0_25px_rgba(220,38,38,0.18)]'
                           }`}
                         />
                       ) : (
@@ -14221,7 +14332,7 @@ export default function MemberPortalPage({
                           className={`h-24 w-24 rounded-full flex items-center justify-center font-black text-2xl text-white ${
                             activeVipSkinTheme
                               ? `${activeVipSkinTheme.avatarBgClass} ${activeVipSkinTheme.avatarRingClass}`
-                              : 'bg-zinc-900 border border-white/15'
+                              : 'bg-[#121218] border-2 border-white/15'
                           }`}
                         >
                           {firstName.slice(0, 2).toUpperCase()}
@@ -14230,14 +14341,14 @@ export default function MemberPortalPage({
                       {isSeasonChampion ? (
                         <span
                           aria-hidden="true"
-                          className="pointer-events-none absolute -top-1 -right-1 rounded-full bg-[#09090B] p-1.5 border border-amber-400 shadow"
+                          className="pointer-events-none absolute -top-1 -right-1 rounded-full bg-[#050507] p-1.5 border border-amber-400 shadow"
                         >
                           <Crown className="h-3.5 w-3.5 text-amber-400 fill-amber-400" />
                         </span>
                       ) : (
                         <span
                           aria-hidden="true"
-                          className="pointer-events-none absolute bottom-0 right-0 rounded-full bg-[#09090B] p-1.5 border border-white/20 text-zinc-200 shadow"
+                          className="pointer-events-none absolute bottom-0 right-0 rounded-full bg-[#050507] p-1.5 border border-white/20 text-zinc-200 shadow"
                         >
                           <Camera
                             className={`h-3.5 w-3.5 ${
@@ -14255,7 +14366,7 @@ export default function MemberPortalPage({
                     )}
 
                     <h1
-                      className={`mt-3.5 text-xl font-semibold tracking-tight leading-snug ${
+                      className={`mt-3.5 text-xl font-black tracking-tight leading-snug ${
                         activeVipSkinTheme ? activeVipSkinTheme.nameClass : 'text-white'
                       }`}
                     >
@@ -14271,10 +14382,10 @@ export default function MemberPortalPage({
                         className={`inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-[10px] font-semibold ${
                           activeVipSkinTheme
                             ? activeVipSkinTheme.pillClass
-                            : 'bg-white/[0.04] border-white/12 text-zinc-300'
+                            : 'bg-white/[0.04] border-white/12 text-zinc-200'
                         }`}
                       >
-                        <Award className="h-3 w-3" /> {member?.objetivo || 'Fitness'} ·{' '}
+                        <Award className="h-3 w-3 text-[#DC2626]" /> {member?.objetivo || 'Fitness'} ·{' '}
                         {member?.nivel || 'Intermedio'}
                       </span>
                       {activeVipSkinTheme && !isSeasonChampion && (
@@ -14298,7 +14409,7 @@ export default function MemberPortalPage({
                         setAthleticStep(1);
                         setAthleticWizardOpen(true);
                       }}
-                      className="mt-4 rounded-full border border-white/18 bg-white/[0.04] hover:bg-white/[0.08] px-5 py-2 text-xs font-medium text-white transition cursor-pointer"
+                      className="mt-4 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] px-5 py-2 text-xs font-semibold text-white transition active:scale-95 cursor-pointer"
                     >
                       Editar perfil deportivo
                     </button>
@@ -14307,10 +14418,10 @@ export default function MemberPortalPage({
               );
             })()}
 
-            {/* Barra de 4 Accesos Rápidos con divisores verticales finos (estilo Nike) */}
+            {/* Barra de 4 Accesos Rápidos en cristal obsidiana */}
             <section
               aria-label="Accesos rápidos de perfil"
-              className="grid grid-cols-4 divide-x divide-white/10 py-4 my-2 border-y border-white/[0.08]"
+              className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 backdrop-blur-md p-2 grid grid-cols-4 gap-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
             >
               {[
                 {
@@ -14349,10 +14460,10 @@ export default function MemberPortalPage({
                     key={item.label}
                     type="button"
                     onClick={item.onClick}
-                    className="flex flex-col items-center justify-center px-1 py-1 text-center hover:opacity-80 active:scale-95 transition cursor-pointer"
+                    className="flex flex-col items-center justify-center rounded-2xl px-1 py-2.5 text-center hover:bg-white/[0.05] active:scale-95 transition cursor-pointer"
                   >
                     <Icon className="h-5 w-5 text-zinc-200" />
-                    <span className="text-[11px] font-medium text-zinc-300 mt-1.5">
+                    <span className="text-[11px] font-semibold text-zinc-300 mt-1.5">
                       {item.label}
                     </span>
                   </button>
@@ -14361,7 +14472,7 @@ export default function MemberPortalPage({
             </section>
 
             {pendingSeasonVouchers.length > 0 && (
-              <section className="rounded-3xl border border-amber-400/45 bg-gradient-to-r from-amber-950/50 via-[#15110A] to-[#101013] p-4 space-y-2">
+              <section className="rounded-3xl border border-amber-400/35 bg-gradient-to-r from-amber-950/45 via-[#14100B]/90 to-[#0B0B0F]/90 p-4 space-y-2 shadow-[0_0_24px_-12px_rgba(245,158,11,0.35)]">
                 {pendingSeasonVouchers.map((v) => (
                   <div key={`prof-v-${v.id}`} className="flex items-start gap-2.5 text-xs">
                     <Gift className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
@@ -14381,9 +14492,9 @@ export default function MemberPortalPage({
 
             {/* Selector compacto de Skins VIP cuando el socio tiene skins desbloqueadas */}
             {Array.isArray(member?.unlocked_skins) && member.unlocked_skins.length >= 1 && (
-              <section className="rounded-3xl border border-amber-500/30 bg-[#101013] p-5 space-y-3">
+              <section className="rounded-3xl border border-amber-500/25 bg-[#0B0B0F]/90 backdrop-blur-md p-5 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-300 flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-300 flex items-center gap-1.5">
                     <Sparkles className="h-3.5 w-3.5" /> Skins VIP desbloqueadas
                   </span>
                   <span className="text-[11px] text-zinc-400 tabular-nums">
@@ -14392,10 +14503,18 @@ export default function MemberPortalPage({
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   {member.unlocked_skins.map((skId) => {
-                    const opt = VIP_SKINS_OPTIONS.find((x) => x.id === skId) || {
+                    const rawSkinId = String(skId || '').trim();
+                    const matchedOpt = VIP_SKINS_OPTIONS.find((x) => x.id === rawSkinId);
+                    const isDefaultSkin = /^default$/i.test(rawSkinId);
+                    const fallbackLabel = isDefaultSkin
+                      ? 'Clásico'
+                      : rawSkinId
+                          .replace(/[_-]+/g, ' ')
+                          .replace(/\b\w/g, (ch) => ch.toUpperCase());
+                    const opt = matchedOpt || {
                       id: skId,
-                      label: skId,
-                      badge: '✨',
+                      label: fallbackLabel || 'Clásico',
+                      badge: isDefaultSkin ? '⚡' : '✨',
                     };
                     const isSelected = String(member?.active_skin || '') === String(skId);
                     return (
@@ -14404,10 +14523,10 @@ export default function MemberPortalPage({
                         type="button"
                         disabled={isUpdatingSkin}
                         onClick={() => handleSelectVipSkin(isSelected ? '' : skId)}
-                        className={`rounded-2xl border px-3 py-2.5 text-left text-xs font-semibold transition cursor-pointer flex items-center justify-between gap-1.5 ${
+                        className={`rounded-2xl border px-3 py-2.5 text-left text-xs font-semibold transition active:scale-[0.98] cursor-pointer flex items-center justify-between gap-1.5 ${
                           isSelected
-                            ? 'border-amber-400/70 bg-amber-500/12 text-amber-200'
-                            : 'border-white/[0.08] bg-white/[0.025] text-zinc-300 hover:border-white/25'
+                            ? 'border-amber-400/70 bg-amber-500/15 text-amber-200 shadow-[0_0_16px_-6px_rgba(251,191,36,0.4)]'
+                            : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/25'
                         }`}
                       >
                         <span className="truncate">
@@ -14421,10 +14540,10 @@ export default function MemberPortalPage({
               </section>
             )}
 
-            {/* Datos de Cuenta y Membresía en filas limpias con divisores finos */}
-            <section className="rounded-3xl border border-white/[0.07] bg-[#101013] overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-white/[0.07]">
-                <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-400">
+            {/* Datos de Cuenta y Membresía en filas limpias */}
+            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 backdrop-blur-md overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
+              <div className="px-5 py-3.5 border-b border-white/[0.08]">
+                <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">
                   Cuenta y Membresía
                 </h2>
               </div>
@@ -14463,9 +14582,9 @@ export default function MemberPortalPage({
             </section>
 
             {/* Mi Perfil Deportivo y Semáforo de Lesiones */}
-            <section className="rounded-3xl border border-white/[0.07] bg-[#101013] p-5 space-y-3.5">
+            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 backdrop-blur-md p-5 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-300 flex items-center gap-1.5">
+                <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
                   <HeartPulse className="h-3.5 w-3.5 text-[#DC2626]" /> Mi Perfil Deportivo
                 </h2>
                 <button
@@ -14474,19 +14593,19 @@ export default function MemberPortalPage({
                     setAthleticStep(1);
                     setAthleticWizardOpen(true);
                   }}
-                  className="rounded-full bg-white px-3.5 py-1.5 text-[11px] font-semibold text-zinc-950 hover:bg-zinc-200 transition cursor-pointer"
+                  className="rounded-full bg-white px-3.5 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-zinc-200 transition active:scale-95 cursor-pointer"
                 >
                   Editar
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-2xl border border-white/[0.06] bg-white/[0.025] p-3">
+                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3">
                   <div className="text-[10px] uppercase tracking-wider text-zinc-500">Disciplina</div>
                   <div className="font-semibold text-white mt-0.5">
                     {getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal)}
                   </div>
                 </div>
-                <div className="rounded-2xl border border-white/[0.06] bg-white/[0.025] p-3">
+                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3">
                   <div className="text-[10px] uppercase tracking-wider text-zinc-500">Edad y Nivel</div>
                   <div className="font-semibold text-white mt-0.5">
                     {athleticProfile.age} años ·{' '}
@@ -14501,10 +14620,10 @@ export default function MemberPortalPage({
               <div
                 className={`rounded-2xl border px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2 ${
                   athleticProfile.injuryZone === 'none'
-                    ? 'border-white/[0.06] bg-white/[0.025] text-zinc-300'
+                    ? 'border-white/[0.08] bg-white/[0.03] text-zinc-300'
                     : athleticProfile.injurySeverity === 'acute'
-                    ? 'border-[#DC2626]/60 bg-[#DC2626]/15 text-red-100'
-                    : 'border-amber-500/40 bg-amber-950/30 text-amber-100'
+                    ? 'border-[#DC2626]/55 bg-[#DC2626]/15 text-red-100'
+                    : 'border-amber-500/35 bg-amber-950/30 text-amber-100'
                 }`}
               >
                 <span>
@@ -14523,9 +14642,9 @@ export default function MemberPortalPage({
             </section>
 
             {/* Resumen de Peso y Medidas en Perfil */}
-            <section className="rounded-3xl border border-white/[0.07] bg-[#101013] p-5 space-y-3.5">
+            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 backdrop-blur-md p-5 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-300 flex items-center gap-1.5">
+                <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
                   <Scale className="h-3.5 w-3.5 text-[#DC2626]" /> Peso y Medidas
                 </h2>
                 <button
@@ -14582,7 +14701,7 @@ export default function MemberPortalPage({
                 ].map((stat) => (
                   <div
                     key={stat.label}
-                    className="rounded-2xl border border-white/[0.06] bg-white/[0.025] px-2.5 py-2.5"
+                    className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-2.5"
                   >
                     <div className="text-[10px] uppercase tracking-wider text-zinc-500">
                       {stat.label}
@@ -14595,10 +14714,10 @@ export default function MemberPortalPage({
               </div>
             </section>
 
-            {/* Historial de últimas asistencias (filas limpias con divisores finos) */}
-            <section className="rounded-3xl border border-white/[0.07] bg-[#101013] overflow-hidden">
-              <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.07]">
-                <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-300 flex items-center gap-1.5">
+            {/* Historial de últimas asistencias */}
+            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 backdrop-blur-md overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">
+                <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
                   <CalendarCheck className="h-3.5 w-3.5 text-[#DC2626]" /> Últimas asistencias
                 </h2>
                 <span className="text-[11px] text-zinc-500 tabular-nums">
@@ -14638,10 +14757,10 @@ export default function MemberPortalPage({
               )}
             </section>
 
-            {/* Quejas y Sugerencias (Solo Socios - sin reporte de máquinas) */}
-            <section className="rounded-3xl border border-white/[0.07] bg-[#101013] p-5 space-y-3.5">
+            {/* Quejas y Sugerencias */}
+            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 backdrop-blur-md p-5 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]">
               <div>
-                <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-300 flex items-center gap-1.5">
+                <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
                   <MessageSquare className="h-3.5 w-3.5 text-[#E10600]" /> Quejas y Sugerencias
                 </h2>
                 <p className="text-xs text-zinc-400 mt-1">
@@ -14669,7 +14788,7 @@ export default function MemberPortalPage({
                         key={tipo}
                         type="button"
                         onClick={() => setFeedbackCategory(tipo)}
-                        className={`rounded-full border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                        className={`rounded-full border px-3 py-2 text-xs font-semibold transition active:scale-[0.98] cursor-pointer ${
                           selected
                             ? 'border-white bg-white text-zinc-950'
                             : 'border-white/12 bg-white/[0.03] text-zinc-300 hover:text-white'
@@ -14681,7 +14800,7 @@ export default function MemberPortalPage({
                   })}
                 </div>
 
-                <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5 cursor-pointer">
+                <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 cursor-pointer">
                   <span className="text-xs font-medium text-zinc-200">
                     Enviar de forma anónima
                   </span>
@@ -14698,13 +14817,13 @@ export default function MemberPortalPage({
                   value={feedbackMessage}
                   onChange={(e) => setFeedbackMessage(e.target.value)}
                   placeholder={`Escribe tu ${feedbackCategory.toLowerCase()} para Administración...`}
-                  className="w-full rounded-2xl border border-white/12 bg-zinc-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-white/35 focus:outline-none"
+                  className="w-full rounded-2xl border border-white/12 bg-[#050507] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-white/35 focus:outline-none"
                 />
 
                 <button
                   type="submit"
                   disabled={isSubmittingFeedback}
-                  className="w-full rounded-full bg-white py-3 px-4 text-xs sm:text-sm font-semibold text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full rounded-full bg-white py-3 px-4 text-xs sm:text-sm font-bold text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition active:scale-[0.99] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Send className="h-3.5 w-3.5" />
                   {isSubmittingFeedback ? 'Enviando...' : `Enviar ${feedbackCategory}`}
@@ -14715,7 +14834,7 @@ export default function MemberPortalPage({
             <button
               type="button"
               onClick={handleLogout}
-              className="w-full rounded-full border border-red-500/35 bg-red-950/35 py-3.5 text-sm font-semibold text-red-200 hover:bg-red-900/50 transition inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full rounded-full border border-red-500/35 bg-red-950/35 py-3.5 text-sm font-semibold text-red-200 hover:bg-red-900/50 transition active:scale-[0.99] inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <LogOut className="h-4 w-4" /> Cerrar sesión
             </button>
