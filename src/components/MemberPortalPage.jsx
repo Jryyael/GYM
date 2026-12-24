@@ -560,17 +560,17 @@ function buildReadyGymTemplates(catalog = []) {
 }
 
 const CUSTOM_WEEK_DAYS = [
-  { short: 'lun', full: 'lunes', pill: 'Lun', label: 'Lunes' },
-  { short: 'mar', full: 'martes', pill: 'Mar', label: 'Martes' },
-  { short: 'mie', full: 'miercoles', pill: 'Mié', label: 'Miércoles' },
-  { short: 'jue', full: 'jueves', pill: 'Jue', label: 'Jueves' },
-  { short: 'vie', full: 'viernes', pill: 'Vie', label: 'Viernes' },
-  { short: 'sab', full: 'sabado', pill: 'Sáb', label: 'Sábado' },
-  { short: 'dom', full: 'domingo', pill: 'Dom', label: 'Domingo' },
+  { key: 'lun', short: 'lun', full: 'lunes', pill: 'Lun', label: 'Lunes' },
+  { key: 'mar', short: 'mar', full: 'martes', pill: 'Mar', label: 'Martes' },
+  { key: 'mie', short: 'mie', full: 'miercoles', pill: 'Mié', label: 'Miércoles' },
+  { key: 'jue', short: 'jue', full: 'jueves', pill: 'Jue', label: 'Jueves' },
+  { key: 'vie', short: 'vie', full: 'viernes', pill: 'Vie', label: 'Viernes' },
+  { key: 'sab', short: 'sab', full: 'sabado', pill: 'Sáb', label: 'Sábado' },
+  { key: 'dom', short: 'dom', full: 'domingo', pill: 'Dom', label: 'Domingo' },
 ];
 
-function normalizeDayKeyToShort(dayKey = '', dayLabel = '') {
-  const k = String(dayKey || '')
+function normalizeWeekDayKey(raw = '', dayLabel = '') {
+  const k = String(raw || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
@@ -589,10 +589,12 @@ function normalizeDayKeyToShort(dayKey = '', dayLabel = '') {
   const dayNum = k.match(/dia-(\d+)/)?.[1] || l.match(/dia\s*(\d+)/)?.[1];
   if (dayNum) {
     const idx = Math.max(0, Math.min(6, Number(dayNum) - 1));
-    return CUSTOM_WEEK_DAYS[idx]?.short || 'lun';
+    return CUSTOM_WEEK_DAYS[idx]?.key || 'lun';
   }
   return 'lun';
 }
+
+const normalizeDayKeyToShort = normalizeWeekDayKey;
 
 function resolveExerciseAnimationUrl(exercise, remoteExercises = [], altName = '') {
   const direct = String(exercise?.animation_url || '').trim();
@@ -2282,6 +2284,9 @@ export default function MemberPortalPage({
   const [useCustomWeek, setUseCustomWeek] = useState(false);
   const [editingWeekDayKey, setEditingWeekDayKey] = useState(null);
   const [showWeekTemplatePicker, setShowWeekTemplatePicker] = useState(false);
+  const [plantillasCatalogTab, setPlantillasCatalogTab] = useState('mis');
+  const [assignMenuTplId, setAssignMenuTplId] = useState(null);
+  const [plantillasToastMsg, setPlantillasToastMsg] = useState('');
   const [todayOverrideWorkout, setTodayOverrideWorkout] = useState(null);
   const [todaySwapModalOpen, setTodaySwapModalOpen] = useState(false);
   const [pushUiState, setPushUiState] = useState({
@@ -5090,6 +5095,7 @@ export default function MemberPortalPage({
 
   useEffect(() => {
     if (
+      !useCustomWeek &&
       !userPickedDayRef.current &&
       sequentialDefaultDayKey &&
       monthlyDays.some((d) => d.dayKey === sequentialDefaultDayKey) &&
@@ -5097,7 +5103,7 @@ export default function MemberPortalPage({
     ) {
       setSelectedDayKey(sequentialDefaultDayKey);
     }
-  }, [sequentialDefaultDayKey, monthlyDays, selectedDayKey]);
+  }, [useCustomWeek, sequentialDefaultDayKey, monthlyDays, selectedDayKey]);
 
   const memberPendingNotices = useMemo(() => {
     if (!member) return [];
@@ -6643,8 +6649,17 @@ export default function MemberPortalPage({
 
   // Sesión diaria activa y hooks del Radar en Vivo / Modal Cambiar Ejercicio (estrictamente arriba de cualquier return temprano)
   const realTodayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
+  const isSelectedShortWeekKey = CUSTOM_WEEK_DAYS.some((w) => w.key === selectedDayKey);
   const selectedPlanDay =
     monthlyDays.find((d) => d.dayKey === selectedDayKey) ||
+    (isSelectedShortWeekKey
+      ? monthlyDays.find(
+          (d) =>
+            normalizeWeekDayKey(d.dayKey, d.dayLabel) === selectedDayKey ||
+            (Array.isArray(d.matchedWeekdays) &&
+              d.matchedWeekdays.some((mk) => normalizeWeekDayKey(mk) === selectedDayKey))
+        )
+      : null) ||
     monthlyDays.find((d) => d.dayKey === sequentialDefaultDayKey) ||
     monthlyDays.find((d) => Array.isArray(d.matchedWeekdays) && d.matchedWeekdays.includes(realTodayKey)) ||
     monthlyDays[0] ||
@@ -6661,11 +6676,12 @@ export default function MemberPortalPage({
       readyGymTemplates.find((t) => String(t.id) === String(activeCustomTemplateId)) ||
       null
     : null;
-  const activeCustomWeekShortKey =
-    normalizeDayKeyToShort(
-      selectedDayKey || sequentialDefaultDayKey || realTodayKey || 'lun',
-      selectedPlanDay?.dayLabel
-    ) || 'lun';
+  const activeCustomWeekShortKey = normalizeWeekDayKey(
+    userPickedDayRef.current
+      ? selectedDayKey || realTodayKey || 'lun'
+      : realTodayKey || selectedDayKey || 'lun',
+    userPickedDayRef.current && !isSelectedShortWeekKey ? selectedPlanDay?.dayLabel : ''
+  );
   const customWeekResolvedDay = (() => {
     if (!useCustomWeek) return null;
     const weekMeta =
@@ -9582,8 +9598,8 @@ export default function MemberPortalPage({
               routineSubTab !== 'progreso' &&
               routineSubTab !== 'peso') && (
               <div key="entrenar" className={`space-y-4 ${routineBottomPadClass} animate-bh-tab`}>
-                {/* Selector minimalista centrado de días L M Mié J V S D */}
-                <div className="flex items-center justify-center gap-1.5 px-1">
+                {/* Selector minimalista centrado de días Lun Mar Mié Jue Vie Sáb Dom */}
+                <div className="flex items-center justify-center gap-1 px-0.5">
                   {useCustomWeek
                     ? CUSTOM_WEEK_DAYS.map((wd) => {
                         const active =
@@ -9603,17 +9619,17 @@ export default function MemberPortalPage({
                               userPickedDayRef.current = true;
                               setSelectedDayKey(wd.key);
                             }}
-                            className={`relative min-w-[38px] flex-1 max-w-[48px] rounded-full py-1.5 px-1 text-center text-xs transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
+                            className={`relative min-w-0 flex-1 rounded-full py-1.5 px-1 text-center text-[11px] transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
                               active
-                                ? 'bg-white text-zinc-950 font-black shadow-[0_0_20px_rgba(255,255,255,0.35)]'
+                                ? 'bg-white text-black font-bold shadow-[0_0_20px_rgba(255,255,255,0.35)]'
                                 : 'bg-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06] font-semibold'
                             }`}
                           >
-                            {wd.short}
+                            {wd.pill}
                             {hasAssigned && !active && (
                               <span
                                 aria-hidden="true"
-                                className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-red-500/80"
+                                className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-red-500 shadow-[0_0_6px_#ef4444]"
                               />
                             )}
                           </button>
@@ -9625,22 +9641,12 @@ export default function MemberPortalPage({
                           !activeDayPlan?.isTodayOverride &&
                           d.dayKey === activeDayPlan?.dayKey;
                         const { shortLabel } = formatRoutineDayPillLabels(d);
-                        const ultraShort =
-                          shortLabel === 'Lun'
-                            ? 'L'
-                            : shortLabel === 'Mar'
-                            ? 'M'
-                            : shortLabel === 'Mié'
-                            ? 'Mié'
-                            : shortLabel === 'Jue'
-                            ? 'J'
-                            : shortLabel === 'Vie'
-                            ? 'V'
-                            : shortLabel === 'Sáb'
-                            ? 'S'
-                            : shortLabel === 'Dom'
-                            ? 'D'
-                            : shortLabel;
+                        const dayWeekKey = normalizeWeekDayKey(d.dayKey, d.dayLabel);
+                        const matchedWd = CUSTOM_WEEK_DAYS.find((w) => w.key === dayWeekKey);
+                        const displayPill =
+                          /^(Lun|Mar|Mié|Jue|Vie|Sáb|Dom)$/i.test(shortLabel)
+                            ? shortLabel
+                            : matchedWd?.pill || shortLabel;
                         return (
                           <button
                             key={d.dayKey}
@@ -9651,13 +9657,13 @@ export default function MemberPortalPage({
                               userPickedDayRef.current = true;
                               setSelectedDayKey(d.dayKey);
                             }}
-                            className={`min-w-[38px] flex-1 max-w-[48px] rounded-full py-1.5 px-1 text-center text-xs transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
+                            className={`min-w-0 flex-1 max-w-[54px] rounded-full py-1.5 px-1 text-center text-[11px] transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
                               active
-                                ? 'bg-white text-zinc-950 font-black shadow-[0_0_20px_rgba(255,255,255,0.35)]'
+                                ? 'bg-white text-black font-bold shadow-[0_0_20px_rgba(255,255,255,0.35)]'
                                 : 'bg-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06] font-semibold'
                             }`}
                           >
-                            {ultraShort}
+                            {displayPill}
                           </button>
                         );
                       })}
@@ -11548,13 +11554,19 @@ export default function MemberPortalPage({
               </div>
             )}
 
-            {/* Sub-tab 2: Plantillas (Configurar Mi Semana compacto + Mis plantillas + Plantillas listas del gym) */}
+            {/* Sub-tab 2: Plantillas (Bloque A: Mi Semana + Bloque B: Mis Rutinas / Biblioteca del Gym) */}
             {routineSubTab === 'plantillas' && (
-              <div key="plantillas" className={`space-y-4 ${routineBottomPadClass} animate-bh-tab`}>
-                {/* Sección 0: Configurar Mi Semana (L-D compacto) */}
+              <div
+                key="plantillas"
+                className={`space-y-5 ${
+                  isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'
+                } animate-bh-tab`}
+              >
+                {/* BLOQUE A: MI SEMANA */}
                 {(() => {
-                  const summaryDayKey =
-                    editingWeekDayKey || activeCustomWeekShortKey || 'lun';
+                  const summaryDayKey = normalizeWeekDayKey(
+                    editingWeekDayKey || activeCustomWeekShortKey || 'lun'
+                  );
                   const summaryDayMeta =
                     CUSTOM_WEEK_DAYS.find((d) => d.key === summaryDayKey) ||
                     CUSTOM_WEEK_DAYS[0];
@@ -11585,7 +11597,6 @@ export default function MemberPortalPage({
                       [summaryDayMeta.key]: val,
                     };
                     persistRoutinePreferences({ nextSchedule: nextSched });
-                    setShowWeekTemplatePicker(false);
                   };
 
                   const openCreateOrEditDayExercises = () => {
@@ -11621,13 +11632,14 @@ export default function MemberPortalPage({
                   };
 
                   return (
-                    <section className="rounded-3xl bg-[#0B0B0F]/90 border border-white/10 p-3.5 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+                    <section className="rounded-3xl bg-[#0B0B0F]/90 border border-white/10 p-4 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+                      {/* Header Mi Semana + Switch USAR EN ENTRENAR */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <Calendar className="h-4 w-4 text-[#EF4444] shrink-0" />
-                          <h3 className="text-xs sm:text-sm font-black text-white tracking-tight truncate">
-                            Configurar Mi Semana
-                          </h3>
+                          <h2 className="text-sm sm:text-base font-black text-white tracking-tight truncate">
+                            Mi Semana
+                          </h2>
                         </div>
                         <button
                           type="button"
@@ -11637,13 +11649,13 @@ export default function MemberPortalPage({
                             setActiveCustomTemplateId('');
                             persistRoutinePreferences({ nextUseCustomWeek: !useCustomWeek });
                           }}
-                          className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
+                          className={`shrink-0 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
                             useCustomWeek
-                              ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                              ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
+                              : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
                           }`}
                         >
-                          <span>{useCustomWeek ? 'Activa' : 'Usar'}</span>
+                          <span>USAR EN ENTRENAR</span>
                           <span
                             aria-hidden="true"
                             className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
@@ -11659,197 +11671,184 @@ export default function MemberPortalPage({
                         </button>
                       </div>
 
-                      {/* Barra compacta de 7 días: solo el seleccionado en blanco sólido */}
-                      <div className="grid grid-cols-7 gap-1">
+                      {/* Carrusel horizontal de 7 tarjetas compactas (LUN a DOM) */}
+                      <div
+                        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                        className="flex gap-2 overflow-x-auto pb-1 snap-x [&::-webkit-scrollbar]:hidden"
+                      >
                         {CUSTOM_WEEK_DAYS.map((wd) => {
                           const assignedId = customWeekSchedule?.[wd.key] || null;
-                          const hasTemplate = Boolean(assignedId && assignedId !== 'rest');
+                          const dayTpl =
+                            assignedId && assignedId !== 'rest'
+                              ? customTemplates.find((t) => String(t.id) === String(assignedId)) ||
+                                readyGymTemplates.find((t) => String(t.id) === String(assignedId)) ||
+                                null
+                              : null;
                           const isSelected = summaryDayMeta.key === wd.key;
-                          const pillShort = wd.label.slice(0, 3);
                           return (
                             <button
-                              key={`week-cfg-${wd.key}`}
+                              key={`week-card-${wd.key}`}
                               type="button"
                               onClick={() => setEditingWeekDayKey(wd.key)}
-                              className={`relative rounded-2xl py-2 px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] transition active:scale-95 cursor-pointer ${
+                              className={`shrink-0 min-w-[84px] max-w-[96px] snap-start rounded-2xl border px-2.5 py-2.5 text-left transition active:scale-95 cursor-pointer flex flex-col justify-between gap-1 ${
                                 isSelected
-                                  ? 'bg-white text-black font-bold border border-white shadow-[0_0_16px_rgba(255,255,255,0.25)]'
-                                  : 'bg-white/[0.04] border border-white/10 text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200 font-semibold'
+                                  ? 'border-[#EF4444] ring-1 ring-white/75 bg-white/[0.09] shadow-[0_0_18px_rgba(239,68,68,0.28)]'
+                                  : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'
                               }`}
                             >
-                              <span className="leading-none">{pillShort}</span>
-                              <span
-                                aria-hidden="true"
-                                className={`h-1.5 w-1.5 rounded-full ${
-                                  hasTemplate
-                                    ? 'bg-red-500 shadow-[0_0_8px_#ef4444]'
-                                    : isSelected
-                                    ? 'bg-zinc-400'
-                                    : 'bg-zinc-600'
+                              <div className="flex items-center justify-between gap-1">
+                                <span
+                                  className={`text-[10px] font-black uppercase tracking-wider ${
+                                    isSelected ? 'text-white' : 'text-zinc-400'
+                                  }`}
+                                >
+                                  {wd.pill.toUpperCase()}
+                                </span>
+                                <span
+                                  aria-hidden="true"
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    dayTpl
+                                      ? 'bg-red-500 shadow-[0_0_8px_#ef4444]'
+                                      : 'bg-zinc-600'
+                                  }`}
+                                />
+                              </div>
+                              <div
+                                className={`text-[11px] leading-tight truncate ${
+                                  dayTpl ? 'font-bold text-white' : 'font-medium text-zinc-500'
                                 }`}
-                              />
+                              >
+                                {dayTpl ? dayTpl.name : 'Descanso'}
+                              </div>
                             </button>
                           );
                         })}
                       </div>
 
-                      {/* Tarjeta limpia inmediata del día seleccionado */}
-                      <div className="rounded-2xl border border-white/10 bg-[#07070A] p-3 space-y-2.5">
+                      {/* Panel de 3 acciones para el día seleccionado */}
+                      <div
+                        key={`day-panel-${summaryDayMeta.key}`}
+                        className="rounded-2xl border border-white/10 bg-[#07070A] p-3.5 space-y-3 animate-bh-pop"
+                      >
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                               {summaryDayMeta.label}
-                            </div>
+                            </span>
                             <div className="text-xs sm:text-sm font-black text-white truncate">
                               {summaryAssignedTpl ? summaryAssignedTpl.name : 'Descanso'}
                             </div>
                           </div>
-                          <span
-                            className={`shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
-                              summaryAssignedTpl
-                                ? 'border-[#EF4444]/40 bg-[#EF4444]/12 text-red-200'
-                                : 'border-white/10 bg-white/[0.04] text-zinc-400'
-                            }`}
-                          >
-                            {summaryAssignedTpl
-                              ? `${assignedExercises.length} ${
-                                  assignedExercises.length === 1 ? 'ejercicio' : 'ejercicios'
-                                }`
-                              : 'Sin rutina'}
-                          </span>
+                          {summaryAssignedTpl && (
+                            <span className="shrink-0 font-mono text-[10px] font-bold text-zinc-400">
+                              {assignedExercises.length} ej.
+                            </span>
+                          )}
                         </div>
 
-                        {assignedExercises.length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {assignedExercises.slice(0, 4).map((ex, eIdx) => (
-                              <span
-                                key={ex?.uid || `wk-chip-${eIdx}`}
-                                className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[10px] font-medium text-zinc-300 truncate max-w-[140px]"
-                              >
-                                {ex?.name || ex?.ejercicio}
-                              </span>
-                            ))}
-                            {assignedExercises.length > 4 && (
-                              <span className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[10px] font-mono text-zinc-400">
-                                +{assignedExercises.length - 4} más
-                              </span>
-                            )}
+                        {/* 1. Selector rápido de rutina (pills clicables) */}
+                        <div className="space-y-1.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                            Asignar rutina en 1 toque
                           </div>
-                        )}
+                          <div className="flex flex-wrap gap-1.5">
+                            {customTemplates.map((tpl) => {
+                              const isSel = String(summaryAssignedId) === String(tpl.id);
+                              return (
+                                <button
+                                  key={`qpick-c-${tpl.id}`}
+                                  type="button"
+                                  onClick={() => selectWeekOption(tpl.id)}
+                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition active:scale-95 cursor-pointer max-w-[175px] truncate ${
+                                    isSel
+                                      ? 'border-[#EF4444] bg-[#EF4444]/20 text-white shadow-[0_0_12px_rgba(239,68,68,0.25)]'
+                                      : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
+                                  }`}
+                                >
+                                  {tpl.name}
+                                </button>
+                              );
+                            })}
+                            {readyGymTemplates.map((tpl) => {
+                              const isSel = String(summaryAssignedId) === String(tpl.id);
+                              return (
+                                <button
+                                  key={`qpick-r-${tpl.id}`}
+                                  type="button"
+                                  onClick={() => selectWeekOption(tpl.id)}
+                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer max-w-[175px] truncate ${
+                                    isSel
+                                      ? 'border-[#EF4444] bg-[#EF4444]/20 text-white shadow-[0_0_12px_rgba(239,68,68,0.25)]'
+                                      : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:bg-white/[0.07] hover:text-white'
+                                  }`}
+                                >
+                                  {tpl.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
 
-                        {/* 3 botones rápidos en una fila */}
-                        <div className="grid grid-cols-3 gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setShowWeekTemplatePicker((prev) => !prev)}
-                            className={`rounded-xl border px-2 py-2 text-[11px] font-bold transition cursor-pointer truncate ${
-                              showWeekTemplatePicker
-                                ? 'border-white/40 bg-white text-black'
-                                : 'border-white/12 bg-white/[0.05] text-white hover:bg-white/[0.1]'
-                            }`}
-                          >
-                            Elegir plantilla
-                          </button>
+                        {/* 2 y 3: Editar ejercicios de este día + Descanso */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
                           <button
                             type="button"
                             onClick={openCreateOrEditDayExercises}
-                            className="rounded-xl border border-white/12 bg-white/[0.05] hover:bg-white/[0.1] px-2 py-2 text-[11px] font-bold text-white transition cursor-pointer truncate"
+                            className="w-full rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 px-3 py-2 text-xs font-black transition active:scale-[0.99] cursor-pointer inline-flex items-center justify-center gap-1.5"
                           >
-                            ✎ Editar ejercicios
+                            <span>✎ Editar ejercicios de este día</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => selectWeekOption('rest')}
-                            className={`rounded-xl border px-2 py-2 text-[11px] font-bold transition cursor-pointer truncate ${
+                            className={`w-full rounded-xl border px-3 py-2 text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                               !summaryAssignedId || summaryAssignedId === 'rest'
                                 ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                                : 'border-white/12 bg-white/[0.05] text-zinc-300 hover:bg-white/[0.1] hover:text-white'
+                                : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
                             }`}
                           >
-                            Descanso
+                            <span>🛡 Descanso</span>
                           </button>
                         </div>
-
-                        {/* Lista desplegable rápida al picar "Elegir plantilla" */}
-                        {showWeekTemplatePicker && (
-                          <div className="pt-2 border-t border-white/[0.08] space-y-2 max-h-52 overflow-y-auto pr-0.5 animate-bh-pop">
-                            {customTemplates.length > 0 && (
-                              <div className="space-y-1">
-                                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1">
-                                  Mis plantillas
-                                </div>
-                                {customTemplates.map((tpl) => {
-                                  const isSel = String(summaryAssignedId) === String(tpl.id);
-                                  return (
-                                    <button
-                                      key={`pick-custom-${tpl.id}`}
-                                      type="button"
-                                      onClick={() => selectWeekOption(tpl.id)}
-                                      className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
-                                        isSel
-                                          ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-white font-bold'
-                                          : 'border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07] font-semibold'
-                                      }`}
-                                    >
-                                      <span className="truncate">{tpl.name}</span>
-                                      <span className="shrink-0 text-[10px] text-zinc-400 inline-flex items-center gap-1">
-                                        <span>
-                                          {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
-                                        </span>
-                                        {isSel && <Check className="h-3 w-3 text-[#EF4444]" />}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-
-                            <div className="space-y-1">
-                              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1">
-                                Plantillas listas del gym
-                              </div>
-                              {readyGymTemplates.map((tpl) => {
-                                const isSel = String(summaryAssignedId) === String(tpl.id);
-                                return (
-                                  <button
-                                    key={`pick-ready-${tpl.id}`}
-                                    type="button"
-                                    onClick={() => selectWeekOption(tpl.id)}
-                                    className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
-                                      isSel
-                                        ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-white font-bold'
-                                        : 'border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07] font-semibold'
-                                    }`}
-                                  >
-                                    <span className="truncate">{tpl.name}</span>
-                                    <span className="shrink-0 text-[10px] text-zinc-400 inline-flex items-center gap-1">
-                                      <span>
-                                        {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
-                                      </span>
-                                      {isSel && <Check className="h-3 w-3 text-[#EF4444]" />}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
                       </div>
                     </section>
                   );
                 })()}
 
-                {/* Sección 1: Mis plantillas */}
-                <div className="space-y-3">
+                {/* BLOQUE B: MIS RUTINAS vs BIBLIOTECA DEL GYM */}
+                <div className="space-y-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h2 className="text-sm font-black uppercase tracking-wider text-white">
-                        Mis Plantillas
-                      </h2>
-                      <p className="text-[11px] text-zinc-400">
-                        Crea o edita tus propios días de entreno.
-                      </p>
+                    <div className="relative grid grid-cols-2 flex-1 rounded-full bg-white/[0.06] border border-white/10 p-1">
+                      <div
+                        aria-hidden="true"
+                        className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
+                          plantillasCatalogTab === 'biblioteca' ? 'translate-x-full' : 'translate-x-0'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPlantillasCatalogTab('mis')}
+                        className={`relative z-10 rounded-full py-1.5 px-2 text-xs transition-colors cursor-pointer truncate ${
+                          plantillasCatalogTab === 'mis'
+                            ? 'text-zinc-950 font-black'
+                            : 'text-zinc-400 hover:text-white font-semibold'
+                        }`}
+                      >
+                        Mis Rutinas ({customTemplates.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPlantillasCatalogTab('biblioteca')}
+                        className={`relative z-10 rounded-full py-1.5 px-2 text-xs transition-colors cursor-pointer truncate ${
+                          plantillasCatalogTab === 'biblioteca'
+                            ? 'text-zinc-950 font-black'
+                            : 'text-zinc-400 hover:text-white font-semibold'
+                        }`}
+                      >
+                        Biblioteca del Gym ({readyGymTemplates.length})
+                      </button>
                     </div>
+
                     <button
                       type="button"
                       onClick={() =>
@@ -11862,88 +11861,149 @@ export default function MemberPortalPage({
                           exercises: [],
                         })
                       }
-                      className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 px-3.5 py-2 text-xs font-black transition active:scale-95 cursor-pointer shadow"
+                      className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 px-3 py-2 text-xs font-black transition active:scale-95 cursor-pointer shadow"
                     >
                       <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
-                      <span>Añadir plantilla</span>
+                      <span>Crear rutina</span>
                     </button>
                   </div>
 
-                  {customTemplates.length === 0 ? (
-                    <div className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-5 text-center space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-                      <div className="h-10 w-10 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center text-zinc-300">
-                        <Layers className="h-4 w-4" />
-                      </div>
-                      <div className="text-xs font-bold text-white">
-                        Aún no tienes plantillas propias guardadas
-                      </div>
-                      <p className="text-[11px] text-zinc-400 max-w-xs mx-auto">
-                        Crea una desde cero con <strong className="text-zinc-200">+ Añadir plantilla</strong> o guarda cualquiera de las plantillas listas de abajo.
-                      </p>
+                  {plantillasToastMsg && (
+                    <div
+                      role="status"
+                      className="rounded-2xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 text-center animate-bh-pop"
+                    >
+                      {plantillasToastMsg}
                     </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {customTemplates.map((tpl) => {
-                        const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
-                        const totalSets = exList.reduce(
-                          (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
-                          0
-                        );
-                        const estMins = exList.length > 0 ? Math.max(20, Math.round(totalSets * 2.5)) : 20;
-                        const dist = computeMuscleDistributionPct(exList, tpl?.name || '');
-                        const tplTarget = {
-                          source: 'template',
-                          key: `tpl:${tpl.id}`,
-                          templateId: tpl.id,
-                          dayKey: `tpl-${tpl.id}`,
-                          title: tpl.name || 'Mi Plantilla',
-                          exercises: exList,
-                        };
-                        const isMenuOpen = templateMenuOpenId === tpl.id;
-                        return (
-                          <div
-                            key={tpl.id}
-                            className="relative rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 flex-1">
-                                <h3 className="text-sm font-black text-white truncate">
-                                  {tpl.name || 'Mi Plantilla'}
+                  )}
+
+                  {plantillasCatalogTab === 'mis' ? (
+                    customTemplates.length === 0 ? (
+                      <div className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-6 text-center space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                        <div className="h-10 w-10 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center text-zinc-300">
+                          <Layers className="h-4 w-4" />
+                        </div>
+                        <div className="text-sm font-black text-white">
+                          Aún no tienes rutinas propias
+                        </div>
+                        <p className="text-xs text-zinc-400 max-w-xs mx-auto">
+                          Crea una desde cero con <strong className="text-white">+ Crear rutina</strong> o guarda cualquiera desde la <strong className="text-white">Biblioteca del Gym</strong>.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {customTemplates.map((tpl) => {
+                          const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
+                          const totalSets = exList.reduce(
+                            (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
+                            0
+                          );
+                          const estMins =
+                            exList.length > 0 ? Math.max(20, Math.round(totalSets * 2.5)) : 20;
+                          const dist = computeMuscleDistributionPct(exList, tpl?.name || '').slice(0, 3);
+                          const tplTarget = {
+                            source: 'template',
+                            key: `tpl:${tpl.id}`,
+                            templateId: tpl.id,
+                            dayKey: `tpl-${tpl.id}`,
+                            title: tpl.name || 'Mi Rutina',
+                            exercises: exList,
+                          };
+                          const isMenuOpen = templateMenuOpenId === tpl.id;
+                          const isAssignOpen = assignMenuTplId === tpl.id;
+                          const barGradients = [
+                            'from-[#DC2626] to-[#EF4444]',
+                            'from-orange-500 to-amber-400',
+                            'from-rose-500 to-orange-400',
+                          ];
+                          const dotColors = ['bg-[#EF4444]', 'bg-orange-400', 'bg-rose-400'];
+
+                          return (
+                            <div
+                              key={tpl.id}
+                              className="relative rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                            >
+                              <div className="space-y-1">
+                                <h3 className="text-sm sm:text-base font-black text-white leading-snug">
+                                  {tpl.name || 'Mi Rutina'}
                                 </h3>
-                                <div className="mt-0.5 flex items-center gap-2 text-[11px] font-semibold text-zinc-400">
-                                  <span>~{estMins} min</span>
-                                  <span>·</span>
-                                  <span>
-                                    {exList.length}{' '}
-                                    {exList.length === 1 ? 'ejercicio' : 'ejercicios'}
-                                  </span>
+                                <div className="text-xs font-medium text-zinc-400">
+                                  ~{estMins} min · {exList.length}{' '}
+                                  {exList.length === 1 ? 'ejercicio' : 'ejercicios'}
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
+
+                              {dist.length > 0 && (
+                                <div className="space-y-1.5">
+                                  <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] gap-[1px]">
+                                    {dist.map((d, dIdx) => (
+                                      <div
+                                        key={`${tpl.id}-bar-${d.muscle}`}
+                                        style={{ width: `${d.pct}%` }}
+                                        className={`h-full rounded-full bg-gradient-to-r ${
+                                          barGradients[dIdx % barGradients.length]
+                                        }`}
+                                      />
+                                    ))}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-medium text-zinc-400">
+                                    {dist.map((d, dIdx) => (
+                                      <span
+                                        key={`${tpl.id}-lbl-${d.muscle}`}
+                                        className="inline-flex items-center gap-1"
+                                      >
+                                        <span
+                                          className={`h-1.5 w-1.5 rounded-full ${
+                                            dotColors[dIdx % dotColors.length]
+                                          }`}
+                                        />
+                                        <span>
+                                          {d.muscle} <strong className="text-zinc-200">{d.pct}%</strong>
+                                        </span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Fila inferior limpia de acciones */}
+                              <div className="flex items-center gap-2 pt-0.5">
                                 <button
                                   type="button"
-                                  aria-label={`Empezar ${tpl.name}`}
                                   onClick={() => handleRequestStartWorkout(tplTarget)}
-                                  className="inline-flex items-center gap-1 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 px-3 py-1.5 text-[11px] font-black transition active:scale-95 cursor-pointer shadow"
+                                  className="flex-1 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 py-2 px-3 text-xs font-black inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer shadow"
                                 >
-                                  <Play className="h-3 w-3 fill-current" />
-                                  <span>Empezar</span>
+                                  <Play className="h-3.5 w-3.5 fill-current" />
+                                  <span>Entrenar</span>
                                 </button>
-                                <div className="relative">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAssignMenuTplId((prev) => (prev === tpl.id ? null : tpl.id))
+                                  }
+                                  className={`rounded-full border px-3 py-2 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer shrink-0 ${
+                                    isAssignOpen
+                                      ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-white'
+                                      : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
+                                  }`}
+                                >
+                                  <span>📅 Asignar a día</span>
+                                </button>
+                                <div className="relative shrink-0">
                                   <button
                                     type="button"
-                                    aria-label="Opciones de plantilla"
+                                    aria-label="Opciones de rutina"
                                     onClick={() =>
                                       setTemplateMenuOpenId((prev) =>
                                         prev === tpl.id ? null : tpl.id
                                       )
                                     }
-                                    className="h-8 w-8 rounded-full border border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+                                    className="h-9 w-9 rounded-full border border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer"
                                   >
                                     <MoreVertical className="h-4 w-4" />
                                   </button>
                                   {isMenuOpen && (
-                                    <div className="absolute right-0 mt-1.5 w-36 rounded-2xl border border-white/12 bg-[#18181D] shadow-2xl py-1 z-20 animate-bh-pop">
+                                    <div className="absolute right-0 bottom-11 w-36 rounded-2xl border border-white/12 bg-[#18181D] shadow-2xl py-1 z-20 animate-bh-pop">
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -11974,138 +12034,184 @@ export default function MemberPortalPage({
                                   )}
                                 </div>
                               </div>
+
+                              {/* Selector rápido Lun-Dom al tocar "Asignar a día" */}
+                              {isAssignOpen && (
+                                <div className="rounded-2xl border border-white/10 bg-[#07070A] p-2.5 space-y-2 animate-bh-pop">
+                                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1">
+                                    Elige en qué día de Mi Semana hacer esta rutina:
+                                  </div>
+                                  <div className="grid grid-cols-7 gap-1">
+                                    {CUSTOM_WEEK_DAYS.map((wd) => {
+                                      const isDayAssigned =
+                                        String(customWeekSchedule?.[wd.key] || '') === String(tpl.id);
+                                      return (
+                                        <button
+                                          key={`assign-${tpl.id}-${wd.key}`}
+                                          type="button"
+                                          onClick={() => {
+                                            const nextSched = {
+                                              ...(customWeekSchedule || {}),
+                                              [wd.key]: tpl.id,
+                                            };
+                                            persistRoutinePreferences({ nextSchedule: nextSched });
+                                            setEditingWeekDayKey(wd.key);
+                                            setAssignMenuTplId(null);
+                                            setPlantillasToastMsg(
+                                              `✓ "${tpl.name}" asignada a ${wd.label}`
+                                            );
+                                            setTimeout(() => setPlantillasToastMsg(''), 3000);
+                                          }}
+                                          className={`rounded-xl border py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                                            isDayAssigned
+                                              ? 'border-[#EF4444] bg-[#EF4444]/20 text-white'
+                                              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] hover:text-white'
+                                          }`}
+                                        >
+                                          {wd.pill}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )
+                  ) : (
+                    <div className="space-y-3">
+                      {readyGymTemplates.map((readyTpl) => {
+                        const exList = Array.isArray(readyTpl.exercises) ? readyTpl.exercises : [];
+                        const totalSets = exList.reduce(
+                          (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
+                          0
+                        );
+                        const estMins =
+                          readyTpl.id === 'ready-fullbody'
+                            ? 45
+                            : Math.max(25, Math.round(totalSets * 2.5));
+                        const dist = computeMuscleDistributionPct(exList, readyTpl.name).slice(0, 3);
+                        const readyTarget = {
+                          source: 'template',
+                          key: `ready:${readyTpl.id}`,
+                          templateId: readyTpl.id,
+                          dayKey: readyTpl.id,
+                          title: readyTpl.name,
+                          exercises: exList,
+                        };
+                        const alreadyCloned = customTemplates.some(
+                          (c) => String(c?.sourceReadyId || '') === readyTpl.id
+                        );
+                        const barGradients = [
+                          'from-[#DC2626] to-[#EF4444]',
+                          'from-orange-500 to-amber-400',
+                          'from-rose-500 to-orange-400',
+                        ];
+                        const dotColors = ['bg-[#EF4444]', 'bg-orange-400', 'bg-rose-400'];
+
+                        return (
+                          <div
+                            key={readyTpl.id}
+                            className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                          >
+                            <div className="space-y-1">
+                              <h3 className="text-sm sm:text-base font-black text-white leading-snug">
+                                {readyTpl.name}
+                              </h3>
+                              <div className="text-xs font-medium text-zinc-400">
+                                ~{estMins} min · {exList.length}{' '}
+                                {exList.length === 1 ? 'ejercicio' : 'ejercicios'}
+                              </div>
                             </div>
 
                             {dist.length > 0 && (
-                              <div className="flex flex-wrap gap-1">
-                                {dist.map((d) => (
-                                  <span
-                                    key={`${tpl.id}-${d.muscle}`}
-                                    className="rounded-full border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[10px] font-semibold text-zinc-300"
-                                  >
-                                    {d.muscle} {d.pct}%
-                                  </span>
-                                ))}
+                              <div className="space-y-1.5">
+                                <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] gap-[1px]">
+                                  {dist.map((d, dIdx) => (
+                                    <div
+                                      key={`${readyTpl.id}-bar-${d.muscle}`}
+                                      style={{ width: `${d.pct}%` }}
+                                      className={`h-full rounded-full bg-gradient-to-r ${
+                                        barGradients[dIdx % barGradients.length]
+                                      }`}
+                                    />
+                                  ))}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-medium text-zinc-400">
+                                  {dist.map((d, dIdx) => (
+                                    <span
+                                      key={`${readyTpl.id}-lbl-${d.muscle}`}
+                                      className="inline-flex items-center gap-1"
+                                    >
+                                      <span
+                                        className={`h-1.5 w-1.5 rounded-full ${
+                                          dotColors[dIdx % dotColors.length]
+                                        }`}
+                                      />
+                                      <span>
+                                        {d.muscle} <strong className="text-zinc-200">{d.pct}%</strong>
+                                      </span>
+                                    </span>
+                                  ))}
+                                </div>
                               </div>
                             )}
+
+                            <div className="grid grid-cols-2 gap-2 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleRequestStartWorkout(readyTarget)}
+                                className="rounded-full bg-white text-zinc-950 hover:bg-zinc-200 py-2 px-3 text-xs font-black inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer shadow"
+                              >
+                                <Play className="h-3.5 w-3.5 fill-current" />
+                                <span>Entrenar</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSavingTemplate}
+                                onClick={() => {
+                                  const cloned = {
+                                    id: `tpl-${Date.now()}`,
+                                    sourceReadyId: readyTpl.id,
+                                    name: readyTpl.name,
+                                    updatedAt: new Date().toISOString(),
+                                    exercises: exList.map((item, idx) => ({
+                                      ...item,
+                                      uid: `TPL-EX-${Date.now()}-${idx}`,
+                                    })),
+                                  };
+                                  persistCustomTemplates([cloned, ...customTemplates]);
+                                  setPlantillasToastMsg(
+                                    `✓ "${readyTpl.name}" guardada en Mis Rutinas`
+                                  );
+                                  setTimeout(() => setPlantillasToastMsg(''), 3000);
+                                }}
+                                className={`rounded-full border py-2 px-3 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer ${
+                                  alreadyCloned
+                                    ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
+                                    : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08] hover:text-white'
+                                }`}
+                              >
+                                {alreadyCloned ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 shrink-0" />
+                                    <span>Guardada</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                                    <span>Guardar</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
                           </div>
                         );
                       })}
                     </div>
                   )}
-                </div>
-
-                {/* Sección 2: Plantillas listas del gym */}
-                <div className="space-y-3 pt-2 border-t border-white/[0.08]">
-                  <div>
-                    <h2 className="text-sm font-black uppercase tracking-wider text-white">
-                      Plantillas listas del gym
-                    </h2>
-                    <p className="text-[11px] text-zinc-400">
-                      Inicia al instante o guárdalas en tus plantillas para personalizarlas.
-                    </p>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {readyGymTemplates.map((readyTpl) => {
-                      const exList = Array.isArray(readyTpl.exercises) ? readyTpl.exercises : [];
-                      const totalSets = exList.reduce(
-                        (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
-                        0
-                      );
-                      const estMins =
-                        readyTpl.id === 'ready-fullbody'
-                          ? 45
-                          : Math.max(25, Math.round(totalSets * 2.5));
-                      const dist = computeMuscleDistributionPct(exList, readyTpl.name);
-                      const readyTarget = {
-                        source: 'template',
-                        key: `ready:${readyTpl.id}`,
-                        templateId: readyTpl.id,
-                        dayKey: readyTpl.id,
-                        title: readyTpl.name,
-                        exercises: exList,
-                      };
-                      const alreadyCloned = customTemplates.some(
-                        (c) => String(c?.sourceReadyId || '') === readyTpl.id
-                      );
-                      return (
-                        <div
-                          key={readyTpl.id}
-                          className="rounded-2xl border border-white/[0.08] bg-[#0B0B0F]/90 p-4 space-y-3"
-                        >
-                          <div className="space-y-1">
-                            <div className="flex items-start justify-between gap-2">
-                              <h3 className="text-sm font-black text-white leading-snug">
-                                {readyTpl.name}
-                              </h3>
-                              <span className="shrink-0 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-mono font-bold text-zinc-300">
-                                ~{estMins}m · {exList.length} ej.
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-zinc-400">{readyTpl.subtitle}</p>
-                            {dist.length > 0 && (
-                              <div className="flex flex-wrap gap-1 pt-0.5">
-                                {dist.map((d) => (
-                                  <span
-                                    key={`${readyTpl.id}-${d.muscle}`}
-                                    className="rounded-full border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[10px] font-semibold text-zinc-300"
-                                  >
-                                    {d.muscle} {d.pct}%
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleRequestStartWorkout(readyTarget)}
-                              className="rounded-full bg-white text-zinc-950 hover:bg-zinc-200 py-2 px-3 text-xs font-black inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
-                            >
-                              <Play className="h-3 w-3 fill-current" />
-                              <span>Empezar</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isSavingTemplate}
-                              onClick={() => {
-                                const cloned = {
-                                  id: `tpl-${Date.now()}`,
-                                  sourceReadyId: readyTpl.id,
-                                  name: readyTpl.name,
-                                  updatedAt: new Date().toISOString(),
-                                  exercises: exList.map((item, idx) => ({
-                                    ...item,
-                                    uid: `TPL-EX-${Date.now()}-${idx}`,
-                                  })),
-                                };
-                                persistCustomTemplates([cloned, ...customTemplates]);
-                              }}
-                              className={`rounded-full border py-2 px-3 text-xs font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer ${
-                                alreadyCloned
-                                  ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
-                                  : 'border-white/15 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08] hover:text-white'
-                              }`}
-                            >
-                              {alreadyCloned ? (
-                                <>
-                                  <Check className="h-3.5 w-3.5 shrink-0" />
-                                  <span>Guardada</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Plus className="h-3.5 w-3.5 shrink-0" />
-                                  <span>Guardar en mis plantillas</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
                 </div>
               </div>
             )}
