@@ -166,6 +166,7 @@ export function sanitizeMemberForClientPortal(member = {}) {
     member_role: member.member_role || 'member',
     unlocked_skins: Array.isArray(member.unlocked_skins) ? member.unlocked_skins : [],
     active_skin: member.active_skin || null,
+    exclude_from_streak_ranking: Boolean(member.exclude_from_streak_ranking),
     max_routines: Number.isFinite(Number(member.max_routines)) ? Number(member.max_routines) : 1,
     champion_seasons: Array.isArray(member.champion_seasons) ? member.champion_seasons : [],
     updated_at: member.updated_at || '',

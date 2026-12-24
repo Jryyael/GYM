@@ -551,6 +551,7 @@ export function hydrateMemberFromSupabaseRow(row: Record<string, any>) {
     max_routines: Math.max(1, Number(row.max_routines) || 1),
     unlocked_skins: Array.isArray(row.unlocked_skins) ? row.unlocked_skins : [],
     active_skin: row.active_skin || '',
+    exclude_from_streak_ranking: Boolean(row.exclude_from_streak_ranking),
     created_at: row.created_at || '',
     updated_at: row.updated_at || '',
   };
@@ -10469,7 +10470,7 @@ export async function fetchSuperAdminDashboardDataFromCloud(): Promise<{
       client.from('streak_roulettes').select('*').order('scheduled_at', { ascending: false }).limit(200),
       client
         .from('members')
-        .select('id, gym_id, name, phone, pin, email, plan, status, streak, best_streak, gender, last_checkin, expiry_date, max_routines, platform_role, unlocked_skins, active_skin, photo_url, created_at')
+        .select('id, gym_id, name, phone, pin, email, plan, status, streak, best_streak, gender, last_checkin, expiry_date, max_routines, platform_role, unlocked_skins, active_skin, exclude_from_streak_ranking, photo_url, created_at')
         .is('deleted_at', null)
         .order('created_at', { ascending: false })
         .limit(3000),
@@ -10681,12 +10682,14 @@ export async function updateMemberPrivilegesInCloud({
   max_routines,
   unlocked_skins,
   active_skin,
+  exclude_from_streak_ranking,
 }: {
   memberId: string;
   gymId?: string;
   max_routines?: number;
   unlocked_skins?: string[];
   active_skin?: string | null;
+  exclude_from_streak_ranking?: boolean;
 }): Promise<{ ok: boolean; member?: Record<string, any>; message?: string }> {
   const client = getSupabaseClient();
   if (!client || !memberId) return { ok: false, message: 'ID de socio requerido.' };
@@ -10699,6 +10702,9 @@ export async function updateMemberPrivilegesInCloud({
   }
   if (active_skin !== undefined) {
     patch.active_skin = active_skin ? String(active_skin).trim() : null;
+  }
+  if (exclude_from_streak_ranking !== undefined) {
+    patch.exclude_from_streak_ranking = Boolean(exclude_from_streak_ranking);
   }
   try {
     let query = client

@@ -1910,6 +1910,7 @@ export default function MemberPortalPage({
   }, [selectedDayKey]);
   const [isSavingExternalWorkout, setIsSavingExternalWorkout] = useState(false);
   const [externalWorkoutMsg, setExternalWorkoutMsg] = useState('');
+  const [ownRoutineMode, setOwnRoutineMode] = useState(false);
   const [pushUiState, setPushUiState] = useState({
     supported: false,
     isIosSafariPrompt: false,
@@ -5529,17 +5530,79 @@ export default function MemberPortalPage({
   const handleFinishDailyRoutine = async (dayPlan, options = {}) => {
     const skipWorkoutSessionInsert = Boolean(options?.skipWorkoutSessionInsert);
     if (!member?.id || isCompletingRoutine) return;
+    const isOwnRoutine = Boolean(ownRoutineMode);
     const targetDayKey = String(dayPlan?.dayKey || todayKey || '').trim();
     if (
       skipWorkoutSessionInsert &&
-      targetDayKey &&
-      completedDayKeysToday.includes(targetDayKey)
+      ((isOwnRoutine && member?.routine?.completedDays?.[todayISO]?.status === 'external') ||
+        (!isOwnRoutine && targetDayKey && completedDayKeysToday.includes(targetDayKey)))
     ) {
       return;
     }
     setIsCompletingRoutine(true);
     setRoutineCompleteMessage('');
     try {
+      if (isOwnRoutine) {
+        const extRes = await saveExternalHomeWorkoutInCloud({
+          memberId: member.id,
+          gymId: member?.gym_id || gymId,
+          dateISO: todayISO,
+          existingRoutine: rawMember?.routine || member?.routine || {},
+          existingStreak: attendanceStats?.rachaActual ?? member?.streak ?? 0,
+        });
+        const nextStreakVal = Math.max(
+          1,
+          Number(extRes?.streak ?? currentStreak ?? member?.streak ?? 1) || 1
+        );
+        if (isSupabaseConfigured() && !skipWorkoutSessionInsert) {
+          await finalizeWorkoutSessionInCloud({
+            memberId: member.id,
+            memberName: member.nombre || member.name || 'Socio',
+            gymId: member?.gym_id || gymId || 'black-horse',
+            dayLabel: 'Rutina propia',
+            exercisesCompleted: [],
+            streakAfter: nextStreakVal,
+          }).catch(() => null);
+          setMemberRecentWorkoutSessions((prev) => [
+            {
+              id: `LOCAL-${Date.now()}`,
+              day_label: 'Rutina propia',
+              exercises_completed: 0,
+              completed_at: new Date().toISOString(),
+            },
+            ...(Array.isArray(prev) ? prev : []),
+          ]);
+        }
+        const nowIso = new Date().toISOString();
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(`${BH_WORKOUT_DONE_PREFIX}${member.id}_${todayISO}`, '1');
+            window.localStorage.setItem(`gymflow_portal_routine_done_${member.id}_${todayISO}`, '1');
+          }
+        } catch {
+          // ignore
+        }
+        stopRestTimer();
+        setSessionStartedAt(null);
+        setOwnRoutineMode(false);
+        setLocalRoutineCompletedToday(true);
+        setExternalWorkoutMsg(extRes?.message || 'Entreno con rutina propia guardado hoy.');
+        setRoutineCompleteMessage('✓ Rutina propia finalizada hoy');
+        const nextMember = sanitizeMemberForClientPortal({
+          ...(rawMember || member),
+          routine: extRes?.routine || (rawMember?.routine ?? member?.routine),
+          streak: extRes?.streak ?? (rawMember?.streak ?? member?.streak),
+          rachaActual: extRes?.streak ?? (rawMember?.rachaActual ?? member?.rachaActual),
+          last_workout_completed_at: nowIso,
+          lastWorkoutCompletedAt: nowIso,
+        });
+        setRemoteMember(nextMember);
+        if (portalSession && nextMember) {
+          savePortalSession({ ...portalSession, memberSnapshot: nextMember });
+        }
+        return;
+      }
+
       const baseRoutine = rawMember?.routine ?? rawMember?.rutinaSemanal ?? {};
       const prevCloudEntry = baseRoutine?.completedDays?.[todayISO];
       const nextCompletedDayKeys = Array.from(
@@ -7237,9 +7300,13 @@ export default function MemberPortalPage({
     if (!file) return;
     setIsUploadingWorkoutPhoto(true);
     setWorkoutPhotoStatusMsg('');
+    const isOwnRoutine = Boolean(ownRoutineMode);
     try {
       const doneTotal = doneCount > 0 ? doneCount : Math.max(1, activeExercises.length);
-      if (!isTodayRoutineCompleted) {
+      const alreadyDoneToday =
+        Boolean(isTodayRoutineCompleted) ||
+        (isOwnRoutine && member?.routine?.completedDays?.[todayISO]?.status === 'external');
+      if (!alreadyDoneToday) {
         await handleFinishDailyRoutine(activeDayPlan, { skipWorkoutSessionInsert: true });
       }
       if (hasCloudPortal && member?.id) {
@@ -7249,8 +7316,10 @@ export default function MemberPortalPage({
           memberId: member.id,
           memberName: member.nombre || member.name || 'Socio',
           gymId: member?.gym_id || gymId || 'black-horse',
-          dayLabel: activeDayPlan?.dayLabel || activeDayPlan?.focusLabel || 'Hoy',
-          exercisesCompleted: doneTotal,
+          dayLabel: isOwnRoutine
+            ? 'Rutina propia'
+            : activeDayPlan?.dayLabel || activeDayPlan?.focusLabel || 'Hoy',
+          exercisesCompleted: isOwnRoutine ? [] : doneTotal,
           streakAfter: Math.max(1, Number(currentStreak) || 1),
         });
         if (res?.ok) {
@@ -7411,12 +7480,17 @@ export default function MemberPortalPage({
         savePortalSession({ ...portalSession, memberSnapshot: nextMember });
       }
       if (hasCloudPortal) {
-        await updateMemberPrivilegesInCloud({
+        const res = await updateMemberPrivilegesInCloud({
           memberId: member.id,
-          gymId: targetGymId,
+          gymId: member?.gym_id || gymId || portalSession?.gym_id || 'black-horse',
           active_skin: skinId || null,
         });
+        if (res && !res.ok) {
+          console.warn('[VIP Skin] No se pudo guardar active_skin en Supabase:', res.message);
+        }
       }
+    } catch (err) {
+      console.warn('[VIP Skin] Error actualizando active_skin en Supabase:', err);
     } finally {
       setIsUpdatingSkin(false);
     }
@@ -8528,15 +8602,6 @@ export default function MemberPortalPage({
                       ? effectiveMemberRoutine.title
                       : 'Tu Entrenamiento'}
                   </h1>
-                  <button
-                    type="button"
-                    aria-label="Ver consejos y tips"
-                    onClick={() => setCoachTipsModalOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-1 text-[11px] font-extrabold text-zinc-200 hover:border-[#DC2626] hover:text-white cursor-pointer transition shrink-0"
-                  >
-                    <Sparkles className="h-3 w-3 text-[#DC2626]" />
-                    <span>Tips</span>
-                  </button>
                 </div>
 
                 {/* Anillo circular de progreso */}
@@ -8624,7 +8689,7 @@ export default function MemberPortalPage({
                 key={routineSubTab === 'progreso' || routineSubTab === 'peso' ? 'progreso' : 'hoy'}
                 className="space-y-4 animate-bh-tab"
               >
-                {/* Tarjeta Unificada Colapsable PLAN INTELIGENTE / ASIGNADO */}
+                {/* Cabecera del plan con resumen compacto y acciones visibles */}
                 {(() => {
                   const enfoqueLabelDisplay = /mujer|fem|^\s*f\s*$/i.test(
                     String(rawMember?.gender || member?.sexo || '')
@@ -8649,116 +8714,81 @@ export default function MemberPortalPage({
                     athleticProfile.subGoal
                   );
                   return (
-                <section className="relative bg-white/[0.03] border border-white/[0.07] rounded-2xl overflow-hidden">
-                  <button
-                    type="button"
-                    aria-expanded={isPlanCardExpanded}
-                    onClick={() => setIsPlanCardExpanded((prev) => !prev)}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition cursor-pointer"
-                  >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="text-[11px] font-black uppercase tracking-[0.12em] text-white truncate">
-                        ⚡ {planTitleDisplay}
-                      </div>
-                      <div className="text-xs text-zinc-400 truncate">
-                        {nivelLabelDisplay} · {enfoqueLabelDisplay} · {disciplineSummary}
-                      </div>
-                    </div>
-                    <div className="shrink-0 flex items-center gap-1 text-zinc-300">
-                      <span className="text-xs font-semibold">Detalles</span>
-                      <ChevronDown
-                        className={`h-4 w-4 transition-transform duration-200 ${
-                          isPlanCardExpanded ? 'rotate-180 text-white' : ''
-                        }`}
-                      />
-                    </div>
-                  </button>
-
-                  {isPlanCardExpanded && (
-                    <div className="px-4 pb-4 pt-3 border-t border-white/[0.07] space-y-3 animate-bh-pop">
-                      <div className="space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-                            Ficha del plan
-                          </span>
-                          <span className="text-[11px] font-medium text-zinc-400 truncate">
+                    <section className="relative bg-white/[0.03] border border-white/[0.07] rounded-2xl p-3.5 space-y-2.5">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[11px] font-black uppercase tracking-[0.12em] text-white truncate">
+                            ⚡ {planTitleDisplay}
+                          </div>
+                          <span className="text-[11px] font-medium text-zinc-400 truncate shrink-0">
                             Coach: <strong className="text-zinc-200">{coachNombre}</strong>
                           </span>
                         </div>
-
-                        {/* Objetivo editable; Nivel y Enfoque en solo lectura */}
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAthleticStep(1);
-                              setAthleticWizardOpen(true);
-                            }}
-                            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-white/30 transition cursor-pointer"
-                          >
-                            <span className="text-zinc-400">Objetivo:</span>
-                            <span>{disciplineSummary}</span>
-                            <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
-                          </button>
-                          <div
-                            title="Nivel asignado por Coach o Recepción"
-                            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full border border-white/[0.07] bg-white/[0.02] px-3 py-1.5 text-xs font-semibold text-zinc-300 select-none"
-                          >
-                            <span className="text-zinc-500">Nivel:</span>
-                            <span>{nivelLabelDisplay}</span>
-                            <Lock className="h-3 w-3 text-zinc-500 shrink-0" />
-                          </div>
-                          <div
-                            title="Enfoque asignado por Coach o Recepción"
-                            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full border border-white/[0.07] bg-white/[0.02] px-3 py-1.5 text-xs font-semibold text-zinc-300 select-none"
-                          >
-                            <span className="text-zinc-500">Enfoque:</span>
-                            <span>{enfoqueLabelDisplay}</span>
-                            <Lock className="h-3 w-3 text-zinc-500 shrink-0" />
-                          </div>
+                        <div className="flex items-center gap-1.5 text-xs text-zinc-400 min-w-0">
+                          <span className="truncate">
+                            {nivelLabelDisplay} · {enfoqueLabelDisplay} ·{' '}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAthleticStep(1);
+                                setAthleticWizardOpen(true);
+                              }}
+                              aria-label="Editar objetivo de entrenamiento"
+                              className="inline-flex items-center gap-1 font-semibold text-zinc-200 hover:text-white transition cursor-pointer"
+                            >
+                              <span>{disciplineSummary}</span>
+                              <Pencil className="h-3 w-3 text-zinc-400 shrink-0" />
+                            </button>
+                          </span>
                         </div>
-
-                        {coachRequestCooldown.isLocked && (
-                          <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-950/40 px-2.5 py-1 text-[11px] font-semibold text-amber-200">
-                            <Lock className="h-3 w-3 shrink-0 text-amber-400" />
-                            <span>
-                              Coach solicitado · Podrás pedir un nuevo cambio en{' '}
-                              {coachRequestCooldown.daysRemaining}{' '}
-                              {coachRequestCooldown.daysRemaining === 1 ? 'día' : 'días'}
-                            </span>
-                          </div>
-                        )}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2.5">
+                      {coachRequestCooldown.isLocked && (
+                        <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-950/40 px-2.5 py-1 text-[11px] font-semibold text-amber-200">
+                          <Lock className="h-3 w-3 shrink-0 text-amber-400" />
+                          <span>
+                            Coach solicitado · Nuevo cambio en {coachRequestCooldown.daysRemaining}{' '}
+                            {coachRequestCooldown.daysRemaining === 1 ? 'día' : 'días'}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCoachTipsModalOpen(true)}
+                          className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-zinc-200 hover:border-[#DC2626] hover:text-white transition cursor-pointer whitespace-nowrap"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
+                          <span>Tips</span>
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => {
                             setOsvaldoRequestFeedback('');
                             setOsvaldoCoachModalOpen(true);
                           }}
-                          className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 hover:border-[#DC2626] hover:text-white transition cursor-pointer whitespace-nowrap"
+                          className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-zinc-200 hover:border-[#DC2626] hover:text-white transition cursor-pointer whitespace-nowrap"
                         >
                           <UserCheck className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
-                          <span>Ver Coach</span>
+                          <span>Coach</span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => setIsCoachRequestExpanded(true)}
-                          className="min-h-[40px] w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/[0.08] hover:text-white transition cursor-pointer whitespace-nowrap"
+                          className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-zinc-200 hover:bg-white/[0.08] hover:text-white transition cursor-pointer whitespace-nowrap"
                         >
                           {coachRequestCooldown.isLocked ? (
-                            <Lock className="h-3.5 w-3.5 shrink-0" />
+                            <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
                           ) : (
-                            <Send className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
+                            <RefreshCw className="h-3.5 w-3.5 text-[#DC2626] shrink-0" />
                           )}
                           <span>Cambiar rutina</span>
                         </button>
                       </div>
-                    </div>
-                  )}
-                </section>
+                    </section>
                   );
                 })()}
 
@@ -9001,93 +9031,9 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
-                  {/* A. Barra superior de sesión activa + progreso */}
+                  {/* Progreso de la sesión */}
                   {activeExercises.length > 0 && (
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#121215] px-3 py-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!sessionStartedAt && !isTodayRoutineCompleted) {
-                              setSessionStartedAt(Date.now());
-                            }
-                          }}
-                          className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-mono font-bold text-white hover:bg-white/[0.08] transition cursor-pointer"
-                        >
-                          <span
-                            className={`h-2 w-2 rounded-full ${
-                              sessionStartedAt && !isTodayRoutineCompleted
-                                ? 'bg-emerald-400 animate-pulse'
-                                : 'bg-zinc-500'
-                            }`}
-                          />
-                          <span className="tabular-nums">
-                            {sessionStartedAt ? formatSessionMmSs(sessionElapsedSecs) : 'Iniciar 00:00'}
-                          </span>
-                        </button>
-
-                        <div className="flex items-center gap-1.5">
-                          {(() => {
-                            const isRestRunning =
-                              restTimerEndTs !== null && activeTimerState?.mode !== 'warmup';
-                            const diffMs = isRestRunning ? restTimerEndTs - restNowTs : 0;
-                            const absSecs = isRestRunning
-                              ? Math.max(0, Math.ceil(Math.abs(diffMs) / 1000))
-                              : restDurationSecs || 90;
-                            const mm = String(Math.floor(absSecs / 60)).padStart(2, '0');
-                            const ss = String(absSecs % 60).padStart(2, '0');
-                            return (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isRestRunning) {
-                                    stopRestTimer();
-                                  } else {
-                                    setCustomRestMin(Math.floor((restDurationSecs || 90) / 60));
-                                    setCustomRestSec((restDurationSecs || 90) % 60);
-                                    setCustomTimerOpen((prev) => !prev);
-                                  }
-                                }}
-                                aria-label="Descanso rápido"
-                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-mono font-bold transition cursor-pointer ${
-                                  isRestRunning
-                                    ? 'border-[#DC2626] bg-[#DC2626]/20 text-white'
-                                    : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
-                                }`}
-                              >
-                                <Timer
-                                  className={`h-3.5 w-3.5 shrink-0 ${
-                                    isRestRunning ? 'text-[#DC2626] animate-pulse' : 'text-zinc-300'
-                                  }`}
-                                />
-                                <span className="tabular-nums">
-                                  {isRestRunning ? `${diffMs <= 0 ? '+' : ''}${mm}:${ss}` : `${mm}:${ss}`}
-                                </span>
-                              </button>
-                            );
-                          })()}
-
-                          {isTodayRoutineCompleted ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-bold text-emerald-200">
-                              <Check className="h-3.5 w-3.5" /> Listo
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={doneCount < 1 || isCompletingRoutine}
-                              onClick={() => handleFinishDailyRoutine(activeDayPlan)}
-                              className={`rounded-full px-3.5 py-1.5 text-[11px] font-black transition ${
-                                doneCount >= 1 && !isCompletingRoutine
-                                  ? 'bg-[#DC2626] text-white hover:bg-red-700 cursor-pointer shadow-xs'
-                                  : 'border border-white/10 bg-white/[0.04] text-zinc-500 cursor-not-allowed'
-                              }`}
-                            >
-                              {isCompletingRoutine ? '...' : 'Terminar'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
                       <div
                         role="progressbar"
                         aria-label="Progreso de la sesión"
@@ -9985,7 +9931,7 @@ export default function MemberPortalPage({
                         );
                       })()}
 
-                      {isViewingToday && activeExercises.length > 0 && (() => {
+                      {isViewingToday && (activeExercises.length > 0 || ownRoutineMode) && (() => {
                         const viewerMemberId = String(member?.id || sessionMemberId || '');
                         const hasPostedToday = (workoutWallSessions || []).some(
                           (s) =>
@@ -10000,8 +9946,11 @@ export default function MemberPortalPage({
                             member?.lastWorkoutCompletedAt &&
                               getMexicoDateString(member.lastWorkoutCompletedAt) === todayISO
                           );
+                        const hasExternalWorkoutDone =
+                          member?.routine?.completedDays?.[todayISO]?.status === 'external';
                         const isRoutineDone =
                           Boolean(isTodayRoutineCompleted) ||
+                          hasExternalWorkoutDone ||
                           isRoutineDayCompletedForToday({
                             activeDayKey,
                             todayKey,
@@ -10009,9 +9958,11 @@ export default function MemberPortalPage({
                             legacyCompletedToday: hasLegacyWorkoutToday,
                           });
                         const canFinishRoutine =
-                          doneCount >= 1 && !isCompletingRoutine && !isRoutineDone;
+                          (doneCount >= 1 || ownRoutineMode) && !isCompletingRoutine && !isRoutineDone;
                         const canSubmitWorkoutPhoto =
-                          doneCount >= 1 && !isCompletingRoutine && !isUploadingWorkoutPhoto;
+                          (doneCount >= 1 || ownRoutineMode) &&
+                          !isCompletingRoutine &&
+                          !isUploadingWorkoutPhoto;
                         return (
                           <div className="pt-2 space-y-2.5">
                             <input
@@ -10082,9 +10033,14 @@ export default function MemberPortalPage({
                                 </button>
                               )}
                             </div>
-                            {doneCount < 1 && !isRoutineDone && (
+                            {doneCount < 1 && !ownRoutineMode && !isRoutineDone && (
                               <p className="text-center text-[11px] font-semibold text-zinc-400">
-                                Completa al menos 1 ejercicio para finalizar tu rutina o subir foto.
+                                Completa al menos 1 ejercicio o activa tu rutina propia para finalizar o subir foto.
+                              </p>
+                            )}
+                            {ownRoutineMode && !isRoutineDone && (
+                              <p className="text-center text-[11px] font-semibold text-emerald-300">
+                                Modo rutina propia activo · Ya puedes pulsar Finalizar rutina o Subir foto al Muro.
                               </p>
                             )}
                             {(workoutPhotoStatusMsg || routineCompleteMessage) && (
@@ -10098,7 +10054,7 @@ export default function MemberPortalPage({
                     </div>
                   ) : null}
 
-                  {/* Botón discreto en Rutinas: Ya entrené con mi propia rutina (validado con huella/check-in hoy) */}
+                  {/* Toggle en Rutinas: Ya entrené con mi propia rutina (validado con huella/check-in hoy) */}
                   {(() => {
                     const hasCheckinToday =
                       memberLogsToday.length > 0 ||
@@ -10115,22 +10071,28 @@ export default function MemberPortalPage({
                         ) : (
                           <button
                             type="button"
-                            disabled={isSavingExternalWorkout}
+                            disabled={isCompletingRoutine || isUploadingWorkoutPhoto}
+                            aria-pressed={ownRoutineMode}
                             onClick={() => {
                               if (!hasCheckinToday) {
+                                setOwnRoutineMode(false);
                                 setExternalWorkoutMsg(
                                   'Registra tu huella en recepción para poder contar tu racha de hoy.'
                                 );
                                 return;
                               }
                               setExternalWorkoutMsg('');
-                              handleLogExternalHomeWorkout();
+                              setOwnRoutineMode((prev) => !prev);
                             }}
-                            className="w-full rounded-full border border-white/12 bg-white/[0.03] py-2.5 px-4 text-xs font-semibold text-zinc-300 hover:bg-white/[0.07] hover:text-white disabled:opacity-50 transition cursor-pointer inline-flex items-center justify-center gap-1.5"
+                            className={`w-full rounded-full border py-2.5 px-4 text-xs font-semibold disabled:opacity-50 transition cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                              ownRoutineMode
+                                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/20'
+                                : 'border-white/12 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07] hover:text-white'
+                            }`}
                           >
                             <span>
-                              {isSavingExternalWorkout
-                                ? 'Guardando entrenamiento...'
+                              {ownRoutineMode
+                                ? '✓ Modo rutina propia activo (toca para desactivar)'
                                 : '✓ Ya entrené con mi propia rutina'}
                             </span>
                           </button>
@@ -10144,26 +10106,6 @@ export default function MemberPortalPage({
                     );
                   })()}
                 </div>
-
-                {/* CTA compacto al final de la rutina para pedir rutina personalizada o cambio */}
-                <section className="rounded-2xl border border-white/[0.08] bg-[#101013] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div className="min-w-0 space-y-0.5">
-                    <h3 className="text-xs sm:text-sm font-black text-white">
-                      ¿Quieres una rutina personalizada o diferente?
-                    </h3>
-                    <p className="text-[11px] text-zinc-400">
-                      Pídele a tu coach un ajuste según tu objetivo o nivel.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsCoachRequestExpanded(true)}
-                    className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#DC2626]/60 bg-[#DC2626]/15 px-4 py-2 text-xs font-bold text-white hover:bg-[#DC2626] transition cursor-pointer"
-                  >
-                    <Send className="h-3.5 w-3.5 shrink-0" />
-                    <span>Solicitar cambio de rutina</span>
-                  </button>
-                </section>
               </div>
             )}
 

@@ -136,7 +136,9 @@ export function buildCommunityStreakRanking({
   referenceDate = new Date(),
 } = {}) {
   const safeMembers = Array.isArray(members)
-    ? members.filter((m) => m && m.id && m.nombre && m.eliminado !== true)
+    ? members.filter(
+        (m) => m && m.id && m.nombre && m.eliminado !== true && m.exclude_from_streak_ranking !== true
+      )
     : [];
   const safeLogs = Array.isArray(accessLogs) ? accessLogs : [];
   const openDays = normalizeOpeningDays(diasApertura);

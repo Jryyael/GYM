@@ -161,6 +161,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [vipMaxRoutinesDraft, setVipMaxRoutinesDraft] = useState(1);
   const [vipSkinsDraft, setVipSkinsDraft] = useState([]);
   const [vipActiveSkinDraft, setVipActiveSkinDraft] = useState('');
+  const [vipExcludeRankingDraft, setVipExcludeRankingDraft] = useState(false);
   const [isSavingVipPrivileges, setIsSavingVipPrivileges] = useState(false);
   const [vipDetailFeedback, setVipDetailFeedback] = useState('');
 
@@ -494,6 +495,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     setVipMaxRoutinesDraft(Math.max(1, Math.min(4, Number(u?.maxRoutines) || 1)));
     setVipSkinsDraft(Array.isArray(u?.unlockedSkins) ? u.unlockedSkins : []);
     setVipActiveSkinDraft(String(u?.activeSkin || ''));
+    setVipExcludeRankingDraft(Boolean(u?.excludeFromRanking));
   };
 
   const openPhotoLightbox = (url, name = '') => {
@@ -575,6 +577,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         max_routines: vipMaxRoutinesDraft,
         unlocked_skins: finalSkins,
         active_skin: vipActiveSkinDraft || null,
+        exclude_from_streak_ranking: vipExcludeRankingDraft,
       });
       if (!res.ok) {
         setErrorMsg(res.message || 'Error actualizando privilegios.');
@@ -588,6 +591,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
               maxRoutines: vipMaxRoutinesDraft,
               unlockedSkins: finalSkins,
               activeSkin: vipActiveSkinDraft || '',
+              excludeFromRanking: vipExcludeRankingDraft,
             }
           : prev
       );
@@ -599,6 +603,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 max_routines: vipMaxRoutinesDraft,
                 unlocked_skins: finalSkins,
                 active_skin: vipActiveSkinDraft || '',
+                exclude_from_streak_ranking: vipExcludeRankingDraft,
               }
             : m
         )
@@ -1130,6 +1135,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                 expiryDate: String(m.fechaVencimiento || m.expiry_date || '').slice(0, 10),
                 unlockedSkins: Array.isArray(m.unlocked_skins) ? m.unlocked_skins : [],
                 activeSkin: String(m.active_skin || '').trim(),
+                excludeFromRanking: Boolean(m.exclude_from_streak_ranking),
                 maxRoutines: Math.max(1, Math.min(4, Number(m.max_routines) || 1)),
                 plan: m.plan || m.tarifaHabitual || 'Membresía',
               };
@@ -2489,6 +2495,32 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
                     ))}
                   </select>
                 </div>
+
+                <label className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-3 py-2.5 cursor-pointer">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-zinc-200">
+                      Excluir del ranking de rachas (Salón de la Fama)
+                    </div>
+                    <div className="text-[10px] text-zinc-400">
+                      Ideal para coaches o staff: conserva su racha personal sin aparecer en Top 100.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={vipExcludeRankingDraft}
+                    onClick={() => setVipExcludeRankingDraft((prev) => !prev)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                      vipExcludeRankingDraft ? 'bg-[#DC2626]' : 'bg-zinc-700'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        vipExcludeRankingDraft ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </label>
 
                 {vipDetailFeedback && (
                   <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-[11px] font-bold text-emerald-200">

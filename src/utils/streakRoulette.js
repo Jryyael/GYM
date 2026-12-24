@@ -81,7 +81,9 @@ export function computeSeasonTop100Ranking({
   currentMemberId = '',
 } = {}) {
   const safeMembers = Array.isArray(members)
-    ? members.filter((m) => m && m.id && m.eliminado !== true)
+    ? members.filter(
+        (m) => m && m.id && m.eliminado !== true && m.exclude_from_streak_ranking !== true
+      )
     : [];
   const memberById = new Map(safeMembers.map((m) => [String(m.id), m]));
   const result = buildCommunityStreakRanking({
@@ -134,7 +136,9 @@ export function computeEligibleRouletteParticipants({
   const threshold = Math.max(1, Number(minStreakDays) || 1);
   const openDays = normalizeOpeningDays(diasApertura);
   const safeMembers = Array.isArray(members)
-    ? members.filter((m) => m && m.id && m.eliminado !== true)
+    ? members.filter(
+        (m) => m && m.id && m.eliminado !== true && m.exclude_from_streak_ranking !== true
+      )
     : [];
   const safeLogs = Array.isArray(accessLogs) ? accessLogs : [];
 
