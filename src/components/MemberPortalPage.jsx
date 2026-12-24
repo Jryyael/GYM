@@ -1591,7 +1591,15 @@ function filterSeriesByRange(items, range, todayIso) {
 function buildAreaChartCoords(items, valueKey = 'pesoKg', minFloor = null) {
   const list = Array.isArray(items) ? items : [];
   if (list.length === 0) {
-    return { pointsStr: '', areaPointsStr: '', dots: [], guidesY: [], baselineY: 96 };
+    return {
+      pointsStr: '',
+      areaPointsStr: '',
+      smoothLinePath: '',
+      smoothAreaPath: '',
+      dots: [],
+      guidesY: [],
+      baselineY: 96,
+    };
   }
   const vals = list.map((it) => Number(it?.[valueKey] ?? 0));
   const rawMin = Math.min(...vals);
@@ -1628,12 +1636,32 @@ function buildAreaChartCoords(items, valueKey = 'pesoKg', minFloor = null) {
     dots.length > 1
       ? `${dots[0].x},${baselineY} ${pointsStr} ${dots[dots.length - 1].x},${baselineY}`
       : '';
+  let smoothLinePath = '';
+  let smoothAreaPath = '';
+  if (dots.length > 1) {
+    smoothLinePath = `M ${dots[0].x} ${dots[0].y}`;
+    for (let i = 0; i < dots.length - 1; i += 1) {
+      const p0 = dots[i];
+      const p1 = dots[i + 1];
+      const midX = Number(((p0.x + p1.x) / 2).toFixed(1));
+      smoothLinePath += ` C ${midX} ${p0.y}, ${midX} ${p1.y}, ${p1.x} ${p1.y}`;
+    }
+    smoothAreaPath = `${smoothLinePath} L ${dots[dots.length - 1].x} ${baselineY} L ${dots[0].x} ${baselineY} Z`;
+  }
   const guidesY = [
     Number((padTop + plotH * 0.2).toFixed(1)),
     Number((padTop + plotH * 0.55).toFixed(1)),
     Number((padTop + plotH * 0.9).toFixed(1)),
   ];
-  return { pointsStr, areaPointsStr, dots, guidesY, baselineY };
+  return {
+    pointsStr,
+    areaPointsStr,
+    smoothLinePath,
+    smoothAreaPath,
+    dots,
+    guidesY,
+    baselineY,
+  };
 }
 
 export default function MemberPortalPage({
@@ -8398,7 +8426,7 @@ export default function MemberPortalPage({
   return (
     <div
       style={portalTheme.cssVars}
-      className="min-h-screen bg-[#08080A] text-zinc-100 pb-32 overflow-x-clip"
+      className="min-h-screen bg-[#050507] text-zinc-100 pb-32 overflow-x-clip"
     >
       <MobileOfflineBanner />
       <audio ref={restAudioRef} playsInline preload="auto" className="hidden" />
@@ -8406,7 +8434,7 @@ export default function MemberPortalPage({
       <div
         aria-hidden="true"
         style={{ height: 'env(safe-area-inset-top, 0px)' }}
-        className="fixed top-0 inset-x-0 z-50 pointer-events-none bg-[#08080A]/90 backdrop-blur-xl"
+        className="fixed top-0 inset-x-0 z-50 pointer-events-none bg-[#050507]/90 backdrop-blur-xl"
       />
       {/* Compact Sticky Top Bar */}
       <header
@@ -11350,184 +11378,188 @@ export default function MemberPortalPage({
               </div>
             )}
 
-            {/* Sub-tab 2: Plantillas (Configurar Mi Semana + Mis plantillas + Plantillas listas del gym) */}
+            {/* Sub-tab 2: Plantillas (Configurar Mi Semana compacto + Mis plantillas + Plantillas listas del gym) */}
             {routineSubTab === 'plantillas' && (
-              <div key="plantillas" className={`space-y-5 ${routineBottomPadClass} animate-bh-tab`}>
-                {/* Sección 0: Configurar Mi Semana (L-D) con Switch Coach / Mi Semana */}
-                <section className="rounded-3xl bg-[#0B0B0F]/95 border border-white/10 p-4 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <Calendar className="h-4 w-4 text-[#EF4444] shrink-0" />
-                        <h3 className="text-sm font-black text-white tracking-tight">
-                          Configurar Mi Semana
-                        </h3>
-                      </div>
-                      <p className="text-[11px] text-zinc-400 leading-snug">
-                        Asigna qué plantilla entrenar cada día (L–D) sin perder la rutina del coach.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={useCustomWeek}
-                      onClick={() => {
-                        setActiveCustomTemplateId('');
-                        persistRoutinePreferences({ nextUseCustomWeek: !useCustomWeek });
-                      }}
-                      className={`shrink-0 inline-flex items-center gap-2 rounded-full border px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
-                        useCustomWeek
-                          ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                          : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
-                      }`}
-                    >
-                      <span>{useCustomWeek ? 'Activa' : 'Usar'}</span>
-                      <span
-                        aria-hidden="true"
-                        className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                          useCustomWeek ? 'bg-emerald-500' : 'bg-zinc-700'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
-                            useCustomWeek ? 'translate-x-3.5' : 'translate-x-0.5'
-                          }`}
-                        />
-                      </span>
-                    </button>
-                  </div>
+              <div key="plantillas" className={`space-y-4 ${routineBottomPadClass} animate-bh-tab`}>
+                {/* Sección 0: Configurar Mi Semana (L-D compacto) */}
+                {(() => {
+                  const summaryDayKey =
+                    editingWeekDayKey || activeCustomWeekShortKey || 'lun';
+                  const summaryDayMeta =
+                    CUSTOM_WEEK_DAYS.find((d) => d.key === summaryDayKey) ||
+                    CUSTOM_WEEK_DAYS[0];
+                  const summaryAssignedId =
+                    customWeekSchedule?.[summaryDayMeta.key] || null;
+                  const summaryAssignedTpl =
+                    summaryAssignedId && summaryAssignedId !== 'rest'
+                      ? customTemplates.find(
+                          (t) => String(t.id) === String(summaryAssignedId)
+                        ) ||
+                        readyGymTemplates.find(
+                          (t) => String(t.id) === String(summaryAssignedId)
+                        ) ||
+                        null
+                      : null;
 
-                  <div className="flex items-center justify-between gap-2 rounded-2xl bg-white/[0.03] border border-white/[0.07] px-3 py-2">
-                    <span className="text-[11px] font-semibold text-zinc-200">
-                      Activar Mi Semana en Entrenar
-                    </span>
-                    <span
-                      className={`text-[10px] font-bold uppercase tracking-wider ${
-                        useCustomWeek ? 'text-emerald-300' : 'text-zinc-500'
-                      }`}
-                    >
-                      {useCustomWeek ? 'Modo Mi Semana' : 'Modo Plan del Coach'}
-                    </span>
-                  </div>
-
-                  {/* Selector de 7 días (Lun - Dom) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {CUSTOM_WEEK_DAYS.map((wd) => {
-                      const assignedId = customWeekSchedule?.[wd.key] || null;
-                      const assignedTpl =
-                        assignedId && assignedId !== 'rest'
-                          ? customTemplates.find((t) => String(t.id) === String(assignedId)) ||
-                            readyGymTemplates.find((t) => String(t.id) === String(assignedId)) ||
-                            null
-                          : null;
-                      const isEditingDay = editingWeekDayKey === wd.key;
-                      return (
+                  return (
+                    <section className="rounded-3xl bg-[#0B0B0F]/90 border border-white/10 p-3.5 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Calendar className="h-4 w-4 text-[#EF4444] shrink-0" />
+                          <h3 className="text-xs sm:text-sm font-black text-white tracking-tight truncate">
+                            Configurar Mi Semana
+                          </h3>
+                        </div>
                         <button
-                          key={`week-cfg-${wd.key}`}
                           type="button"
-                          onClick={() =>
-                            setEditingWeekDayKey((prev) => (prev === wd.key ? '' : wd.key))
-                          }
-                          className={`w-full rounded-2xl border px-3 py-2.5 text-left transition flex items-center justify-between gap-2 cursor-pointer active:scale-[0.99] ${
-                            isEditingDay
-                              ? 'border-[#EF4444]/60 bg-[#EF4444]/10'
-                              : assignedTpl
-                              ? 'border-white/15 bg-white/[0.04] hover:bg-white/[0.07]'
-                              : 'border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.05]'
+                          role="switch"
+                          aria-checked={useCustomWeek}
+                          onClick={() => {
+                            setActiveCustomTemplateId('');
+                            persistRoutinePreferences({ nextUseCustomWeek: !useCustomWeek });
+                          }}
+                          className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
+                            useCustomWeek
+                              ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
                           }`}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
+                          <span>{useCustomWeek ? 'Activa' : 'Usar'}</span>
+                          <span
+                            aria-hidden="true"
+                            className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                              useCustomWeek ? 'bg-emerald-500' : 'bg-zinc-700'
+                            }`}
+                          >
                             <span
-                              className={`h-7 w-7 rounded-xl flex items-center justify-center text-[11px] font-black shrink-0 ${
-                                assignedTpl
-                                  ? 'bg-[#DC2626] text-white'
-                                  : 'bg-white/[0.06] text-zinc-400'
+                              className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                                useCustomWeek ? 'translate-x-3.5' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </span>
+                        </button>
+                      </div>
+
+                      {/* Barra compacta de 7 días: L M Mié J V S D */}
+                      <div className="grid grid-cols-7 gap-1">
+                        {CUSTOM_WEEK_DAYS.map((wd) => {
+                          const assignedId = customWeekSchedule?.[wd.key] || null;
+                          const hasTemplate = Boolean(assignedId && assignedId !== 'rest');
+                          const isSelected = summaryDayMeta.key === wd.key;
+                          const isOpenPicker = editingWeekDayKey === wd.key;
+                          return (
+                            <button
+                              key={`week-cfg-${wd.key}`}
+                              type="button"
+                              onClick={() =>
+                                setEditingWeekDayKey((prev) => (prev === wd.key ? '' : wd.key))
+                              }
+                              className={`relative rounded-2xl border py-2 px-0.5 flex flex-col items-center justify-center gap-1 text-[11px] transition active:scale-95 cursor-pointer ${
+                                isOpenPicker
+                                  ? 'border-[#EF4444]/75 bg-[#EF4444]/15 text-white font-black shadow-[0_0_16px_rgba(239,68,68,0.2)]'
+                                  : isSelected
+                                  ? 'border-white/35 bg-white text-zinc-950 font-black'
+                                  : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07] font-bold'
                               }`}
                             >
-                              {wd.short}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-white leading-tight">
-                                {wd.label}
-                              </div>
-                              <div
-                                className={`text-[11px] truncate ${
-                                  assignedTpl ? 'text-zinc-200 font-semibold' : 'text-zinc-500'
+                              <span className="leading-none">{wd.short}</span>
+                              <span
+                                aria-hidden="true"
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  hasTemplate ? 'bg-[#EF4444]' : 'bg-zinc-600'
                                 }`}
-                              >
-                                {assignedTpl
-                                  ? `${assignedTpl.name} (${
-                                      Array.isArray(assignedTpl.exercises)
-                                        ? assignedTpl.exercises.length
-                                        : 0
-                                    } ej.)`
-                                  : 'Descanso'}
-                              </div>
-                            </div>
-                          </div>
-                          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                            {isEditingDay ? 'Cerrar' : 'Elegir'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                  {/* Picker inline para asignar plantilla o descanso al día elegido */}
-                  {editingWeekDayKey && (() => {
-                    const editingDayMeta =
-                      CUSTOM_WEEK_DAYS.find((d) => d.key === editingWeekDayKey) ||
-                      CUSTOM_WEEK_DAYS[0];
-                    const currentAssigned = customWeekSchedule?.[editingDayMeta.key] || null;
-                    const selectWeekOption = (val) => {
-                      const nextSched = {
-                        ...(customWeekSchedule || {}),
-                        [editingDayMeta.key]: val,
-                      };
-                      persistRoutinePreferences({ nextSchedule: nextSched });
-                      setEditingWeekDayKey('');
-                    };
-                    return (
-                      <div className="rounded-2xl border border-white/15 bg-[#121217] p-3 space-y-2.5 animate-bh-pop">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-black text-white">
-                            Plantilla para {editingDayMeta.label}
+                      {/* Resumen de 1 sola línea del día seleccionado */}
+                      <div className="flex items-center justify-between gap-2 px-1 text-xs">
+                        <div className="min-w-0 truncate text-zinc-300">
+                          <span className="font-bold text-white">{summaryDayMeta.label}:</span>{' '}
+                          <span className={summaryAssignedTpl ? 'text-zinc-200 font-semibold' : 'text-zinc-500'}>
+                            {summaryAssignedTpl ? summaryAssignedTpl.name : 'Descanso'}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => setEditingWeekDayKey('')}
-                            className="text-[11px] font-semibold text-zinc-400 hover:text-white cursor-pointer"
-                          >
-                            Cerrar
-                          </button>
                         </div>
-
                         <button
                           type="button"
-                          onClick={() => selectWeekOption('rest')}
-                          className={`w-full rounded-xl border px-3 py-2 text-left text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                            !currentAssigned || currentAssigned === 'rest'
-                              ? 'border-white/30 bg-white/10 text-white'
-                              : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
-                          }`}
+                          onClick={() =>
+                            setEditingWeekDayKey((prev) =>
+                              prev === summaryDayMeta.key ? '' : summaryDayMeta.key
+                            )
+                          }
+                          className="shrink-0 text-[11px] font-bold text-[#EF4444] hover:text-red-300 cursor-pointer"
                         >
-                          <span>Descanso / Día libre</span>
-                          {(!currentAssigned || currentAssigned === 'rest') && (
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
-                          )}
+                          {editingWeekDayKey === summaryDayMeta.key ? '[Cerrar]' : '[Cambiar]'}
                         </button>
+                      </div>
 
-                        {customTemplates.length > 0 && (
-                          <div className="space-y-1.5">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                              Mis plantillas
-                            </div>
-                            <div className="grid grid-cols-1 gap-1.5">
-                              {customTemplates.map((tpl) => {
+                      {/* Selector rápido inline de 1 toque */}
+                      {editingWeekDayKey && (() => {
+                        const currentAssigned = customWeekSchedule?.[summaryDayMeta.key] || null;
+                        const selectWeekOption = (val) => {
+                          const nextSched = {
+                            ...(customWeekSchedule || {}),
+                            [summaryDayMeta.key]: val,
+                          };
+                          persistRoutinePreferences({ nextSchedule: nextSched });
+                          setEditingWeekDayKey('');
+                        };
+                        return (
+                          <div className="rounded-2xl border border-white/12 bg-[#07070A] p-2.5 space-y-2 max-h-60 overflow-y-auto animate-bh-pop">
+                            <button
+                              type="button"
+                              onClick={() => selectWeekOption('rest')}
+                              className={`w-full rounded-xl border px-3 py-2 text-left text-xs font-bold transition flex items-center justify-between cursor-pointer ${
+                                !currentAssigned || currentAssigned === 'rest'
+                                  ? 'border-white/30 bg-white/10 text-white'
+                                  : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
+                              }`}
+                            >
+                              <span>Descanso</span>
+                              {(!currentAssigned || currentAssigned === 'rest') && (
+                                <Check className="h-3.5 w-3.5 text-emerald-400" />
+                              )}
+                            </button>
+
+                            {customTemplates.length > 0 && (
+                              <div className="space-y-1">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1">
+                                  Mis plantillas
+                                </div>
+                                {customTemplates.map((tpl) => {
+                                  const isSel = String(currentAssigned) === String(tpl.id);
+                                  return (
+                                    <button
+                                      key={`pick-custom-${tpl.id}`}
+                                      type="button"
+                                      onClick={() => selectWeekOption(tpl.id)}
+                                      className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
+                                        isSel
+                                          ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-white font-bold'
+                                          : 'border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07] font-semibold'
+                                      }`}
+                                    >
+                                      <span className="truncate">{tpl.name}</span>
+                                      <span className="shrink-0 text-[10px] text-zinc-400">
+                                        {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            <div className="space-y-1">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1">
+                                Plantillas listas del gym
+                              </div>
+                              {readyGymTemplates.map((tpl) => {
                                 const isSel = String(currentAssigned) === String(tpl.id);
                                 return (
                                   <button
-                                    key={`pick-custom-${tpl.id}`}
+                                    key={`pick-ready-${tpl.id}`}
                                     type="button"
                                     onClick={() => selectWeekOption(tpl.id)}
                                     className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
@@ -11545,39 +11577,11 @@ export default function MemberPortalPage({
                               })}
                             </div>
                           </div>
-                        )}
-
-                        <div className="space-y-1.5">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                            Plantillas listas del gym
-                          </div>
-                          <div className="grid grid-cols-1 gap-1.5">
-                            {readyGymTemplates.map((tpl) => {
-                              const isSel = String(currentAssigned) === String(tpl.id);
-                              return (
-                                <button
-                                  key={`pick-ready-${tpl.id}`}
-                                  type="button"
-                                  onClick={() => selectWeekOption(tpl.id)}
-                                  className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition flex items-center justify-between gap-2 cursor-pointer ${
-                                    isSel
-                                      ? 'border-[#EF4444]/60 bg-[#EF4444]/15 text-white font-bold'
-                                      : 'border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07] font-semibold'
-                                  }`}
-                                >
-                                  <span className="truncate">{tpl.name}</span>
-                                  <span className="shrink-0 text-[10px] text-zinc-400">
-                                    {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </section>
+                        );
+                      })()}
+                    </section>
+                  );
+                })()}
 
                 {/* Sección 1: Mis plantillas */}
                 <div className="space-y-3">
@@ -11610,7 +11614,7 @@ export default function MemberPortalPage({
                   </div>
 
                   {customTemplates.length === 0 ? (
-                    <div className="rounded-3xl border border-white/[0.08] bg-[#101013] p-5 text-center space-y-2.5">
+                    <div className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-5 text-center space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                       <div className="h-10 w-10 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center text-zinc-300">
                         <Layers className="h-4 w-4" />
                       </div>
@@ -11643,7 +11647,7 @@ export default function MemberPortalPage({
                         return (
                           <div
                             key={tpl.id}
-                            className="relative rounded-2xl border border-white/[0.08] bg-[#101013] p-4 space-y-2.5"
+                            className="relative rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0 flex-1">
@@ -11858,10 +11862,17 @@ export default function MemberPortalPage({
                 { rankName: 'Sin rango', colorClasses: EXERCISE_RANK_TIERS[0].colorClasses, exercises: [] };
               const gTier = muscleRankOverview.globalTier || EXERCISE_RANK_TIERS[0];
               return (
-                <div key="rangos" className={`space-y-4 ${routineBottomPadClass} animate-bh-tab`}>
+                <div
+                  key="rangos"
+                  className={`space-y-4 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-28'} animate-bh-tab`}
+                >
                   {/* Tarjeta Rango Global */}
-                  <section className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-[#191920] via-[#121216] to-[#0B0B0E] p-4 flex items-center justify-between gap-3 shadow-lg">
-                    <div className="space-y-1">
+                  <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-5 flex items-center justify-between gap-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-12 right-4 h-28 w-44 rounded-full bg-amber-500/10 blur-2xl"
+                    />
+                    <div className="relative space-y-1">
                       <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
                         Rango Global de Fuerza
                       </span>
@@ -11878,7 +11889,7 @@ export default function MemberPortalPage({
                           : 'Registra tus kg × reps en tus series para desbloquear tu rango muscular.'}
                       </p>
                     </div>
-                    <div className="h-12 w-12 rounded-2xl border border-white/10 bg-white/[0.04] flex items-center justify-center shrink-0">
+                    <div className="relative h-12 w-12 rounded-2xl border border-amber-400/25 bg-amber-500/10 flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(251,191,36,0.15)]">
                       <Trophy className="h-6 w-6 text-amber-400" />
                     </div>
                   </section>
@@ -11891,7 +11902,7 @@ export default function MemberPortalPage({
                   />
 
                   {/* Desglose del músculo seleccionado */}
-                  <section className="rounded-3xl border border-white/[0.08] bg-[#101013] p-4 space-y-3">
+                  <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-3 shadow-[inset_0_1px_0_rgba(239,68,68,0.16)]">
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
@@ -11924,7 +11935,7 @@ export default function MemberPortalPage({
                                 summaryEntry: item.entry,
                               })
                             }
-                            className="w-full rounded-2xl border border-white/[0.07] bg-white/[0.025] hover:bg-white/[0.05] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+                            className="w-full rounded-2xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.06] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition cursor-pointer"
                           >
                             <div className="min-w-0">
                               <div className="text-xs font-bold text-white truncate">
@@ -11965,41 +11976,49 @@ export default function MemberPortalPage({
                     Math.round((diasEntrenados / diasTranscurridos) * 100)
                   );
                   return (
-                  <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3.5">
-                    <div>
-                      <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                        <CalendarCheck className="h-4 w-4 text-[#DC2626]" /> Calendario ({attendanceStats.monthLabel})
-                      </h2>
-                      <p className="text-xs text-zinc-400">
-                        Fuego rojo en asistencias · Escudo en días cerrados protegidos.
-                      </p>
+                  <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-5 space-y-4 shadow-[inset_0_1px_0_rgba(239,68,68,0.28)]">
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-28 w-56 rounded-full bg-[#EF4444]/12 blur-3xl"
+                    />
+                    <div className="relative flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 inline-flex items-center gap-1.5">
+                        <CalendarCheck className="h-3.5 w-3.5 text-[#EF4444]" />
+                        <span>CONSTANCIA · {String(attendanceStats.monthLabel || '').toUpperCase()}</span>
+                      </span>
                     </div>
 
                     {restDayFeedback && (
-                      <div className="rounded-xl border border-[#DC2626]/40 bg-[#DC2626]/15 px-3 py-2 text-xs font-semibold text-red-100">
+                      <div className="relative rounded-2xl border border-[#EF4444]/40 bg-[#EF4444]/12 px-3 py-2 text-xs font-semibold text-red-100">
                         {restDayFeedback}
                       </div>
                     )}
 
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-center">
-                        <div className="font-mono text-xl font-black text-white">
+                    <div className="relative grid grid-cols-3 gap-2">
+                      <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-center">
+                        <div className="font-mono text-xl font-extrabold text-white tabular-nums">
                           {diasEntrenados}
                         </div>
-                        <div className="text-[11px] font-semibold text-zinc-400">Entrenados</div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mt-0.5">
+                          Entrenos
+                        </div>
                       </div>
-                      <div className="rounded-xl border border-[#DC2626]/70 bg-gradient-to-b from-[#DC2626]/25 to-[#DC2626]/10 p-3 text-center shadow-sm shadow-[#DC2626]/20">
-                        <div className="font-mono text-2xl font-black text-white inline-flex items-center justify-center gap-1">
-                          <Flame className="h-4 w-4 text-[#DC2626]" />
+                      <div className="rounded-2xl border border-red-500/45 bg-gradient-to-b from-red-500/20 to-[#DC2626]/5 p-3 text-center shadow-[0_0_24px_rgba(239,68,68,0.2)]">
+                        <div className="font-mono text-xl font-extrabold text-white inline-flex items-center justify-center gap-1 tabular-nums">
+                          <Flame className="h-4 w-4 text-[#EF4444] fill-[#EF4444]" />
                           {currentStreak}
                         </div>
-                        <div className="text-[11px] font-black uppercase tracking-wide text-red-200">Racha</div>
+                        <div className="text-[10px] font-black uppercase tracking-wider text-red-200 mt-0.5">
+                          Racha
+                        </div>
                       </div>
-                      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-center">
-                        <div className="font-mono text-xl font-black text-white">
+                      <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-center">
+                        <div className="font-mono text-xl font-extrabold text-white tabular-nums">
                           {constanciaPct}%
                         </div>
-                        <div className="text-[11px] font-semibold text-zinc-400">Constancia %</div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mt-0.5">
+                          Constancia %
+                        </div>
                       </div>
                     </div>
 
@@ -12011,8 +12030,8 @@ export default function MemberPortalPage({
                         : 1;
                       const leadingEmpty = (firstJsDay + 6) % 7;
                       return (
-                        <div className="space-y-1.5 pt-1">
-                          <div className="grid grid-cols-7 gap-1.5 text-center text-[10px] font-black text-zinc-400">
+                        <div className="relative space-y-1.5 pt-0.5">
+                          <div className="grid grid-cols-7 gap-1.5 text-center text-[10px] font-bold uppercase tracking-wider text-zinc-500">
                             {['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((wd, wIdx) => (
                               <div key={`cal-hd-${wIdx}`}>{wd}</div>
                             ))}
@@ -12024,23 +12043,23 @@ export default function MemberPortalPage({
                             {calDays.map((cd) => {
                               const badgeCls =
                                 cd.status === 'asistio'
-                                  ? 'bg-[#DC2626]/20 text-white border-[#DC2626]'
+                                  ? 'bg-[#EF4444]/15 text-white border-[#EF4444]/60 shadow-[inset_0_0_10px_rgba(239,68,68,0.18)]'
                                   : cd.status === 'falta'
-                                  ? 'bg-zinc-900/90 text-red-400/70 border-red-900/50'
+                                  ? 'bg-white/[0.02] text-red-400/65 border-red-950/60'
                                   : cd.status === 'descanso_socio'
-                                  ? 'bg-zinc-900 text-zinc-200 border-zinc-600'
+                                  ? 'bg-white/[0.06] text-zinc-200 border-white/25'
                                   : cd.status === 'cerrado'
-                                  ? 'bg-amber-500/10 text-amber-300 border-amber-500/40'
+                                  ? 'bg-amber-500/12 text-amber-200 border-amber-400/45'
                                   : cd.status === 'pendiente'
-                                  ? 'bg-zinc-900 text-white border-white border-dashed'
-                                  : 'bg-zinc-900 text-zinc-500 border-zinc-800';
+                                  ? 'bg-white/[0.03] text-white border-white/30 border-dashed'
+                                  : 'bg-white/[0.02] text-zinc-500 border-white/[0.06]';
                               const canToggleRest =
                                 Boolean(onToggleRestDay) && cd.isOpen && cd.status !== 'asistio';
                               const content =
                                 cd.status === 'asistio' ? (
                                   <span className="inline-flex items-center justify-center gap-0.5">
                                     <span>{cd.dayNum}</span>
-                                    <Flame className="h-2.5 w-2.5 text-[#DC2626] fill-[#DC2626]" />
+                                    <Flame className="h-2.5 w-2.5 text-[#EF4444] fill-[#EF4444]" />
                                   </span>
                                 ) : cd.status === 'cerrado' ? (
                                   <span className="inline-flex items-center justify-center gap-0.5">
@@ -12055,14 +12074,14 @@ export default function MemberPortalPage({
                                   key={cd.dateISO}
                                   type="button"
                                   onClick={() => handleToggleDayRest(cd.dateISO)}
-                                  className={`rounded-lg border py-1.5 text-center font-mono text-[11px] font-bold cursor-pointer ${badgeCls}`}
+                                  className={`rounded-xl border py-1.5 text-center font-mono text-[11px] font-bold cursor-pointer transition hover:border-white/30 ${badgeCls}`}
                                 >
                                   {content}
                                 </button>
                               ) : (
                                 <div
                                   key={cd.dateISO}
-                                  className={`rounded-lg border py-1.5 text-center font-mono text-[11px] font-bold ${badgeCls}`}
+                                  className={`rounded-xl border py-1.5 text-center font-mono text-[11px] font-bold ${badgeCls}`}
                                 >
                                   {content}
                                 </div>
@@ -12077,11 +12096,14 @@ export default function MemberPortalPage({
                       <button
                         type="button"
                         onClick={() => handleToggleDayRest(todayISO)}
-                        className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-xs font-extrabold text-zinc-200 hover:border-[#DC2626] hover:text-white transition cursor-pointer"
+                        className="relative w-full rounded-2xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-2.5 text-xs font-extrabold text-zinc-200 hover:text-white transition inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.99]"
                       >
-                        {(member?.diasDescanso ?? []).includes(todayISO)
-                          ? 'Quitar descanso hoy'
-                          : 'Marcar hoy Día de descanso'}
+                        <Shield className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                        <span>
+                          {(member?.diasDescanso ?? []).includes(todayISO)
+                            ? 'Quitar descanso hoy'
+                            : 'Marcar hoy Día de descanso'}
+                        </span>
                       </button>
                     )}
                   </section>
@@ -12089,306 +12111,54 @@ export default function MemberPortalPage({
                 })()}
 
                 {/* Composición Corporal y Medidas privadas (public.member_measurements) */}
-                <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <h2 className="text-base font-black text-white flex items-center gap-1.5">
-                        <Scale className="h-4 w-4 text-[#DC2626]" />
-                        {todayWeightEntry
-                          ? `Peso de hoy: ${todayWeightEntry.pesoKg} kg`
-                          : latestWeightKg !== null
-                          ? `Último peso: ${latestWeightKg} kg`
-                          : 'Composición Corporal y Medidas'}
-                      </h2>
-                      <p className="text-xs text-zinc-400 mt-0.5">
-                        Estatura:{' '}
-                        <strong className="text-white">
-                          {effectiveBmiHeightCm ? `${effectiveBmiHeightCm} cm` : 'Sin definir'}
-                        </strong>
-                        {' · '}
-                        {bmiValue ? (
-                          <span>
-                            IMC <strong className="text-white">{bmiValue}</strong>
-                          </span>
-                        ) : (
-                          <span>Completa peso y estatura</span>
-                        )}
-                      </p>
-                    </div>
-                    {weightDeltaPrevKg !== null && (
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-extrabold border ${
-                          weightDeltaPrevKg < 0
-                            ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
-                            : weightDeltaPrevKg > 0
-                            ? 'border-amber-500/40 bg-amber-500/12 text-amber-300'
-                            : 'border-zinc-700 bg-zinc-800 text-zinc-300'
-                        }`}
-                      >
-                        {weightDeltaPrevKg > 0 ? `+${weightDeltaPrevKg}` : weightDeltaPrevKg} kg vs anterior
+                <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-5 space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400 inline-flex items-center gap-1.5">
+                        <Scale className="h-3.5 w-3.5 text-[#EF4444]" />
+                        <span>COMPOSICIÓN CORPORAL</span>
                       </span>
-                    )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="text-3xl font-extrabold tracking-tight text-white tabular-nums">
+                        {todayWeightEntry
+                          ? `${todayWeightEntry.pesoKg} kg`
+                          : latestWeightKg !== null
+                          ? `${latestWeightKg} kg`
+                          : '— kg'}
+                      </div>
+                      {weightDeltaPrevKg !== null && (
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-extrabold border ${
+                            weightDeltaPrevKg < 0
+                              ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                              : weightDeltaPrevKg > 0
+                              ? 'border-amber-500/40 bg-amber-500/12 text-amber-300'
+                              : 'border-white/12 bg-white/[0.05] text-zinc-300'
+                          }`}
+                        >
+                          {weightDeltaPrevKg > 0 ? `+${weightDeltaPrevKg}` : weightDeltaPrevKg} kg vs anterior
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      Estatura{' '}
+                      <strong className="text-zinc-200">
+                        {effectiveBmiHeightCm ? `${effectiveBmiHeightCm} cm` : 'Sin definir'}
+                      </strong>
+                      {' · '}
+                      IMC{' '}
+                      <strong className="text-zinc-200">{bmiValue || '—'}</strong>
+                    </p>
                   </div>
 
-                  {/* 3 mini KPIs centrados arriba de la gráfica */}
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-2.5 py-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                        Actual
-                      </div>
-                      <div className="font-mono text-sm sm:text-base font-black text-white mt-0.5 tabular-nums">
-                        {latestWeightKg !== null ? `${latestWeightKg} kg` : '—'}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-2.5 py-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                        Cambio
-                      </div>
-                      <div
-                        className={`font-mono text-sm sm:text-base font-black mt-0.5 tabular-nums ${
-                          weightDeltaPrevKg === null
-                            ? 'text-zinc-400'
-                            : weightDeltaPrevKg < 0
-                            ? 'text-emerald-300'
-                            : weightDeltaPrevKg > 0
-                            ? 'text-amber-300'
-                            : 'text-zinc-200'
-                        }`}
-                      >
-                        {weightDeltaPrevKg === null
-                          ? '—'
-                          : `${weightDeltaPrevKg > 0 ? `+${weightDeltaPrevKg}` : weightDeltaPrevKg} kg`}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-2.5 py-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                        IMC
-                      </div>
-                      <div className="font-mono text-sm sm:text-base font-black text-white mt-0.5 tabular-nums">
-                        {bmiValue || '—'}
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    aria-expanded={showMeasurementsForm}
-                    onClick={() => setShowMeasurementsForm((prev) => !prev)}
-                    className="w-full inline-flex items-center justify-between gap-2 rounded-2xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-2.5 text-xs font-bold text-white transition cursor-pointer"
-                  >
-                    <span>
-                      {showMeasurementsForm ? 'Cerrar' : '+ Actualizar medidas'}
-                    </span>
-                    <ChevronDown
-                      className={`h-4 w-4 text-zinc-400 transition-transform duration-200 ${
-                        showMeasurementsForm ? 'rotate-180 text-white' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {weightError && (
-                    <div className="rounded-xl border border-red-500/60 bg-red-950/60 p-2.5 text-xs font-semibold text-red-200">
-                      {weightError}
-                    </div>
-                  )}
-                  {weightMessage && (
-                    <div className="rounded-xl border border-[#DC2626]/60 bg-[#DC2626]/15 p-2.5 text-xs font-semibold text-red-100">
-                      {weightMessage}
-                    </div>
-                  )}
-
-                  {showMeasurementsForm && (
-                  <form onSubmit={handleSaveWeight} className="space-y-3">
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Peso
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="0.1"
-                            min={25}
-                            max={250}
-                            maxLength={5}
-                            required
-                            value={weightInput}
-                            onKeyDown={(e) => {
-                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
-                            }}
-                            onChange={(e) => {
-                              setWeightError('');
-                              setWeightInput(sanitizeMeasurementInput(e.target.value));
-                            }}
-                            placeholder="Ej. 75"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono font-bold text-white placeholder-zinc-600"
-                          />
-                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
-                            kg
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Estatura
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="0.1"
-                            min={100}
-                            max={230}
-                            maxLength={5}
-                            required
-                            value={heightInput}
-                            onKeyDown={(e) => {
-                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
-                            }}
-                            onChange={(e) => {
-                              setWeightError('');
-                              setHeightInput(sanitizeMeasurementInput(e.target.value));
-                            }}
-                            placeholder="Ej. 175"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
-                          />
-                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
-                            cm
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Bíceps
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="0.1"
-                            min={15}
-                            max={180}
-                            maxLength={5}
-                            value={bicepsInput}
-                            onKeyDown={(e) => {
-                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
-                            }}
-                            onChange={(e) => {
-                              setWeightError('');
-                              setBicepsInput(sanitizeMeasurementInput(e.target.value));
-                            }}
-                            placeholder="Ej. 36"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
-                          />
-                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
-                            cm
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Pecho
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="0.1"
-                            min={15}
-                            max={180}
-                            maxLength={5}
-                            value={chestInput}
-                            onKeyDown={(e) => {
-                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
-                            }}
-                            onChange={(e) => {
-                              setWeightError('');
-                              setChestInput(sanitizeMeasurementInput(e.target.value));
-                            }}
-                            placeholder="Ej. 102"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
-                          />
-                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
-                            cm
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Cintura
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="0.1"
-                            min={40}
-                            max={180}
-                            maxLength={5}
-                            value={waistInput}
-                            onKeyDown={(e) => {
-                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
-                            }}
-                            onChange={(e) => {
-                              setWeightError('');
-                              setWaistInput(sanitizeMeasurementInput(e.target.value));
-                            }}
-                            placeholder="Ej. 82"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
-                          />
-                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
-                            cm
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                          Muslo
-                        </label>
-                        <div className="relative">
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="0.1"
-                            min={15}
-                            max={180}
-                            maxLength={5}
-                            value={thighInput}
-                            onKeyDown={(e) => {
-                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
-                            }}
-                            onChange={(e) => {
-                              setWeightError('');
-                              setThighInput(sanitizeMeasurementInput(e.target.value));
-                            }}
-                            placeholder="Ej. 58"
-                            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
-                          />
-                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
-                            cm
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={isSavingWeight}
-                      className="w-full rounded-xl bg-[#DC2626] text-white py-2.5 px-4 text-xs sm:text-sm font-black hover:bg-red-700 disabled:opacity-50 cursor-pointer"
-                    >
-                      {isSavingWeight ? 'Guardando medidas...' : 'Guardar medidas'}
-                    </button>
-                  </form>
-                  )}
-
-                  {/* Gráfica de evolución de peso (#DC2626) con filtro Semana / Mes / Todo */}
-                  <div className="pt-2 border-t border-zinc-800 space-y-2.5">
+                  {/* Gráfica de evolución de peso con curva suave (#EF4444) y filtro Semana / Mes / Todo */}
+                  <div className="pt-2 border-t border-white/[0.07] space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-black text-white flex items-center gap-1.5">
-                        <Activity className="h-3.5 w-3.5 text-[#DC2626]" /> Evolución de Peso
+                        <Activity className="h-3.5 w-3.5 text-[#EF4444]" /> Evolución de Peso
                       </span>
-                      <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] p-0.5 text-[11px]">
+                      <div className="inline-flex rounded-full border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
                         {[
                           { id: 'semana', label: 'Semana' },
                           { id: 'mes', label: 'Mes' },
@@ -12415,7 +12185,7 @@ export default function MemberPortalPage({
                         Registra tu peso para visualizar tu tendencia privada.
                       </p>
                     ) : weightRange === 'semana' && recentWeightSeries.length < 2 && weightHistory.length >= 2 ? (
-                      <div className="rounded-2xl border border-white/[0.07] bg-zinc-950/75 p-4 text-center space-y-2.5">
+                      <div className="rounded-2xl border border-white/[0.08] bg-[#07070A] p-4 text-center space-y-2.5">
                         <p className="text-xs text-zinc-300">
                           {recentWeightSeries.length === 1
                             ? `Solo tienes 1 registro esta semana (${recentWeightSeries[0].pesoKg} kg · ${formatShortDateEs(recentWeightSeries[0].fecha)}).`
@@ -12432,7 +12202,7 @@ export default function MemberPortalPage({
                           <button
                             type="button"
                             onClick={() => setWeightRange('todo')}
-                            className="rounded-full border border-[#DC2626]/50 bg-[#DC2626]/15 px-3 py-1 text-[11px] font-bold text-red-100 hover:bg-[#DC2626]/30 cursor-pointer"
+                            className="rounded-full border border-[#EF4444]/50 bg-[#EF4444]/15 px-3 py-1 text-[11px] font-bold text-red-100 hover:bg-[#EF4444]/30 cursor-pointer"
                           >
                             Ver Todo
                           </button>
@@ -12445,14 +12215,14 @@ export default function MemberPortalPage({
                     ) : (
                       <svg
                         viewBox="0 0 320 118"
-                        className="w-full h-32 rounded-2xl border border-zinc-800 bg-zinc-950"
+                        className="w-full h-32 rounded-2xl border border-white/[0.08] bg-[#07070A]"
                         role="img"
                         aria-label="Gráfica de evolución de peso"
                       >
                         <defs>
                           <linearGradient id="bhWeightAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#DC2626" stopOpacity="0.32" />
-                            <stop offset="100%" stopColor="#DC2626" stopOpacity="0" />
+                            <stop offset="0%" stopColor="#EF4444" stopOpacity="0.34" />
+                            <stop offset="100%" stopColor="#EF4444" stopOpacity="0" />
                           </linearGradient>
                         </defs>
                         {weightChartCoords.guidesY.map((gy, gIdx) => (
@@ -12466,21 +12236,39 @@ export default function MemberPortalPage({
                             strokeDasharray="3 3"
                           />
                         ))}
-                        {weightChartCoords.areaPointsStr && (
-                          <polygon
-                            fill="url(#bhWeightAreaGrad)"
-                            points={weightChartCoords.areaPointsStr}
-                          />
+                        {(weightChartCoords.smoothAreaPath || weightChartCoords.areaPointsStr) && (
+                          weightChartCoords.smoothAreaPath ? (
+                            <path
+                              fill="url(#bhWeightAreaGrad)"
+                              d={weightChartCoords.smoothAreaPath}
+                            />
+                          ) : (
+                            <polygon
+                              fill="url(#bhWeightAreaGrad)"
+                              points={weightChartCoords.areaPointsStr}
+                            />
+                          )
                         )}
                         {weightChartCoords.dots.length > 1 && (
-                          <polyline
-                            fill="none"
-                            stroke="#DC2626"
-                            strokeWidth="2.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            points={weightChartCoords.pointsStr}
-                          />
+                          weightChartCoords.smoothLinePath ? (
+                            <path
+                              fill="none"
+                              stroke="#EF4444"
+                              strokeWidth="2.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d={weightChartCoords.smoothLinePath}
+                            />
+                          ) : (
+                            <polyline
+                              fill="none"
+                              stroke="#EF4444"
+                              strokeWidth="2.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              points={weightChartCoords.pointsStr}
+                            />
+                          )
                         )}
                         {weightChartCoords.dots.map((dot, idx) => {
                           const totalDots = weightChartCoords.dots.length;
@@ -12489,7 +12277,7 @@ export default function MemberPortalPage({
                           const showValLabel = totalDots <= 8 || idx === 0 || idx === totalDots - 1 || idx % 2 === 0;
                           return (
                             <g key={`${dot.fecha}-${idx}`}>
-                              <circle cx={dot.x} cy={dot.y} r="3.8" fill="#DC2626" stroke="#18181B" strokeWidth="1.2" />
+                              <circle cx={dot.x} cy={dot.y} r="3.8" fill="#EF4444" stroke="#07070A" strokeWidth="1.4" />
                               {showValLabel && (
                                 <text
                                   x={dot.x}
@@ -12523,9 +12311,222 @@ export default function MemberPortalPage({
                     )}
                   </div>
 
+                  {/* CTA Blanco de Alto Contraste */}
+                  <button
+                    type="button"
+                    aria-expanded={showMeasurementsForm}
+                    onClick={() => setShowMeasurementsForm((prev) => !prev)}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] py-3 px-4 text-xs sm:text-sm font-black transition shadow-[0_0_22px_rgba(255,255,255,0.16)] cursor-pointer"
+                  >
+                    <span>
+                      {showMeasurementsForm ? 'Cerrar formulario' : '+ Registrar peso y medidas'}
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform duration-200 ${
+                        showMeasurementsForm ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {weightError && (
+                    <div className="rounded-xl border border-red-500/60 bg-red-950/60 p-2.5 text-xs font-semibold text-red-200">
+                      {weightError}
+                    </div>
+                  )}
+                  {weightMessage && (
+                    <div className="rounded-xl border border-[#DC2626]/60 bg-[#DC2626]/15 p-2.5 text-xs font-semibold text-red-100">
+                      {weightMessage}
+                    </div>
+                  )}
+
+                  {showMeasurementsForm && (
+                  <form onSubmit={handleSaveWeight} className="space-y-3 pt-1">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Peso
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="0.1"
+                            min={25}
+                            max={250}
+                            maxLength={5}
+                            required
+                            value={weightInput}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setWeightInput(sanitizeMeasurementInput(e.target.value));
+                            }}
+                            placeholder="Ej. 75"
+                            className="w-full rounded-xl border border-white/15 bg-[#07070A] pl-3 pr-9 py-2 text-base font-mono font-bold text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            kg
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Estatura
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="0.1"
+                            min={100}
+                            max={230}
+                            maxLength={5}
+                            required
+                            value={heightInput}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setHeightInput(sanitizeMeasurementInput(e.target.value));
+                            }}
+                            placeholder="Ej. 175"
+                            className="w-full rounded-xl border border-white/15 bg-[#07070A] pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            cm
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Bíceps
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="0.1"
+                            min={15}
+                            max={180}
+                            maxLength={5}
+                            value={bicepsInput}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setBicepsInput(sanitizeMeasurementInput(e.target.value));
+                            }}
+                            placeholder="Ej. 36"
+                            className="w-full rounded-xl border border-white/15 bg-[#07070A] pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            cm
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Pecho
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="0.1"
+                            min={15}
+                            max={180}
+                            maxLength={5}
+                            value={chestInput}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setChestInput(sanitizeMeasurementInput(e.target.value));
+                            }}
+                            placeholder="Ej. 102"
+                            className="w-full rounded-xl border border-white/15 bg-[#07070A] pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            cm
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Cintura
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="0.1"
+                            min={40}
+                            max={180}
+                            maxLength={5}
+                            value={waistInput}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setWaistInput(sanitizeMeasurementInput(e.target.value));
+                            }}
+                            placeholder="Ej. 82"
+                            className="w-full rounded-xl border border-white/15 bg-[#07070A] pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            cm
+                          </span>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                          Muslo
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="0.1"
+                            min={15}
+                            max={180}
+                            maxLength={5}
+                            value={thighInput}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => {
+                              setWeightError('');
+                              setThighInput(sanitizeMeasurementInput(e.target.value));
+                            }}
+                            placeholder="Ej. 58"
+                            className="w-full rounded-xl border border-white/15 bg-[#07070A] pl-3 pr-9 py-2 text-base font-mono text-white placeholder-zinc-600"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-zinc-500">
+                            cm
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isSavingWeight}
+                      className="w-full rounded-full bg-[#DC2626] text-white py-2.5 px-4 text-xs sm:text-sm font-black hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isSavingWeight ? 'Guardando medidas...' : 'Guardar medidas'}
+                    </button>
+                  </form>
+                  )}
+
                   {/* Mini-historial fechado de mediciones registradas */}
                   {normalizedRemoteMeasurements.length > 0 && (
-                    <div className="pt-2 border-t border-zinc-800 space-y-2">
+                    <div className="pt-2 border-t border-white/[0.07] space-y-2">
                       <div className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
                         Historial reciente de medidas
                       </div>
@@ -12545,7 +12546,7 @@ export default function MemberPortalPage({
                             return (
                               <div
                                 key={m.id || `${m.fecha}-${idx}`}
-                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-zinc-950/70 px-3 py-2 text-[11px]"
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-[11px]"
                               >
                                 <span className="font-semibold text-zinc-300">
                                   {dateTxt}
@@ -12624,13 +12625,13 @@ export default function MemberPortalPage({
                       : null;
 
                   return (
-                    <section className="bg-[#141416] border border-white/[0.07] rounded-2xl p-4 sm:p-5 space-y-4">
+                    <section className="bg-[#0B0B0F]/90 border border-white/10 rounded-3xl p-5 space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-1.5">
-                          <TrendingUp className="h-4 w-4 text-[#DC2626]" />
+                          <TrendingUp className="h-4 w-4 text-[#EF4444]" />
                           <span>Progreso de Fuerza</span>
                         </h2>
-                        <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] p-0.5 text-[11px]">
+                        <div className="inline-flex rounded-full border border-white/10 bg-white/[0.04] p-0.5 text-[11px]">
                           {[
                             { id: 'semana', label: 'Semana' },
                             { id: 'mes', label: 'Mes' },
@@ -12653,7 +12654,7 @@ export default function MemberPortalPage({
                       </div>
 
                       {strengthExercisesList.length === 0 ? (
-                        <div className="rounded-2xl border border-dashed border-white/10 bg-zinc-950/60 p-4 text-center text-xs text-zinc-400 leading-relaxed">
+                        <div className="rounded-2xl border border-dashed border-white/10 bg-[#07070A] p-4 text-center text-xs text-zinc-400 leading-relaxed">
                           Aún no registras pesos. Toca &ldquo;+ Peso&rdquo; en cualquier ejercicio de tu rutina para ver tu progreso aquí.
                         </div>
                       ) : (
@@ -12666,7 +12667,7 @@ export default function MemberPortalPage({
                               id="bh-strength-ex-select"
                               value={selectedStrengthExercise}
                               onChange={(e) => setSelectedStrengthExercise(e.target.value)}
-                              className="w-full rounded-xl border border-white/12 bg-zinc-950 px-3 py-2 text-xs sm:text-sm font-bold text-white focus:border-[#DC2626] focus:outline-none cursor-pointer"
+                              className="w-full rounded-2xl border border-white/12 bg-[#07070A] px-3.5 py-2.5 text-xs sm:text-sm font-bold text-white focus:border-[#EF4444] focus:outline-none cursor-pointer"
                             >
                               {strengthExercisesList.map((exItem) => (
                                 <option key={exItem.key} value={exItem.name}>
@@ -12677,7 +12678,7 @@ export default function MemberPortalPage({
                           </div>
 
                           <div className="grid grid-cols-3 gap-2 text-center">
-                            <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-2 py-2">
+                            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-2.5">
                               <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                                 Último
                               </div>
@@ -12685,7 +12686,7 @@ export default function MemberPortalPage({
                                 {latestDisplay}
                               </div>
                             </div>
-                            <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-2 py-2">
+                            <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 px-2 py-2.5">
                               <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
                                 Récord (PR)
                               </div>
@@ -12693,7 +12694,7 @@ export default function MemberPortalPage({
                                 {prVal !== null ? `${prVal} kg` : '—'}
                               </div>
                             </div>
-                            <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-2 py-2">
+                            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-2.5">
                               <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                                 Progreso
                               </div>
@@ -12716,11 +12717,11 @@ export default function MemberPortalPage({
                           </div>
 
                           {isLoadingStrengthHistory ? (
-                            <div className="h-32 rounded-2xl border border-zinc-800 bg-zinc-950 animate-pulse flex items-center justify-center text-xs text-zinc-500">
+                            <div className="h-32 rounded-2xl border border-white/[0.08] bg-[#07070A] animate-pulse flex items-center justify-center text-xs text-zinc-500">
                               Cargando historial...
                             </div>
                           ) : chartStrengthRows.length === 0 ? (
-                            <div className="rounded-2xl border border-white/[0.07] bg-zinc-950/75 p-4 text-center space-y-2">
+                            <div className="rounded-2xl border border-white/[0.08] bg-[#07070A] p-4 text-center space-y-2">
                               <p className="text-xs text-zinc-400">
                                 {normalizedStrengthRows.length > 0
                                   ? 'Sin cargas registradas en este periodo.'
@@ -12739,14 +12740,14 @@ export default function MemberPortalPage({
                           ) : (
                             <svg
                               viewBox="0 0 320 118"
-                              className="w-full h-32 rounded-2xl border border-zinc-800 bg-zinc-950"
+                              className="w-full h-32 rounded-2xl border border-white/[0.08] bg-[#07070A]"
                               role="img"
                               aria-label={`Gráfica de progreso de fuerza para ${selectedStrengthExercise}`}
                             >
                               <defs>
                                 <linearGradient id="bhStrengthAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                                  <stop offset="0%" stopColor="#DC2626" stopOpacity="0.32" />
-                                  <stop offset="100%" stopColor="#DC2626" stopOpacity="0" />
+                                  <stop offset="0%" stopColor="#EF4444" stopOpacity="0.34" />
+                                  <stop offset="100%" stopColor="#EF4444" stopOpacity="0" />
                                 </linearGradient>
                               </defs>
                               {strengthCoords.guidesY.map((gy, gIdx) => (
@@ -12760,21 +12761,39 @@ export default function MemberPortalPage({
                                   strokeDasharray="3 3"
                                 />
                               ))}
-                              {strengthCoords.areaPointsStr && (
-                                <polygon
-                                  fill="url(#bhStrengthAreaGrad)"
-                                  points={strengthCoords.areaPointsStr}
-                                />
+                              {(strengthCoords.smoothAreaPath || strengthCoords.areaPointsStr) && (
+                                strengthCoords.smoothAreaPath ? (
+                                  <path
+                                    fill="url(#bhStrengthAreaGrad)"
+                                    d={strengthCoords.smoothAreaPath}
+                                  />
+                                ) : (
+                                  <polygon
+                                    fill="url(#bhStrengthAreaGrad)"
+                                    points={strengthCoords.areaPointsStr}
+                                  />
+                                )
                               )}
                               {strengthCoords.dots.length > 1 && (
-                                <polyline
-                                  fill="none"
-                                  stroke="#DC2626"
-                                  strokeWidth="2.5"
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  points={strengthCoords.pointsStr}
-                                />
+                                strengthCoords.smoothLinePath ? (
+                                  <path
+                                    fill="none"
+                                    stroke="#EF4444"
+                                    strokeWidth="2.5"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    d={strengthCoords.smoothLinePath}
+                                  />
+                                ) : (
+                                  <polyline
+                                    fill="none"
+                                    stroke="#EF4444"
+                                    strokeWidth="2.5"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    points={strengthCoords.pointsStr}
+                                  />
+                                )
                               )}
                               {strengthCoords.dots.map((dot, idx) => {
                                 const totalDots = strengthCoords.dots.length;
@@ -12783,7 +12802,7 @@ export default function MemberPortalPage({
                                 const showValLabel = totalDots <= 8 || idx === 0 || idx === totalDots - 1 || idx % 2 === 0;
                                 return (
                                   <g key={`sd-${dot.fecha}-${idx}`}>
-                                    <circle cx={dot.x} cy={dot.y} r="3.8" fill="#DC2626" stroke="#18181B" strokeWidth="1.2" />
+                                    <circle cx={dot.x} cy={dot.y} r="3.8" fill="#EF4444" stroke="#07070A" strokeWidth="1.4" />
                                     {showValLabel && (
                                       <text
                                         x={dot.x}
@@ -12822,24 +12841,24 @@ export default function MemberPortalPage({
                 })()}
 
                 {weeklySummary && (
-                  <section className="rounded-3xl border border-zinc-800 bg-[#141417] p-5 space-y-3">
+                  <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-5 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
                     <h2 className="text-sm font-black text-white flex items-center gap-1.5">
-                      <BarChart3 className="h-4 w-4 text-[#DC2626]" /> Resumen Semanal
+                      <BarChart3 className="h-4 w-4 text-[#EF4444]" /> Resumen Semanal
                     </h2>
                     <div className="grid grid-cols-3 gap-2 text-center">
-                      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-2.5">
+                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-2.5">
                         <div className="font-mono text-lg font-black text-white">
                           {weeklySummary.diasEntrenadosSemana}
                         </div>
                         <div className="text-[11px] text-zinc-400">Días / {weeklySummary.faltasSemana} faltas</div>
                       </div>
-                      <div className="rounded-xl border border-[#DC2626]/40 bg-[#DC2626]/15 p-2.5">
+                      <div className="rounded-2xl border border-[#EF4444]/40 bg-[#EF4444]/15 p-2.5">
                         <div className="font-mono text-lg font-black text-white">
                           {weeklySummary.ejerciciosHechosSemana}
                         </div>
                         <div className="text-[11px] text-red-200">Hechos</div>
                       </div>
-                      <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-2.5">
+                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-2.5">
                         <div className="font-mono text-lg font-black text-white">
                           {weeklySummary.ejerciciosSaltadosSemana}
                         </div>
@@ -13173,10 +13192,10 @@ export default function MemberPortalPage({
 
         {/* ==================== TAB 4: COMUNIDAD (RANKING DE RACHAS + MURO SOCIAL) ==================== */}
         {activeTab === 'comunidad' && (
-          <div className="space-y-4">
+          <div className={`space-y-4 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'}`}>
             {/* Switch Comunidad Sliding Pill: Salón de la Fama | Muro del Día */}
             <div className="flex justify-center">
-              <div className="relative grid grid-cols-2 w-full max-w-sm rounded-full border border-white/[0.08] bg-white/[0.05] p-1 text-xs">
+              <div className="relative grid grid-cols-2 w-full max-w-sm rounded-full border border-white/10 bg-white/[0.05] p-1 text-xs">
                 <div
                   aria-hidden="true"
                   className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
@@ -13224,45 +13243,82 @@ export default function MemberPortalPage({
 
               return (
               <section key="muro" className="space-y-3 animate-bh-tab">
+                <input
+                  id="bh-muro-photo-input"
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) handleDirectWorkoutPhotoSelect(file);
+                  }}
+                />
                 <div className="flex items-center justify-between gap-2 px-1">
                   <div>
                     <h2 className="text-base font-black text-white flex items-center gap-1.5">
-                      <Flame className="h-4 w-4 text-[#DC2626]" /> Muro Social Post-Entreno
+                      <Flame className="h-4 w-4 text-[#EF4444]" /> Muro Social Post-Entreno
                     </h2>
                     <p className="text-[11px] text-zinc-400">
                       Fotos y rutinas completadas en {effectiveGymName || 'BLACK HORSE'} ·{' '}
                       {formatEditorialDateEs(todayISO) || formatReadableDateEs(todayISO)}.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={loadWorkoutWall}
-                    disabled={isLoadingWorkoutWall}
-                    className="rounded-full border border-white/12 bg-white/[0.04] p-2 text-zinc-300 hover:text-white cursor-pointer"
-                    aria-label="Actualizar muro social"
-                  >
-                    <RefreshCw className={`h-4 w-4 ${isLoadingWorkoutWall ? 'animate-spin text-[#DC2626]' : ''}`} />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {displayPosts.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isUploadingWorkoutPhoto}
+                        onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
+                        className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
+                      >
+                        <Camera className="h-3.5 w-3.5 text-[#EF4444]" />
+                        <span>{isUploadingWorkoutPhoto ? 'Subiendo...' : 'Subir'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={loadWorkoutWall}
+                      disabled={isLoadingWorkoutWall}
+                      className="rounded-full border border-white/12 bg-white/[0.04] p-2 text-zinc-300 hover:text-white cursor-pointer"
+                      aria-label="Actualizar muro social"
+                    >
+                      <RefreshCw className={`h-4 w-4 ${isLoadingWorkoutWall ? 'animate-spin text-[#EF4444]' : ''}`} />
+                    </button>
+                  </div>
                 </div>
 
+                {workoutPhotoStatusMsg && (
+                  <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 text-center">
+                    {workoutPhotoStatusMsg}
+                  </div>
+                )}
+
                 {displayPosts.length === 0 ? (
-                  <div className="rounded-3xl border border-white/[0.07] bg-[#101013] p-6 text-center space-y-3">
-                    <Camera className="h-8 w-8 text-zinc-600 mx-auto" />
-                    <div className="space-y-1">
-                      <div className="text-sm font-bold text-white">
-                        Aún no hay fotos publicadas hoy.
+                  <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-6 text-center space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full bg-[#EF4444]/15 blur-2xl"
+                    />
+                    <div className="relative h-12 w-12 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center">
+                      <Camera className="h-6 w-6 text-zinc-300" />
+                    </div>
+                    <div className="relative space-y-1">
+                      <div className="text-sm font-black text-white">
+                        Aún no hay fotos publicadas hoy
                       </div>
                       <p className="text-xs text-zinc-400">
-                        ¡Sé el primero al terminar tu rutina!
+                        Sé el primero en compartir tu entreno con la comunidad.
                       </p>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('rutinas')}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 active:scale-95 transition cursor-pointer"
+                      disabled={isUploadingWorkoutPhoto}
+                      onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
+                      className="relative inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-black text-zinc-950 hover:bg-zinc-200 active:scale-95 transition shadow-[0_0_20px_rgba(255,255,255,0.18)] cursor-pointer disabled:opacity-50"
                     >
-                      <span>Ir a entrenar</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
+                      <span>{isUploadingWorkoutPhoto ? 'Subiendo foto...' : '📸 Subir mi foto de hoy'}</span>
                     </button>
                   </div>
                 ) : (
@@ -13288,7 +13344,7 @@ export default function MemberPortalPage({
                       return (
                         <article
                           key={post.id}
-                          className="rounded-3xl border border-white/[0.07] bg-[#101013] overflow-hidden shadow-lg"
+                          className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                         >
                           <div className="px-4 py-3 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2.5 min-w-0">
@@ -13374,7 +13430,7 @@ export default function MemberPortalPage({
             <StreakRouletteWidget {...streakRouletteWidgetProps} />
 
             {pendingSeasonVouchers.length > 0 && (
-              <div className="rounded-2xl border border-amber-400/50 bg-gradient-to-r from-amber-950/55 via-[#16120A] to-[#101013] p-3.5 space-y-1.5">
+              <div className="rounded-3xl border border-amber-400/45 bg-gradient-to-r from-amber-950/55 via-[#16120A] to-[#0B0B0F] p-3.5 space-y-1.5">
                 {pendingSeasonVouchers.map((v) => (
                   <div key={v.id} className="flex items-start gap-2.5 text-xs">
                     <Gift className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
@@ -13394,7 +13450,7 @@ export default function MemberPortalPage({
 
             {/* Selector Este Mes | Histórico debajo del Pase de Temporada y encima del Podio */}
             <div className="flex justify-center">
-              <div className="inline-flex rounded-full border border-white/[0.08] bg-white/[0.05] p-1 text-xs">
+              <div className="inline-flex rounded-full border border-white/10 bg-white/[0.05] p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setCommunityScope('mes')}
@@ -13420,19 +13476,24 @@ export default function MemberPortalPage({
               </div>
             </div>
 
-            {/* Podio Top 3 Animado: #2 Plata | #1 Oro | #3 Bronce */}
+            {/* Podio Top 3 3D Cristal Oscuro con halos Oro / Plata / Bronce */}
             {top3.length > 0 && (
-              <section className="rounded-3xl border border-white/[0.08] bg-gradient-to-b from-[#131217] to-[#0E0E11] p-4 sm:p-5">
-                <div className="grid grid-cols-3 gap-2 items-end pt-3">
+              <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 sm:p-5 shadow-[inset_0_1px_0_rgba(251,191,36,0.2)]">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-28 w-52 rounded-full bg-amber-400/12 blur-3xl"
+                />
+                <div className="relative grid grid-cols-3 gap-2 items-end pt-3">
                   {[
                     {
                       entry: top3[1],
                       rank: 2,
                       medal: 'Plata',
-                      ring: 'border-slate-300 shadow-[0_0_14px_rgba(226,232,240,0.3)]',
+                      haloBg: 'bg-slate-300/20',
+                      ring: 'border-slate-300 shadow-[0_0_18px_rgba(226,232,240,0.38)]',
                       badge: 'bg-slate-200 text-zinc-950',
                       topAccent: 'border-t-2 border-t-slate-300/80',
-                      pedestalBg: 'from-slate-300/15 via-white/[0.04] to-transparent',
+                      pedestalBg: 'from-slate-300/18 via-white/[0.04] to-transparent',
                       heightCls: 'h-24',
                       delayMs: '90ms',
                     },
@@ -13440,10 +13501,11 @@ export default function MemberPortalPage({
                       entry: top3[0],
                       rank: 1,
                       medal: 'Oro',
-                      ring: 'border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.42)]',
+                      haloBg: 'bg-amber-400/25',
+                      ring: 'border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.48)]',
                       badge: 'bg-amber-400 text-zinc-950',
                       topAccent: 'border-t-2 border-t-amber-400',
-                      pedestalBg: 'from-amber-400/20 via-amber-500/[0.05] to-transparent',
+                      pedestalBg: 'from-amber-400/24 via-amber-500/[0.06] to-transparent',
                       heightCls: 'h-32',
                       delayMs: '0ms',
                     },
@@ -13451,10 +13513,11 @@ export default function MemberPortalPage({
                       entry: top3[2],
                       rank: 3,
                       medal: 'Bronce',
-                      ring: 'border-amber-600 shadow-[0_0_14px_rgba(217,119,6,0.28)]',
+                      haloBg: 'bg-amber-600/22',
+                      ring: 'border-amber-600 shadow-[0_0_18px_rgba(217,119,6,0.34)]',
                       badge: 'bg-amber-700 text-white',
                       topAccent: 'border-t-2 border-t-amber-600/80',
-                      pedestalBg: 'from-amber-700/18 via-white/[0.04] to-transparent',
+                      pedestalBg: 'from-amber-700/20 via-white/[0.04] to-transparent',
                       heightCls: 'h-20',
                       delayMs: '170ms',
                     },
@@ -13476,21 +13539,25 @@ export default function MemberPortalPage({
                         className="animate-bh-podium flex flex-col items-center text-center"
                       >
                         {slot.rank === 1 && (
-                          <Crown className="h-5 w-5 text-amber-400 mb-1 animate-float drop-shadow-[0_0_10px_rgba(251,191,36,0.6)]" />
+                          <Crown className="h-5 w-5 text-amber-400 mb-1 animate-float drop-shadow-[0_0_10px_rgba(251,191,36,0.65)]" />
                         )}
                         <div className="relative mb-2">
+                          <span
+                            aria-hidden="true"
+                            className={`pointer-events-none absolute -inset-1.5 rounded-full blur-md ${slot.haloBg}`}
+                          />
                           {item.fotoUrl ? (
                             <SafeImage
                               src={item.fotoUrl}
                               fallbackLabel={item.nombre}
-                              className={`h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} object-cover ${
-                                isSelf ? 'ring-2 ring-[#DC2626]/70 ring-offset-2 ring-offset-[#111115]' : ''
+                              className={`relative h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} object-cover ${
+                                isSelf ? 'ring-2 ring-[#EF4444]/80 ring-offset-2 ring-offset-[#0B0B0F]' : ''
                               }`}
                             />
                           ) : (
                             <div
-                              className={`h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} bg-zinc-800 flex items-center justify-center font-black text-sm text-white ${
-                                isSelf ? 'ring-2 ring-[#DC2626]/70 ring-offset-2 ring-offset-[#111115]' : ''
+                              className={`relative h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} bg-zinc-900 flex items-center justify-center font-black text-sm text-white ${
+                                isSelf ? 'ring-2 ring-[#EF4444]/80 ring-offset-2 ring-offset-[#0B0B0F]' : ''
                               }`}
                             >
                               {shortName.slice(0, 2).toUpperCase()}
@@ -13510,21 +13577,21 @@ export default function MemberPortalPage({
                           {isSelf ? `${shortName} (Tú)` : shortName}
                         </div>
                         <div className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-orange-400 mb-2 tabular-nums">
-                          <Flame className="h-3 w-3 text-[#DC2626] fill-[#DC2626] animate-pulse" />
+                          <Flame className="h-3 w-3 text-[#EF4444] fill-[#EF4444] animate-pulse" />
                           <span>{item.streakDays}d</span>
                         </div>
                         <div
-                          className={`relative w-full overflow-hidden rounded-t-2xl border ${
-                            isSelf ? 'border-amber-400/50 ring-1 ring-[#DC2626]/50' : 'border-white/[0.08]'
+                          className={`relative w-full overflow-hidden rounded-t-2xl border backdrop-blur-md ${
+                            isSelf ? 'border-amber-400/50 ring-1 ring-[#EF4444]/50' : 'border-white/10'
                           } ${slot.topAccent} bg-gradient-to-b ${slot.pedestalBg} flex flex-col items-center justify-center gap-0.5 ${slot.heightCls}`}
                         >
                           <span
                             aria-hidden="true"
-                            className="text-4xl font-black text-white/[0.09] leading-none select-none"
+                            className="text-4xl font-black text-white/[0.1] leading-none select-none"
                           >
                             {slot.rank}
                           </span>
-                          <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
+                          <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-300">
                             {slot.medal}
                           </span>
                         </div>
@@ -13536,7 +13603,7 @@ export default function MemberPortalPage({
             )}
 
             {/* Clasificados Top 100 (chips compactos ordenados) */}
-            <section className="rounded-3xl border border-white/[0.07] bg-[#101013] p-4 space-y-2.5">
+            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-300 inline-flex items-center gap-1.5">
                   <Users className="h-3.5 w-3.5 text-amber-400" />
@@ -13581,7 +13648,7 @@ export default function MemberPortalPage({
             </section>
 
             {/* Tabla de Clasificación #4 en adelante (filas limpias con separadores finos) */}
-            <section className="rounded-3xl border border-white/[0.07] bg-[#101013] overflow-hidden">
+            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
               <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.06]">
                 <span className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-400">
                   Tabla de Clasificación
@@ -13601,7 +13668,7 @@ export default function MemberPortalPage({
                     <div
                       key={row.memberId}
                       className={`px-4 py-3 flex items-center justify-between gap-2 ${
-                        row.isCurrentMember ? 'bg-[#DC2626]/[0.09]' : ''
+                        row.isCurrentMember ? 'bg-[#EF4444]/[0.09]' : ''
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -13650,7 +13717,7 @@ export default function MemberPortalPage({
             </section>
 
             {/* Tarjeta fija de Tu Posición */}
-            <section className="rounded-3xl border border-[#DC2626]/45 bg-gradient-to-r from-[#DC2626]/15 via-[#101013] to-[#101013] p-4 flex items-center justify-between gap-3">
+            <section className="rounded-3xl border border-[#EF4444]/40 bg-gradient-to-r from-[#EF4444]/15 via-[#0B0B0F] to-[#0B0B0F] p-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="h-11 w-11 rounded-2xl bg-[#DC2626] text-white font-mono font-black text-sm flex items-center justify-center shrink-0 tabular-nums">
                   #{myPosition.rank}
@@ -13669,7 +13736,7 @@ export default function MemberPortalPage({
                 </div>
               </div>
               <div className="text-right shrink-0">
-                <div className="font-mono text-base font-black text-[#DC2626] tabular-nums">
+                <div className="font-mono text-base font-black text-[#EF4444] tabular-nums">
                   🔥 {myPosition.streakDays ?? currentStreak}d
                 </div>
                 <div className="text-[10px] text-zinc-400 tabular-nums">de {myPosition.totalMembers}</div>

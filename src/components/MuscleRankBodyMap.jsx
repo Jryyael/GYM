@@ -75,7 +75,7 @@ export default function MuscleRankBodyMap({
   };
 
   return (
-    <div className="rounded-3xl border border-white/[0.08] bg-[#0B0C10] p-4 space-y-3">
+    <div className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
       <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-widest text-zinc-400 px-1">
         <span>Frontal</span>
         <span className="text-zinc-500">Toca un músculo</span>
