@@ -4,6 +4,7 @@ import MobileOfflineBanner from './MobileOfflineBanner';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
   Award,
   BarChart3,
@@ -28,6 +29,7 @@ import {
   HeartPulse,
   Home,
   Info,
+  List,
   Lock,
   LogOut,
   MessageSquare,
@@ -148,6 +150,8 @@ import {
 } from '../utils/streakRoulette';
 import StreakRouletteWidget from './StreakRouletteWidget';
 import CoachWarmupBanner from './CoachWarmupBanner';
+import ExerciseAnimationStage from './ExerciseAnimationStage';
+import { computeExerciseRank } from '../utils/exerciseRanks';
 import {
   enrichMember,
   getMexicoDateString,
@@ -269,6 +273,24 @@ function isRoutineDayCompletedForToday({
     return Boolean(cleanActive && todayKey && cleanActive === todayKey);
   }
   return false;
+}
+
+function parseDefaultRepsTarget(repsText = '') {
+  const nums = String(repsText || '').match(/\d+/g);
+  if (!nums || nums.length === 0) return '10';
+  if (nums.length >= 2) {
+    const lo = Number(nums[0]) || 8;
+    const hi = Number(nums[1]) || 12;
+    return String(Math.round((lo + hi) / 2));
+  }
+  return String(Math.max(1, Math.min(100, Number(nums[0]) || 10)));
+}
+
+function formatSessionMmSs(totalSeconds = 0) {
+  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const mm = String(Math.floor(safe / 60)).padStart(2, '0');
+  const ss = String(safe % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
 }
 
 const OSVALDO_SPECIALTIES = [
@@ -1641,6 +1663,13 @@ export default function MemberPortalPage({
   const [exerciseLoadSummary, setExerciseLoadSummary] = useState({});
   const [loadDrafts, setLoadDrafts] = useState({});
   const [checkedSetsByEx, setCheckedSetsByEx] = useState({});
+  const [activeExerciseIdx, setActiveExerciseIdx] = useState(0);
+  const [showAllExercisesList, setShowAllExercisesList] = useState(false);
+  const [activeSupersetPartIdx, setActiveSupersetPartIdx] = useState(0);
+  const [workoutRowsByEx, setWorkoutRowsByEx] = useState({});
+  const [sessionStartedAt, setSessionStartedAt] = useState(null);
+  const [sessionElapsedSecs, setSessionElapsedSecs] = useState(0);
+  const [rankSheetInfo, setRankSheetInfo] = useState(null);
   const [openWeightKey, setOpenWeightKey] = useState(null);
   const [savingLoadUid, setSavingLoadUid] = useState('');
   const [sessionPrBadges, setSessionPrBadges] = useState({});
@@ -1856,6 +1885,29 @@ export default function MemberPortalPage({
   const [remoteCoaches, setRemoteCoaches] = useState([]);
   const [remoteAnnouncements, setRemoteAnnouncements] = useState([]);
   const [remoteExercises, setRemoteExercises] = useState([]);
+  const remoteExerciseByKey = useMemo(() => {
+    const byId = new Map();
+    const byName = new Map();
+    (Array.isArray(remoteExercises) ? remoteExercises : []).forEach((re) => {
+      if (!re) return;
+      if (re.id) byId.set(String(re.id), re);
+      if (re.name) byName.set(normalizeText(re.name), re);
+    });
+    return { byId, byName };
+  }, [remoteExercises]);
+
+  useEffect(() => {
+    if (!sessionStartedAt) return undefined;
+    const tick = setInterval(() => {
+      setSessionElapsedSecs(Math.max(0, Math.floor((Date.now() - sessionStartedAt) / 1000)));
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [sessionStartedAt]);
+
+  useEffect(() => {
+    setActiveExerciseIdx(0);
+    setActiveSupersetPartIdx(0);
+  }, [selectedDayKey]);
   const [isSavingExternalWorkout, setIsSavingExternalWorkout] = useState(false);
   const [externalWorkoutMsg, setExternalWorkoutMsg] = useState('');
   const [pushUiState, setPushUiState] = useState({
@@ -2897,22 +2949,31 @@ export default function MemberPortalPage({
       }
 
       const exKey = String(res.exercise_key || normalizeExerciseLogKey(exName)).trim();
+      const prevRankInfo = computeExerciseRank(exerciseLoadSummary?.[exKey] || null);
       const savedWeight = Number(res.weight_kg ?? weightKg);
       const savedReps = Number(res.reps ?? repsNum);
       const nextPrWeight = Number(res.pr_weight_kg ?? savedWeight);
       const nextPrReps = Number(res.pr_reps ?? savedReps);
+      const nextSummaryEntry = {
+        ...(exerciseLoadSummary?.[exKey] || {}),
+        exercise_key: exKey,
+        exercise_name: exName,
+        last_weight_kg: savedWeight,
+        last_reps: savedReps,
+        pr_weight_kg: nextPrWeight,
+        pr_reps: nextPrReps,
+      };
+      const nextRankInfo = computeExerciseRank(nextSummaryEntry);
+      const didRankUp =
+        nextRankInfo.currentTierId !== prevRankInfo.currentTierId &&
+        nextRankInfo.estimated1RM > prevRankInfo.estimated1RM;
 
       setExerciseLoadSummary((prev) => {
         const nextMap = {
           ...(prev && typeof prev === 'object' ? prev : {}),
           [exKey]: {
             ...(prev?.[exKey] || {}),
-            exercise_key: exKey,
-            exercise_name: exName,
-            last_weight_kg: savedWeight,
-            last_reps: savedReps,
-            pr_weight_kg: nextPrWeight,
-            pr_reps: nextPrReps,
+            ...nextSummaryEntry,
           },
         };
         try {
@@ -2931,17 +2992,27 @@ export default function MemberPortalPage({
         return copy;
       });
 
-      if (res.is_pr === true) {
-        setSessionPrBadges((prev) => ({
-          ...(prev || {}),
-          [uidKey]: { weightKg: nextPrWeight, reps: nextPrReps },
-        }));
+      if (res.is_pr === true || didRankUp) {
+        if (res.is_pr === true) {
+          setSessionPrBadges((prev) => ({
+            ...(prev || {}),
+            [uidKey]: { weightKg: nextPrWeight, reps: nextPrReps },
+          }));
+        }
         setPrCelebrationMsg(
-          `🏆 ¡NUEVO PR en ${exName}! ${
-            nextPrWeight === 0
-              ? `Peso corporal × ${nextPrReps} reps`
-              : `${nextPrWeight} kg × ${nextPrReps} reps`
-          }`
+          didRankUp && res.is_pr === true
+            ? `🏆 ¡NUEVO PR y subiste a ${nextRankInfo.currentRank} en ${exName}! ${
+                nextPrWeight === 0
+                  ? `Peso corporal × ${nextPrReps} reps`
+                  : `${nextPrWeight} kg × ${nextPrReps} reps`
+              }`
+            : didRankUp
+            ? `◆ ¡Subiste a rango ${nextRankInfo.currentRank} en ${exName}!`
+            : `🏆 ¡NUEVO PR en ${exName}! ${
+                nextPrWeight === 0
+                  ? `Peso corporal × ${nextPrReps} reps`
+                  : `${nextPrWeight} kg × ${nextPrReps} reps`
+              }`
         );
         if (prToastTimerRef.current) clearTimeout(prToastTimerRef.current);
         prToastTimerRef.current = setTimeout(() => setPrCelebrationMsg(''), 4500);
@@ -2953,7 +3024,7 @@ export default function MemberPortalPage({
           // ignore
         }
       }
-      return { ok: true, isPr: Boolean(res.is_pr) };
+      return { ok: true, isPr: Boolean(res.is_pr), rankUp: didRankUp, rankName: nextRankInfo.currentRank };
     } finally {
       setSavingLoadUid((curr) => (curr === uidKey ? '' : curr));
     }
@@ -5550,6 +5621,7 @@ export default function MemberPortalPage({
         // ignore
       }
       stopRestTimer();
+      setSessionStartedAt(null);
       setCompletedDayKeysToday(nextCompletedDayKeys);
       setLocalRoutineCompletedToday(true);
       setRoutineCompleteMessage('✓ Entrenamiento de hoy finalizado');
@@ -8912,25 +8984,111 @@ export default function MemberPortalPage({
                     </div>
                   )}
 
-                  {/* Barra de progreso integrada del entrenamiento de hoy */}
+                  {/* A. Barra superior de sesión activa + progreso */}
                   {activeExercises.length > 0 && (
-                    <div
-                      role="progressbar"
-                      aria-label="Progreso de la sesión"
-                      aria-valuenow={doneCount}
-                      aria-valuemin={0}
-                      aria-valuemax={activeExercises.length}
-                      className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden"
-                    >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#121215] px-3 py-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!sessionStartedAt && !isTodayRoutineCompleted) {
+                              setSessionStartedAt(Date.now());
+                            }
+                          }}
+                          className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-mono font-bold text-white hover:bg-white/[0.08] transition cursor-pointer"
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              sessionStartedAt && !isTodayRoutineCompleted
+                                ? 'bg-emerald-400 animate-pulse'
+                                : 'bg-zinc-500'
+                            }`}
+                          />
+                          <span className="tabular-nums">
+                            {sessionStartedAt ? formatSessionMmSs(sessionElapsedSecs) : 'Iniciar 00:00'}
+                          </span>
+                        </button>
+
+                        <div className="flex items-center gap-1.5">
+                          {(() => {
+                            const isRestRunning =
+                              restTimerEndTs !== null && activeTimerState?.mode !== 'warmup';
+                            const diffMs = isRestRunning ? restTimerEndTs - restNowTs : 0;
+                            const absSecs = isRestRunning
+                              ? Math.max(0, Math.ceil(Math.abs(diffMs) / 1000))
+                              : restDurationSecs || 90;
+                            const mm = String(Math.floor(absSecs / 60)).padStart(2, '0');
+                            const ss = String(absSecs % 60).padStart(2, '0');
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isRestRunning) {
+                                    stopRestTimer();
+                                  } else {
+                                    setCustomRestMin(Math.floor((restDurationSecs || 90) / 60));
+                                    setCustomRestSec((restDurationSecs || 90) % 60);
+                                    setCustomTimerOpen((prev) => !prev);
+                                  }
+                                }}
+                                aria-label="Descanso rápido"
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-mono font-bold transition cursor-pointer ${
+                                  isRestRunning
+                                    ? 'border-[#DC2626] bg-[#DC2626]/20 text-white'
+                                    : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
+                                }`}
+                              >
+                                <Timer
+                                  className={`h-3.5 w-3.5 shrink-0 ${
+                                    isRestRunning ? 'text-[#DC2626] animate-pulse' : 'text-zinc-300'
+                                  }`}
+                                />
+                                <span className="tabular-nums">
+                                  {isRestRunning ? `${diffMs <= 0 ? '+' : ''}${mm}:${ss}` : `${mm}:${ss}`}
+                                </span>
+                              </button>
+                            );
+                          })()}
+
+                          {isTodayRoutineCompleted ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-bold text-emerald-200">
+                              <Check className="h-3.5 w-3.5" /> Listo
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={doneCount < 1 || isCompletingRoutine}
+                              onClick={() => handleFinishDailyRoutine(activeDayPlan)}
+                              className={`rounded-full px-3.5 py-1.5 text-[11px] font-black transition ${
+                                doneCount >= 1 && !isCompletingRoutine
+                                  ? 'bg-[#DC2626] text-white hover:bg-red-700 cursor-pointer shadow-xs'
+                                  : 'border border-white/10 bg-white/[0.04] text-zinc-500 cursor-not-allowed'
+                              }`}
+                            >
+                              {isCompletingRoutine ? '...' : 'Terminar'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
                       <div
-                        className="h-full rounded-full bg-[var(--brand-primary,#DC2626)] transition-all duration-300"
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            Math.round((doneCount / Math.max(1, activeExercises.length)) * 100)
-                          )}%`,
-                        }}
-                      />
+                        role="progressbar"
+                        aria-label="Progreso de la sesión"
+                        aria-valuenow={doneCount}
+                        aria-valuemin={0}
+                        aria-valuemax={activeExercises.length}
+                        className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden"
+                      >
+                        <div
+                          className="h-full rounded-full bg-[var(--brand-primary,#DC2626)] transition-all duration-300"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round((doneCount / Math.max(1, activeExercises.length)) * 100)
+                            )}%`,
+                          }}
+                        />
+                      </div>
                     </div>
                   )}
 
@@ -8939,10 +9097,10 @@ export default function MemberPortalPage({
                       key={activeDayPlan?.dayKey || selectedDayKey}
                       className="space-y-3 animate-bh-tab"
                     >
-                      {/* Cabecera centrada del día + Píldora doble de descanso */}
-                      <div className="text-center space-y-2.5 pt-1">
-                        <div className="space-y-1">
-                          <h2 className="text-sm sm:text-base font-black uppercase tracking-[0.12em] text-white whitespace-normal break-words">
+                      {/* Título del día + banner de descanso activo / editor custom */}
+                      <div className="text-center space-y-2 pt-0.5">
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <h2 className="text-xs sm:text-sm font-black uppercase tracking-[0.12em] text-zinc-200 whitespace-normal break-words">
                             {(() => {
                               const dl = String(activeDayPlan.dayLabel || '').trim();
                               const fl = String(activeDayPlan.focusLabel || '').trim();
@@ -8960,63 +9118,10 @@ export default function MemberPortalPage({
                         </div>
 
                         {(() => {
-                          const nextPendingEx =
-                            activeExercises.find(
-                              (item, idx) => getExerciseStatus(item, activeDayPlan?.dayKey, idx) !== 'hecho'
-                            ) ||
-                            activeExercises[0] ||
-                            null;
-                          const recRaw = Number(nextPendingEx?.rest_seconds ?? nextPendingEx?.descansoSeg);
-                          const recommendedRestSecs =
-                            Number.isFinite(recRaw) && recRaw > 0 ? recRaw : restDurationSecs || 90;
-                          const recLabel =
-                            recommendedRestSecs >= 60 && recommendedRestSecs % 60 === 0
-                              ? `${recommendedRestSecs / 60} min`
-                              : `${recommendedRestSecs}s`;
                           const isRestRunning =
                             restTimerEndTs !== null && activeTimerState?.mode !== 'warmup';
                           return (
-                            <div className="space-y-2">
-                              <div className="flex justify-center">
-                                <div
-                                  className={`inline-flex items-center rounded-full border transition shadow-sm ${
-                                    isRestRunning
-                                      ? 'border-[var(--brand-primary,#DC2626)] bg-[var(--brand-primary,#DC2626)]/20'
-                                      : 'border-white/12 bg-[#141416]'
-                                  }`}
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => startRestTimer(recommendedRestSecs, 'rest', 'Descanso')}
-                                    className="inline-flex items-center gap-1.5 pl-4 pr-3 py-2 text-xs font-bold text-white hover:text-white/90 active:scale-95 transition cursor-pointer"
-                                  >
-                                    <Play
-                                      className={`h-3.5 w-3.5 shrink-0 fill-current ${
-                                        isRestRunning
-                                          ? 'text-white'
-                                          : 'text-[var(--brand-primary,#DC2626)]'
-                                      }`}
-                                    />
-                                    <span>Descanso: {recLabel}</span>
-                                  </button>
-                                  <span aria-hidden="true" className="w-px h-4 bg-white/10 shrink-0" />
-                                  <button
-                                    type="button"
-                                    aria-label={`Personalizar descanso (${restDurationSecs}s)`}
-                                    onClick={() => {
-                                      setCustomRestMin(Math.floor((restDurationSecs || 90) / 60));
-                                      setCustomRestSec((restDurationSecs || 90) % 60);
-                                      setCustomTimerOpen((prev) => !prev);
-                                    }}
-                                    className="inline-flex items-center gap-1 pl-3 pr-3.5 py-2 text-xs font-semibold text-zinc-300 hover:text-white active:scale-95 transition cursor-pointer"
-                                  >
-                                    <span className="tabular-nums">{restDurationSecs}s</span>
-                                    <Pencil className="h-3 w-3 text-zinc-400" />
-                                  </button>
-                                </div>
-                              </div>
-
-                              {/* Banner activo en flujo normal justo debajo de la píldora */}
+                            <>
                               {isRestRunning && (() => {
                                 const diffMs = restTimerEndTs - restNowTs;
                                 const isOvertime = diffMs <= 0;
@@ -9029,7 +9134,7 @@ export default function MemberPortalPage({
                                 return (
                                   <div
                                     role="status"
-                                    className={`relative w-full my-2 rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 animate-bh-pop ${
+                                    className={`relative w-full rounded-2xl border px-4 py-2.5 flex items-center justify-between gap-3 animate-bh-pop ${
                                       isOvertime
                                         ? 'border-amber-500/60 bg-amber-950/60'
                                         : 'border-red-500/30 bg-[#181214]'
@@ -9043,7 +9148,7 @@ export default function MemberPortalPage({
                                             : 'text-[#DC2626] animate-pulse'
                                         }`}
                                       />
-                                      <span className="font-mono text-sm sm:text-base font-black text-white tabular-nums truncate">
+                                      <span className="font-mono text-sm font-black text-white tabular-nums truncate">
                                         {isOvertime
                                           ? `¡${activeLabel} cumplido! +${mm}:${ss}`
                                           : `${activeLabel}: ${mm}:${ss}`}
@@ -9054,7 +9159,6 @@ export default function MemberPortalPage({
                                         type="button"
                                         onClick={toggleRestSoundMuted}
                                         aria-label={restSoundMuted ? 'Activar sonido del temporizador' : 'Silenciar sonido del temporizador'}
-                                        title={restSoundMuted ? 'Sonido silenciado (clic para activar)' : 'Sonido activado (clic para silenciar)'}
                                         className="rounded-lg border border-white/15 bg-black/30 px-2.5 py-1.5 text-zinc-200 hover:border-white cursor-pointer inline-flex items-center justify-center"
                                       >
                                         {restSoundMuted ? (
@@ -9076,7 +9180,7 @@ export default function MemberPortalPage({
                               })()}
 
                               {customTimerOpen && (
-                                <div className="max-w-sm mx-auto mt-3 rounded-2xl border border-white/10 bg-[#141416] p-4 space-y-3 animate-bh-pop">
+                                <div className="max-w-sm mx-auto rounded-2xl border border-white/10 bg-[#141416] p-4 space-y-3 animate-bh-pop">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-xs font-black uppercase tracking-wider text-white">
                                       Ajustar descanso
@@ -9161,7 +9265,7 @@ export default function MemberPortalPage({
                                   </button>
                                 </div>
                               )}
-                            </div>
+                            </>
                           );
                         })()}
                       </div>
@@ -9203,657 +9307,680 @@ export default function MemberPortalPage({
                             </button>
                           )}
                         </div>
-                      ) : (
-                        activeExercises.map((ex, idx) => {
-                          const hasExplicitName = Boolean(
-                            ex?.ejercicio || ex?.exercise_name || ex?.name || ex?.machine?.nombre
-                          );
-                          const exName = hasExplicitName
-                            ? resolveExerciseDisplayName(ex)
-                            : `Ejercicio ${idx + 1}`;
-                          const key = ex?.uid || `${activeDayPlan.dayKey}-${idx}`;
-                          const status = getExerciseStatus(ex, activeDayPlan.dayKey, idx);
-                          const canonicalMuscle = normalizeCanonicalMuscleGroup(
-                            ex?.muscle_group || ex?.grupoMuscular || ex?.machine?.zonaMuscular || activeDayPlan.focusLabel,
-                            exName
-                          );
-                          const shortEquipment = normalizeExerciseEquipmentLabel(
-                            ex?.equipment_type || ex?.machine?.zona || ex?.patronMovimiento,
-                            exName
-                          );
-                          const machineDetailLabel = String(
-                            ex?.machine_name || ex?.machineName || ex?.machine?.equipoDetalle || ''
-                          ).trim();
-                          const showMachineDetail =
-                            Boolean(machineDetailLabel) &&
-                            machineDetailLabel.toLowerCase() !== exName.toLowerCase() &&
-                            machineDetailLabel.toLowerCase() !== shortEquipment.toLowerCase();
-                          const isExBodyweight = isBodyweightExercise(ex, exName);
-                          const isDone = status === 'hecho';
-                          const isSkipped = status === 'saltado';
-                          const isMaintenanceMachine = Boolean(
-                            ex?.enMantenimiento ||
-                              ex?.machine?.is_active === false ||
-                              (ex?.machine?.estado && ex.machine.estado !== 'activa')
-                          );
-                          const supersetLoadParts = splitExerciseSupersetParts(
-                            exName,
-                            ex?.reps || '8–12 reps'
-                          );
-                          const isMultiPartSuperset = supersetLoadParts.length > 1;
-                          const loadSummaryEntry =
-                            exerciseLoadSummary?.[normalizeExerciseLogKey(exName)] || null;
-                          const firstPartSummary = isMultiPartSuperset
-                            ? supersetLoadParts
-                                .map((p) => exerciseLoadSummary?.[normalizeExerciseLogKey(p.name)])
-                                .find((s) => Number(s?.last_weight_kg) > 0) || null
-                            : null;
-                          const weightChipKg = isMultiPartSuperset
-                            ? Number(firstPartSummary?.last_weight_kg || 0)
-                            : Number(loadSummaryEntry?.last_weight_kg || 0);
-                          const isWeightPanelOpen = openWeightKey === key;
-                          const sessionPrEntry = sessionPrBadges?.[key] || null;
-                          const currentLoadDraft = loadDrafts?.[key] || { kg: '', reps: '' };
-                          const rawDraftKg = String(currentLoadDraft.kg ?? '')
-                            .replace(',', '.')
-                            .trim();
-                          const draftKgVal =
-                            rawDraftKg === '' && isExBodyweight ? 0 : Number(rawDraftKg);
-                          const draftRepsVal = parseInt(
-                            String(currentLoadDraft.reps ?? '').trim(),
-                            10
-                          );
-                          const isDraftLoadValid =
-                            Number.isFinite(draftKgVal) &&
-                            (isExBodyweight ? draftKgVal >= 0 : draftKgVal > 0) &&
-                            Number.isFinite(draftRepsVal) &&
-                            draftRepsVal > 0;
-                          const rawNote = String(ex?.notas || '').trim();
-                          const showCoachNote =
-                            Boolean(rawNote) &&
-                            !/^flujo [óo]ptimo|^complemento de volumen|^ejercicio base/i.test(rawNote);
-                          const restSeconds = Number(ex?.descansoSeg);
-                          const displayRest = Number.isFinite(restSeconds) && restSeconds > 0
+                      ) : (() => {
+                        const safeIdx = Math.max(0, Math.min(activeExerciseIdx, activeExercises.length - 1));
+                        const ex = activeExercises[safeIdx];
+                        const hasExplicitName = Boolean(
+                          ex?.ejercicio || ex?.exercise_name || ex?.name || ex?.machine?.nombre
+                        );
+                        const exName = hasExplicitName
+                          ? resolveExerciseDisplayName(ex)
+                          : `Ejercicio ${safeIdx + 1}`;
+                        const key = ex?.uid || `${activeDayPlan.dayKey}-${safeIdx}`;
+                        const status = getExerciseStatus(ex, activeDayPlan.dayKey, safeIdx);
+                        const canonicalMuscle = normalizeCanonicalMuscleGroup(
+                          ex?.muscle_group || ex?.grupoMuscular || ex?.machine?.zonaMuscular || activeDayPlan.focusLabel,
+                          exName
+                        );
+                        const shortEquipment = normalizeExerciseEquipmentLabel(
+                          ex?.equipment_type || ex?.machine?.zona || ex?.patronMovimiento,
+                          exName
+                        );
+                        const machineDetailLabel = String(
+                          ex?.machine_name || ex?.machineName || ex?.machine?.equipoDetalle || ''
+                        ).trim();
+                        const showMachineDetail =
+                          Boolean(machineDetailLabel) &&
+                          machineDetailLabel.toLowerCase() !== exName.toLowerCase() &&
+                          machineDetailLabel.toLowerCase() !== shortEquipment.toLowerCase();
+                        const isDone = status === 'hecho';
+                        const isSkipped = status === 'saltado';
+                        const isMaintenanceMachine = Boolean(
+                          ex?.enMantenimiento ||
+                            ex?.machine?.is_active === false ||
+                            (ex?.machine?.estado && ex.machine.estado !== 'activa')
+                        );
+                        const supersetLoadParts = splitExerciseSupersetParts(
+                          exName,
+                          ex?.reps || '8–12 reps'
+                        );
+                        const isMultiPartSuperset = supersetLoadParts.length > 1;
+                        const safePartIdx = isMultiPartSuperset
+                          ? Math.max(0, Math.min(activeSupersetPartIdx, supersetLoadParts.length - 1))
+                          : 0;
+                        const activePart = isMultiPartSuperset ? supersetLoadParts[safePartIdx] : null;
+                        const activeTargetName = activePart ? activePart.name : exName;
+                        const activeTargetRepsText = activePart?.reps || ex?.reps || '8–12 reps';
+                        const isTargetBodyweight = isBodyweightExercise(ex, activeTargetName);
+                        const matchedRemoteEx =
+                          (ex?.id && remoteExerciseByKey.byId.get(String(ex.id))) ||
+                          remoteExerciseByKey.byName.get(normalizeText(activeTargetName)) ||
+                          remoteExerciseByKey.byName.get(normalizeText(exName)) ||
+                          null;
+                        const stageAnimationUrl =
+                          (!isMultiPartSuperset && ex?.animation_url) ||
+                          matchedRemoteEx?.animation_url ||
+                          ex?.animation_url ||
+                          '';
+                        const loadSummaryEntry =
+                          exerciseLoadSummary?.[normalizeExerciseLogKey(activeTargetName)] || null;
+                        const rankInfo = computeExerciseRank(loadSummaryEntry);
+                        const totalSetsCount = Math.min(
+                          10,
+                          Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4)
+                        );
+                        const rawNote = String(ex?.notas || '').trim();
+                        const showCoachNote =
+                          Boolean(rawNote) &&
+                          !/^flujo [óo]ptimo|^complemento de volumen|^ejercicio base/i.test(rawNote);
+                        const restSeconds = Number(ex?.descansoSeg ?? ex?.rest_seconds);
+                        const recommendedRestSecs =
+                          Number.isFinite(restSeconds) && restSeconds > 0
                             ? restSeconds
                             : String(canonicalMuscle).toLowerCase() === 'cardio'
-                            ? 0
-                            : 75;
-                          const exerciseButtonsDisabled = !isViewingToday || isTodayRoutineCompleted;
-                          const parsedExVs = parseExerciseBiserieParts(exName, ex?.reps || '8–12 reps');
-                          const hasVsSeries = parsedExVs.isBiserie || parsedExVs.isTriserie;
-                          const effectiveBadgeLabel = (() => {
-                            const rawBadge = String(ex?.methodBadge || ex?.supersetLabel || '').trim();
-                            if (!hasVsSeries && /biserie|triserie|\bvs\b/i.test(rawBadge)) return '';
-                            return rawBadge;
-                          })();
-                          const shortInjuryWarning = (() => {
-                            const rawWarn = String(ex?.injuryWarning || '').trim();
-                            if (!rawWarn) return '';
-                            const m = rawWarn.match(/Precauci[oó]n\s+por\s+lesi[oó]n\s+en\s+([^·]+)/i);
-                            if (m?.[1]) return `⚠ Precaución · ${m[1].trim()}`;
-                            return rawWarn.replace(/^[🔴🟠🟡⚠\s]+/, '⚠ ');
-                          })();
-                          const totalSetsCount = Math.min(
-                            10,
-                            Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4)
-                          );
-                          const setCheckKey = `${activeDayPlan.dayKey}::${key}`;
-                          const checkedSetNums = Array.isArray(checkedSetsByEx[setCheckKey])
-                            ? checkedSetsByEx[setCheckKey]
-                            : [];
-                          const hasAnyPartPr = isMultiPartSuperset
-                            ? supersetLoadParts.some((_, pIdx) => Boolean(sessionPrBadges?.[`${key}__p${pIdx}`]))
-                            : Boolean(sessionPrEntry);
+                            ? 45
+                            : restDurationSecs || 90;
+                        const restLabel =
+                          recommendedRestSecs >= 60 && recommendedRestSecs % 60 === 0
+                            ? `${recommendedRestSecs / 60}:${String(recommendedRestSecs % 60).padStart(2, '0')}`
+                            : `${Math.floor(recommendedRestSecs / 60)}:${String(recommendedRestSecs % 60).padStart(2, '0')}`;
+                        const exerciseButtonsDisabled = !isViewingToday || isTodayRoutineCompleted;
+                        const shortInjuryWarning = (() => {
+                          const rawWarn = String(ex?.injuryWarning || '').trim();
+                          if (!rawWarn) return '';
+                          const m = rawWarn.match(/Precauci[oó]n\s+por\s+lesi[oó]n\s+en\s+([^·]+)/i);
+                          if (m?.[1]) return `⚠ Precaución · ${m[1].trim()}`;
+                          return rawWarn.replace(/^[🔴🟠🟡⚠\s]+/, '⚠ ');
+                        })();
 
-                          return (
-                            <div
-                              key={key}
-                              className={`border rounded-2xl p-4 mb-3 shadow-lg shadow-black/25 text-center space-y-3 transition ${
-                                isDone
-                                  ? 'border-emerald-500/40 bg-[#0F1714] text-zinc-200'
-                                  : isSkipped
-                                  ? 'border-amber-500/40 bg-amber-950/20 text-zinc-100'
-                                  : 'bg-[#141416] border-white/[0.07] text-zinc-100'
-                              }`}
-                            >
-                              {/* Badges centrados */}
-                              <div className="flex flex-wrap items-center justify-center gap-1.5">
-                                {isDone && (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
-                                    ✓ Completado
-                                  </span>
-                                )}
-                                {isMultiPartSuperset ? (
-                                  <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#DC2626] text-white">
-                                    {parsedExVs.isTriserie ? 'TRISERIE' : 'BISERIE'} · {canonicalMuscle}
-                                  </span>
-                                ) : (
-                                  <>
-                                    {effectiveBadgeLabel && (
-                                      <span
-                                        className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                                          /base/i.test(effectiveBadgeLabel)
-                                            ? 'bg-amber-500 text-zinc-950'
-                                            : /activaci/i.test(effectiveBadgeLabel)
-                                            ? 'bg-zinc-700 text-zinc-100'
-                                            : 'bg-[#DC2626] text-white'
+                        const rowStorageKey = isMultiPartSuperset
+                          ? `${activeDayPlan.dayKey}::${key}__p${safePartIdx}`
+                          : `${activeDayPlan.dayKey}::${key}`;
+                        const defaultKgStr =
+                          Number(loadSummaryEntry?.last_weight_kg) > 0
+                            ? String(loadSummaryEntry.last_weight_kg)
+                            : isTargetBodyweight
+                            ? '0'
+                            : '';
+                        const defaultRepsStr =
+                          Number(loadSummaryEntry?.last_reps) > 0
+                            ? String(loadSummaryEntry.last_reps)
+                            : parseDefaultRepsTarget(activeTargetRepsText);
+                        const buildInitialRows = () =>
+                          Array.from({ length: totalSetsCount }, (_, rIdx) => ({
+                            id: `${rowStorageKey}-s-${rIdx + 1}`,
+                            kg: defaultKgStr,
+                            reps: defaultRepsStr,
+                            isDropSet: false,
+                            completed: isDone,
+                          }));
+                        const activeRows = Array.isArray(workoutRowsByEx[rowStorageKey])
+                          ? workoutRowsByEx[rowStorageKey]
+                          : buildInitialRows();
+
+                        const prevLabel =
+                          loadSummaryEntry &&
+                          (Number(loadSummaryEntry.last_weight_kg) > 0 ||
+                            Number(loadSummaryEntry.last_reps) > 0)
+                            ? `${
+                                Number(loadSummaryEntry.last_weight_kg) === 0
+                                  ? 'PC'
+                                  : loadSummaryEntry.last_weight_kg
+                              } × ${loadSummaryEntry.last_reps || '—'}`
+                            : '—';
+
+                        const parsedExVs = parseExerciseBiserieParts(exName, ex?.reps || '8–12 reps');
+                        const supersetFrameColors = [
+                          'border-emerald-500/45 bg-emerald-500/10',
+                          'border-[#DC2626]/45 bg-[#DC2626]/10',
+                          'border-sky-500/45 bg-sky-500/10',
+                        ];
+
+                        return (
+                          <div className="space-y-3">
+                            {/* B. Carrusel horizontal de ejercicios del día + toggle Ver lista */}
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between px-1">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                  Ejercicio {safeIdx + 1} de {activeExercises.length}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAllExercisesList((prev) => !prev)}
+                                  className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-white/[0.08] cursor-pointer transition"
+                                >
+                                  <List className="h-3 w-3" />
+                                  <span>{showAllExercisesList ? 'Carrusel' : 'Ver lista'}</span>
+                                </button>
+                              </div>
+
+                              {showAllExercisesList ? (
+                                <div className="rounded-2xl border border-white/[0.08] bg-[#121215] divide-y divide-white/[0.06] overflow-hidden animate-bh-pop">
+                                  {activeExercises.map((itemEx, lIdx) => {
+                                    const lName = resolveExerciseDisplayName(itemEx) || `Ejercicio ${lIdx + 1}`;
+                                    const lDone = getExerciseStatus(itemEx, activeDayPlan.dayKey, lIdx) === 'hecho';
+                                    const isSel = lIdx === safeIdx;
+                                    const lParts = splitExerciseSupersetParts(lName, itemEx?.reps || '12');
+                                    return (
+                                      <button
+                                        key={itemEx?.uid || `list-${lIdx}`}
+                                        type="button"
+                                        onClick={() => {
+                                          setActiveExerciseIdx(lIdx);
+                                          setActiveSupersetPartIdx(0);
+                                          setShowAllExercisesList(false);
+                                        }}
+                                        className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition cursor-pointer ${
+                                          isSel ? 'bg-white/[0.08]' : 'hover:bg-white/[0.04]'
                                         }`}
                                       >
-                                        {effectiveBadgeLabel}
-                                      </span>
-                                    )}
-                                    <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full border border-white/10 bg-white/[0.04] text-zinc-300">
-                                      {canonicalMuscle}
-                                    </span>
-                                  </>
-                                )}
-                                <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full border border-white/10 bg-white/[0.04] text-amber-300">
-                                  {shortEquipment}
-                                </span>
-                                {shortInjuryWarning && (
-                                  <span
-                                    title={ex.injuryWarning}
-                                    className="max-w-[220px] truncate inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full border border-red-500/40 bg-red-500/10 text-red-300"
-                                  >
-                                    {shortInjuryWarning}
-                                  </span>
-                                )}
-                                {isMaintenanceMachine && (
-                                  <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-500/50 bg-amber-950/60 text-amber-300">
-                                    Equipo en mantenimiento
-                                  </span>
-                                )}
-                                {hasAnyPartPr && (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-400/70 bg-amber-500/20 text-amber-200">
-                                    🏆 NUEVO PR
-                                  </span>
-                                )}
-                              </div>
-
-                              {/* Título y desglose limpio sin repetir texto */}
-                              {isMultiPartSuperset ? (
-                                <div className="space-y-1.5">
-                                  <div className="text-base font-black text-white leading-snug">
-                                    {idx + 1}. {parsedExVs.isTriserie ? 'Triserie' : 'Biserie'} de {canonicalMuscle}
-                                  </div>
-                                  <div className="space-y-1 text-xs sm:text-sm">
-                                    {supersetLoadParts.map((part, pIdx) => (
-                                      <React.Fragment key={`${key}-lbl-${pIdx}`}>
-                                        {pIdx > 0 && (
-                                          <div className="text-[10px] font-black uppercase tracking-widest text-[#DC2626]">
-                                            vs
-                                          </div>
-                                        )}
-                                        <div className="text-zinc-200 font-semibold leading-snug">
-                                          <span className="font-mono text-zinc-400 mr-1">
-                                            A{pIdx + 1}:
+                                        <div className="min-w-0 flex items-center gap-2.5">
+                                          <span
+                                            className={`h-6 w-6 rounded-full text-[11px] font-mono font-black flex items-center justify-center shrink-0 ${
+                                              lDone
+                                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                                                : isSel
+                                                ? 'bg-[#DC2626] text-white'
+                                                : 'bg-white/[0.06] text-zinc-300'
+                                            }`}
+                                          >
+                                            {lDone ? <Check className="h-3.5 w-3.5" /> : lIdx + 1}
                                           </span>
-                                          <span>{part.name}</span>
-                                          {part.reps && (
-                                            <span className="text-zinc-400 font-mono text-xs ml-1.5">
-                                              · {part.reps}
-                                            </span>
-                                          )}
+                                          <div className="min-w-0">
+                                            <div className="text-xs font-bold text-white truncate">
+                                              {lName}
+                                            </div>
+                                            <div className="text-[10px] text-zinc-400">
+                                              {lParts.length > 1 ? 'Biserie VS · ' : ''}
+                                              {itemEx?.series ?? 4} series × {itemEx?.reps || '12'}
+                                            </div>
+                                          </div>
                                         </div>
-                                      </React.Fragment>
-                                    ))}
-                                  </div>
-                                  <div className="text-[11px] text-zinc-400 pt-0.5">
-                                    <span className="font-mono font-bold text-zinc-200">
-                                      {totalSetsCount} series
-                                    </span>
-                                    {ex?.rir ? ` · ${ex.rir}` : ''}
-                                    {displayRest > 0 ? ` · ${displayRest}s desc.` : ''}
-                                  </div>
+                                        <ChevronRight className="h-4 w-4 text-zinc-500 shrink-0" />
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               ) : (
-                                <div className="space-y-1">
-                                  <div className="text-base font-black text-white whitespace-normal break-words leading-snug">
-                                    {idx + 1}. {parsedExVs.partA || exName}
-                                  </div>
-                                  {showMachineDetail && (
-                                    <div className="text-[11px] text-zinc-400 truncate">
-                                      {machineDetailLabel}
-                                    </div>
-                                  )}
-                                  <div className="text-xs text-zinc-300">
-                                    <span className="font-mono font-bold text-white">
-                                      {totalSetsCount} series
-                                    </span>
-                                    {' × '}
-                                    <span>{parsedExVs.repsA || '8–12 reps'}</span>
-                                    {ex?.rir ? ` · ${ex.rir}` : ''}
-                                    {displayRest > 0 ? ` · ${displayRest}s desc.` : ''}
-                                  </div>
-                                </div>
-                              )}
-
-                              {showCoachNote && (
-                                <div className="text-[11px] text-zinc-400 whitespace-normal break-words leading-relaxed">
-                                  {rawNote}
-                                </div>
-                              )}
-
-                              {/* Círculos interactivos de series (UI local) */}
-                              <div className="space-y-1.5 pt-0.5">
-                                <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500">
-                                  MARCAR SERIES COMPLETADAS
-                                </div>
-                                <div className="flex flex-wrap items-center justify-center gap-2">
-                                  {Array.from({ length: totalSetsCount }, (_, sIdx) => sIdx + 1).map(
-                                    (setNum) => {
-                                      const isSetChecked =
-                                        isDone || checkedSetNums.includes(setNum);
+                                <div
+                                  style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                                  className="flex items-center gap-2 overflow-x-auto pb-1 px-0.5 [&::-webkit-scrollbar]:hidden"
+                                >
+                                  {activeExercises.map((itemEx, cIdx) => {
+                                    const cName = resolveExerciseDisplayName(itemEx) || `Ejercicio ${cIdx + 1}`;
+                                    const cDone = getExerciseStatus(itemEx, activeDayPlan.dayKey, cIdx) === 'hecho';
+                                    const cSelected = cIdx === safeIdx;
+                                    const cParts = splitExerciseSupersetParts(cName, itemEx?.reps || '12');
+                                    const isCBi = cParts.length > 1;
+                                    if (isCBi) {
+                                      const frameCls = supersetFrameColors[cIdx % supersetFrameColors.length];
                                       return (
-                                        <button
-                                          key={setNum}
-                                          type="button"
-                                          aria-pressed={isSetChecked}
-                                          aria-label={`Serie ${setNum} de ${exName}`}
-                                          onClick={() => {
-                                            setCheckedSetsByEx((prev) => {
-                                              const curr = Array.isArray(prev[setCheckKey])
-                                                ? prev[setCheckKey]
-                                                : [];
-                                              const next = curr.includes(setNum)
-                                                ? curr.filter((n) => n !== setNum)
-                                                : [...curr, setNum];
-                                              return { ...prev, [setCheckKey]: next };
-                                            });
-                                          }}
-                                          className={`h-9 w-9 rounded-full font-mono text-xs font-black inline-flex items-center justify-center border transition-all active:scale-95 cursor-pointer ${
-                                            isSetChecked
-                                              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 shadow-xs'
-                                              : 'border-white/15 bg-white/[0.04] text-zinc-300 hover:border-white/35 hover:text-white'
+                                        <div
+                                          key={itemEx?.uid || `car-bi-${cIdx}`}
+                                          className={`shrink-0 inline-flex items-center gap-1 rounded-full border p-1 transition ${frameCls} ${
+                                            cSelected ? 'ring-2 ring-white/80' : 'opacity-85 hover:opacity-100'
                                           }`}
                                         >
-                                          {isSetChecked ? <Check className="h-4 w-4" /> : setNum}
-                                        </button>
+                                          {cParts.map((_, pIdx) => (
+                                            <button
+                                              key={`${cIdx}-p-${pIdx}`}
+                                              type="button"
+                                              onClick={() => {
+                                                setActiveExerciseIdx(cIdx);
+                                                setActiveSupersetPartIdx(pIdx);
+                                              }}
+                                              aria-label={`${cName} parte ${pIdx + 1}`}
+                                              className={`relative h-10 w-10 rounded-full flex flex-col items-center justify-center border transition cursor-pointer ${
+                                                cSelected && activeSupersetPartIdx === pIdx
+                                                  ? 'bg-white text-zinc-950 border-white font-black'
+                                                  : 'bg-[#121216] text-zinc-200 border-white/15'
+                                              }`}
+                                            >
+                                              <Dumbbell className="h-3.5 w-3.5" />
+                                              <span className="text-[9px] font-mono font-black leading-none mt-0.5">
+                                                A{pIdx + 1}
+                                              </span>
+                                              {cDone && (
+                                                <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-emerald-500 text-zinc-950 flex items-center justify-center shadow">
+                                                  <Check className="h-2.5 w-2.5 stroke-[3]" />
+                                                </span>
+                                              )}
+                                            </button>
+                                          ))}
+                                        </div>
                                       );
                                     }
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Botón principal centrado */}
-                              <button
-                                type="button"
-                                disabled={exerciseButtonsDisabled}
-                                onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'hecho', idx)}
-                                className={`w-full rounded-full py-2.5 px-4 text-xs sm:text-sm font-bold transition-all active:scale-[0.98] inline-flex items-center justify-center gap-1.5 ${
-                                  exerciseButtonsDisabled
-                                    ? 'opacity-45 cursor-not-allowed bg-white/[0.04] text-zinc-500 border border-white/[0.06]'
-                                    : isDone
-                                    ? 'border border-emerald-500/45 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 cursor-pointer'
-                                    : 'bg-white text-zinc-950 hover:bg-zinc-200 cursor-pointer shadow-sm'
-                                }`}
-                              >
-                                <Check className="h-4 w-4 shrink-0" />
-                                <span>
-                                  {isDone ? 'Ejercicio Completado' : 'Completar Ejercicio'}
-                                </span>
-                              </button>
-
-                              {/* Fila inferior de 3 botones secundarios centrados */}
-                              <div className="grid grid-cols-3 gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setTechniquePrepCountdown(null);
-                                    setSelectedTechniqueExercise({
-                                      rawEx: ex,
-                                      rawIdx: idx,
-                                      dayPlan: activeDayPlan,
-                                      name: exName,
-                                      muscle: canonicalMuscle,
-                                      equipment: shortEquipment,
-                                      machineName: ex?.machine_name || '',
-                                      series: ex?.series ?? 4,
-                                      reps: ex?.reps || '8–12 reps',
-                                      note: showCoachNote ? rawNote : '',
-                                    });
-                                  }}
-                                  className="h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2 text-[11px] font-semibold text-zinc-200 hover:bg-white/[0.08] hover:text-white active:scale-95 cursor-pointer transition"
-                                >
-                                  <Play className="h-3 w-3 text-[#DC2626] shrink-0" />
-                                  <span>Ver Técnica</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleSwapExercise(ex, idx)}
-                                  title="Sustituir por otro ejercicio del mismo músculo si está ocupada la máquina"
-                                  className="h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-2 text-[11px] font-semibold text-zinc-200 hover:bg-white/[0.08] active:scale-95 cursor-pointer transition"
-                                >
-                                  <span>↻</span>
-                                  <span>Cambiar</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setOpenWeightKey((prev) => (prev === key ? null : key))
-                                  }
-                                  className={`h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-full border px-2 text-[11px] font-semibold active:scale-95 cursor-pointer transition truncate ${
-                                    isWeightPanelOpen
-                                      ? 'border-[#DC2626] bg-[#DC2626]/20 text-white'
-                                      : weightChipKg > 0
-                                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
-                                      : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
-                                  }`}
-                                >
-                                  <span className="truncate">
-                                    {weightChipKg > 0 ? `+ Peso: ${weightChipKg} kg` : '+ Peso'}
-                                  </span>
-                                </button>
-                              </div>
-
-                              {/* Camino 2: Formulario desplegable de peso (respetando biseries e individuales) */}
-                              {isWeightPanelOpen && (
-                                <div className="pt-2.5 border-t border-white/[0.07] space-y-2.5 text-center animate-bh-pop">
-                                  {isMultiPartSuperset ? (
-                                    <div className="space-y-2.5">
-                                      {supersetLoadParts.map((part, partIdx) => {
-                                        const partUidKey = `${key}__p${partIdx}`;
-                                        const partSummary =
-                                          exerciseLoadSummary?.[normalizeExerciseLogKey(part.name)] ||
-                                          null;
-                                        const partPrBadge = sessionPrBadges?.[partUidKey] || null;
-                                        const partDraft = loadDrafts?.[partUidKey] || {
-                                          kg: '',
-                                          reps: '',
-                                        };
-                                        const partIsBodyweight = isBodyweightExercise(ex, part.name);
-                                        const rawPartKg = String(partDraft.kg ?? '')
-                                          .replace(',', '.')
-                                          .trim();
-                                        const pKg =
-                                          rawPartKg === '' && partIsBodyweight
-                                            ? 0
-                                            : Number(rawPartKg);
-                                        const pReps = parseInt(
-                                          String(partDraft.reps ?? '').trim(),
-                                          10
-                                        );
-                                        const isPartDraftValid =
-                                          Number.isFinite(pKg) &&
-                                          (partIsBodyweight ? pKg >= 0 : pKg > 0) &&
-                                          Number.isFinite(pReps) &&
-                                          pReps > 0;
-                                        return (
-                                          <div
-                                            key={partUidKey}
-                                            className="rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2.5 space-y-1.5"
-                                          >
-                                            <div className="flex items-center justify-center gap-2 min-w-0">
-                                              <span className="text-[11px] font-bold text-zinc-200 truncate">
-                                                A{partIdx + 1} · {part.name}
-                                              </span>
-                                              {partPrBadge && (
-                                                <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-amber-400/70 bg-amber-500/20 px-2 py-0.5 text-[9px] font-black uppercase text-amber-200">
-                                                  🏆 NUEVO PR
-                                                </span>
-                                              )}
-                                            </div>
-                                            {partSummary &&
-                                              (Number(partSummary.last_weight_kg) > 0 ||
-                                                Number(partSummary.last_reps) > 0 ||
-                                                Number(partSummary.pr_weight_kg) > 0) && (
-                                                <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-zinc-300">
-                                                  {(Number(partSummary.last_weight_kg) > 0 ||
-                                                    Number(partSummary.last_reps) > 0) && (
-                                                    <span className="font-mono text-zinc-400">
-                                                      Última vez:{' '}
-                                                      <strong className="text-zinc-200">
-                                                        {Number(partSummary.last_weight_kg) === 0
-                                                          ? 'Peso corporal'
-                                                          : `${partSummary.last_weight_kg} kg`}
-                                                      </strong>
-                                                      {Number(partSummary.last_reps) > 0
-                                                        ? Number(partSummary.last_weight_kg) === 0
-                                                          ? ` × ${partSummary.last_reps} reps`
-                                                          : ` × ${partSummary.last_reps}`
-                                                        : ''}
-                                                    </span>
-                                                  )}
-                                                  {(Number(partSummary.pr_weight_kg) > 0 ||
-                                                    (Number(partSummary.pr_weight_kg) === 0 &&
-                                                      Number(partSummary.pr_reps) > 0)) && (
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        openExerciseProgressModal(
-                                                          part.name,
-                                                          canonicalMuscle
-                                                        )
-                                                      }
-                                                      title={`Ver curva de progreso y 1RM de ${part.name}`}
-                                                      className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-300 font-mono hover:bg-amber-500/25 transition cursor-pointer"
-                                                    >
-                                                      <TrendingUp className="h-2.5 w-2.5 shrink-0" />
-                                                      <span>
-                                                        {Number(partSummary.pr_weight_kg) === 0
-                                                          ? `PR: ${partSummary.pr_reps} reps`
-                                                          : `PR: ${partSummary.pr_weight_kg} kg`}
-                                                      </span>
-                                                    </button>
-                                                  )}
-                                                </div>
-                                              )}
-                                            {isViewingToday && (
-                                              <div className="flex items-center justify-center gap-1.5 min-w-0">
-                                                <input
-                                                  type="text"
-                                                  inputMode="decimal"
-                                                  aria-label={`Peso en kg para ${part.name}`}
-                                                  disabled={exerciseButtonsDisabled}
-                                                  value={partDraft.kg}
-                                                  placeholder={
-                                                    Number(partSummary?.last_weight_kg) > 0
-                                                      ? String(partSummary.last_weight_kg)
-                                                      : partIsBodyweight
-                                                      ? '0 kg'
-                                                      : 'kg'
-                                                  }
-                                                  onChange={(e) => {
-                                                    const clean = e.target.value
-                                                      .replace(/,/g, '.')
-                                                      .replace(/[^\d.]/g, '');
-                                                    setLoadDrafts((prev) => ({
-                                                      ...(prev || {}),
-                                                      [partUidKey]: {
-                                                        ...(prev?.[partUidKey] || { reps: '' }),
-                                                        kg: clean,
-                                                      },
-                                                    }));
-                                                  }}
-                                                  className="w-[74px] min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-2.5 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
-                                                />
-                                                <span className="text-xs font-black text-zinc-500 shrink-0">
-                                                  ×
-                                                </span>
-                                                <input
-                                                  type="text"
-                                                  inputMode="numeric"
-                                                  aria-label={`Repeticiones para ${part.name}`}
-                                                  disabled={exerciseButtonsDisabled}
-                                                  value={partDraft.reps}
-                                                  placeholder={
-                                                    Number(partSummary?.last_reps) > 0
-                                                      ? String(partSummary.last_reps)
-                                                      : 'reps'
-                                                  }
-                                                  onChange={(e) => {
-                                                    const clean = e.target.value
-                                                      .replace(/\D/g, '')
-                                                      .slice(0, 3);
-                                                    setLoadDrafts((prev) => ({
-                                                      ...(prev || {}),
-                                                      [partUidKey]: {
-                                                        ...(prev?.[partUidKey] || { kg: '' }),
-                                                        reps: clean,
-                                                      },
-                                                    }));
-                                                  }}
-                                                  className="w-[64px] min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-2 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
-                                                />
-                                                <button
-                                                  type="button"
-                                                  disabled={
-                                                    exerciseButtonsDisabled ||
-                                                    !isPartDraftValid ||
-                                                    savingLoadUid === partUidKey
-                                                  }
-                                                  onClick={() =>
-                                                    handleSaveExerciseLoad(
-                                                      ex,
-                                                      partUidKey,
-                                                      canonicalMuscle,
-                                                      null,
-                                                      part.name
-                                                    )
-                                                  }
-                                                  className="shrink-0 rounded-xl bg-white px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-zinc-200 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
-                                                >
-                                                  {savingLoadUid === partUidKey ? '...' : 'Guardar'}
-                                                </button>
-                                              </div>
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  ) : (
-                                    <div className="space-y-2">
-                                      {loadSummaryEntry &&
-                                        (Number(loadSummaryEntry.last_weight_kg) > 0 ||
-                                          Number(loadSummaryEntry.last_reps) > 0 ||
-                                          Number(loadSummaryEntry.pr_weight_kg) > 0) && (
-                                          <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-zinc-300">
-                                            {(Number(loadSummaryEntry.last_weight_kg) > 0 ||
-                                              Number(loadSummaryEntry.last_reps) > 0) && (
-                                              <span className="font-mono text-zinc-400">
-                                                Última vez:{' '}
-                                                <strong className="text-zinc-200">
-                                                  {Number(loadSummaryEntry.last_weight_kg) === 0
-                                                    ? 'Peso corporal'
-                                                    : `${loadSummaryEntry.last_weight_kg} kg`}
-                                                </strong>
-                                                {Number(loadSummaryEntry.last_reps) > 0
-                                                  ? Number(loadSummaryEntry.last_weight_kg) === 0
-                                                    ? ` × ${loadSummaryEntry.last_reps} reps`
-                                                    : ` × ${loadSummaryEntry.last_reps}`
-                                                  : ''}
-                                              </span>
-                                            )}
-                                            {(Number(loadSummaryEntry.pr_weight_kg) > 0 ||
-                                              (Number(loadSummaryEntry.pr_weight_kg) === 0 &&
-                                                Number(loadSummaryEntry.pr_reps) > 0)) && (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  openExerciseProgressModal(exName, canonicalMuscle)
-                                                }
-                                                title={`Ver curva de progreso y 1RM de ${exName}`}
-                                                className="inline-flex items-center gap-1 rounded-full border border-amber-500/45 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-300 font-mono hover:bg-amber-500/25 transition cursor-pointer"
-                                              >
-                                                <TrendingUp className="h-2.5 w-2.5 shrink-0" />
-                                                <span>
-                                                  {Number(loadSummaryEntry.pr_weight_kg) === 0
-                                                    ? `PR: ${loadSummaryEntry.pr_reps} reps`
-                                                    : `PR: ${loadSummaryEntry.pr_weight_kg} kg`}
-                                                </span>
-                                              </button>
-                                            )}
-                                          </div>
-                                        )}
-                                      {isViewingToday && (
-                                        <div className="flex items-center justify-center gap-1.5 min-w-0">
-                                          <input
-                                            type="text"
-                                            inputMode="decimal"
-                                            aria-label={`Peso en kg para ${exName}`}
-                                            disabled={exerciseButtonsDisabled}
-                                            value={currentLoadDraft.kg}
-                                            placeholder={
-                                              Number(loadSummaryEntry?.last_weight_kg) > 0
-                                                ? String(loadSummaryEntry.last_weight_kg)
-                                                : isExBodyweight
-                                                ? '0 kg'
-                                                : 'kg'
-                                            }
-                                            onChange={(e) => {
-                                              const clean = e.target.value
-                                                .replace(/,/g, '.')
-                                                .replace(/[^\d.]/g, '');
-                                              setLoadDrafts((prev) => ({
-                                                ...(prev || {}),
-                                                [key]: { ...(prev?.[key] || { reps: '' }), kg: clean },
-                                              }));
-                                            }}
-                                            className="w-[74px] min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-2.5 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
-                                          />
-                                          <span className="text-xs font-black text-zinc-500 shrink-0">
-                                            ×
+                                    return (
+                                      <button
+                                        key={itemEx?.uid || `car-${cIdx}`}
+                                        type="button"
+                                        onClick={() => {
+                                          setActiveExerciseIdx(cIdx);
+                                          setActiveSupersetPartIdx(0);
+                                        }}
+                                        aria-label={cName}
+                                        className={`relative shrink-0 h-12 w-12 rounded-full border flex flex-col items-center justify-center transition active:scale-95 cursor-pointer ${
+                                          cSelected
+                                            ? 'border-white bg-white text-zinc-950 shadow-md'
+                                            : cDone
+                                            ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                                            : 'border-white/12 bg-[#141416] text-zinc-300 hover:border-white/35'
+                                        }`}
+                                      >
+                                        <Dumbbell className="h-3.5 w-3.5 shrink-0" />
+                                        <span className="text-[10px] font-mono font-black leading-none mt-0.5">
+                                          {cIdx + 1}
+                                        </span>
+                                        {cDone && (
+                                          <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-emerald-500 text-zinc-950 flex items-center justify-center shadow">
+                                            <Check className="h-2.5 w-2.5 stroke-[3]" />
                                           </span>
-                                          <input
-                                            type="text"
-                                            inputMode="numeric"
-                                            aria-label={`Repeticiones para ${exName}`}
-                                            disabled={exerciseButtonsDisabled}
-                                            value={currentLoadDraft.reps}
-                                            placeholder={
-                                              Number(loadSummaryEntry?.last_reps) > 0
-                                                ? String(loadSummaryEntry.last_reps)
-                                                : 'reps'
-                                            }
-                                            onChange={(e) => {
-                                              const clean = e.target.value
-                                                .replace(/\D/g, '')
-                                                .slice(0, 3);
-                                              setLoadDrafts((prev) => ({
-                                                ...(prev || {}),
-                                                [key]: { ...(prev?.[key] || { kg: '' }), reps: clean },
-                                              }));
-                                            }}
-                                            className="w-[64px] min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-2 py-1 text-center font-mono text-base font-bold text-white placeholder:text-zinc-500 focus:border-[#DC2626] focus:outline-none disabled:opacity-45"
-                                          />
-                                          <button
-                                            type="button"
-                                            disabled={
-                                              exerciseButtonsDisabled ||
-                                              !isDraftLoadValid ||
-                                              savingLoadUid === key
-                                            }
-                                            onClick={() =>
-                                              handleSaveExerciseLoad(ex, key, canonicalMuscle)
-                                            }
-                                            className="shrink-0 rounded-xl bg-white px-3 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-zinc-200 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
-                                          >
-                                            {savingLoadUid === key ? '...' : 'Guardar'}
-                                          </button>
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
+                                        )}
+                                      </button>
+                                    );
+                                  })}
                                 </div>
-                              )}
-
-                              {isViewingToday && !isTodayRoutineCompleted && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleLogExerciseStatus(ex, activeDayPlan, 'saltado', idx)}
-                                  className={`text-[11px] font-medium transition cursor-pointer ${
-                                    isSkipped
-                                      ? 'text-amber-300 underline'
-                                      : 'text-zinc-500 hover:text-zinc-300'
-                                  }`}
-                                >
-                                  {isSkipped ? '✕ Saltado (toca para deshacer)' : 'Saltar ejercicio'}
-                                </button>
                               )}
                             </div>
-                          );
-                        })
-                      )}
+
+                            {/* C. Escenario central del ejercicio activo */}
+                            <div className="rounded-3xl border border-white/[0.08] bg-[#101014] p-3.5 sm:p-4 space-y-3.5 shadow-xl">
+                              <ExerciseAnimationStage
+                                exercise={ex}
+                                animationUrl={stageAnimationUrl}
+                                muscleGroup={canonicalMuscle}
+                                accentColor={portalTheme?.brandPrimary || '#38BDF8'}
+                              />
+
+                              <div className="space-y-2 text-center">
+                                {isMultiPartSuperset && (
+                                  <div className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] p-1">
+                                    {supersetLoadParts.map((part, pIdx) => (
+                                      <button
+                                        key={`tab-vs-${pIdx}`}
+                                        type="button"
+                                        onClick={() => setActiveSupersetPartIdx(pIdx)}
+                                        className={`rounded-full px-3 py-1 text-[11px] font-black transition cursor-pointer ${
+                                          safePartIdx === pIdx
+                                            ? 'bg-[#DC2626] text-white shadow-xs'
+                                            : 'text-zinc-400 hover:text-white'
+                                        }`}
+                                      >
+                                        A{pIdx + 1} · {part.name.slice(0, 18)}
+                                        {part.name.length > 18 ? '…' : ''}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+
+                                <div className="flex flex-col items-center gap-1.5">
+                                  <h3 className="text-base sm:text-lg font-black text-white leading-snug px-2">
+                                    {isMultiPartSuperset
+                                      ? `A${safePartIdx + 1}: ${activeTargetName}`
+                                      : activeTargetName}
+                                  </h3>
+                                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setRankSheetInfo({
+                                          exerciseName: activeTargetName,
+                                          muscleGroup: canonicalMuscle,
+                                          rankInfo,
+                                          summaryEntry: loadSummaryEntry,
+                                        })
+                                      }
+                                      className={`inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-[11px] font-black transition active:scale-95 cursor-pointer ${rankInfo.colorClasses.pill}`}
+                                    >
+                                      <span>◆ {rankInfo.currentRank}</span>
+                                    </button>
+                                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-semibold text-zinc-300">
+                                      {totalSetsCount} × {activeTargetRepsText}
+                                    </span>
+                                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                                      {shortEquipment}
+                                    </span>
+                                    {isDone && (
+                                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black text-emerald-300">
+                                        ✓ Completado
+                                      </span>
+                                    )}
+                                  </div>
+                                  {showMachineDetail && (
+                                    <p className="text-[11px] text-zinc-400">{machineDetailLabel}</p>
+                                  )}
+                                  {shortInjuryWarning && (
+                                    <span className="inline-flex items-center rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 text-[10px] font-bold text-red-300">
+                                      {shortInjuryWarning}
+                                    </span>
+                                  )}
+                                  {isMaintenanceMachine && (
+                                    <span className="inline-flex items-center rounded-full border border-amber-500/50 bg-amber-950/60 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
+                                      Equipo en mantenimiento
+                                    </span>
+                                  )}
+                                  {showCoachNote && (
+                                    <p className="text-[11px] text-zinc-400 leading-relaxed max-w-md">
+                                      {rawNote}
+                                    </p>
+                                  )}
+                                  {isMultiPartSuperset && (
+                                    <p className="text-[11px] font-semibold text-zinc-400">
+                                      {parsedExVs.isTriserie ? 'Triserie' : 'Biserie'} VS ·{' '}
+                                      {supersetLoadParts.map((p, i) => `A${i + 1}: ${p.name}`).join(' · ')}
+                                    </p>
+                                  )}
+                                </div>
+
+                                {/* Fila horizontal de 3 acciones rápidas */}
+                                <div className="grid grid-cols-3 gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setTechniquePrepCountdown(null);
+                                      setSelectedTechniqueExercise({
+                                        rawEx: ex,
+                                        rawIdx: safeIdx,
+                                        dayPlan: activeDayPlan,
+                                        name: exName,
+                                        muscle: canonicalMuscle,
+                                        equipment: shortEquipment,
+                                        machineName: ex?.machine_name || '',
+                                        series: ex?.series ?? 4,
+                                        reps: ex?.reps || '8–12 reps',
+                                        note: showCoachNote ? rawNote : '',
+                                      });
+                                    }}
+                                    className="h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.05] px-2 text-[11px] font-semibold text-zinc-100 hover:bg-white/[0.1] active:scale-95 transition cursor-pointer"
+                                  >
+                                    <Play className="h-3 w-3 text-[#DC2626] shrink-0 fill-current" />
+                                    <span>Tutorial</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSwapExercise(ex, safeIdx)}
+                                    className="h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.05] px-2 text-[11px] font-semibold text-zinc-100 hover:bg-white/[0.1] active:scale-95 transition cursor-pointer"
+                                  >
+                                    <ArrowLeftRight className="h-3 w-3 text-zinc-300 shrink-0" />
+                                    <span>Reemplazar</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      startRestTimer(recommendedRestSecs, 'rest', 'Descanso');
+                                    }}
+                                    className="h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.05] px-2 text-[11px] font-semibold text-zinc-100 hover:bg-white/[0.1] active:scale-95 transition cursor-pointer"
+                                  >
+                                    <Timer className="h-3 w-3 text-sky-400 shrink-0" />
+                                    <span>Descanso {restLabel}</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* D. Tabla directa en línea: SERIE | PREVIA | KG | x | REPES | ✓ */}
+                              <div className="space-y-2 pt-1">
+                                <div className="grid grid-cols-[44px_1fr_72px_14px_66px_40px] items-center gap-1.5 px-2 text-[10px] font-black uppercase tracking-wider text-zinc-500 text-center">
+                                  <span>SERIE</span>
+                                  <span>PREVIA</span>
+                                  <span>KG</span>
+                                  <span />
+                                  <span>REPES</span>
+                                  <span>✓</span>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                  {activeRows.map((row, rowIdx) => {
+                                    const rowChecked = Boolean(row.completed);
+                                    const rowSaving = savingLoadUid === `${rowStorageKey}__r${rowIdx}`;
+                                    return (
+                                      <div
+                                        key={row.id || `${rowStorageKey}-${rowIdx}`}
+                                        className={`grid grid-cols-[44px_1fr_72px_14px_66px_40px] items-center gap-1.5 rounded-2xl border px-2 py-1.5 transition ${
+                                          rowChecked
+                                            ? 'border-sky-500/40 bg-sky-500/12'
+                                            : 'border-white/[0.07] bg-white/[0.025]'
+                                        }`}
+                                      >
+                                        <button
+                                          type="button"
+                                          disabled={exerciseButtonsDisabled}
+                                          onClick={() => {
+                                            setWorkoutRowsByEx((prev) => {
+                                              const base = Array.isArray(prev[rowStorageKey])
+                                                ? prev[rowStorageKey]
+                                                : buildInitialRows();
+                                              return {
+                                                ...prev,
+                                                [rowStorageKey]: base.map((it, i) =>
+                                                  i === rowIdx
+                                                    ? { ...it, isDropSet: !it.isDropSet }
+                                                    : it
+                                                ),
+                                              };
+                                            });
+                                          }}
+                                          title="Toca para alternar serie normal o Drop Set (D)"
+                                          className={`h-8 w-full rounded-xl font-mono text-xs font-black flex items-center justify-center border transition cursor-pointer ${
+                                            row.isDropSet
+                                              ? 'border-amber-400/60 bg-amber-500/20 text-amber-300'
+                                              : 'border-white/10 bg-zinc-950/80 text-zinc-200 hover:border-white/30'
+                                          }`}
+                                        >
+                                          {row.isDropSet ? 'D' : rowIdx + 1}
+                                        </button>
+
+                                        <div className="text-center font-mono text-[11px] font-semibold text-zinc-400 truncate">
+                                          {prevLabel}
+                                        </div>
+
+                                        <input
+                                          type="text"
+                                          inputMode="decimal"
+                                          aria-label={`Kg serie ${rowIdx + 1}`}
+                                          disabled={exerciseButtonsDisabled}
+                                          value={row.kg}
+                                          placeholder={isTargetBodyweight ? '0' : 'kg'}
+                                          onChange={(e) => {
+                                            const clean = e.target.value
+                                              .replace(/,/g, '.')
+                                              .replace(/[^\d.]/g, '');
+                                            setWorkoutRowsByEx((prev) => {
+                                              const base = Array.isArray(prev[rowStorageKey])
+                                                ? prev[rowStorageKey]
+                                                : buildInitialRows();
+                                              return {
+                                                ...prev,
+                                                [rowStorageKey]: base.map((it, i) =>
+                                                  i === rowIdx ? { ...it, kg: clean } : it
+                                                ),
+                                              };
+                                            });
+                                          }}
+                                          className="w-full min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-1.5 py-1.5 text-center font-mono text-base font-bold text-white placeholder:text-zinc-600 focus:border-sky-400 focus:outline-none disabled:opacity-45"
+                                        />
+
+                                        <span className="text-center text-xs font-bold text-zinc-500">
+                                          ×
+                                        </span>
+
+                                        <input
+                                          type="text"
+                                          inputMode="numeric"
+                                          aria-label={`Repeticiones serie ${rowIdx + 1}`}
+                                          disabled={exerciseButtonsDisabled}
+                                          value={row.reps}
+                                          placeholder="reps"
+                                          onChange={(e) => {
+                                            const clean = e.target.value
+                                              .replace(/\D/g, '')
+                                              .slice(0, 3);
+                                            setWorkoutRowsByEx((prev) => {
+                                              const base = Array.isArray(prev[rowStorageKey])
+                                                ? prev[rowStorageKey]
+                                                : buildInitialRows();
+                                              return {
+                                                ...prev,
+                                                [rowStorageKey]: base.map((it, i) =>
+                                                  i === rowIdx ? { ...it, reps: clean } : it
+                                                ),
+                                              };
+                                            });
+                                          }}
+                                          className="w-full min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-1.5 py-1.5 text-center font-mono text-base font-bold text-white placeholder:text-zinc-600 focus:border-sky-400 focus:outline-none disabled:opacity-45"
+                                        />
+
+                                        <button
+                                          type="button"
+                                          disabled={exerciseButtonsDisabled || rowSaving}
+                                          aria-pressed={rowChecked}
+                                          aria-label={`Marcar serie ${rowIdx + 1}`}
+                                          onClick={async () => {
+                                            if (exerciseButtonsDisabled) return;
+                                            if (!sessionStartedAt) {
+                                              setSessionStartedAt(Date.now());
+                                            }
+                                            const nextCompleted = !rowChecked;
+                                            const nextRows = activeRows.map((it, i) =>
+                                              i === rowIdx ? { ...it, completed: nextCompleted } : it
+                                            );
+                                            setWorkoutRowsByEx((prev) => ({
+                                              ...prev,
+                                              [rowStorageKey]: nextRows,
+                                            }));
+
+                                            if (nextCompleted) {
+                                              const rawKg = String(row.kg ?? '')
+                                                .replace(',', '.')
+                                                .trim();
+                                              const kgNum =
+                                                rawKg === '' && isTargetBodyweight ? 0 : Number(rawKg);
+                                              const repsNum = parseInt(
+                                                String(row.reps ?? '').trim(),
+                                                10
+                                              );
+                                              if (
+                                                Number.isFinite(kgNum) &&
+                                                (isTargetBodyweight ? kgNum >= 0 : kgNum > 0) &&
+                                                Number.isFinite(repsNum) &&
+                                                repsNum > 0
+                                              ) {
+                                                void handleSaveExerciseLoad(
+                                                  ex,
+                                                  `${rowStorageKey}__r${rowIdx}`,
+                                                  canonicalMuscle,
+                                                  { kg: String(kgNum), reps: String(repsNum) },
+                                                  activeTargetName
+                                                );
+                                              }
+                                              if (
+                                                restTimerEndTs === null ||
+                                                activeTimerState?.mode !== 'rest'
+                                              ) {
+                                                startRestTimer(
+                                                  recommendedRestSecs,
+                                                  'rest',
+                                                  'Descanso'
+                                                );
+                                              }
+                                              const allCheckedNow =
+                                                nextRows.length > 0 &&
+                                                nextRows.every((r) => Boolean(r.completed));
+                                              if (
+                                                allCheckedNow &&
+                                                getExerciseStatus(ex, activeDayPlan.dayKey, safeIdx) !==
+                                                  'hecho'
+                                              ) {
+                                                await handleLogExerciseStatus(
+                                                  ex,
+                                                  activeDayPlan,
+                                                  'hecho',
+                                                  safeIdx
+                                                );
+                                              }
+                                            }
+                                          }}
+                                          className={`h-9 w-9 mx-auto rounded-full flex items-center justify-center border transition active:scale-90 cursor-pointer ${
+                                            rowChecked
+                                              ? 'border-sky-400 bg-sky-500 text-zinc-950 shadow-sm'
+                                              : 'border-white/15 bg-white/[0.06] text-zinc-400 hover:border-white/40 hover:text-white'
+                                          }`}
+                                        >
+                                          <Check className="h-4 w-4 stroke-[2.75]" />
+                                        </button>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={exerciseButtonsDisabled}
+                                  onClick={() => {
+                                    setWorkoutRowsByEx((prev) => {
+                                      const base = Array.isArray(prev[rowStorageKey])
+                                        ? prev[rowStorageKey]
+                                        : buildInitialRows();
+                                      const lastRow = base[base.length - 1] || {
+                                        kg: defaultKgStr,
+                                        reps: defaultRepsStr,
+                                      };
+                                      return {
+                                        ...prev,
+                                        [rowStorageKey]: [
+                                          ...base,
+                                          {
+                                            id: `${rowStorageKey}-s-${base.length + 1}-${Date.now()}`,
+                                            kg: lastRow.kg ?? defaultKgStr,
+                                            reps: lastRow.reps ?? defaultRepsStr,
+                                            isDropSet: false,
+                                            completed: false,
+                                          },
+                                        ],
+                                      };
+                                    });
+                                  }}
+                                  className="w-full rounded-full border border-white/12 bg-white/[0.04] py-2.5 text-xs font-bold text-zinc-200 hover:bg-white/[0.08] disabled:opacity-40 transition cursor-pointer inline-flex items-center justify-center gap-1.5"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                  <span>Añadir serie</span>
+                                </button>
+
+                                {isViewingToday && !isTodayRoutineCompleted && (
+                                  <div className="flex items-center justify-center gap-4 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleLogExerciseStatus(ex, activeDayPlan, 'hecho', safeIdx)
+                                      }
+                                      className={`text-[11px] font-bold transition cursor-pointer ${
+                                        isDone
+                                          ? 'text-emerald-300'
+                                          : 'text-zinc-300 hover:text-white'
+                                      }`}
+                                    >
+                                      {isDone ? '✓ Ejercicio completado' : 'Marcar ejercicio hecho'}
+                                    </button>
+                                    <span className="text-zinc-700">·</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleLogExerciseStatus(ex, activeDayPlan, 'saltado', safeIdx)
+                                      }
+                                      className={`text-[11px] font-medium transition cursor-pointer ${
+                                        isSkipped
+                                          ? 'text-amber-300 underline'
+                                          : 'text-zinc-500 hover:text-zinc-300'
+                                      }`}
+                                    >
+                                      {isSkipped ? '✕ Saltado (toca para deshacer)' : 'Saltar ejercicio'}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {isViewingToday && activeExercises.length > 0 && (() => {
                         const viewerMemberId = String(member?.id || sessionMemberId || '');
@@ -14842,6 +14969,109 @@ export default function MemberPortalPage({
         return typeof document !== 'undefined'
           ? createPortal(requestSheetNode, document.body)
           : requestSheetNode;
+      })()}
+
+      {/* Bottom Sheet interactivo: Tu siguiente rango */}
+      {rankSheetInfo && (() => {
+        const info = rankSheetInfo.rankInfo;
+        const sheetNode = (
+          <div
+            className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm animate-bh-pop"
+            onClick={() => setRankSheetInfo(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/10 bg-[#121214] p-5 pb-[max(env(safe-area-inset-bottom),1.5rem)] space-y-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">
+                    Tu siguiente rango
+                  </span>
+                  <h3 className="text-base font-black text-white truncate mt-0.5">
+                    {rankSheetInfo.exerciseName}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRankSheetInfo(null)}
+                  aria-label="Cerrar detalle de rango"
+                  className="h-8 w-8 rounded-full border border-white/12 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-white/[0.08] bg-[#18181D] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-black ${info.colorClasses.badge}`}
+                  >
+                    ◆ {info.currentRank}
+                  </span>
+                  {info.nextRank ? (
+                    <span className="text-xs font-bold text-zinc-300">
+                      Meta → <strong className="text-white">{info.nextRank}</strong>
+                    </span>
+                  ) : (
+                    <span className="text-xs font-black text-violet-300">
+                      ¡Rango máximo alcanzado!
+                    </span>
+                  )}
+                </div>
+
+                <div className="h-2 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${info.colorClasses.bar}`}
+                    style={{ width: `${info.progressPct}%` }}
+                  />
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-zinc-950/70 p-3 text-center space-y-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    Objetivo exacto para subir
+                  </div>
+                  <div className="font-mono text-2xl font-black text-white">
+                    {info.nextTargetKg} × {info.nextTargetReps}
+                  </div>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Elige estos kg × reps en tu próxima serie o mejóralos para obtener el siguiente rango.
+                  </p>
+                </div>
+
+                {info.estimated1RM > 0 && (
+                  <div className="text-center text-[11px] font-mono text-zinc-400">
+                    1RM estimado actual: <strong className="text-zinc-200">{info.estimated1RM} kg</strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const name = rankSheetInfo.exerciseName;
+                    const muscle = rankSheetInfo.muscleGroup;
+                    setRankSheetInfo(null);
+                    openExerciseProgressModal(name, muscle);
+                  }}
+                  className="rounded-full border border-white/15 bg-white/[0.05] py-2.5 text-xs font-bold text-white hover:bg-white/[0.1] cursor-pointer inline-flex items-center justify-center gap-1.5"
+                >
+                  <TrendingUp className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Ver curva 1RM</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRankSheetInfo(null)}
+                  className="rounded-full bg-white py-2.5 text-xs font-black text-zinc-950 hover:bg-zinc-200 cursor-pointer"
+                >
+                  Entendido
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+        return typeof document !== 'undefined' ? createPortal(sheetNode, document.body) : sheetNode;
       })()}
     </div>
   );

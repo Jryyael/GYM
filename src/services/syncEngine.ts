@@ -9513,6 +9513,7 @@ export async function fetchGymExercisesFromCloud(gymId = 'default'): Promise<{
           muscle_group: String(row.muscle_group || row.muscle || 'Pecho').trim(),
           equipment_type: String(row.equipment_type || 'Máquina').trim(),
           machine_name: String(row.machine_name || row.equipment_name || '').trim(),
+          animation_url: String(row.animation_url || '').trim(),
           notes: String(row.notes || '').trim(),
           is_active: row.is_active !== false,
           sort_order: Number(row.sort_order ?? idx + 1) || idx + 1,
@@ -10654,6 +10655,7 @@ export async function upsertGymExerciseInCloud(exercise: Record<string, any>): P
     muscle_group: String(exercise?.muscle_group || 'Pecho').trim(),
     equipment_type: String(exercise?.equipment_type || 'Máquina').trim(),
     machine_name: String(exercise?.machine_name || '').trim() || null,
+    animation_url: String(exercise?.animation_url || '').trim() || null,
     is_active: exercise?.is_active !== false,
     created_at: exercise?.created_at || new Date().toISOString(),
   };
