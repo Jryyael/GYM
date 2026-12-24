@@ -620,6 +620,26 @@ export function saveMemberProfile(state, payload) {
             : payload.sexo === 'mujer' || payload.sexo === 'hombre'
             ? payload.sexo
             : m.gender || m.sexo || 'hombre',
+        birth_date: (() => {
+          const raw =
+            payload.birth_date !== undefined
+              ? payload.birth_date
+              : payload.fechaNacimiento !== undefined
+              ? payload.fechaNacimiento
+              : m.birth_date ?? m.fechaNacimiento ?? null;
+          const clean = String(raw || '').trim().slice(0, 10);
+          return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : null;
+        })(),
+        fechaNacimiento: (() => {
+          const raw =
+            payload.fechaNacimiento !== undefined
+              ? payload.fechaNacimiento
+              : payload.birth_date !== undefined
+              ? payload.birth_date
+              : m.fechaNacimiento ?? m.birth_date ?? null;
+          const clean = String(raw || '').trim().slice(0, 10);
+          return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : null;
+        })(),
         rutinaSemanal:
           payload.rutinaSemanal === null
             ? undefined
@@ -837,6 +857,14 @@ export function saveMemberProfile(state, payload) {
       : {}),
     sexo: payload.sexo === 'mujer' ? 'mujer' : 'hombre',
     gender: payload.sexo === 'mujer' ? 'mujer' : 'hombre',
+    birth_date: (() => {
+      const clean = String(payload.birth_date || payload.fechaNacimiento || '').trim().slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : null;
+    })(),
+    fechaNacimiento: (() => {
+      const clean = String(payload.fechaNacimiento || payload.birth_date || '').trim().slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : null;
+    })(),
     historialRutinas: [
       {
         mesNumero: 1,

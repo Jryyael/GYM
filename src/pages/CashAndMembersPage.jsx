@@ -1408,6 +1408,63 @@ export default function CashAndMembersPage({
         </section>
       )}
 
+      {/* FILA 2 — Cumpleañeros del día (si existen) */}
+      {(() => {
+        const todayMMDD = getMexicoDateString().slice(5, 10);
+        const birthdayMembersToday = (members || []).filter((m) => {
+          if (!m || m.deleted_at) return false;
+          const rawB = String(m.birth_date || m.fechaNacimiento || '').trim();
+          return /^\d{4}-\d{2}-\d{2}/.test(rawB) && rawB.slice(5, 10) === todayMMDD;
+        });
+        if (birthdayMembersToday.length === 0) return null;
+        const gymLabel = String(gymConfig?.nombreGym || 'J$O').trim() || 'J$O';
+        return (
+          <section className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-white to-rose-50 p-3.5 sm:p-4 shadow-2xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-black text-zinc-900">
+                <span>🎂 Cumpleañeros de hoy ({birthdayMembersToday.length})</span>
+              </div>
+              <span className="text-[11px] font-semibold text-zinc-600">
+                Felicítalos directo por WhatsApp
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {birthdayMembersToday.map((bm) => {
+                const digits = normalizarTelefono(bm.telefono || bm.phone || '');
+                const waDigits = digits.length === 10 ? `52${digits}` : digits;
+                const msg = `🎂 ¡Feliz cumpleaños, ${bm.nombre || 'socio'}! Todo el equipo de ${gymLabel} te desea un gran día, mucha salud y energía para seguir rompiéndola en el gym.`;
+                const waUrl = waDigits
+                  ? `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`
+                  : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                return (
+                  <div
+                    key={`bday-${bm.id}`}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white px-3 py-2 shadow-2xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-zinc-900 truncate">
+                        {bm.nombre || 'Socio'}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 font-mono">
+                        {bm.telefono || bm.phone || 'Sin teléfono'}
+                      </div>
+                    </div>
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-emerald-700 transition"
+                    >
+                      <span>🎂 Felicitar por WhatsApp</span>
+                    </a>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
+
       {/* FILA 2 — En Membresías: Izq Padrón de Socios | Der Atención del Turno */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Columna Izquierda: SOCIOS Y MENSUALIDADES */}
@@ -2094,23 +2151,23 @@ export default function CashAndMembersPage({
                 collectionRadarTab === 'overdue' ? radarOverdueMembers : radarExpiringMembers;
               return (
                 <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-700">
+                  <div className="space-y-2">
+                    <span className="block text-xs font-extrabold uppercase tracking-wider text-zinc-700">
                       Radar de Cobranza
                     </span>
-                    <div className="inline-flex rounded-xl border border-zinc-200 bg-slate-100 p-0.5 gap-0.5">
+                    <div className="grid grid-cols-2 gap-1.5 w-full rounded-xl border border-zinc-200 bg-slate-100 p-1">
                       <button
                         type="button"
                         onClick={() => setCollectionRadarTab('expiring')}
-                        className={`whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
+                        className={`min-w-0 inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-extrabold transition cursor-pointer ${
                           collectionRadarTab === 'expiring'
                             ? 'bg-[#E10600] text-white shadow-xs'
                             : 'text-zinc-600 hover:text-zinc-900'
                         }`}
                       >
-                        <span>Por vencer (≤3d)</span>
+                        <span className="truncate">Por vencer (≤3d)</span>
                         <span
-                          className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
+                          className={`shrink-0 rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
                             collectionRadarTab === 'expiring'
                               ? 'bg-white text-[#E10600]'
                               : 'bg-amber-100 text-amber-800'
@@ -2122,15 +2179,15 @@ export default function CashAndMembersPage({
                       <button
                         type="button"
                         onClick={() => setCollectionRadarTab('overdue')}
-                        className={`whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition cursor-pointer ${
+                        className={`min-w-0 inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-extrabold transition cursor-pointer ${
                           collectionRadarTab === 'overdue'
                             ? 'bg-[#E10600] text-white shadow-xs'
                             : 'text-zinc-600 hover:text-zinc-900'
                         }`}
                       >
-                        <span>Recién vencidos (≤15d)</span>
+                        <span className="truncate">Vencidos (≤15d)</span>
                         <span
-                          className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
+                          className={`shrink-0 rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
                             collectionRadarTab === 'overdue'
                               ? 'bg-white text-[#E10600]'
                               : 'bg-red-100 text-red-700'

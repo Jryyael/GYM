@@ -7779,6 +7779,23 @@ export default function MemberPortalPage({
           </div>
         )}
 
+        {(() => {
+          const rawBirth = String(member?.birth_date || member?.fechaNacimiento || '').trim();
+          const isBirthdayToday =
+            /^\d{4}-\d{2}-\d{2}/.test(rawBirth) &&
+            rawBirth.slice(5, 10) === String(todayISO || '').slice(5, 10);
+          if (!isBirthdayToday) return null;
+          const bdayGymName = String(effectiveGymName || tenantBrandName || 'J$O').trim() || 'J$O';
+          return (
+            <div
+              role="status"
+              className="rounded-2xl border border-amber-400/45 bg-gradient-to-r from-amber-500/15 via-[#181214] to-rose-500/15 px-4 py-3 text-xs font-bold text-amber-100 shadow-sm animate-bh-pop"
+            >
+              🎂 ¡Feliz cumpleaños, {member?.nombre || 'Socio'}! Todo el equipo de {bdayGymName} te desea un gran día.
+            </div>
+          );
+        })()}
+
         <div key={activeTab} className="animate-bh-tab">
         {/* ==================== TAB 1: INICIO ==================== */}
         {activeTab === 'inicio' && (
@@ -9646,9 +9663,6 @@ export default function MemberPortalPage({
                                       </span>
                                     )}
                                   </div>
-                                  {showMachineDetail && (
-                                    <p className="text-[11px] text-zinc-400">{machineDetailLabel}</p>
-                                  )}
                                   {shortInjuryWarning && (
                                     <span className="inline-flex items-center rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 text-[10px] font-bold text-red-300">
                                       {shortInjuryWarning}
@@ -9658,17 +9672,6 @@ export default function MemberPortalPage({
                                     <span className="inline-flex items-center rounded-full border border-amber-500/50 bg-amber-950/60 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
                                       Equipo en mantenimiento
                                     </span>
-                                  )}
-                                  {showCoachNote && (
-                                    <p className="text-[11px] text-zinc-400 leading-relaxed max-w-md">
-                                      {rawNote}
-                                    </p>
-                                  )}
-                                  {isMultiPartSuperset && (
-                                    <p className="text-[11px] font-semibold text-zinc-400">
-                                      {parsedExVs.isTriserie ? 'Triserie' : 'Biserie'} VS ·{' '}
-                                      {supersetLoadParts.map((p, i) => `A${i + 1}: ${p.name}`).join(' · ')}
-                                    </p>
                                   )}
                                 </div>
 
@@ -10094,6 +10097,52 @@ export default function MemberPortalPage({
                       })()}
                     </div>
                   ) : null}
+
+                  {/* Botón discreto en Rutinas: Ya entrené con mi propia rutina (validado con huella/check-in hoy) */}
+                  {(() => {
+                    const hasCheckinToday =
+                      memberLogsToday.length > 0 ||
+                      Boolean(member?.enPiso) ||
+                      Boolean(remoteAttendance?.checkedInDates?.includes(todayISO));
+                    const hasExternalWorkoutToday =
+                      member?.routine?.completedDays?.[todayISO]?.status === 'external';
+                    return (
+                      <div className="pt-1 space-y-1.5 text-center">
+                        {hasExternalWorkoutToday ? (
+                          <div className="w-full rounded-full border border-emerald-500/35 bg-emerald-500/12 py-2.5 px-4 text-xs font-bold text-emerald-200 inline-flex items-center justify-center gap-1.5">
+                            <span>✓ Entrenamiento registrado hoy</span>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isSavingExternalWorkout}
+                            onClick={() => {
+                              if (!hasCheckinToday) {
+                                setExternalWorkoutMsg(
+                                  'Registra tu huella en recepción para poder contar tu racha de hoy.'
+                                );
+                                return;
+                              }
+                              setExternalWorkoutMsg('');
+                              handleLogExternalHomeWorkout();
+                            }}
+                            className="w-full rounded-full border border-white/12 bg-white/[0.03] py-2.5 px-4 text-xs font-semibold text-zinc-300 hover:bg-white/[0.07] hover:text-white disabled:opacity-50 transition cursor-pointer inline-flex items-center justify-center gap-1.5"
+                          >
+                            <span>
+                              {isSavingExternalWorkout
+                                ? 'Guardando entrenamiento...'
+                                : '✓ Ya entrené con mi propia rutina'}
+                            </span>
+                          </button>
+                        )}
+                        {externalWorkoutMsg && (
+                          <p className="text-[11px] font-semibold text-amber-200">
+                            {externalWorkoutMsg}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* CTA compacto al final de la rutina para pedir rutina personalizada o cambio */}

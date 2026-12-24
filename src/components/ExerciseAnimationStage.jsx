@@ -10,7 +10,9 @@ function resolveMuscleHighlightFlags(muscleGroup = '', exerciseName = '') {
   const isBack = /espalda|dorsal|back|remo|jalon|dominada|lumbar|trapecio|jale/.test(raw);
   const isShoulder = /hombro|deltoid|shoulder|elevaciones laterales|press militar|face pull/.test(raw);
   const isBiceps = /bicep|curl/.test(raw);
-  const isTriceps = /tricep|fondo|copa|rompecraneos|extension/.test(raw);
+  const isLegContext = /pierna|cuadricep|femoral|gluteo|rodilla|cadera|pantorrilla|gemelo/.test(raw);
+  const isTriceps =
+    /tricep|fondo|copa|rompecraneos/.test(raw) || (/extension/.test(raw) && !isLegContext);
   const isQuads = /cuadricep|sentadilla|prensa|extension de pierna|zancada|bulgara|quad/.test(raw);
   const isPosteriorLeg = /femoral|isquio|gluteo|hip thrust|peso muerto|pantorrilla|gemelo|abductor/.test(raw);
   const isGenericLeg = /pierna|leg|lower/.test(raw) && !isQuads && !isPosteriorLeg;
@@ -63,7 +65,7 @@ export default function ExerciseAnimationStage({
   if (cleanUrl) {
     return (
       <div
-        className={`relative w-full h-44 rounded-2xl border border-white/[0.08] bg-[#07070A] overflow-hidden flex items-center justify-center ${className}`}
+        className={`relative w-full h-32 sm:h-36 rounded-2xl border border-white/[0.08] bg-[#07070A] overflow-hidden flex items-center justify-center ${className}`}
       >
         {isVideo ? (
           <video
@@ -72,13 +74,13 @@ export default function ExerciseAnimationStage({
             loop
             muted
             playsInline
-            className="h-44 w-full object-contain"
+            className="h-32 sm:h-36 w-full object-contain"
           />
         ) : (
           <img
             src={cleanUrl}
             alt={exTitle}
-            className="h-44 w-full object-contain"
+            className="h-32 sm:h-36 w-full object-contain"
             loading="lazy"
           />
         )}
@@ -93,7 +95,7 @@ export default function ExerciseAnimationStage({
 
   return (
     <div
-      className={`relative w-full h-44 rounded-2xl border border-white/[0.08] bg-[#07070A] overflow-hidden flex items-center justify-center ${className}`}
+      className={`relative w-full h-32 sm:h-36 rounded-2xl border border-white/[0.08] bg-[#07070A] overflow-hidden flex items-center justify-center ${className}`}
     >
       {/* Resplandor sutil ambiental */}
       <div
@@ -115,7 +117,7 @@ export default function ExerciseAnimationStage({
 
       <svg
         viewBox="0 0 260 176"
-        className="h-40 w-auto select-none"
+        className="h-28 sm:h-32 w-auto select-none"
         role="img"
         aria-label={`Mapa muscular: ${muscleGroup || exTitle}`}
       >

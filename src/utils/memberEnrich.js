@@ -593,11 +593,7 @@ export function enrichMember(member, now = new Date()) {
   const rutinasAgrupadas = groupRoutineHistory(member, mesesEnGym);
   const explicitAdeudo = Number(member.adeudoMXN);
   const adeudoMXN =
-    Number.isFinite(explicitAdeudo) && explicitAdeudo > 0
-      ? explicitAdeudo
-      : estadoVencimiento === 'vencido'
-      ? Number(member.montoHabitualMXN) || 750
-      : 0;
+    Number.isFinite(explicitAdeudo) && explicitAdeudo > 0 ? explicitAdeudo : 0;
   const adeudoEtiqueta =
     adeudoMXN > 0 ? `$${adeudoMXN} MXN pendiente` : 'Al día ($0)';
 
