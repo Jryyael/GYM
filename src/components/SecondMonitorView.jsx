@@ -30,6 +30,8 @@ import {
   JSO_CHECKIN_CHANNEL_NAME,
   LAST_CHECKIN_STORAGE_KEY,
   isNativeWebView2,
+  openBridgeGate,
+  openBridgeTurnstile,
   subscribeBridgeEvents,
 } from '../services/hardwareBridge.js';
 
@@ -752,10 +754,10 @@ export default function SecondMonitorView({
     [state?.gymConfig?.monitor2Config]
   );
 
-  // Auto-clear welcome display back to standby after 5 seconds (or configured timeout)
+  // Auto-clear welcome display back to standby after 2 minutes (or configured timeout)
   const displayTimestamp = state?.lastCheckinDisplay?.timestamp;
   useEffect(() => {
-    const clearSecs = Number(m2.autoLimpiarSegundos) > 0 ? Number(m2.autoLimpiarSegundos) : 5;
+    const clearSecs = Number(m2.autoLimpiarSegundos) > 0 ? Number(m2.autoLimpiarSegundos) : 120;
     if (!displayTimestamp) return undefined;
     const timeoutId = setTimeout(() => {
       setState((prev) => ({
@@ -770,29 +772,50 @@ export default function SecondMonitorView({
     if (doorBusy) return;
     setDoorBusy(true);
     setDoorFeedback('');
-    const port = state?.gymConfig?.turnstileUsb?.puerto || 'COM18';
+    const port = state?.gymConfig?.turnstileUsb?.puerto || 'AUTO';
     const secs = Number(state?.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
     const baud = Number(state?.gymConfig?.turnstileUsb?.baudRate) || 9600;
+    const pulseMs = Math.max(350, secs * 1000);
     try {
-      const res = await backendSync.openTurnstile(
-        'manual',
-        'Apertura desde 2do Monitor',
-        secs,
+      const bridgeRes = await openBridgeTurnstile({
         port,
-        baud
-      );
-      if (res?.ok) {
-        setDoorFeedback(`Pulso enviado (${res.puertoUsb || port} · ${secs}s)`);
-      } else {
-        onOpenTurnstile?.();
-        setDoorFeedback(`Puerta abierta (${port})`);
+        baudRate: baud,
+        pulseMs,
+        reason: 'second_monitor_manual',
+      });
+      if (bridgeRes?.ok) {
+        setDoorFeedback(`Puerta abierta (${bridgeRes.port || port} · ${secs}s) ✓`);
+        return;
       }
+      const gateRes = await openBridgeGate({
+        port,
+        baudRate: baud,
+        pulseMs,
+        reason: 'second_monitor_manual',
+      });
+      if (gateRes?.ok) {
+        setDoorFeedback(`Puerta abierta (${gateRes.port || port} · ${secs}s) ✓`);
+        return;
+      }
+      const res = await backendSync
+        .openTurnstile('manual', 'Apertura desde 2do Monitor', secs, port, baud)
+        .catch(() => null);
+      if (res?.ok) {
+        setDoorFeedback(`Pulso enviado (${res.puertoUsb || port} · ${secs}s) ✓`);
+        return;
+      }
+      onOpenTurnstile?.();
+      setDoorFeedback(
+        bridgeRes?.unreachable || gateRes?.unreachable
+          ? 'Puente desconectado · Abre la app de recepción en Windows'
+          : bridgeRes?.error || gateRes?.error || `No se pudo abrir puerta (${port})`
+      );
     } catch {
       onOpenTurnstile?.();
-      setDoorFeedback(`Pulso local activado (${port})`);
+      setDoorFeedback('Puente desconectado · Abre la app de recepción en Windows');
     } finally {
       setDoorBusy(false);
-      setTimeout(() => setDoorFeedback(''), 3000);
+      setTimeout(() => setDoorFeedback(''), 3500);
     }
   };
 

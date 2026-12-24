@@ -1311,6 +1311,67 @@ export async function saveMemberBiometricsToCloud({
   }
 }
 
+export async function saveMemberCustomTemplatesInCloud({
+  memberId,
+  gymId = 'default',
+  existingRoutine = null,
+  customTemplates = [],
+}: {
+  memberId: string;
+  gymId?: string;
+  existingRoutine?: Record<string, any> | null;
+  customTemplates: Record<string, any>[];
+}): Promise<{ ok: boolean; routine: Record<string, any>; message?: string }> {
+  const nowIso = new Date().toISOString();
+  const baseRoutine =
+    existingRoutine && typeof existingRoutine === 'object' ? { ...existingRoutine } : {};
+  const nextRoutine = {
+    ...baseRoutine,
+    customTemplates: Array.isArray(customTemplates) ? customTemplates : [],
+  };
+
+  const client = getSupabaseClient();
+  if (!client || !memberId) {
+    return {
+      ok: false,
+      routine: nextRoutine,
+      message: 'Guardado localmente (Supabase sin conexión).',
+    };
+  }
+
+  try {
+    const effectiveGymId = resolveCloudGymFilterId(gymId);
+    const { error } = await client
+      .from('members')
+      .update({
+        routine: nextRoutine,
+        updated_at: nowIso,
+      })
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId);
+
+    if (error) {
+      return {
+        ok: false,
+        routine: nextRoutine,
+        message: error.message,
+      };
+    }
+
+    return {
+      ok: true,
+      routine: nextRoutine,
+      message: 'Plantillas guardadas en la nube ✓',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      routine: nextRoutine,
+      message: err instanceof Error ? err.message : 'Error guardando plantillas.',
+    };
+  }
+}
+
 /**
  * Marca la rutina diaria de hoy como completada en `public.members` (`routine` + `updated_at`).
  */

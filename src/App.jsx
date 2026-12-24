@@ -5609,6 +5609,15 @@ export default function App() {
                 ? () => {
                     const secs = Number(gymState.gymConfig?.turnstileUsb?.ventanaSegundos) || 5;
                     const port = gymState.gymConfig?.turnstileUsb?.puerto || 'AUTO';
+                    openBridgeGate({
+                      port,
+                      pulseMs: Math.max(350, secs * 1000),
+                      reason: 'second_monitor_manual',
+                    }).catch(() => {});
+                    triggerTurnstileOpen(
+                      'Apertura rápida desde 2do Monitor',
+                      gymState.gymConfig?.hardwareConfig?.accessHardware
+                    ).catch(() => {});
                     if (backendOnline) {
                       backendSync.openTurnstile('manual', 'Apertura rápida desde 2do Monitor', secs, port);
                     }
