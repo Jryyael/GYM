@@ -352,12 +352,12 @@ export default function ExerciseAnimationStage({
             </span>
           )}
           {resolvedEquipment && (
-            <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300 truncate max-w-[140px]">
+            <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300">
               {resolvedEquipment}
             </span>
           )}
         </div>
-        <p className="text-xs font-medium text-zinc-300 leading-relaxed line-clamp-2">
+        <p className="text-xs font-medium text-zinc-300 leading-relaxed whitespace-normal">
           {quickCue}
         </p>
       </div>

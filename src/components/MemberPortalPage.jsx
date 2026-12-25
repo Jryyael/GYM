@@ -140,6 +140,12 @@ import {
 import StreakRouletteWidget from './StreakRouletteWidget';
 import CoachWarmupBanner from './CoachWarmupBanner';
 import ExerciseAnimationStage from './ExerciseAnimationStage';
+import {
+  WEEKLY_PLANS_CATALOG,
+  buildWeeklyPlanApplicationPayload,
+  normalizeExerciseText,
+  resolveExerciseWithAliases,
+} from '../data/weeklyPlansCatalog';
 import { MUSCLE_RANK_ZONES } from './MuscleRankBodyMap';
 import { EXERCISE_RANK_TIERS, computeExerciseRank } from '../utils/exerciseRanks';
 import {
@@ -383,54 +389,12 @@ function computeMemberMuscleRankOverview(exerciseLoadSummary = {}, remoteExercis
 
 function buildReadyGymTemplates(catalog = []) {
   const pool = Array.isArray(catalog) ? catalog.filter((ex) => ex && (ex.name || ex.nombre)) : [];
-  const norm = (s = '') =>
-    String(s || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
 
   const pickBySpecs = (specs = [], prefix = 'rt') => {
     const used = new Set();
-    const out = [];
-    specs.forEach((spec, idx) => {
-      const rx = spec.match;
-      const found = pool.find((ex) => {
-        const nm = ex.name || ex.nombre || '';
-        const key = norm(nm);
-        if (!nm || used.has(key)) return false;
-        const hay = `${norm(ex.muscle_group || ex.zonaMuscular || '')} ${key}`;
-        return rx.test(hay);
-      });
-      if (found) {
-        const nm = found.name || found.nombre;
-        used.add(norm(nm));
-        out.push({
-          uid: `${prefix}-${idx}-${found.id || idx}`,
-          id: found.id || undefined,
-          name: nm,
-          ejercicio: nm,
-          muscle_group: found.muscle_group || found.zonaMuscular || spec.muscle,
-          equipment_type: found.equipment_type || 'Máquina',
-          animation_url: found.animation_url || '',
-          series: spec.series || 4,
-          reps: spec.reps || '10–12 reps',
-          descansoSeg: spec.rest || 90,
-        });
-      } else {
-        out.push({
-          uid: `${prefix}-fb-${idx}`,
-          name: spec.fallback,
-          ejercicio: spec.fallback,
-          muscle_group: spec.muscle,
-          equipment_type: spec.equip || 'Gimnasio',
-          animation_url: '',
-          series: spec.series || 4,
-          reps: spec.reps || '10–12 reps',
-          descansoSeg: spec.rest || 90,
-        });
-      }
-    });
-    return out;
+    return specs.map((spec, idx) =>
+      resolveExerciseWithAliases(spec, pool, used, prefix, idx)
+    );
   };
 
   return [
@@ -2095,7 +2059,11 @@ export default function MemberPortalPage({
   const [useCustomWeek, setUseCustomWeek] = useState(false);
   const [editingWeekDayKey, setEditingWeekDayKey] = useState(null);
   const [showWeekTemplatePicker, setShowWeekTemplatePicker] = useState(false);
-  const [plantillasCatalogTab, setPlantillasCatalogTab] = useState('mis');
+  const [plantillasCatalogTab, setPlantillasCatalogTab] = useState('planes');
+  const [plantillasSearchQuery, setPlantillasSearchQuery] = useState('');
+  const [plantillasDaysFilter, setPlantillasDaysFilter] = useState('todos');
+  const [plantillasFocusFilter, setPlantillasFocusFilter] = useState('todos');
+  const [expandedWeeklyPlanId, setExpandedWeeklyPlanId] = useState(null);
   const [assignMenuTplId, setAssignMenuTplId] = useState(null);
   const [plantillasToastMsg, setPlantillasToastMsg] = useState('');
   const [todayOverrideWorkout, setTodayOverrideWorkout] = useState(null);
@@ -6068,14 +6036,72 @@ export default function MemberPortalPage({
           ...(customWeekSchedule || {}),
           [assignDayKey]: nextItem.id,
         };
+        setActiveCustomTemplateId('');
+        applyTodayOverrideWorkout(null);
         await persistRoutinePreferences({
           nextTemplates: nextList,
           nextSchedule: nextSched,
+          nextUseCustomWeek: true,
         });
       } else {
         await persistCustomTemplates(nextList);
       }
       setTemplateModalState(null);
+    } finally {
+      setIsSavingTemplate(false);
+    }
+  };
+
+  const handleUseTemplateToday = (tplTarget) => {
+    if (!tplTarget) return;
+    const exList = Array.isArray(tplTarget.exercises) ? tplTarget.exercises : [];
+    setOwnRoutineMode(false);
+    setActiveCustomTemplateId('');
+    setActiveExerciseIdx(0);
+    setActiveSupersetPartIdx(0);
+    setShowAllPreviewExercises(true);
+    applyTodayOverrideWorkout({
+      kind: 'template',
+      sourceId: tplTarget.templateId || tplTarget.id,
+      dayKey: tplTarget.dayKey || `tpl-${tplTarget.templateId || tplTarget.id}`,
+      label: tplTarget.title || tplTarget.name || 'Entreno de hoy',
+      focusLabel: tplTarget.title || tplTarget.name || 'Entreno de hoy',
+      isCustomTemplate: true,
+      exercises: exList,
+    });
+    setActiveTab('rutinas');
+    setRoutineSubTab('entrenar');
+    setWorkoutViewState('preview');
+  };
+
+  const handleApplyWeeklyPlan = async (plan) => {
+    if (!plan || isSavingTemplate) return;
+    setIsSavingTemplate(true);
+    try {
+      const catalog =
+        Array.isArray(remoteExercises) && remoteExercises.length > 0
+          ? remoteExercises
+          : machinesList;
+      const { nextTemplates, nextSchedule } = buildWeeklyPlanApplicationPayload(
+        plan,
+        catalog,
+        customTemplates
+      );
+      setActiveCustomTemplateId('');
+      applyTodayOverrideWorkout(null);
+      setActiveExerciseIdx(0);
+      setActiveSupersetPartIdx(0);
+      setEditingWeekDayKey(realTodayKey || 'lun');
+      setWorkoutViewState('preview');
+      await persistRoutinePreferences({
+        nextTemplates,
+        nextSchedule,
+        nextUseCustomWeek: true,
+      });
+      setPlantillasToastMsg(
+        `✓ Plan "${plan.title}" (${plan.daysPerWeek}d) aplicado a Mi Semana y activo en Entrenar`
+      );
+      setTimeout(() => setPlantillasToastMsg(''), 4500);
     } finally {
       setIsSavingTemplate(false);
     }
@@ -6432,8 +6458,13 @@ export default function MemberPortalPage({
   const isFloatingWorkoutBarVisible = Boolean(
     activeWorkoutContext && !isFocusWorkoutMode
   );
+  const isRestBarVisible = Boolean(
+    restTimerEndTs !== null && activeTimerState?.mode !== 'warmup'
+  );
   const routineBottomPadClass = isFocusWorkoutMode
-    ? 'pb-36'
+    ? isRestBarVisible
+      ? 'pb-44'
+      : 'pb-36'
     : isFloatingWorkoutBarVisible
     ? 'pb-48'
     : 'pb-32';
@@ -9719,10 +9750,7 @@ export default function MemberPortalPage({
                       'bg-gradient-to-r from-rose-500 to-orange-400',
                       'bg-gradient-to-r from-amber-400 to-yellow-300',
                     ];
-                    const visiblePreviewExercises =
-                      activeExercises.length > 3 && !showAllPreviewExercises
-                        ? activeExercises.slice(0, 3)
-                        : activeExercises;
+                    const visiblePreviewExercises = activeExercises;
 
                     return (
                       <div className="space-y-4">
@@ -10093,7 +10121,7 @@ export default function MemberPortalPage({
                           </div>
                         ) : (
                           <div className="space-y-2">
-                            {/* Lista en tarjetas compactas .bh-glass rounded-2xl con numeración .bh-tabular */}
+                            {/* Lista completa en tarjetas compactas .bh-glass rounded-2xl */}
                             <div className="space-y-2">
                               {visiblePreviewExercises.map((ex, idx) => {
                                 const exName =
@@ -10151,25 +10179,6 @@ export default function MemberPortalPage({
                                 );
                               })}
                             </div>
-
-                            {activeExercises.length > 3 && (
-                              <button
-                                type="button"
-                                onClick={() => setShowAllPreviewExercises((prev) => !prev)}
-                                className="w-full py-1.5 text-center text-xs font-semibold text-zinc-400 hover:text-white bh-press inline-flex items-center justify-center gap-1 cursor-pointer"
-                              >
-                                <span>
-                                  {showAllPreviewExercises
-                                    ? 'Ver menos ejercicios'
-                                    : `Ver todos los ejercicios (${activeExercises.length})`}
-                                </span>
-                                <ChevronDown
-                                  className={`h-3.5 w-3.5 transition-transform ${
-                                    showAllPreviewExercises ? 'rotate-180' : ''
-                                  }`}
-                                />
-                              </button>
-                            )}
                           </div>
                         )}
                       </div>
@@ -10381,14 +10390,6 @@ export default function MemberPortalPage({
                                 <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400 bh-tabular">
                                   Ejercicio {safeIdx + 1} de {activeExercises.length}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setShowAllExercisesList((prev) => !prev)}
-                                  className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-white/[0.09] bh-press cursor-pointer"
-                                >
-                                  <List className="h-3 w-3" />
-                                  <span>{showAllExercisesList ? 'Carrusel' : 'Ver lista'}</span>
-                                </button>
                               </div>
 
                               {showAllExercisesList ? (
@@ -10637,7 +10638,7 @@ export default function MemberPortalPage({
                               </div>
 
                               {/* D. Tabla de series de alto contraste (.bh-tabular) */}
-                              <div className="space-y-2 pt-1">
+                              <div className={`space-y-2 pt-1 ${isRestBarVisible ? 'pb-44' : ''}`}>
                                 <div className="grid grid-cols-[44px_1fr_72px_14px_66px_40px] items-center gap-1.5 px-2 bh-kicker text-zinc-500 text-center">
                                   <span>SERIE</span>
                                   <span>PREVIA</span>
@@ -11324,7 +11325,16 @@ export default function MemberPortalPage({
                       ...(customWeekSchedule || {}),
                       [summaryDayMeta.key]: val,
                     };
-                    persistRoutinePreferences({ nextSchedule: nextSched });
+                    setActiveCustomTemplateId('');
+                    applyTodayOverrideWorkout(null);
+                    persistRoutinePreferences({
+                      nextSchedule: nextSched,
+                      nextUseCustomWeek: true,
+                    });
+                    setPlantillasToastMsg(
+                      `✓ ${summaryDayMeta.label} actualizado y Mi Semana activa en Entrenar`
+                    );
+                    setTimeout(() => setPlantillasToastMsg(''), 3000);
                   };
 
                   const openCreateOrEditDayExercises = () => {
@@ -11455,7 +11465,7 @@ export default function MemberPortalPage({
                               selectWeekOption('rest');
                               setShowWeekTemplatePicker(false);
                             }}
-                            className={`rounded-2xl border p-3 text-left transition active:scale-95 cursor-pointer flex flex-col justify-between gap-1.5 ${
+                            className={`col-span-2 rounded-2xl border p-3 text-left transition active:scale-95 cursor-pointer flex items-center justify-between gap-2 ${
                               !summaryAssignedId || summaryAssignedId === 'rest'
                                 ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
                                 : 'border-white/10 bg-[#101016] text-zinc-300 hover:border-white/25'
@@ -11598,38 +11608,101 @@ export default function MemberPortalPage({
                   );
                 })()}
 
-                {/* BLOQUE B: MIS RUTINAS vs BIBLIOTECA DEL GYM */}
+                {/* BLOQUE B: PLANES SEMANALES / MIS RUTINAS / BIBLIOTECA */}
+                {(() => {
+                  const qPlantNorm = normalizeExerciseText(plantillasSearchQuery);
+                  const matchesFocusFilter = (itemFocus = '', itemText = '') => {
+                    if (plantillasFocusFilter === 'todos') return true;
+                    if (itemFocus) {
+                      if (plantillasFocusFilter === 'tren_superior') {
+                        return itemFocus === 'tren_superior' || itemFocus === 'estetica';
+                      }
+                      return itemFocus === plantillasFocusFilter;
+                    }
+                    const hay = normalizeExerciseText(itemText);
+                    if (plantillasFocusFilter === 'gluteo_pierna') {
+                      return /glute|femoral|pierna|cuadricep/.test(hay);
+                    }
+                    if (plantillasFocusFilter === 'tren_superior') {
+                      return /pecho|espalda|hombro|torso|empuje|traccion|bicep|tricep|upper/.test(hay);
+                    }
+                    if (plantillasFocusFilter === 'full_body') {
+                      return /full body|express|cuerpo completo/.test(hay);
+                    }
+                    if (plantillasFocusFilter === 'hipertrofia') {
+                      return /hipertrofia|push|pull|torso|empuje|traccion|fuerza/.test(hay);
+                    }
+                    return true;
+                  };
+
+                  const filteredWeeklyPlans = WEEKLY_PLANS_CATALOG.filter((plan) => {
+                    if (
+                      plantillasDaysFilter !== 'todos' &&
+                      String(plan.daysPerWeek) !== String(plantillasDaysFilter)
+                    ) {
+                      return false;
+                    }
+                    if (!matchesFocusFilter(plan.focus, `${plan.title} ${plan.subtitle}`)) {
+                      return false;
+                    }
+                    if (!qPlantNorm) return true;
+                    const dayNames = CUSTOM_WEEK_DAYS.map((wd) => plan.schedule?.[wd.key]?.name || '').join(' ');
+                    const hay = normalizeExerciseText(
+                      `${plan.title} ${plan.subtitle} ${plan.focusLabel} ${plan.daysPerWeek} dias ${plan.level} ${dayNames}`
+                    );
+                    return hay.includes(qPlantNorm);
+                  });
+
+                  const filteredCustomTemplates = customTemplates.filter((tpl) => {
+                    const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
+                    const textAll = `${tpl?.name || ''} ${exList
+                      .map((e) => `${e?.name || e?.ejercicio || ''} ${e?.muscle_group || ''}`)
+                      .join(' ')}`;
+                    if (!matchesFocusFilter('', textAll)) return false;
+                    if (!qPlantNorm) return true;
+                    return normalizeExerciseText(textAll).includes(qPlantNorm);
+                  });
+
+                  const filteredReadyTemplates = readyGymTemplates.filter((tpl) => {
+                    const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
+                    const textAll = `${tpl?.name || ''} ${tpl?.subtitle || ''} ${exList
+                      .map((e) => `${e?.name || e?.ejercicio || ''} ${e?.muscle_group || ''}`)
+                      .join(' ')}`;
+                    if (!matchesFocusFilter('', textAll)) return false;
+                    if (!qPlantNorm) return true;
+                    return normalizeExerciseText(textAll).includes(qPlantNorm);
+                  });
+
+                  const catalogForPlans =
+                    Array.isArray(remoteExercises) && remoteExercises.length > 0
+                      ? remoteExercises
+                      : machinesList;
+
+                  return (
                 <div className="space-y-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="relative grid grid-cols-2 flex-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1">
-                      <div
-                        aria-hidden="true"
-                        className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-xl bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
-                          plantillasCatalogTab === 'biblioteca' ? 'translate-x-full' : 'translate-x-0'
-                        }`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setPlantillasCatalogTab('mis')}
-                        className={`relative z-10 rounded-xl py-1.5 px-2 text-xs transition-colors bh-press cursor-pointer truncate ${
-                          plantillasCatalogTab === 'mis'
-                            ? 'text-zinc-950 font-black'
-                            : 'text-zinc-400 hover:text-white font-semibold'
-                        }`}
-                      >
-                        Mis Rutinas ({customTemplates.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPlantillasCatalogTab('biblioteca')}
-                        className={`relative z-10 rounded-xl py-1.5 px-2 text-xs transition-colors bh-press cursor-pointer truncate ${
-                          plantillasCatalogTab === 'biblioteca'
-                            ? 'text-zinc-950 font-black'
-                            : 'text-zinc-400 hover:text-white font-semibold'
-                        }`}
-                      >
-                        Biblioteca ({readyGymTemplates.length})
-                      </button>
+                    <div className="grid grid-cols-3 flex-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1 gap-1">
+                      {[
+                        { id: 'planes', label: `Planes (${WEEKLY_PLANS_CATALOG.length})` },
+                        { id: 'mis', label: `Mis (${customTemplates.length})` },
+                        { id: 'biblioteca', label: `Sesiones (${readyGymTemplates.length})` },
+                      ].map((tabItem) => {
+                        const isTabActive = plantillasCatalogTab === tabItem.id;
+                        return (
+                          <button
+                            key={tabItem.id}
+                            type="button"
+                            onClick={() => setPlantillasCatalogTab(tabItem.id)}
+                            className={`rounded-xl py-1.5 px-1.5 text-[11px] transition-all bh-press cursor-pointer truncate ${
+                              isTabActive
+                                ? 'bg-white text-zinc-950 font-black shadow-sm'
+                                : 'text-zinc-400 hover:text-white font-semibold'
+                            }`}
+                          >
+                            {tabItem.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <button
@@ -11644,38 +11717,282 @@ export default function MemberPortalPage({
                           exercises: [],
                         })
                       }
-                      className="shrink-0 inline-flex items-center gap-1 rounded-2xl bg-white text-black hover:bg-zinc-200 px-3.5 py-2 text-xs font-bold bh-press cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.16)]"
+                      className="shrink-0 inline-flex items-center gap-1 rounded-2xl bg-white text-black hover:bg-zinc-200 px-3 py-2 text-xs font-bold bh-press cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.16)]"
                     >
                       <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
                       <span>Crear</span>
                     </button>
                   </div>
 
+                  {/* Buscador + Filtros por Días y Enfoque */}
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <Search className="h-4 w-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={plantillasSearchQuery}
+                        onChange={(e) => setPlantillasSearchQuery(e.target.value)}
+                        placeholder="Buscar plan o ejercicio (ej. glúteo, torso, push...)"
+                        className="w-full rounded-2xl border border-white/10 bg-white/[0.04] pl-10 pr-8 py-2.5 text-xs font-medium text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
+                      />
+                      {plantillasSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setPlantillasSearchQuery('')}
+                          aria-label="Limpiar búsqueda"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {plantillasCatalogTab === 'planes' && (
+                      <div
+                        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                        className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
+                      >
+                        {[
+                          { id: 'todos', label: 'Todos los días' },
+                          { id: '3', label: '3d' },
+                          { id: '4', label: '4d' },
+                          { id: '5', label: '5d' },
+                          { id: '6', label: '6d' },
+                        ].map((chip) => {
+                          const activeChip = plantillasDaysFilter === chip.id;
+                          return (
+                            <button
+                              key={`df-${chip.id}`}
+                              type="button"
+                              onClick={() => setPlantillasDaysFilter(chip.id)}
+                              className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition bh-press cursor-pointer ${
+                                activeChip
+                                  ? 'border-white bg-white text-black'
+                                  : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
+                              }`}
+                            >
+                              {chip.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div
+                      style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                      className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
+                    >
+                      {[
+                        { id: 'todos', label: 'Todos' },
+                        { id: 'gluteo_pierna', label: 'Mujer / Glúteo' },
+                        { id: 'tren_superior', label: 'Tren Superior' },
+                        { id: 'full_body', label: 'Full Body' },
+                        { id: 'hipertrofia', label: 'Hipertrofia' },
+                      ].map((chip) => {
+                        const activeChip = plantillasFocusFilter === chip.id;
+                        return (
+                          <button
+                            key={`ff-${chip.id}`}
+                            type="button"
+                            onClick={() => setPlantillasFocusFilter(chip.id)}
+                            className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition bh-press cursor-pointer ${
+                              activeChip
+                                ? 'bh-cta-skin border-white/25 text-white'
+                                : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
+                            }`}
+                          >
+                            {chip.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {plantillasToastMsg && (
                     <div
                       role="status"
-                      className="rounded-2xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 text-center animate-bh-pop"
+                      className="rounded-2xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-bold text-emerald-200 text-center animate-bh-pop"
                     >
                       {plantillasToastMsg}
                     </div>
                   )}
 
-                  {plantillasCatalogTab === 'mis' ? (
-                    customTemplates.length === 0 ? (
+                  {plantillasCatalogTab === 'planes' ? (
+                    filteredWeeklyPlans.length === 0 ? (
+                      <div className="bh-glass rounded-[24px] p-6 text-center space-y-2.5">
+                        <div className="text-sm font-black text-white">
+                          Sin planes que coincidan
+                        </div>
+                        <p className="text-xs text-zinc-400">
+                          Prueba cambiando el filtro de días o enfoque, o crea tu propio plan día por día en Mi Semana.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPlantillasSearchQuery('');
+                            setPlantillasDaysFilter('todos');
+                            setPlantillasFocusFilter('todos');
+                          }}
+                          className="rounded-full border border-white/15 bg-white/[0.06] px-4 py-1.5 text-xs font-bold text-white hover:bg-white/[0.12] cursor-pointer"
+                        >
+                          Limpiar filtros
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {filteredWeeklyPlans.map((plan) => {
+                          const isExpanded = expandedWeeklyPlanId === plan.id;
+                          const isCurrentlyApplied = CUSTOM_WEEK_DAYS.some((wd) =>
+                            String(customWeekSchedule?.[wd.key] || '').startsWith(`wp-${plan.id}-`)
+                          );
+                          const activeDaysCount = CUSTOM_WEEK_DAYS.filter(
+                            (wd) => Boolean(plan.schedule?.[wd.key])
+                          ).length;
+
+                          return (
+                            <div
+                              key={plan.id}
+                              className={`bh-glass rounded-[24px] p-4 space-y-3 ${
+                                isCurrentlyApplied ? 'border-emerald-500/40' : ''
+                              }`}
+                            >
+                              <div className="space-y-1.5">
+                                <div className="flex items-start justify-between gap-2">
+                                  <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
+                                    {plan.title}
+                                  </h3>
+                                  {isCurrentlyApplied && (
+                                    <span className="shrink-0 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black text-emerald-300">
+                                      ✓ Activo
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-zinc-400 leading-relaxed">
+                                  {plan.subtitle}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                  <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200 bh-tabular">
+                                    {activeDaysCount} días / semana
+                                  </span>
+                                  <span className="rounded-full border border-[var(--bh-accent)]/35 bg-[rgba(var(--bh-accent-rgb),0.12)] px-2.5 py-0.5 text-[10px] font-bold text-red-200">
+                                    {plan.focusLabel}
+                                  </span>
+                                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300 capitalize">
+                                    {plan.level}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Mini tira visual L-D */}
+                              <div className="grid grid-cols-7 gap-1">
+                                {CUSTOM_WEEK_DAYS.map((wd) => {
+                                  const hasDay = Boolean(plan.schedule?.[wd.key]);
+                                  return (
+                                    <div
+                                      key={`${plan.id}-${wd.key}`}
+                                      className={`rounded-xl border py-1.5 text-center text-[10px] font-bold ${
+                                        hasDay
+                                          ? 'border-white/15 bg-white/[0.07] text-white'
+                                          : 'border-white/[0.04] bg-white/[0.01] text-zinc-600'
+                                      }`}
+                                    >
+                                      {wd.pill}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              {isExpanded && (
+                                <div className="rounded-2xl border border-white/10 bg-[#07070A] p-3 space-y-2 animate-bh-pop">
+                                  {CUSTOM_WEEK_DAYS.map((wd) => {
+                                    const dayObj = plan.schedule?.[wd.key];
+                                    const resolvedCount = Array.isArray(dayObj?.exercises)
+                                      ? dayObj.exercises.length
+                                      : 0;
+                                    const samplePreview = Array.isArray(dayObj?.exercises)
+                                      ? dayObj.exercises
+                                          .map((sp, i) =>
+                                            resolveExerciseWithAliases(sp, catalogForPlans, null, `${plan.id}-${wd.key}`, i).name
+                                          )
+                                          .slice(0, 3)
+                                          .join(' · ')
+                                      : '';
+                                    return (
+                                      <div
+                                        key={`${plan.id}-det-${wd.key}`}
+                                        className="flex items-start justify-between gap-2 text-xs border-b border-white/[0.05] pb-1.5 last:border-b-0 last:pb-0"
+                                      >
+                                        <span className="w-10 shrink-0 font-black text-zinc-400">
+                                          {wd.pill}
+                                        </span>
+                                        {dayObj ? (
+                                          <div className="min-w-0 flex-1">
+                                            <div className="font-bold text-white">
+                                              {dayObj.name}{' '}
+                                              <span className="text-[10px] text-zinc-400 font-semibold bh-tabular">
+                                                ({resolvedCount} ej.)
+                                              </span>
+                                            </div>
+                                            <div className="text-[10px] text-zinc-400 truncate">
+                                              {samplePreview}
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <span className="flex-1 text-zinc-500">Descanso</span>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              <div className="grid grid-cols-[1fr_auto] gap-2 pt-0.5">
+                                <button
+                                  type="button"
+                                  disabled={isSavingTemplate}
+                                  onClick={() => handleApplyWeeklyPlan(plan)}
+                                  className="bh-cta-skin bh-press rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Check className="h-3.5 w-3.5 shrink-0" />
+                                  <span>
+                                    {isSavingTemplate ? 'Aplicando...' : 'Aplicar Plan Semanal'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedWeeklyPlanId((prev) =>
+                                      prev === plan.id ? null : plan.id
+                                    )
+                                  }
+                                  className="rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2.5 text-xs font-bold text-zinc-200 bh-press cursor-pointer"
+                                >
+                                  {isExpanded ? 'Ocultar' : 'Ver días'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )
+                  ) : plantillasCatalogTab === 'mis' ? (
+                    filteredCustomTemplates.length === 0 ? (
                       <div className="bh-glass rounded-[24px] p-6 text-center space-y-3">
                         <div className="h-10 w-10 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center text-zinc-300">
                           <Layers className="h-4 w-4" />
                         </div>
                         <div className="text-sm font-black text-white">
-                          Aún no tienes rutinas propias
+                          {customTemplates.length === 0
+                            ? 'Aún no tienes rutinas propias'
+                            : 'Sin rutinas propias con ese filtro'}
                         </div>
                         <p className="text-xs text-zinc-400 max-w-xs mx-auto">
-                          Crea una desde cero con <strong className="text-white">+ Crear</strong> o guarda cualquiera desde la <strong className="text-white">Biblioteca</strong>.
+                          Crea una desde cero con <strong className="text-white">+ Crear</strong> o aplica un <strong className="text-white">Plan Semanal</strong> completo.
                         </p>
                       </div>
                     ) : (
                       <div className="space-y-3">
-                        {customTemplates.map((tpl) => {
+                        {filteredCustomTemplates.map((tpl) => {
                           const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
                           const totalSets = exList.reduce(
                             (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
@@ -11785,7 +12102,7 @@ export default function MemberPortalPage({
                               <div className="grid grid-cols-2 gap-2 pt-0.5">
                                 <button
                                   type="button"
-                                  onClick={() => handleRequestStartWorkout(tplTarget)}
+                                  onClick={() => handleUseTemplateToday(tplTarget)}
                                   className="rounded-xl bg-white text-black hover:bg-zinc-200 py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer shadow"
                                 >
                                   <Play className="h-3.5 w-3.5 fill-current" />
@@ -11830,11 +12147,16 @@ export default function MemberPortalPage({
                                               ...(customWeekSchedule || {}),
                                               [wd.key]: tpl.id,
                                             };
-                                            persistRoutinePreferences({ nextSchedule: nextSched });
+                                            setActiveCustomTemplateId('');
+                                            applyTodayOverrideWorkout(null);
+                                            persistRoutinePreferences({
+                                              nextSchedule: nextSched,
+                                              nextUseCustomWeek: true,
+                                            });
                                             setEditingWeekDayKey(wd.key);
                                             setAssignMenuTplId(null);
                                             setPlantillasToastMsg(
-                                              `✓ "${tpl.name}" asignada a ${wd.label}`
+                                              `✓ "${tpl.name}" asignada a ${wd.label} (Mi Semana activa)`
                                             );
                                             setTimeout(() => setPlantillasToastMsg(''), 3000);
                                           }}
@@ -11856,9 +12178,18 @@ export default function MemberPortalPage({
                         })}
                       </div>
                     )
+                  ) : filteredReadyTemplates.length === 0 ? (
+                    <div className="bh-glass rounded-[24px] p-6 text-center space-y-2.5">
+                      <div className="text-sm font-black text-white">
+                        Sin sesiones con ese filtro
+                      </div>
+                      <p className="text-xs text-zinc-400">
+                        Limpia la búsqueda o cambia el enfoque para ver todas las sesiones listas.
+                      </p>
+                    </div>
                   ) : (
                     <div className="space-y-3">
-                      {readyGymTemplates.map((readyTpl) => {
+                      {filteredReadyTemplates.map((readyTpl) => {
                         const exList = Array.isArray(readyTpl.exercises) ? readyTpl.exercises : [];
                         const totalSets = exList.reduce(
                           (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
@@ -11930,7 +12261,7 @@ export default function MemberPortalPage({
                             <div className="grid grid-cols-2 gap-2 pt-0.5">
                               <button
                                 type="button"
-                                onClick={() => handleRequestStartWorkout(readyTarget)}
+                                onClick={() => handleUseTemplateToday(readyTarget)}
                                 className="rounded-xl bg-white text-black hover:bg-zinc-200 py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer shadow"
                               >
                                 <Play className="h-3.5 w-3.5 fill-current" />
@@ -11981,6 +12312,8 @@ export default function MemberPortalPage({
                     </div>
                   )}
                 </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -15573,7 +15906,7 @@ export default function MemberPortalPage({
           ? 0
           : Math.max(0, Math.min(100, (diffMs / (totalSecs * 1000)) * 100));
         const restBarBottom = isFocusWorkoutMode
-          ? 'calc(env(safe-area-inset-bottom, 0px) + 1rem)'
+          ? 'calc(env(safe-area-inset-bottom, 0px) + 0.5rem)'
           : isFloatingWorkoutBarVisible
           ? 'calc(env(safe-area-inset-bottom, 0px) + 9.25rem)'
           : 'calc(env(safe-area-inset-bottom, 0px) + 5.5rem)';
@@ -15585,7 +15918,7 @@ export default function MemberPortalPage({
             className="fixed left-4 right-4 max-w-md mx-auto z-40 animate-bh-pop"
           >
             <div
-              className={`rounded-2xl px-4 py-3 shadow-2xl space-y-2 ${
+              className={`rounded-2xl px-3 py-2 shadow-2xl space-y-1.5 ${
                 isOvertime
                   ? 'bh-glass border border-amber-400/55 bg-[#141008]/95'
                   : 'bh-glass-accent'
@@ -15602,19 +15935,19 @@ export default function MemberPortalPage({
               </div>
 
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
                   <Timer
-                    className={`h-4 w-4 shrink-0 ${
+                    className={`h-3.5 w-3.5 shrink-0 ${
                       isOvertime
                         ? 'text-amber-400 animate-bounce'
                         : 'text-[var(--bh-accent-bright)] animate-pulse'
                     }`}
                   />
-                  <div className="min-w-0">
-                    <div className="bh-kicker text-zinc-400">
+                  <div className="min-w-0 flex items-baseline gap-2">
+                    <div className="bh-kicker text-[9px] text-zinc-400">
                       {isOvertime ? 'LISTO' : 'DESCANSO'}
                     </div>
-                    <span className="font-mono text-xl font-black text-white bh-tabular leading-none">
+                    <span className="font-mono text-lg font-black text-white bh-tabular leading-none">
                       {isOvertime ? `+${mm}:${ss}` : `${mm}:${ss}`}
                     </span>
                   </div>
@@ -15625,25 +15958,25 @@ export default function MemberPortalPage({
                     type="button"
                     onClick={toggleRestSoundMuted}
                     aria-label={restSoundMuted ? 'Activar sonido del temporizador' : 'Silenciar sonido del temporizador'}
-                    className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.06] text-zinc-200 hover:border-white/35 flex items-center justify-center bh-press cursor-pointer"
+                    className="h-7 w-7 rounded-full border border-white/15 bg-white/[0.06] text-zinc-200 hover:border-white/35 flex items-center justify-center bh-press cursor-pointer"
                   >
                     {restSoundMuted ? (
-                      <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
+                      <VolumeX className="h-3 w-3 text-zinc-400" />
                     ) : (
-                      <Volume2 className="h-3.5 w-3.5 text-amber-300" />
+                      <Volume2 className="h-3 w-3 text-amber-300" />
                     )}
                   </button>
                   <button
                     type="button"
                     onClick={() => extendRestTimer(15)}
-                    className="rounded-full border border-white/15 bg-white/[0.08] hover:bg-white/[0.16] px-3 py-1.5 text-xs font-black text-white bh-press bh-tabular cursor-pointer"
+                    className="rounded-full border border-white/15 bg-white/[0.08] hover:bg-white/[0.16] px-2.5 py-1 text-[11px] font-black text-white bh-press bh-tabular cursor-pointer"
                   >
                     +15s
                   </button>
                   <button
                     type="button"
                     onClick={stopRestTimer}
-                    className="bh-cta-skin bh-press rounded-full px-3.5 py-1.5 text-xs font-black text-white cursor-pointer"
+                    className="bh-cta-skin bh-press rounded-full px-3 py-1 text-[11px] font-black text-white cursor-pointer"
                   >
                     {isOvertime ? 'Listo' : 'Saltar'}
                   </button>
