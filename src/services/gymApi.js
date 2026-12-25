@@ -2401,7 +2401,7 @@ export function switchActiveUser(state, { userId, pin }) {
  * Internal operator handover / turn unlock using phone (10 digits), username or email + 4-digit PIN.
  * Updates activeUserId, cashShiftSession responsible worker, and auditTrail.
  */
-export function switchOperatorWithPin(state, { identifier, pin }) {
+export function switchOperatorWithPin(state, { identifier, pin, verifiedRemotely = false }) {
   const rawIdentifier = String(identifier || '').trim();
   if (!rawIdentifier) {
     throw new Error('Ingresa tu número de teléfono o usuario.');
@@ -2433,9 +2433,11 @@ export function switchOperatorWithPin(state, { identifier, pin }) {
     throw new Error('Operador no encontrado en este gimnasio o usuario inactivo.');
   }
 
-  const expectedPin = String(target.pin || '').replace(/\D/g, '').slice(0, 4);
-  if (!expectedPin || expectedPin !== cleanPin) {
-    throw new Error('PIN de 4 dígitos incorrecto para este operador.');
+  if (!verifiedRemotely) {
+    const expectedPin = String(target.pin || '').replace(/\D/g, '').slice(0, 4);
+    if (!expectedPin || expectedPin !== cleanPin) {
+      throw new Error('PIN de 4 dígitos incorrecto para este operador.');
+    }
   }
 
   const previous = getActiveUser(state);

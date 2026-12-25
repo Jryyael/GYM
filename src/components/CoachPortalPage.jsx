@@ -46,6 +46,7 @@ import {
   fetchMembershipPlansFromCloud,
   fetchProductsFromCloud,
   getSupabaseClient,
+  hasActivePortalSupabaseSession,
   isGymSubscriptionBlocked,
   isSupabaseConfigured,
   markMachineRepairedInCloud,
@@ -56,6 +57,7 @@ import {
   resolveCoachRequestInCloud,
   resolveGymBySlugOrIdFromCloud,
   saveMemberAthleticProfileToCloud,
+  signOutPortalSupabaseSession,
   touchCoachFirstLoginInCloud,
   uploadCoachAvatarToStorageAndCloud,
   upsertGymTransactionToCloud,
@@ -202,6 +204,37 @@ export default function CoachPortalPage({
       active = false;
     };
   }, [coachSession?.id, coachSession?.first_login_at, gymId]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured() || !coachSession?.id) return undefined;
+    if (
+      typeof window !== 'undefined' &&
+      window.sessionStorage?.getItem('bh_coach_jwt_reauth_prompted') === '1'
+    ) {
+      return undefined;
+    }
+    let active = true;
+    hasActivePortalSupabaseSession()
+      .then((hasJwt) => {
+        if (!active || hasJwt) return;
+        try {
+          window.sessionStorage?.setItem('bh_coach_jwt_reauth_prompted', '1');
+        } catch {
+          // ignore sessionStorage errors
+        }
+        const savedPhone = String(coachSession?.phone || coachSession?.telefono || '').trim();
+        if (savedPhone) {
+          setPhoneInput(savedPhone);
+        }
+        setAuthError('Actualizamos la seguridad de tu cuenta. Confirma tu PIN de 4 dígitos para continuar.');
+        clearCoachSession();
+        setCoachSession(null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [coachSession?.id]);
 
   const localCoaches = useMemo(
     () => filterCollectionByGymId(gymState?.coaches || [], gymId),
@@ -805,6 +838,7 @@ export default function CoachPortalPage({
   };
 
   const handleLogout = () => {
+    signOutPortalSupabaseSession().catch(() => {});
     clearCoachSession();
     setCoachSession(null);
     setActionFeedback('');

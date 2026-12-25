@@ -71,7 +71,7 @@ import { backendSync, hasRemoteBackendApi, setApiUserRole } from '../services/ap
 import { filterCollectionByGymId } from '../services/gymApi';
 import {
   authenticateCoachPortalInSupabase,
-  authenticateMemberPortalInSupabase,
+  authenticateMemberPortalInCloud,
   autoCloseStaleMemberRoutineInCloud,
   checkPushSubscriptionExistsInCloud,
   createCoachRequestInCloud,
@@ -105,6 +105,7 @@ import {
   generateDailyRoutineRpc,
   getExerciseAlternativesRpc,
   getSupabaseClient,
+  hasActivePortalSupabaseSession,
   incrementSharedRoutineCopyInCloud,
   incrementSponsoredPostClickInCloud,
   isSupabaseConfigured,
@@ -119,6 +120,7 @@ import {
   resetMemberTodayWorkoutInCloud,
   respondToCoachInvitationInCloud,
   resolveBrandingGymId,
+  resolveCloudGymFilterId,
   saveCoachAssignedRoutineToCloud,
   saveExternalHomeWorkoutInCloud,
   saveMemberAthleticProfileToCloud,
@@ -128,6 +130,7 @@ import {
   saveMemberMeasurementInCloud,
   savePushSubscriptionInCloud,
   saveWorkoutSessionWithPhotoToCloud,
+  signOutPortalSupabaseSession,
   spinStreakRouletteInCloud,
   subscribeRealtimeMemberPortal,
   swapActiveExerciseRpc,
@@ -262,6 +265,30 @@ const ADVISORY_GOALS = [
   'Rendimiento Deportivo',
 ];
 
+function sanitizePortalMediaUrl(value = '') {
+  const raw = String(value ?? '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim();
+  if (!raw || raw.length > 500) return '';
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  if (/^https:\/\//i.test(raw)) {
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === 'https:' ? raw : '';
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+function extractValidExerciseNote(exercise) {
+  const raw = String(exercise?.notas || exercise?.notes || exercise?.techNote || '').trim();
+  if (!raw) return '';
+  if (/^flujo [óo]ptimo|^complemento de volumen|^ejercicio base/i.test(raw)) return '';
+  return raw;
+}
+
 const BH_ACTIVE_TIMER_KEY = 'bh_active_timer';
 const BH_REST_TIMER_KEY = 'bh_rest_timer_end';
 const BH_REST_DURATION_KEY = 'bh_rest_timer_duration_sec';
@@ -321,7 +348,7 @@ export function splitComboExerciseParts(exercise = {}) {
     isCombo,
     kindLabel,
     parts,
-    generalNote: String(exercise?.notas || '').trim(),
+    generalNote: String(exercise?.notas || exercise?.notes || exercise?.techNote || '').trim(),
   };
 }
 function formatRoutineDayPillLabels(day) {
@@ -1757,12 +1784,13 @@ export default function MemberPortalPage({
           fetchCommunityCommentsFromCloud(postsList.map((p) => p.id))
             .then((cRes) => {
               if (cRes?.ok && cRes.byPostId) {
-                setCommunityCommentsByPostId(cRes.byPostId);
+                setCommunityCommentsByPostId((prev) => ({
+                  ...prev,
+                  ...cRes.byPostId,
+                }));
               }
             })
             .catch(() => {});
-        } else {
-          setCommunityCommentsByPostId({});
         }
       }
     } catch {
@@ -1796,6 +1824,24 @@ export default function MemberPortalPage({
     const timer = setInterval(loadWorkoutWall, 45000);
     return () => clearInterval(timer);
   }, [hasCloudPortal, sessionMemberId, loadWorkoutWall, loadSharedRoutines, loadMemberOwnPosts]);
+
+  useEffect(() => {
+    if (!hasCloudPortal || !detailPostId) return undefined;
+    let active = true;
+    fetchCommunityCommentsFromCloud([detailPostId])
+      .then((cRes) => {
+        if (active && cRes?.ok && cRes.byPostId) {
+          setCommunityCommentsByPostId((prev) => ({
+            ...prev,
+            ...cRes.byPostId,
+          }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [hasCloudPortal, detailPostId]);
 
   const handleToggleCommunityPostLike = async (postItem) => {
     const pid = String(postItem?.id || '');
@@ -3030,6 +3076,45 @@ export default function MemberPortalPage({
     return () => clearInterval(t);
   }, [liveLockStatus.locked]);
 
+  useEffect(() => {
+    if (!hasCloudPortal || !portalSession?.memberId) return undefined;
+    if (
+      typeof window !== 'undefined' &&
+      window.sessionStorage?.getItem('bh_portal_jwt_reauth_prompted') === '1'
+    ) {
+      return undefined;
+    }
+    let active = true;
+    hasActivePortalSupabaseSession()
+      .then((hasJwt) => {
+        if (!active || hasJwt) return;
+        try {
+          window.sessionStorage?.setItem('bh_portal_jwt_reauth_prompted', '1');
+        } catch {
+          // ignore sessionStorage errors
+        }
+        const savedPhone = String(
+          portalSession?.telefono ||
+            portalSession?.phone ||
+            portalSession?.memberSnapshot?.telefono ||
+            portalSession?.memberSnapshot?.phone ||
+            ''
+        ).trim();
+        if (savedPhone) {
+          setWhatsappInput(savedPhone);
+        }
+        setAuthError('Actualizamos la seguridad de tu cuenta. Confirma tu PIN de 4 dígitos para continuar.');
+        clearPortalSession();
+        setPortalSession(null);
+        setSessionMemberId('');
+        setIsLoadingPortalData(false);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [hasCloudPortal, portalSession?.memberId]);
+
   const [selectedDayKey, setSelectedDayKey] = useState(() => {
     const keys = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
     return keys[new Date().getDay()] || getWeekdayKey();
@@ -3246,7 +3331,7 @@ export default function MemberPortalPage({
     }
 
     if (!isOfflineEffective && isSupabaseConfigured()) {
-      const targetGymId = activeSession.gym_id || gymId;
+      const targetGymId = resolveCloudGymFilterId(activeSession.gym_id || gymId || 'default');
       let active = true;
       let lastRoutineRefreshAt = 0;
 
@@ -4651,7 +4736,7 @@ export default function MemberPortalPage({
             hit = cloudCoachRes.coach;
           }
         }
-        if (!hit) {
+        if (!hit && (isOfflineEffective || !isSupabaseConfigured())) {
           hit =
             activeCoachesList.find((c) => {
               const cPhone = normalizePhone(c.phone || '');
@@ -4683,17 +4768,23 @@ export default function MemberPortalPage({
         let serverUnreachable = false;
         let gymSuspended = false;
         let wrongPin = false;
+        let cloudLocked = false;
+        let cloudLockedMsg = '';
         let backendError = null;
 
         if (!isOfflineEffective && isSupabaseConfigured()) {
-          const supaRes = await authenticateMemberPortalInSupabase({
-            gymId,
-            slug: tenantSlug || gymConfig?.slug,
+          const supaRes = await authenticateMemberPortalInCloud({
+            gymId: gymConfig?.gym_id || gymId || tenantSlug || 'default',
             phone: cleanPhone,
             pin: cleanPin,
           });
           if (supaRes?.gymSuspended) {
             gymSuspended = true;
+          } else if (supaRes?.locked) {
+            cloudLocked = true;
+            cloudLockedMsg =
+              supaRes.message ||
+              'Demasiados intentos fallidos. Acceso bloqueado temporalmente.';
           } else if (supaRes?.ok && supaRes.member?.id) {
             matchedId = supaRes.member.id;
             matchedGymId = supaRes.member.gym_id || gymId;
@@ -4709,15 +4800,12 @@ export default function MemberPortalPage({
               code: supaRes.errorCode || 'SUPABASE_ERROR',
               message: supaRes.message || 'Error consultando base de datos en la nube.',
             };
-          } else if (supaRes?.unreachable) {
-            serverUnreachable = true;
-            cloudDiagError = supaRes?.message
-              ? { code: supaRes.errorCode || 'SUPABASE_UNREACHABLE', message: supaRes.message }
-              : null;
+          } else {
+            wrongPin = true;
           }
         }
 
-        if (!gymSuspended && !wrongPin && !matchedId && !isOfflineEffective && !cloudDiagError && hasRemoteBackendApi()) {
+        if (!gymSuspended && !cloudLocked && !wrongPin && !matchedId && !isOfflineEffective && !cloudDiagError && hasRemoteBackendApi()) {
           const res = await backendSync.portalLogin({
             gym_id: gymId,
             whatsapp: cleanPhone,
@@ -4742,7 +4830,14 @@ export default function MemberPortalPage({
         }
 
         let phoneMatch = null;
-        if (!gymSuspended && !wrongPin && !backendError && !matchedId) {
+        if (
+          !gymSuspended &&
+          !cloudLocked &&
+          !wrongPin &&
+          !backendError &&
+          !matchedId &&
+          (isOfflineEffective || !isSupabaseConfigured())
+        ) {
           phoneMatch = effectiveMembersList.find((m) => phoneMatches(m.telefono, cleanPhone)) || null;
           const localHit =
             phoneMatch && String(resolveMemberPortalPin(phoneMatch)).trim() === cleanPin
@@ -4776,6 +4871,8 @@ export default function MemberPortalPage({
           cloudDiagError,
           serverUnreachable,
           gymSuspended,
+          cloudLocked,
+          cloudLockedMsg,
           wrongPin,
           backendError,
           phoneMatch,
@@ -4790,6 +4887,14 @@ export default function MemberPortalPage({
       if (memberRes.gymSuspended && !matchedCoach) {
         setRemoteGym((prev) => ({ ...(prev || {}), status: 'suspended', suspended: true }));
         setAuthError('Suscripción suspendida · Contacta a administración');
+        return;
+      }
+
+      if (memberRes.cloudLocked && !matchedCoach) {
+        setAuthError(
+          memberRes.cloudLockedMsg ||
+            'Demasiados intentos fallidos. Acceso bloqueado temporalmente.'
+        );
         return;
       }
 
@@ -4931,6 +5036,7 @@ export default function MemberPortalPage({
   };
 
   const handleLogout = () => {
+    signOutPortalSupabaseSession().catch(() => {});
     setSessionMemberId('');
     setIsLoadingPortalData(false);
     setPortalSession(null);
@@ -5579,6 +5685,17 @@ export default function MemberPortalPage({
             }
           }
           usedDayUids.add(uniqueUid);
+          const unifiedNote = String(ex?.notas || ex?.notes || ex?.techNote || '').trim();
+          const resolvedSupersetGroup =
+            isTri || isBi
+              ? null
+              : String(ex?.supersetGroup || '').trim().toUpperCase() || null;
+          const resolvedSupersetId =
+            isTri || isBi
+              ? null
+              : ex?.supersetId
+              ? String(ex.supersetId).trim()
+              : null;
           return {
             uid: uniqueUid,
             ejercicio: rawName,
@@ -5587,10 +5704,12 @@ export default function MemberPortalPage({
             category: ex?.category || ex?.muscle_group || 'Entrenamiento',
             equipment_type: ex?.equipment_type || matchedMachine?.zona || 'Máquina',
             machine_name: ex?.machine_name || '',
+            animation_url: sanitizePortalMediaUrl(ex?.animation_url),
             series: ex?.series ?? ex?.sets ?? '4',
             reps: isTri || isBi ? ex?.reps || '12' : parsedVs.repsA || '12',
             methodBadge: isTri ? 'TRISERIE VS' : isBi ? 'BISERIE VS' : '',
-            supersetGroup: isTri ? 'TRISERIE' : isBi ? 'BISERIE' : null,
+            supersetGroup: resolvedSupersetGroup,
+            supersetId: resolvedSupersetId,
             descansoSeg:
               Number(
                 ex?.rest_seconds ??
@@ -5603,7 +5722,9 @@ export default function MemberPortalPage({
                   ex?.descansoSeg ??
                   parseInt(String(ex?.rest || ex?.descanso || '90'), 10)
               ) || 90,
-            notas: ex?.notes || ex?.notas || '',
+            notas: unifiedNote,
+            notes: unifiedNote,
+            techNote: String(ex?.techNote || '').trim(),
             enMantenimiento,
             machine: {
               ...(matchedMachine || {}),
@@ -5613,7 +5734,11 @@ export default function MemberPortalPage({
             },
           };
         });
-        const annotated = annotateManualRoutineWithInjuryWarning(rawExercises, athleticProfile);
+        const normalizedCoachExercises = normalizeSupersetGroups(rawExercises);
+        const annotated = annotateManualRoutineWithInjuryWarning(
+          normalizedCoachExercises,
+          athleticProfile
+        );
         return {
           dayKey,
           dayLabel,
@@ -12691,102 +12816,284 @@ export default function MemberPortalPage({
                             <div className="space-y-2">
                               {(() => {
                                 const previewSupersetMeta = resolveSupersetSequenceMeta(visiblePreviewExercises);
-                                return visiblePreviewExercises.map((ex, idx) => {
-                                const exName =
-                                  resolveExerciseDisplayName(ex) || `Ejercicio ${idx + 1}`;
-                                const combo = splitComboExerciseParts(ex);
-                                const sets = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
-                                const reps = String(ex?.reps || '10–12 reps');
-                                const done =
-                                  getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho';
-                                const numBadge = String(idx + 1).padStart(2, '0');
-                                const ssInfo = previewSupersetMeta[idx] || null;
-                                return (
-                                  <div
-                                    key={ex?.uid || `prev-ex-${idx}`}
-                                    className={`bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5 ${
-                                      ssInfo || combo.isCombo ? 'border-l-4 border-l-[var(--bh-accent)]' : ''
-                                    }`}
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setReadOnlyModalVisualMode('motion');
-                                        setReadOnlyModalPaused(false);
-                                        setReadOnlyPreviewPartIdx(0);
-                                        setReadOnlyPreviewEx({ exercise: ex, idx });
-                                      }}
-                                      className="min-w-0 flex-1 flex items-center gap-3 text-left bh-press cursor-pointer"
-                                    >
-                                      <span
-                                        className={`bh-tabular text-sm font-bold shrink-0 w-6 text-center ${
-                                          done ? 'text-emerald-400' : 'text-zinc-300'
-                                        }`}
+                                const previewUnits = [];
+                                visiblePreviewExercises.forEach((ex, idx) => {
+                                  const ssInfo = previewSupersetMeta[idx] || null;
+                                  if (ssInfo && Array.isArray(ssInfo.indices) && ssInfo.indices.length >= 2) {
+                                    if (!ssInfo.isFirstInGroup) return;
+                                    const members = ssInfo.indices
+                                      .map((ssIdx, posIdx) => ({
+                                        ssIdx,
+                                        letter: COMBO_PART_LETTERS[posIdx] || String.fromCharCode(65 + posIdx),
+                                        ex: visiblePreviewExercises[ssIdx],
+                                      }))
+                                      .filter((m) => Boolean(m.ex));
+                                    if (members.length >= 2) {
+                                      previewUnits.push({ type: 'superset', firstIdx: idx, ssInfo, members });
+                                      return;
+                                    }
+                                  }
+                                  const combo = splitComboExerciseParts(ex);
+                                  if (combo.isCombo) {
+                                    previewUnits.push({ type: 'combo', idx, ex, combo });
+                                  } else {
+                                    previewUnits.push({ type: 'single', idx, ex });
+                                  }
+                                });
+
+                                return previewUnits.map((unit) => {
+                                  if (unit.type === 'superset') {
+                                    const { firstIdx, ssInfo, members } = unit;
+                                    const firstEx = members[0]?.ex;
+                                    const sets = Math.max(1, Number(firstEx?.series ?? firstEx?.sets ?? 4) || 4);
+                                    const allDone = members.every(
+                                      (m) => getExerciseStatus(m.ex, activeDayPlan?.dayKey, m.ssIdx) === 'hecho'
+                                    );
+                                    const numBadge = String(firstIdx + 1).padStart(2, '0');
+                                    const lettersText = members.map((m) => m.letter).join(' | ');
+                                    const ssKindLabel = ssInfo.label === 'TRISERIE' ? 'TRISERIE' : 'BISERIE';
+                                    return (
+                                      <div
+                                        key={firstEx?.uid || `prev-ss-${firstIdx}`}
+                                        className="bh-glass rounded-2xl border-l-4 border-l-[var(--bh-accent)] overflow-hidden"
                                       >
-                                        {done ? '✓' : numBadge}
-                                      </span>
-                                      <div className="min-w-0 flex-1">
-                                        {combo.isCombo ? (
-                                          <>
-                                            <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-[1px] text-[10px] font-black uppercase tracking-wider text-white">
-                                              <span>{idx + 1}. ⚡ {combo.kindLabel}</span>
-                                            </div>
-                                            <div className="space-y-0.5">
-                                              {combo.parts.map((part) => (
-                                                <div
-                                                  key={`prev-part-${idx}-${part.letter}`}
-                                                  className="flex items-center justify-between gap-2 text-xs sm:text-sm"
+                                        <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/[0.07] flex items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <span
+                                              className={`bh-tabular text-xs font-bold shrink-0 ${
+                                                allDone ? 'text-emerald-400' : 'text-zinc-300'
+                                              }`}
+                                            >
+                                              {allDone ? '✓' : numBadge}
+                                            </span>
+                                            <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white truncate">
+                                              <span>⚡ {ssKindLabel} · {lettersText}</span>
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center gap-1.5 shrink-0">
+                                            {allDone && <Check className="h-3.5 w-3.5 text-emerald-400 stroke-[3]" />}
+                                            <span className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-bold text-zinc-100 bh-tabular">
+                                              {sets} series
+                                            </span>
+                                          </div>
+                                        </div>
+                                        <div className="divide-y divide-white/[0.08]">
+                                          {members.map(({ ssIdx, letter, ex: ssEx }) => {
+                                            const ssName =
+                                              resolveExerciseDisplayName(ssEx) || `Ejercicio ${ssIdx + 1}`;
+                                            const ssReps = String(ssEx?.reps || '10–12 reps');
+                                            const ssDone =
+                                              getExerciseStatus(ssEx, activeDayPlan?.dayKey, ssIdx) === 'hecho';
+                                            const ssNote = extractValidExerciseNote(ssEx);
+                                            return (
+                                              <div
+                                                key={ssEx?.uid || `prev-ss-item-${ssIdx}`}
+                                                className="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                                              >
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setReadOnlyModalVisualMode('motion');
+                                                    setReadOnlyModalPaused(false);
+                                                    setReadOnlyPreviewPartIdx(0);
+                                                    setReadOnlyPreviewEx({ exercise: ssEx, idx: ssIdx });
+                                                  }}
+                                                  className="min-w-0 flex-1 flex items-center gap-2.5 text-left bh-press cursor-pointer"
                                                 >
-                                                  <span className="font-bold text-white truncate">
-                                                    <span className="font-mono text-[11px] text-[var(--bh-accent-bright)] mr-1">
-                                                      {part.letter} ·
-                                                    </span>
-                                                    {part.name}
+                                                  <span
+                                                    className={`h-6 w-6 rounded-lg font-mono text-[11px] font-black flex items-center justify-center shrink-0 border ${
+                                                      ssDone
+                                                        ? 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
+                                                        : 'border-white/15 bg-white/10 text-white'
+                                                    }`}
+                                                  >
+                                                    {ssDone ? '✓' : letter}
                                                   </span>
-                                                  <span className="shrink-0 font-mono text-[11px] font-bold text-zinc-300 bh-tabular">
-                                                    {part.reps}
+                                                  <div className="min-w-0 flex-1">
+                                                    <div className="text-xs sm:text-sm font-bold text-white leading-snug truncate">
+                                                      {ssName}
+                                                    </div>
+                                                    {ssNote && (
+                                                      <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                                                        {ssNote}
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                  <span className="shrink-0 font-mono text-xs font-bold text-zinc-200 bh-tabular">
+                                                    {ssReps}
                                                   </span>
-                                                </div>
-                                              ))}
-                                            </div>
-                                          </>
-                                        ) : (
-                                          <>
-                                            {ssInfo && (
-                                              <div className="mb-0.5 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-[1px] text-[10px] font-black uppercase tracking-wider text-white">
-                                                <span>
-                                                  {ssInfo.label} {ssInfo.group}
-                                                </span>
+                                                </button>
+                                                {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
+                                                  <button
+                                                    type="button"
+                                                    aria-label={`Reemplazar ${ssName}`}
+                                                    onClick={() => handleSwapExercise(ssEx, ssIdx)}
+                                                    className="h-7 w-7 rounded-full border border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30 flex items-center justify-center shrink-0 bh-press cursor-pointer"
+                                                  >
+                                                    <ArrowLeftRight className="h-3 w-3" />
+                                                  </button>
+                                                )}
                                               </div>
-                                            )}
-                                            <div className="text-sm sm:text-base font-bold text-white leading-snug">
-                                              {exName}
-                                            </div>
-                                            <div className="text-xs sm:text-sm font-semibold text-zinc-200 truncate bh-tabular">
-                                              {reps}
-                                            </div>
-                                          </>
-                                        )}
+                                            );
+                                          })}
+                                        </div>
                                       </div>
-                                    </button>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                      <span className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs sm:text-sm font-bold text-zinc-100 bh-tabular">
-                                        {sets} series
-                                      </span>
-                                      {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
+                                    );
+                                  }
+
+                                  if (unit.type === 'combo') {
+                                    const { idx, ex, combo } = unit;
+                                    const exName = resolveExerciseDisplayName(ex) || `Ejercicio ${idx + 1}`;
+                                    const sets = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
+                                    const done =
+                                      getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho';
+                                    const numBadge = String(idx + 1).padStart(2, '0');
+                                    const lettersText = combo.parts.map((p) => p.letter).join(' | ');
+                                    const comboKindUpper =
+                                      combo.kindLabel === 'Triserie' ? 'TRISERIE' : 'BISERIE';
+                                    const comboNote = extractValidExerciseNote(ex);
+                                    return (
+                                      <div
+                                        key={ex?.uid || `prev-combo-${idx}`}
+                                        className="bh-glass rounded-2xl border-l-4 border-l-[var(--bh-accent)] overflow-hidden"
+                                      >
+                                        <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/[0.07] flex items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <span
+                                              className={`bh-tabular text-xs font-bold shrink-0 ${
+                                                done ? 'text-emerald-400' : 'text-zinc-300'
+                                              }`}
+                                            >
+                                              {done ? '✓' : numBadge}
+                                            </span>
+                                            <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white truncate">
+                                              <span>⚡ {comboKindUpper} · {lettersText}</span>
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center gap-1.5 shrink-0">
+                                            {done && <Check className="h-3.5 w-3.5 text-emerald-400 stroke-[3]" />}
+                                            <span className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-bold text-zinc-100 bh-tabular">
+                                              {sets} series
+                                            </span>
+                                            {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
+                                              <button
+                                                type="button"
+                                                aria-label={`Reemplazar ${exName}`}
+                                                onClick={() => handleSwapExercise(ex, idx)}
+                                                className="h-7 w-7 rounded-full border border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30 flex items-center justify-center shrink-0 bh-press cursor-pointer"
+                                              >
+                                                <ArrowLeftRight className="h-3 w-3" />
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
                                         <button
                                           type="button"
-                                          aria-label={`Reemplazar ${exName}`}
-                                          onClick={() => handleSwapExercise(ex, idx)}
-                                          className="h-8 w-8 rounded-full border border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30 flex items-center justify-center shrink-0 bh-press cursor-pointer"
+                                          onClick={() => {
+                                            setReadOnlyModalVisualMode('motion');
+                                            setReadOnlyModalPaused(false);
+                                            setReadOnlyPreviewPartIdx(0);
+                                            setReadOnlyPreviewEx({ exercise: ex, idx });
+                                          }}
+                                          className="w-full text-left divide-y divide-white/[0.08] bh-press cursor-pointer"
                                         >
-                                          <ArrowLeftRight className="h-3.5 w-3.5" />
+                                          {combo.parts.map((part) => (
+                                            <div
+                                              key={`prev-part-${idx}-${part.letter}`}
+                                              className="flex items-center justify-between gap-2.5 px-3.5 py-2.5"
+                                            >
+                                              <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                                                <span
+                                                  className={`h-6 w-6 rounded-lg font-mono text-[11px] font-black flex items-center justify-center shrink-0 border ${
+                                                    done
+                                                      ? 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
+                                                      : 'border-white/15 bg-white/10 text-white'
+                                                  }`}
+                                                >
+                                                  {done ? '✓' : part.letter}
+                                                </span>
+                                                <span className="text-xs sm:text-sm font-bold text-white truncate">
+                                                  {part.name}
+                                                </span>
+                                              </div>
+                                              <span className="shrink-0 font-mono text-xs font-bold text-zinc-200 bh-tabular">
+                                                {part.reps}
+                                              </span>
+                                            </div>
+                                          ))}
+                                          {comboNote && (
+                                            <div className="px-3.5 py-2 text-[11px] text-zinc-400 truncate">
+                                              {comboNote}
+                                            </div>
+                                          )}
                                         </button>
-                                      )}
+                                      </div>
+                                    );
+                                  }
+
+                                  const { idx, ex } = unit;
+                                  const exName =
+                                    resolveExerciseDisplayName(ex) || `Ejercicio ${idx + 1}`;
+                                  const sets = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
+                                  const reps = String(ex?.reps || '10–12 reps');
+                                  const done =
+                                    getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho';
+                                  const numBadge = String(idx + 1).padStart(2, '0');
+                                  const singleNote = extractValidExerciseNote(ex);
+                                  return (
+                                    <div
+                                      key={ex?.uid || `prev-ex-${idx}`}
+                                      className="bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReadOnlyModalVisualMode('motion');
+                                          setReadOnlyModalPaused(false);
+                                          setReadOnlyPreviewPartIdx(0);
+                                          setReadOnlyPreviewEx({ exercise: ex, idx });
+                                        }}
+                                        className="min-w-0 flex-1 flex items-center gap-3 text-left bh-press cursor-pointer"
+                                      >
+                                        <span
+                                          className={`bh-tabular text-sm font-bold shrink-0 w-6 text-center ${
+                                            done ? 'text-emerald-400' : 'text-zinc-300'
+                                          }`}
+                                        >
+                                          {done ? '✓' : numBadge}
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                          <div className="text-sm sm:text-base font-bold text-white leading-snug">
+                                            {exName}
+                                          </div>
+                                          <div className="text-xs sm:text-sm font-semibold text-zinc-200 truncate bh-tabular">
+                                            {reps}
+                                          </div>
+                                          {singleNote && (
+                                            <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                                              {singleNote}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </button>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <span className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs sm:text-sm font-bold text-zinc-100 bh-tabular">
+                                          {sets} series
+                                        </span>
+                                        {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
+                                          <button
+                                            type="button"
+                                            aria-label={`Reemplazar ${exName}`}
+                                            onClick={() => handleSwapExercise(ex, idx)}
+                                            className="h-8 w-8 rounded-full border border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30 flex items-center justify-center shrink-0 bh-press cursor-pointer"
+                                          >
+                                            <ArrowLeftRight className="h-3.5 w-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
-                                  </div>
-                                );
-                              });
+                                  );
+                                });
                               })()}
                             </div>
                           </div>
@@ -12958,10 +13265,96 @@ export default function MemberPortalPage({
                           10,
                           Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4)
                         );
-                        const rawNote = String(ex?.notas || '').trim();
+                        const rawNote = String(ex?.notas || ex?.notes || ex?.techNote || '').trim();
                         const showCoachNote =
                           Boolean(rawNote) &&
                           !/^flujo [óo]ptimo|^complemento de volumen|^ejercicio base/i.test(rawNote);
+                        const supersetSwitcherData =
+                          activeSupersetInfo && Array.isArray(activeSupersetInfo.indices)
+                            ? {
+                                kindLabel:
+                                  activeSupersetInfo.label === 'TRISERIE' ? 'Triserie' : 'Biserie',
+                                groupTag: activeSupersetInfo.group || '',
+                                items: activeSupersetInfo.indices.map((ssExIdx, posIdx) => {
+                                  const ssEx = activeExercises[ssExIdx];
+                                  const ssUid = ssEx?.uid || `${activeDayPlan.dayKey}-${ssExIdx}`;
+                                  const ssRowKey = `${activeDayPlan.dayKey || ''}::${ssUid}`;
+                                  const ssTotalSets = Math.min(
+                                    10,
+                                    Math.max(1, Number(ssEx?.series ?? ssEx?.sets ?? 4) || 4)
+                                  );
+                                  const ssRows = Array.isArray(workoutRowsByEx[ssRowKey])
+                                    ? workoutRowsByEx[ssRowKey]
+                                    : [];
+                                  const ssDone =
+                                    getExerciseStatus(ssEx, activeDayPlan.dayKey, ssExIdx) ===
+                                    'hecho';
+                                  const ssDoneSets =
+                                    ssRows.length > 0
+                                      ? ssRows.filter((r) => Boolean(r?.completed)).length
+                                      : ssDone
+                                      ? ssTotalSets
+                                      : 0;
+                                  return {
+                                    id: `ss-${ssExIdx}`,
+                                    letter:
+                                      COMBO_PART_LETTERS[posIdx] ||
+                                      String.fromCharCode(65 + posIdx),
+                                    name: ssEx
+                                      ? resolveExerciseDisplayName(ssEx)
+                                      : `Ejercicio ${posIdx + 1}`,
+                                    reps: String(ssEx?.reps || '10–12 reps'),
+                                    isCurrent: ssExIdx === safeIdx,
+                                    isCompleted:
+                                      ssDone || (ssTotalSets > 0 && ssDoneSets >= ssTotalSets),
+                                    doneSets: ssDoneSets,
+                                    totalSets: ssTotalSets,
+                                    onSelect: () => {
+                                      setSupersetNoticeMsg('');
+                                      setActiveExerciseIdx(ssExIdx);
+                                      setActiveSupersetPartIdx(0);
+                                    },
+                                  };
+                                }),
+                              }
+                            : isMultiPartSuperset
+                            ? {
+                                kindLabel:
+                                  combo.kindLabel ||
+                                  (supersetLoadParts.length >= 3 ? 'Triserie' : 'Biserie'),
+                                groupTag: '',
+                                items: supersetLoadParts.map((part, pIdx) => {
+                                  const pRowKey = `${activeDayPlan.dayKey}::${key}__p${pIdx}`;
+                                  const pRows = Array.isArray(workoutRowsByEx[pRowKey])
+                                    ? workoutRowsByEx[pRowKey]
+                                    : [];
+                                  const pDoneSets =
+                                    pRows.length > 0
+                                      ? pRows.filter((r) => Boolean(r?.completed)).length
+                                      : isDone
+                                      ? totalSetsCount
+                                      : 0;
+                                  return {
+                                    id: `vs-${pIdx}`,
+                                    letter: part.letter,
+                                    name: part.name,
+                                    reps: part.reps,
+                                    isCurrent: safePartIdx === pIdx,
+                                    isCompleted:
+                                      isDone ||
+                                      (totalSetsCount > 0 && pDoneSets >= totalSetsCount),
+                                    doneSets: pDoneSets,
+                                    totalSets: totalSetsCount,
+                                    onSelect: () => {
+                                      setSupersetNoticeMsg('');
+                                      setActiveSupersetPartIdx(pIdx);
+                                    },
+                                  };
+                                }),
+                              }
+                            : null;
+                        const currentSwitcherLetter =
+                          supersetSwitcherData?.items?.find((it) => it.isCurrent)?.letter || '';
                         const restSeconds = Number(
                           ex?.restSeconds ?? ex?.descansoSeg ?? ex?.rest_seconds
                         );
@@ -13230,129 +13623,90 @@ export default function MemberPortalPage({
                               </div>
 
                               <div className="space-y-2.5 text-center">
-                                {isMultiPartSuperset && (
-                                  <div className="w-full rounded-2xl border border-[rgba(var(--bh-accent-rgb),0.4)] bg-[rgba(var(--bh-accent-rgb),0.1)] p-2 space-y-1.5 text-left">
-                                    <div className="flex items-center justify-between gap-2 px-1">
-                                      <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-white">
-                                        <span>⚡ {combo.kindLabel}</span>
+                                {supersetSwitcherData && (
+                                  <div className="w-full rounded-2xl border border-[rgba(var(--bh-accent-rgb),0.45)] bg-[rgba(var(--bh-accent-rgb),0.10)] p-2.5 space-y-2 text-left">
+                                    <div className="flex items-center justify-between gap-2 px-0.5">
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-white bh-tabular">
+                                        <span>
+                                          ⚡ {supersetSwitcherData.kindLabel.toUpperCase()}
+                                          {supersetSwitcherData.groupTag
+                                            ? ` ${supersetSwitcherData.groupTag}`
+                                            : ''}
+                                        </span>
                                       </span>
-                                      <span className="text-[10px] font-semibold text-zinc-300 bh-tabular">
-                                        Toca A · B {supersetLoadParts.length >= 3 ? '· C ' : ''}para cambiar
+                                      <span className="text-[10px] font-semibold text-zinc-300 bh-tabular truncate">
+                                        {supersetSwitcherData.items.map((it) => it.letter).join(' → ')} → Descanso
                                       </span>
                                     </div>
                                     <div
                                       className={`grid gap-1.5 ${
-                                        supersetLoadParts.length >= 3 ? 'grid-cols-3' : 'grid-cols-2'
+                                        supersetSwitcherData.items.length >= 3
+                                          ? 'grid-cols-3'
+                                          : 'grid-cols-2'
                                       }`}
                                     >
-                                      {supersetLoadParts.map((part, pIdx) => {
-                                        const isCurrentPart = safePartIdx === pIdx;
-                                        return (
-                                          <button
-                                            key={`tab-vs-${pIdx}`}
-                                            type="button"
-                                            onClick={() => setActiveSupersetPartIdx(pIdx)}
-                                            className={`rounded-xl border px-2 py-2 text-left transition bh-press cursor-pointer flex flex-col gap-0.5 min-w-0 ${
-                                              isCurrentPart
-                                                ? 'border-white bg-white text-black shadow-sm'
-                                                : 'border-white/15 bg-black/40 text-zinc-200 hover:bg-white/[0.1]'
+                                      {supersetSwitcherData.items.map((item) => (
+                                        <button
+                                          key={item.id}
+                                          type="button"
+                                          onClick={item.onSelect}
+                                          className={`rounded-xl border px-2 py-2 text-left transition bh-press cursor-pointer flex flex-col gap-1 min-w-0 ${
+                                            item.isCurrent
+                                              ? 'border-white bg-white text-black shadow-sm'
+                                              : item.isCompleted
+                                              ? 'border-emerald-500/35 bg-black/40 text-zinc-200 hover:bg-white/[0.1]'
+                                              : 'border-white/15 bg-black/40 text-zinc-200 hover:bg-white/[0.1]'
+                                          }`}
+                                        >
+                                          <div className="flex items-center justify-between gap-1 min-w-0">
+                                            <span
+                                              className={`h-5 w-5 rounded-md font-mono text-[10px] font-black flex items-center justify-center shrink-0 ${
+                                                item.isCurrent
+                                                  ? 'bg-black text-white'
+                                                  : 'bg-white/15 text-white'
+                                              }`}
+                                            >
+                                              {item.letter}
+                                            </span>
+                                            {item.isCompleted ? (
+                                              <span
+                                                className={`inline-flex items-center justify-center h-4 w-4 rounded-full ${
+                                                  item.isCurrent
+                                                    ? 'bg-emerald-600/20 text-emerald-700'
+                                                    : 'bg-emerald-500/20 text-emerald-400'
+                                                }`}
+                                              >
+                                                <Check className="h-2.5 w-2.5 stroke-[3]" />
+                                              </span>
+                                            ) : (
+                                              <span
+                                                className={`text-[10px] font-mono font-bold bh-tabular ${
+                                                  item.isCurrent ? 'text-zinc-700' : 'text-zinc-400'
+                                                }`}
+                                              >
+                                                {item.doneSets}/{item.totalSets}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <span className="text-[11px] font-extrabold leading-tight line-clamp-2">
+                                            {item.name}
+                                          </span>
+                                          <span
+                                            className={`text-[10px] font-mono truncate bh-tabular ${
+                                              item.isCurrent
+                                                ? 'text-zinc-700 opacity-90'
+                                                : 'text-zinc-400 opacity-80'
                                             }`}
                                           >
-                                            <div className="flex items-center justify-between gap-1 min-w-0">
-                                              <span
-                                                className={`h-4 w-4 rounded font-mono text-[10px] font-black flex items-center justify-center shrink-0 ${
-                                                  isCurrentPart
-                                                    ? 'bg-black text-white'
-                                                    : 'bg-white/15 text-white'
-                                                }`}
-                                              >
-                                                {part.letter}
-                                              </span>
-                                              <span
-                                                className={`text-[10px] font-mono font-bold truncate bh-tabular ${
-                                                  isCurrentPart ? 'text-zinc-700' : 'text-zinc-400'
-                                                }`}
-                                              >
-                                                {part.reps}
-                                              </span>
-                                            </div>
-                                            <span className="text-[11px] font-extrabold truncate leading-tight">
-                                              {part.shortName}
-                                            </span>
-                                          </button>
-                                        );
-                                      })}
+                                            {item.reps}
+                                          </span>
+                                        </button>
+                                      ))}
                                     </div>
                                   </div>
                                 )}
 
                                 <div className="flex flex-col items-center gap-2">
-                                  {activeSupersetInfo && Array.isArray(activeSupersetInfo.indices) && (
-                                    <div className="w-full rounded-2xl border border-[rgba(var(--bh-accent-rgb),0.45)] bg-[rgba(var(--bh-accent-rgb),0.12)] p-2 space-y-1.5">
-                                      <div className="flex items-center justify-between gap-2 px-1">
-                                        <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-white bh-tabular">
-                                          <span>⚡ {activeSupersetInfo.label} {activeSupersetInfo.group}</span>
-                                        </span>
-                                        <span className="text-[10px] font-semibold text-zinc-300 bh-tabular">
-                                          {activeSupersetInfo.position} de {activeSupersetInfo.total} · toca para alternar
-                                        </span>
-                                      </div>
-                                      <div
-                                        className={`grid gap-1.5 ${
-                                          activeSupersetInfo.indices.length >= 3 ? 'grid-cols-3' : 'grid-cols-2'
-                                        }`}
-                                      >
-                                        {activeSupersetInfo.indices.map((ssExIdx, posIdx) => {
-                                          const ssEx = activeExercises[ssExIdx];
-                                          const ssName = ssEx
-                                            ? resolveExerciseDisplayName(ssEx)
-                                            : `Ejercicio ${posIdx + 1}`;
-                                          const ssDone =
-                                            getExerciseStatus(ssEx, activeDayPlan.dayKey, ssExIdx) ===
-                                            'hecho';
-                                          const isCurrentSs = ssExIdx === safeIdx;
-                                          const letter =
-                                            posIdx === 0 ? 'A' : posIdx === 1 ? 'B' : 'C';
-                                          return (
-                                            <button
-                                              key={`ss-switch-${ssExIdx}`}
-                                              type="button"
-                                              onClick={() => {
-                                                setSupersetNoticeMsg('');
-                                                setActiveExerciseIdx(ssExIdx);
-                                                setActiveSupersetPartIdx(0);
-                                              }}
-                                              className={`rounded-xl border px-2.5 py-2 text-left transition bh-press cursor-pointer flex items-center gap-1.5 min-w-0 ${
-                                                isCurrentSs
-                                                  ? 'border-white bg-white text-black shadow-sm'
-                                                  : 'border-white/15 bg-black/35 text-zinc-200 hover:bg-white/[0.1]'
-                                              }`}
-                                            >
-                                              <span
-                                                className={`h-5 w-5 rounded-md font-mono text-[11px] font-black flex items-center justify-center shrink-0 ${
-                                                  isCurrentSs
-                                                    ? 'bg-black text-white'
-                                                    : 'bg-white/10 text-white'
-                                                }`}
-                                              >
-                                                {letter}
-                                              </span>
-                                              <span className="text-[11px] font-extrabold truncate flex-1">
-                                                {ssName}
-                                              </span>
-                                              {ssDone && (
-                                                <Check
-                                                  className={`h-3 w-3 shrink-0 stroke-[3] ${
-                                                    isCurrentSs ? 'text-emerald-600' : 'text-emerald-400'
-                                                  }`}
-                                                />
-                                              )}
-                                            </button>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  )}
                                   {supersetNoticeMsg && (
                                     <div
                                       role="status"
@@ -13362,8 +13716,8 @@ export default function MemberPortalPage({
                                     </div>
                                   )}
                                   <h3 className="text-lg font-black tracking-tight text-white leading-snug px-2 truncate max-w-full">
-                                    {isMultiPartSuperset && activePart
-                                      ? `${activePart.letter} · ${activeTargetName}`
+                                    {currentSwitcherLetter
+                                      ? `${currentSwitcherLetter} · ${activeTargetName}`
                                       : activeTargetName}
                                   </h3>
                                   <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -13411,19 +13765,19 @@ export default function MemberPortalPage({
                                       </span>
                                     )}
                                   </div>
-                                  {(isMultiPartSuperset || activeSupersetInfo) && (
+                                  {showCoachNote ? (
+                                    <div className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 max-w-full">
+                                      {rawNote}
+                                    </div>
+                                  ) : supersetSwitcherData ? (
                                     <p className="text-[11px] font-semibold text-zinc-400 px-2">
-                                      {showCoachNote
-                                        ? rawNote
-                                        : `Sin pausa entre A–${
-                                            isMultiPartSuperset
-                                              ? supersetLoadParts[supersetLoadParts.length - 1]?.letter || 'B'
-                                              : activeSupersetInfo?.indices?.length >= 3
-                                              ? 'C'
-                                              : 'B'
-                                          } · Descanso ${restLabel} al completar la ronda`}
+                                      {`Sin pausa entre A–${
+                                        supersetSwitcherData.items[
+                                          supersetSwitcherData.items.length - 1
+                                        ]?.letter || 'B'
+                                      } · Descanso ${restLabel} al completar la ronda`}
                                     </p>
-                                  )}
+                                  ) : null}
                                   {shortInjuryWarning && (
                                     <span className="inline-flex items-center rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 text-[10px] font-bold text-red-300">
                                       {shortInjuryWarning}
@@ -13729,19 +14083,33 @@ export default function MemberPortalPage({
                                               );
                                               if (activeSupersetInfo && !activeSupersetInfo.isLastInGroup) {
                                                 stopRestTimer();
+                                                const ssKindText =
+                                                  activeSupersetInfo.label === 'TRISERIE'
+                                                    ? 'Triserie'
+                                                    : 'Biserie';
                                                 const nextCompIdx = activeSupersetInfo.companionIdx;
+                                                const nextCompPos =
+                                                  activeSupersetInfo.indices.indexOf(nextCompIdx);
+                                                const nextLetter =
+                                                  COMBO_PART_LETTERS[nextCompPos] || 'B';
                                                 const nextCompEx = activeExercises[nextCompIdx];
                                                 const nextCompName = nextCompEx
                                                   ? resolveExerciseDisplayName(nextCompEx)
                                                   : 'siguiente ejercicio';
                                                 setActiveExerciseIdx(nextCompIdx);
                                                 setActiveSupersetPartIdx(0);
-                                                setSupersetNoticeMsg(`⚡ Biserie · Sigue con ${nextCompName}`);
+                                                setSupersetNoticeMsg(
+                                                  `⚡ ${ssKindText} · Sigue con ${nextLetter} (${nextCompName})`
+                                                );
                                                 setTimeout(() => setSupersetNoticeMsg(''), 4000);
                                               } else if (
                                                 activeSupersetInfo &&
                                                 activeSupersetInfo.isLastInGroup
                                               ) {
+                                                const ssKindText =
+                                                  activeSupersetInfo.label === 'TRISERIE'
+                                                    ? 'Triserie'
+                                                    : 'Biserie';
                                                 const firstInGroupIdx = activeSupersetInfo.indices[0];
                                                 const firstEx = activeExercises[firstInGroupIdx];
                                                 const firstUid =
@@ -13763,7 +14131,7 @@ export default function MemberPortalPage({
                                                   startRestTimer(
                                                     recommendedRestSecs,
                                                     'rest',
-                                                    'Descanso biserie'
+                                                    `Descanso ${ssKindText.toLowerCase()}`
                                                   );
                                                   if (firstInGroupIdx !== safeIdx) {
                                                     const firstName = firstEx
@@ -13772,7 +14140,7 @@ export default function MemberPortalPage({
                                                     setActiveExerciseIdx(firstInGroupIdx);
                                                     setActiveSupersetPartIdx(0);
                                                     setSupersetNoticeMsg(
-                                                      `⏱️ Descanso · Siguiente ronda: ${firstName}`
+                                                      `⏱️ Descanso · Siguiente ronda: A (${firstName})`
                                                     );
                                                     setTimeout(() => setSupersetNoticeMsg(''), 4500);
                                                   } else {
@@ -13780,6 +14148,44 @@ export default function MemberPortalPage({
                                                   }
                                                 } else {
                                                   setSupersetNoticeMsg('');
+                                                }
+                                              } else if (!activeSupersetInfo && isMultiPartSuperset) {
+                                                const vsKindText =
+                                                  combo.kindLabel ||
+                                                  (supersetLoadParts.length >= 3
+                                                    ? 'Triserie'
+                                                    : 'Biserie');
+                                                if (safePartIdx < supersetLoadParts.length - 1) {
+                                                  stopRestTimer();
+                                                  const nextPartIdx = safePartIdx + 1;
+                                                  const nextPart = supersetLoadParts[nextPartIdx];
+                                                  setActiveSupersetPartIdx(nextPartIdx);
+                                                  setSupersetNoticeMsg(
+                                                    `⚡ ${vsKindText} · Sigue con ${nextPart?.letter || 'B'} (${nextPart?.shortName || ''})`
+                                                  );
+                                                  setTimeout(() => setSupersetNoticeMsg(''), 4000);
+                                                } else {
+                                                  const p0Key = `${activeDayPlan.dayKey}::${key}__p0`;
+                                                  const p0Rows = Array.isArray(workoutRowsByEx[p0Key])
+                                                    ? workoutRowsByEx[p0Key]
+                                                    : null;
+                                                  const p0HasPending = p0Rows
+                                                    ? p0Rows.some((r) => !Boolean(r.completed))
+                                                    : totalSetsCount > 0;
+                                                  if (hasPendingSets || p0HasPending) {
+                                                    startRestTimer(
+                                                      recommendedRestSecs,
+                                                      'rest',
+                                                      `Descanso ${vsKindText.toLowerCase()}`
+                                                    );
+                                                    setActiveSupersetPartIdx(0);
+                                                    setSupersetNoticeMsg(
+                                                      `⏱️ Descanso · Siguiente ronda: A (${supersetLoadParts[0]?.shortName || ''})`
+                                                    );
+                                                    setTimeout(() => setSupersetNoticeMsg(''), 4500);
+                                                  } else {
+                                                    setSupersetNoticeMsg('');
+                                                  }
                                                 }
                                               } else if (hasPendingSets) {
                                                 setSupersetNoticeMsg('');
@@ -13793,8 +14199,22 @@ export default function MemberPortalPage({
                                               const allCheckedNow =
                                                 nextRows.length > 0 &&
                                                 nextRows.every((r) => Boolean(r.completed));
+                                              const allComboPartsChecked =
+                                                !activeSupersetInfo && isMultiPartSuperset
+                                                  ? supersetLoadParts.every((_, pIdx) => {
+                                                      if (pIdx === safePartIdx) return allCheckedNow;
+                                                      const pKey = `${activeDayPlan.dayKey}::${key}__p${pIdx}`;
+                                                      const pRows = workoutRowsByEx[pKey];
+                                                      return (
+                                                        Array.isArray(pRows) &&
+                                                        pRows.length > 0 &&
+                                                        pRows.every((r) => Boolean(r.completed))
+                                                      );
+                                                    })
+                                                  : true;
                                               if (
                                                 allCheckedNow &&
+                                                allComboPartsChecked &&
                                                 getExerciseStatus(ex, activeDayPlan.dayKey, safeIdx) !==
                                                   'hecho'
                                               ) {
@@ -13804,6 +14224,15 @@ export default function MemberPortalPage({
                                                   'hecho',
                                                   safeIdx
                                                 );
+                                                if (
+                                                  (activeSupersetInfo &&
+                                                    !activeSupersetInfo.isLastInGroup) ||
+                                                  (!activeSupersetInfo &&
+                                                    isMultiPartSuperset &&
+                                                    safePartIdx < supersetLoadParts.length - 1)
+                                                ) {
+                                                  stopRestTimer();
+                                                }
                                               }
                                             }
                                           }}
@@ -24214,6 +24643,11 @@ export default function MemberPortalPage({
                       const matchedAnim = !isCustomNew
                         ? resolveExerciseAnimationUrl(ch, remoteExercises, ch.name)
                         : '';
+                      const parsedRest =
+                        Number(row.restSeconds) >= 15 && Number(row.restSeconds) <= 600
+                          ? Math.round(Number(row.restSeconds))
+                          : 90;
+                      const cleanTechNote = String(row.techNote || '').trim();
                       return {
                         uid: `TPL-IMP-${Date.now()}-${offsetSeed}-${idx}`,
                         id: isCustomNew ? undefined : ch.id,
@@ -24224,11 +24658,14 @@ export default function MemberPortalPage({
                         animation_url: matchedAnim || ch.animation_url || '',
                         series: Math.max(1, Math.min(12, Number(row.series) || 3)),
                         reps: String(row.reps || '10').trim() || '10',
-                        restSeconds: 90,
-                        descansoSeg: 90,
+                        restSeconds: parsedRest,
+                        descansoSeg: parsedRest,
+                        rest_seconds: parsedRest,
                         ...(row.supersetId ? { supersetId: row.supersetId } : {}),
                         ...(row.supersetGroup ? { supersetGroup: row.supersetGroup } : {}),
-                        ...(row.techNote ? { techNote: row.techNote, notas: row.techNote } : {}),
+                        ...(cleanTechNote
+                          ? { techNote: cleanTechNote, notas: cleanTechNote, notes: cleanTechNote }
+                          : { notes: '' }),
                       };
                     };
 

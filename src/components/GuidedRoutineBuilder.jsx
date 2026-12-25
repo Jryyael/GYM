@@ -938,6 +938,10 @@ export default function GuidedRoutineBuilder({
                 equipment_type: 'Personalizado',
               };
             const isCustom = row.choiceMode === 'custom' || !ch?.id;
+            const parsedRest =
+              Number(row.restSeconds) >= 15 && Number(row.restSeconds) <= 600
+                ? Math.round(Number(row.restSeconds))
+                : 90;
             return {
               id: isCustom ? undefined : ch.id,
               uid: `IMP-${Date.now()}-${bIdx}-${eIdx}`,
@@ -949,9 +953,9 @@ export default function GuidedRoutineBuilder({
               name: ch.name,
               series: String(Math.max(1, Math.min(12, Number(row.series) || 3))),
               reps: String(row.reps || '10').trim() || '10',
-              rest: '90s',
-              rest_seconds: 90,
-              descansoSeg: 90,
+              rest: `${parsedRest}s`,
+              rest_seconds: parsedRest,
+              descansoSeg: parsedRest,
               ...(row.supersetGroup ? { supersetGroup: row.supersetGroup } : {}),
               ...(row.supersetId ? { supersetId: row.supersetId } : {}),
               notes: String(row.techNote || '').trim(),

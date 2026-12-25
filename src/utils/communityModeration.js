@@ -86,7 +86,7 @@ const FUNA_AND_GOSSIP_PATTERNS = [
 ];
 
 const OFFENSIVE_MENTION_CONTEXT_PATTERN =
-  /(?:cuidado|asco|mal[oa]|molesta|deja|sucio|sucia|apesta|mira|checa|debe|mentira|no respeta|se cree|creid[oa]|insoportable|odios[oa]|toxica|toxico|feo|fea|chafa|largo|fuera)/;
+  /(?:asco|apesta|insoportable|odios[oa]|toxic[oa]|chafa|fuera\s+de\s+aqui|no\s+respeta|se\s+cree|creid[oa]|mentira)/;
 
 /**
  * Valida una publicación de texto para el Muro Social (longitud, filtro anti-funas, insultos y doxxing).
@@ -153,13 +153,18 @@ export function validateCommunityText(rawText, options = {}) {
     }
   }
 
-  // Arrobas (@usuario) combinadas con tono ofensivo, reclamos o señalamiento personal
+  // Arrobas (@usuario) combinadas con ataques personales (evita bloquear respuestas en hilo tipo "@Carlos ten cuidado...")
+  const hasLeadingThreadReplyMention = /^@[a-z0-9_.-]{2,}/i.test(trimmed);
+  const bodyForMentionCheck = hasLeadingThreadReplyMention
+    ? normalizeModerationText(trimmed.replace(/^@[^\n@]{2,32}?\s+/, ''))
+    : normalized;
   const hasMention = /@[a-z0-9_.-]{2,}/i.test(trimmed);
   if (
     hasMention &&
-    (OFFENSIVE_MENTION_CONTEXT_PATTERN.test(normalized) ||
-      /\bes\s+(?:un|una)\b/.test(normalized) ||
-      /\bno\s+(?:sabe|sirve|paga|recoge|limpia)\b/.test(normalized))
+    (OFFENSIVE_MENTION_CONTEXT_PATTERN.test(bodyForMentionCheck) ||
+      (!hasLeadingThreadReplyMention &&
+        (/\bes\s+(?:un|una)\b/.test(bodyForMentionCheck) ||
+          /\bno\s+(?:sabe|sirve|paga|recoge|limpia)\b/.test(bodyForMentionCheck))))
   ) {
     return {
       ok: false,

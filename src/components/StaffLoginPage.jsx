@@ -32,6 +32,7 @@ import {
   getSupabaseClient,
   isSupabaseConfigured,
   resolveCanonicalGymId,
+  verifyStaffPinInCloud,
 } from '../services/syncEngine';
 import {
   isValidEmail,
@@ -267,7 +268,7 @@ export default function StaffLoginPage({
         nombre: String(c.name || 'Coach').trim(),
         telefono: String(c.phone || '').trim(),
         email: '',
-        pin: String(c.pin || (c.phone ? String(c.phone).slice(-4) : '1234')).trim(),
+        pin: '',
         rol: resolveCoachRosterRole(c, activeGymObj),
         specialty: String(c.specialty || '').trim(),
         source: 'cloud_coach',
@@ -373,7 +374,7 @@ export default function StaffLoginPage({
     onSelectGymWorkspace?.(targetGymId, matchedGym);
   };
 
-  const handlePinLoginSubmit = (e) => {
+  const handlePinLoginSubmit = async (e) => {
     e.preventDefault();
     if (isSubmitting) return;
     clearFeedback();
@@ -395,10 +396,37 @@ export default function StaffLoginPage({
 
     setIsSubmitting(true);
     try {
+      let verifiedRemotely = false;
+      let remoteToken = '';
+      let effectiveTargetUser = targetUser;
+
+      if (targetUser.source === 'cloud_coach') {
+        const rpcRes = await verifyStaffPinInCloud({
+          gymId: activeGymId,
+          coachId: targetUser.id,
+          pin: cleanPin,
+        });
+        if (!rpcRes?.ok) {
+          setErrorMsg(rpcRes?.message || 'PIN incorrecto. Verifica e intenta de nuevo.');
+          return;
+        }
+        verifiedRemotely = true;
+        remoteToken = String(rpcRes.token || '');
+        if (rpcRes.coach) {
+          effectiveTargetUser = {
+            ...targetUser,
+            nombre: String(rpcRes.coach.name || targetUser.nombre).trim(),
+            telefono: String(rpcRes.coach.phone || targetUser.telefono).trim(),
+            rol: resolveCoachRosterRole(rpcRes.coach, activeGymObj),
+            pin: '',
+          };
+        }
+      }
+
       const existingUsers = Array.isArray(gymState?.users) ? gymState.users : [];
-      const mergedUsersForAuth = existingUsers.some((u) => u.id === targetUser.id)
-        ? existingUsers
-        : [...existingUsers, targetUser];
+      const mergedUsersForAuth = existingUsers.some((u) => u.id === effectiveTargetUser.id)
+        ? existingUsers.map((u) => (u.id === effectiveTargetUser.id ? { ...u, ...effectiveTargetUser } : u))
+        : [...existingUsers, effectiveTargetUser];
       const stateForPin = {
         ...gymState,
         users: mergedUsersForAuth,
@@ -411,10 +439,11 @@ export default function StaffLoginPage({
       };
 
       const res = switchOperatorWithPin(stateForPin, {
-        identifier: targetUser.telefono || targetUser.email || targetUser.id,
+        identifier: effectiveTargetUser.telefono || effectiveTargetUser.email || effectiveTargetUser.id,
         pin: cleanPin,
+        verifiedRemotely,
       });
-      const loggedUser = res.user || targetUser;
+      const loggedUser = res.user || effectiveTargetUser;
       const saved = saveStaffSession({
         userId: loggedUser.id,
         email: loggedUser.email || '',
@@ -422,8 +451,13 @@ export default function StaffLoginPage({
         rol: loggedUser.rol,
         gym_id: activeGymId,
         nombreGym: activeGymDisplayName,
-        token: '',
-        authProvider: targetUser.source === 'cloud_coach' ? 'cloud_pin' : 'local_pin',
+        token: remoteToken,
+        authProvider:
+          targetUser.source === 'cloud_coach'
+            ? remoteToken
+              ? 'supabase'
+              : 'cloud_pin'
+            : 'local_pin',
       });
       onAuthSuccess?.({
         session: saved,

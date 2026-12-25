@@ -127,7 +127,6 @@ export default function CoachesManagerSection({
   const openEditForm = (coach) => {
     const isAct = coach.active !== undefined ? Boolean(coach.active) : coach.is_active !== false;
     const cleanPhone = normalizarTelefono(coach.phone || '');
-    const autoPin = cleanPhone.length >= 4 ? cleanPhone.slice(-4) : String(coach.pin || '').slice(0, 4);
     setEditingId(coach.id);
     setName(coach.name || '');
     setPhone(cleanPhone);
@@ -136,7 +135,7 @@ export default function CoachesManagerSection({
     setRoleType(rType);
     setCanSellPos(Boolean(coach.can_sell_pos ?? (rType === 'receptionist')));
     setCanManageStock(Boolean(coach.can_manage_stock ?? false));
-    setPin(autoPin || generate4DigitPin());
+    setPin('');
     setActiveField(isAct);
     setEditingAvatarUrl(String(coach.photo_url || coach.avatar_url || '').trim());
     setFormError('');
@@ -159,8 +158,17 @@ export default function CoachesManagerSection({
       setFormError('Ingresa un WhatsApp válido de 10 dígitos.');
       return;
     }
-    const cleanPin = cleanPhone.slice(-4);
-    setPin(cleanPin);
+    const rawPinDigits = String(pin || '').replace(/\D/g, '').trim();
+    if (rawPinDigits && !/^\d{4}$/.test(rawPinDigits)) {
+      setFormError('El PIN debe tener exactamente 4 dígitos numéricos.');
+      return;
+    }
+    const cleanPin = editingId
+      ? rawPinDigits
+      : rawPinDigits || cleanPhone.slice(-4);
+    if (!editingId) {
+      setPin(cleanPin);
+    }
 
     setIsSaving(true);
     try {
@@ -320,9 +328,11 @@ export default function CoachesManagerSection({
                 onChange={(e) => {
                   const val = e.target.value.replace(/[^\d\s+-]/g, '');
                   setPhone(val);
-                  const digits = normalizarTelefono(val);
-                  if (digits.length >= 4) {
-                    setPin(digits.slice(-4));
+                  if (!editingId) {
+                    const digits = normalizarTelefono(val);
+                    if (digits.length >= 4) {
+                      setPin(digits.slice(-4));
+                    }
                   }
                 }}
                 placeholder="9711234567"
@@ -351,16 +361,23 @@ export default function CoachesManagerSection({
 
             <div>
               <label className="block text-xs font-bold text-zinc-700 mb-1">
-                PIN auto (últimos 4 dígitos del tel.)
+                {editingId ? 'PIN de acceso (opcional)' : 'PIN de 4 dígitos (auto últimos 4)'}
               </label>
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   inputMode="numeric"
                   maxLength={4}
-                  readOnly
-                  value={normalizarTelefono(phone).length >= 4 ? normalizarTelefono(phone).slice(-4) : pin}
-                  className="w-full rounded-xl border border-zinc-200 bg-slate-100 px-3 py-2 text-sm font-mono font-bold text-zinc-800 focus:outline-none"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder={
+                    editingId
+                      ? 'Dejar vacío para mantener PIN actual'
+                      : normalizarTelefono(phone).length >= 4
+                      ? normalizarTelefono(phone).slice(-4)
+                      : '1234'
+                  }
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-mono font-bold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
                 />
               </div>
             </div>
