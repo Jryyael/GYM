@@ -21,7 +21,6 @@ import {
   Clock,
   CreditCard,
   Crown,
-  Download,
   Dumbbell,
   ExternalLink,
   Flame,
@@ -41,17 +40,13 @@ import {
   Plus,
   QrCode,
   RefreshCw,
-  RotateCw,
   Scale,
   Search,
   Send,
   Share,
-  Shield,
   ShieldCheck,
-  SlidersHorizontal,
   Smartphone,
   Sparkles,
-  Target,
   Timer,
   Trash2,
   TrendingUp,
@@ -79,8 +74,6 @@ import {
   fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
   fetchGymBrandingFromCloud,
-  fetchGymMachinesFromCloud,
-  fetchGymSchedulesFromCloud,
   fetchLatestMeasurementsForMembers,
   fetchLatestMemberCoachRequestFromCloud,
   fetchLiveMemberPortalSnapshot,
@@ -89,7 +82,6 @@ import {
   fetchMemberEffectiveRoutineFromCloud,
   fetchMemberRecentWorkoutSessionsFromCloud,
   fetchMemberSeasonVouchersFromCloud,
-  fetchMembershipPlansFromCloud,
   fetchStreakRoulettesFromCloud,
   fetchWorkoutSessionsWallFromCloud,
   finalizeStreakRouletteSpinInCloud,
@@ -126,7 +118,6 @@ import {
   analyzeWorkoutProgressAndStaleSessions,
   applyMissedWorkoutAdjustment,
   buildAutoClosedIncompleteRoutine,
-  buildCurrentWeekStreakStrip,
   buildMemberWeeklySummary,
   computeMemberAttendanceStats,
   getBlackHorseStreakRank,
@@ -134,14 +125,7 @@ import {
   normalizeOpeningDays,
   resolveCanonicalMemberStreak,
 } from '../utils/attendanceUtils';
-import {
-  PORTAL_MUSCLE_GROUPS,
-  evaluateFrequencyAdjustment,
-} from '../utils/frequencyPlanner';
-import {
-  buildGoalRecommendations,
-  pickDailyMotivationalQuote,
-} from '../utils/portalRecommendations';
+import { buildGoalRecommendations } from '../utils/portalRecommendations';
 import {
   buildCommunityStreakRanking,
   buildMemberQrMatrix,
@@ -156,7 +140,7 @@ import {
 import StreakRouletteWidget from './StreakRouletteWidget';
 import CoachWarmupBanner from './CoachWarmupBanner';
 import ExerciseAnimationStage from './ExerciseAnimationStage';
-import MuscleRankBodyMap, { MUSCLE_RANK_ZONES } from './MuscleRankBodyMap';
+import { MUSCLE_RANK_ZONES } from './MuscleRankBodyMap';
 import { EXERCISE_RANK_TIERS, computeExerciseRank } from '../utils/exerciseRanks';
 import {
   enrichMember,
@@ -164,14 +148,11 @@ import {
   normalizeGymSchedules,
   normalizeMembershipPlans,
   normalizeText,
-  resolvePlanDurationDays,
   schedulesToDiasApertura,
-  toISODate,
 } from '../utils/memberEnrich';
 import {
   WEEKDAY_LABELS,
   WEEKDAY_ORDER,
-  findEquivalentSwapExercise,
   generateSmartRoutine,
   getWeekdayKey,
   normalizeExerciseEquipmentLabel,
@@ -185,7 +166,6 @@ import {
   annotateManualRoutineWithInjuryWarning,
   computeAgeFromBirthDate,
   computeConsecutiveWorkoutDays,
-  findEquivalentExerciseInEngine,
   generateExpertWorkoutDay,
   getDisciplineLabel,
   getEquivalentSwapVariantsInEngine,
@@ -213,13 +193,12 @@ import {
   sanitizeMemberForClientPortal,
   saveCoachSession,
   savePortalSession,
-  verifyPortalSessionProof,
 } from '../utils/storage';
 import CoachPortalPage from './CoachPortalPage';
 import SafeImage from './SafeImage';
 import BlackHorseLogo from './BlackHorseLogo';
 import { resolveZoneTheme } from '../utils/theme';
-import { resolveTenantBrandName, slugifyBrandForFile } from '../utils/brandUtils';
+import { resolveTenantBrandName } from '../utils/brandUtils';
 
 const ADVISORY_GOALS = [
   'Ganar Masa Muscular (Hipertrofia)',
@@ -290,13 +269,6 @@ function parseDefaultRepsTarget(repsText = '') {
     return String(Math.round((lo + hi) / 2));
   }
   return String(Math.max(1, Math.min(100, Number(nums[0]) || 10)));
-}
-
-function formatSessionMmSs(totalSeconds = 0) {
-  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
-  const mm = String(Math.floor(safe / 60)).padStart(2, '0');
-  const ss = String(safe % 60).padStart(2, '0');
-  return `${mm}:${ss}`;
 }
 
 function computeMuscleDistributionPct(exercises = [], fallbackFocus = '') {
@@ -595,8 +567,6 @@ function normalizeWeekDayKey(raw = '', dayLabel = '') {
   return 'lun';
 }
 
-const normalizeDayKeyToShort = normalizeWeekDayKey;
-
 function resolveExerciseAnimationUrl(exercise, remoteExercises = [], altName = '') {
   const direct = String(exercise?.animation_url || '').trim();
   if (direct) return direct;
@@ -727,13 +697,6 @@ function deduceSpecificEquipmentLabel(variant) {
   return 'Máquina';
 }
 
-function formatLocalDateDDMMYYYY(isoStr) {
-  const clean = String(isoStr || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean || 'Sin fecha';
-  const [y, m, d] = clean.split('-');
-  return `${d}/${m}/${y}`;
-}
-
 const SHORT_MONTHS_ES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
 function formatReadableDateEs(isoStr) {
@@ -743,20 +706,6 @@ function formatReadableDateEs(isoStr) {
   const monthIdx = Number(m) - 1;
   const monthLabel = SHORT_MONTHS_ES[monthIdx] || m;
   return `${d} ${monthLabel} ${y}`;
-}
-
-const SHORT_WEEKDAYS_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-
-function formatEditorialDateEs(isoStr) {
-  const clean = String(isoStr || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean || '';
-  const dt = new Date(`${clean}T12:00:00`);
-  if (Number.isNaN(dt.getTime())) return clean;
-  const wd = SHORT_WEEKDAYS_ES[dt.getDay()] || '';
-  const day = Number(clean.slice(8, 10));
-  const monthIdx = Number(clean.slice(5, 7)) - 1;
-  const month = (SHORT_MONTHS_ES[monthIdx] || '').toLowerCase();
-  return `${wd} ${day} ${month}`.trim();
 }
 
 function resolveExerciseDisplayName(ex) {
@@ -1321,152 +1270,6 @@ function buildExerciseTechniqueGuide(exName = '', muscle = '', equipment = '') {
   };
 }
 
-async function loadSelfieBitmapOrImage(file) {
-  if (typeof createImageBitmap === 'function') {
-    try {
-      return await createImageBitmap(file, { imageOrientation: 'from-image' });
-    } catch {
-      try {
-        return await createImageBitmap(file);
-      } catch {
-        // Fallback below
-      }
-    }
-  }
-  const objUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = reject;
-      el.src = objUrl;
-    });
-    return img;
-  } finally {
-    URL.revokeObjectURL(objUrl);
-  }
-}
-
-async function renderStravaSelfieToCanvas({
-  canvas,
-  file,
-  dayLabel = 'HOY',
-  focusLabel = 'ENTRENAMIENTO',
-  doneCount = 0,
-  totalCount = 0,
-  streakDays = 0,
-  dateDisplay = '',
-  brandName = 'BLACK HORSE',
-  slogan = 'WE MAKE PRO ATHLETES',
-}) {
-  if (!canvas || !file) return null;
-  const resolvedBrandUpper = resolveTenantBrandName(brandName).toUpperCase();
-  const resolvedSloganUpper = String(slogan || '').trim().toUpperCase();
-  const W = 1080;
-  const H = 1920;
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-
-  const source = await loadSelfieBitmapOrImage(file);
-  const srcW = source.width || source.naturalWidth || W;
-  const srcH = source.height || source.naturalHeight || H;
-
-  // Fondo negro puro + recorte tipo cover centrado
-  ctx.fillStyle = '#0A0A0B';
-  ctx.fillRect(0, 0, W, H);
-  const scale = Math.max(W / srcW, H / srcH);
-  const drawW = srcW * scale;
-  const drawH = srcH * scale;
-  const dx = (W - drawW) / 2;
-  const dy = (H - drawH) / 2;
-  ctx.drawImage(source, dx, dy, drawW, drawH);
-  if (typeof source.close === 'function') {
-    try {
-      source.close();
-    } catch {
-      // ignore
-    }
-  }
-
-  // Viñetas superior e inferior oscuras para contraste Strava
-  const topGrad = ctx.createLinearGradient(0, 0, 0, 420);
-  topGrad.addColorStop(0, 'rgba(10,10,11,0.88)');
-  topGrad.addColorStop(1, 'rgba(10,10,11,0)');
-  ctx.fillStyle = topGrad;
-  ctx.fillRect(0, 0, W, 420);
-
-  const botGrad = ctx.createLinearGradient(0, H - 680, 0, H);
-  botGrad.addColorStop(0, 'rgba(10,10,11,0)');
-  botGrad.addColorStop(0.45, 'rgba(10,10,11,0.78)');
-  botGrad.addColorStop(1, 'rgba(10,10,11,0.95)');
-  ctx.fillStyle = botGrad;
-  ctx.fillRect(0, H - 680, W, 680);
-
-  // Marca dinámica arriba a la izquierda (estilo minimalista transparente)
-  ctx.textBaseline = 'top';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 58px Inter, Arial, sans-serif';
-  const brandWords = resolvedBrandUpper.split(/\s+/).filter(Boolean);
-  if (brandWords.length >= 2) {
-    const leftTxt = brandWords[0];
-    const rightTxt = brandWords.slice(1).join(' ');
-    ctx.fillText(leftTxt, 68, 74);
-    const leftW = ctx.measureText(leftTxt).width;
-    ctx.fillStyle = '#DC2626';
-    ctx.fillRect(68 + leftW + 22, 74, 10, 56);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(rightTxt, 68 + leftW + 54, 74);
-  } else {
-    ctx.fillStyle = '#DC2626';
-    ctx.fillRect(68, 74, 10, 56);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(resolvedBrandUpper, 94, 74);
-  }
-
-  if (resolvedSloganUpper) {
-    ctx.fillStyle = 'rgba(255,255,255,0.76)';
-    ctx.font = '700 22px Inter, Arial, sans-serif';
-    ctx.fillText(resolvedSloganUpper, 68, 148);
-  }
-
-  // Etiqueta del día / enfoque arriba de las métricas inferiores
-  ctx.fillStyle = '#DC2626';
-  ctx.fillRect(68, H - 470, 84, 8);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 44px Inter, Arial, sans-serif';
-  const focusHeadline = `${String(dayLabel || '').toUpperCase()} · ${String(
-    focusLabel || 'ENTRENAMIENTO'
-  ).toUpperCase()}`.slice(0, 34);
-  ctx.fillText(focusHeadline, 68, H - 442);
-
-  // Bloque inferior de métricas estilo Strava (Ejercicios, Racha, Fecha)
-  const metrics = [
-    { label: 'EJERCICIOS', value: `${doneCount}/${Math.max(doneCount, totalCount)}` },
-    { label: 'RACHA', value: `${streakDays} DÍAS` },
-    { label: 'FECHA', value: dateDisplay },
-  ];
-  const colW = (W - 136) / 3;
-  metrics.forEach((m, i) => {
-    const mx = 68 + i * colW;
-    ctx.fillStyle = 'rgba(255,255,255,0.68)';
-    ctx.font = '800 24px Inter, Arial, sans-serif';
-    ctx.fillText(m.label, mx, H - 300);
-
-    ctx.fillStyle = i === 1 ? '#DC2626' : '#FFFFFF';
-    ctx.font = '900 48px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(m.value, mx, H - 258);
-  });
-
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.font = '700 22px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillText(`RUTINA COMPLETADA · ${resolvedBrandUpper} GYMFLOW`, 68, H - 132);
-
-  return canvas.toDataURL('image/png');
-}
-
 function formatCountdown(ms) {
   const totalSec = Math.max(1, Math.ceil(ms / 1000));
   const min = Math.floor(totalSec / 60);
@@ -1478,12 +1281,6 @@ function phoneMatches(a = '', b = '') {
   const na = normalizePhone(a);
   const nb = normalizePhone(b);
   return Boolean(na && nb && na === nb);
-}
-
-function getNextStreakGoal(streakDays = 0) {
-  const milestones = [7, 14, 21, 30, 45, 60, 90, 120];
-  const hit = milestones.find((m) => m > streakDays);
-  return hit || streakDays + 30;
 }
 
 function getFirstName(fullName = '') {
@@ -1500,33 +1297,6 @@ function urlBase64ToUint8Array(base64String = '') {
     outputArray[i] = rawData.charCodeAt(i);
   }
   return outputArray;
-}
-
-function resolveShortEquipmentLabel(ex) {
-  const raw = [
-    ex?.equipment_type,
-    ex?.machine?.zona,
-    ex?.patronMovimiento,
-    ex?.machine?.nombre,
-    ex?.ejercicio,
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-
-  if (/calistenia|peso corporal|sin equipo|lagartija|flexi[oó]n|plancha|dominada|fondo|crunch|burpee|zancada|desplante/.test(raw)) {
-    return 'Peso corporal';
-  }
-  if (/polea|cable|cuerda|jal[oó]n|face\s*pull|tr[ií]cep.*polea/.test(raw)) {
-    return 'Polea';
-  }
-  if (/mancuerna|pesa\s*rusa|kettlebell|martillo/.test(raw)) {
-    return 'Mancuernas';
-  }
-  if (/barra|disco|ol[ií]mpic|scott|predicador|peso muerto/.test(raw)) {
-    return 'Barra';
-  }
-  return 'Máquina';
 }
 
 const PROGRESS_MONTHS_ES = [
@@ -1704,9 +1474,6 @@ export default function MemberPortalPage({
   const rpcAutoRequestedRef = useRef('');
   const rpcSyncedSlotsSignatureRef = useRef(new Set());
   const [selectedMemberRoutineId, setSelectedMemberRoutineId] = useState('');
-  const [customTimerOpen, setCustomTimerOpen] = useState(false);
-  const [customRestMin, setCustomRestMin] = useState(1);
-  const [customRestSec, setCustomRestSec] = useState(30);
   const [swapPickerState, setSwapPickerState] = useState(null);
   const [selectedSwapCandidate, setSelectedSwapCandidate] = useState(null);
   const [isApplyingSwap, setIsApplyingSwap] = useState(false);
@@ -1720,8 +1487,6 @@ export default function MemberPortalPage({
   const [swapFeedbackMsg, setSwapFeedbackMsg] = useState('');
   const [osvaldoCoachModalOpen, setOsvaldoCoachModalOpen] = useState(false);
   const [osvaldoBioExpanded, setOsvaldoBioExpanded] = useState(false);
-  const [osvaldoRequestBusy, setOsvaldoRequestBusy] = useState(false);
-  const [osvaldoRequestFeedback, setOsvaldoRequestFeedback] = useState('');
   const [isUpdatingSkin, setIsUpdatingSkin] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [avatarUploadMsg, setAvatarUploadMsg] = useState('');
@@ -1792,7 +1557,6 @@ export default function MemberPortalPage({
   const [remoteMember, setRemoteMember] = useState(() =>
     !isOfflineEffective && isSupabaseConfigured() ? null : portalSession?.memberSnapshot || null
   );
-  const [remotePlan, setRemotePlan] = useState(() => portalSession?.monthlyPlan || null);
   const [remoteNotices, setRemoteNotices] = useState(() => portalSession?.paymentNotices || null);
   const [remoteFrequencyRequests, setRemoteFrequencyRequests] = useState(
     () => (!isOfflineEffective && isSupabaseConfigured() ? [] : portalSession?.frequencyRequests || [])
@@ -2019,7 +1783,6 @@ export default function MemberPortalPage({
   }, [restSoundMuted, unlockIosRestAudio]);
   const [exerciseLoadSummary, setExerciseLoadSummary] = useState({});
   const [loadDrafts, setLoadDrafts] = useState({});
-  const [checkedSetsByEx, setCheckedSetsByEx] = useState({});
   const [activeExerciseIdx, setActiveExerciseIdx] = useState(0);
   const [showAllExercisesList, setShowAllExercisesList] = useState(false);
   const [activeSupersetPartIdx, setActiveSupersetPartIdx] = useState(0);
@@ -2027,7 +1790,6 @@ export default function MemberPortalPage({
   const [sessionStartedAt, setSessionStartedAt] = useState(null);
   const [sessionElapsedSecs, setSessionElapsedSecs] = useState(0);
   const [rankSheetInfo, setRankSheetInfo] = useState(null);
-  const [openWeightKey, setOpenWeightKey] = useState(null);
   const [savingLoadUid, setSavingLoadUid] = useState('');
   const [sessionPrBadges, setSessionPrBadges] = useState({});
   const [prCelebrationMsg, setPrCelebrationMsg] = useState('');
@@ -2043,12 +1805,6 @@ export default function MemberPortalPage({
   const noticeSwipeStartXRef = useRef(null);
   const [selectedTechniqueExercise, setSelectedTechniqueExercise] = useState(null);
   const [techniquePrepCountdown, setTechniquePrepCountdown] = useState(null);
-  const [workoutFinishModalOpen, setWorkoutFinishModalOpen] = useState(false);
-  const [selfiePreviewDataUrl, setSelfiePreviewDataUrl] = useState('');
-  const [isRenderingSelfie, setIsRenderingSelfie] = useState(false);
-  const [selfieShareFeedback, setSelfieShareFeedback] = useState('');
-  const finishCanvasRef = useRef(null);
-  const selfieFileInputRef = useRef(null);
   const directWorkoutPhotoInputRef = useRef(null);
   const [isUploadingWorkoutPhoto, setIsUploadingWorkoutPhoto] = useState(false);
   const [workoutPhotoStatusMsg, setWorkoutPhotoStatusMsg] = useState('');
@@ -2194,8 +1950,6 @@ export default function MemberPortalPage({
   const [formDiscipline, setFormDiscipline] = useState('bodybuilding');
   const [formSubGoal, setFormSubGoal] = useState('hypertrophy');
   const [formBirthDate, setFormBirthDate] = useState('');
-  const [formGender, setFormGender] = useState('hombre');
-  const [formExpLevel, setFormExpLevel] = useState('intermediate');
   const [formInjuryZone, setFormInjuryZone] = useState('none');
   const [formInjurySeverity, setFormInjurySeverity] = useState('none');
   const [isSavingAthleticProfile, setIsSavingAthleticProfile] = useState(false);
@@ -2252,8 +2006,6 @@ export default function MemberPortalPage({
   const [isSubmittingQrCheckin, setIsSubmittingQrCheckin] = useState(false);
   const [qrScanFeedback, setQrScanFeedback] = useState(null);
   const [routineAdjustmentMode, setRoutineAdjustmentMode] = useState('normal');
-  const [priorityMuscle, setPriorityMuscle] = useState('Pecho');
-  const [priorityFreq, setPriorityFreq] = useState(2);
   const [advisoryGoal, setAdvisoryGoal] = useState(ADVISORY_GOALS[0]);
   const [freqNote, setFreqNote] = useState('');
   const [freqStatusMsg, setFreqStatusMsg] = useState('');
@@ -2261,7 +2013,6 @@ export default function MemberPortalPage({
   const [isSubmittingFreq, setIsSubmittingFreq] = useState(false);
   const [lastSubmittedCoachReq, setLastSubmittedCoachReq] = useState(null);
   const [isCoachRequestExpanded, setIsCoachRequestExpanded] = useState(false);
-  const [isPlanCardExpanded, setIsPlanCardExpanded] = useState(false);
   const [dismissedProgressHint, setDismissedProgressHint] = useState(false);
   const [latestCloudCoachReq, setLatestCloudCoachReq] = useState(null);
   const [remoteCoaches, setRemoteCoaches] = useState([]);
@@ -2336,7 +2087,6 @@ export default function MemberPortalPage({
   );
   const [selectedCoachId, setSelectedCoachId] = useState('');
   const [autoClosedIncompleteDate, setAutoClosedIncompleteDate] = useState('');
-  const [quoteOffset, setQuoteOffset] = useState(0);
   const [restDayFeedback, setRestDayFeedback] = useState('');
   const [streakRoulettes, setStreakRoulettes] = useState(() =>
     Array.isArray(gymState?.streakRoulettes) ? gymState.streakRoulettes : []
@@ -2382,7 +2132,6 @@ export default function MemberPortalPage({
   const [selectedStrengthExercise, setSelectedStrengthExercise] = useState('');
   const [strengthHistoryRows, setStrengthHistoryRows] = useState([]);
   const [isLoadingStrengthHistory, setIsLoadingStrengthHistory] = useState(false);
-  const [noticeCarouselIdx, setNoticeCarouselIdx] = useState(0);
 
   // Buzón de Quejas y Sugerencias (solo socios, sin reporte de máquinas)
   const [feedbackCategory, setFeedbackCategory] = useState('Sugerencia');
@@ -2639,7 +2388,6 @@ export default function MemberPortalPage({
         .then((res) => {
           if (!active || !res?.ok || !res.member) return;
           setRemoteMember(sanitizeMemberForClientPortal(res.member));
-          if (res.monthlyPlan) setRemotePlan(res.monthlyPlan);
           if (res.gym) setRemoteGym(res.gym);
           if (res.attendanceSummary) setRemoteAttendance(res.attendanceSummary);
           if (Array.isArray(res.paymentNotices)) setRemoteNotices(res.paymentNotices);
@@ -2708,18 +2456,10 @@ export default function MemberPortalPage({
     setFormDiscipline(athleticProfile.discipline);
     setFormSubGoal(athleticProfile.subGoal);
     setFormBirthDate(athleticProfile.birthDate || '');
-    setFormGender(
-      /mujer|fem|^\s*f\s*$/i.test(String(rawMember?.gender || member?.sexo || ''))
-        ? 'mujer'
-        : 'hombre'
-    );
-    setFormExpLevel(athleticProfile.experienceLevel);
     setFormInjuryZone(athleticProfile.injuryZone);
     setFormInjurySeverity(athleticProfile.injurySeverity);
   }, [
     member?.id,
-    rawMember?.gender,
-    member?.sexo,
     athleticProfile.discipline,
     athleticProfile.subGoal,
     athleticProfile.birthDate,
@@ -4021,7 +3761,6 @@ export default function MemberPortalPage({
       if (memberRes.matchedId) {
         setSessionMemberId(memberRes.matchedId);
         setRemoteMember(memberRes.memberSnapshot);
-        setRemotePlan(memberRes.monthlyPlan);
         setRemoteNotices(memberRes.memberNotices);
         setRemoteFrequencyRequests(memberRes.memberFreqRequests);
         setRemoteGym(memberRes.portalGym);
@@ -4061,7 +3800,6 @@ export default function MemberPortalPage({
         setSessionMemberId('');
         setPortalSession(null);
         setRemoteMember(null);
-        setRemotePlan(null);
         setRemoteNotices(null);
         setRemoteFrequencyRequests([]);
         setRemoteGym(null);
@@ -4089,7 +3827,6 @@ export default function MemberPortalPage({
     setRemoteMember(null);
     setRemoteMembersPool([]);
     setRemoteAccessLogs([]);
-    setRemotePlan(null);
     setRemoteNotices(null);
     setRemoteFrequencyRequests([]);
     setRemoteGym(null);
@@ -4537,18 +4274,6 @@ export default function MemberPortalPage({
     return `https://wa.me/${recipient}?text=${encodeURIComponent(text)}`;
   }, [gymConfig?.whatsappNumero, tenantBrandName, coachNombre, member?.nombre]);
 
-  const frequencyEvaluation = useMemo(
-    () =>
-      evaluateFrequencyAdjustment({
-        muscle: priorityMuscle,
-        targetFrequency: priorityFreq,
-        daysPerWeek: member?.diasPorSemana || 5,
-        existingSchedule: member?.rutinaSemanal || {},
-        sexo: member?.sexo || 'hombre',
-      }),
-    [priorityMuscle, priorityFreq, member]
-  );
-
   const memberFrequencyRequests = useMemo(() => {
     if (!member) return [];
     const byId = new Map();
@@ -4700,84 +4425,6 @@ export default function MemberPortalPage({
       Array.isArray(rpcAutoRoutineState.slots) &&
       rpcAutoRoutineState.slots.length > 0
   );
-
-  const routineOriginBadge = useMemo(() => {
-    if (
-      personalCoachRoutine &&
-      Array.isArray(personalCoachRoutine.days) &&
-      personalCoachRoutine.days.length > 0
-    ) {
-      const isAssignedByAdmin =
-        personalCoachRoutine.assigned_by_role === 'Admin' ||
-        /^admin$/i.test(String(personalCoachRoutine.assigned_by_name || '').trim());
-      const cleanCoachName = String(personalCoachRoutine.assigned_by_name || 'Coach')
-        .replace(/^coach\s+/i, '')
-        .trim();
-      return {
-        isPersonalized: true,
-        label: isAssignedByAdmin
-          ? 'Rutina personalizada · Asignada por Admin'
-          : `Rutina personalizada · Asignada por Coach ${cleanCoachName}`,
-      };
-    }
-    if (rawMember?.rutinaManual && Array.isArray(rawMember.rutinaManual.bloques) && rawMember.rutinaManual.bloques.length > 0) {
-      const cleanCoach = String(rawMember.rutinaManual.coachNombre || rawMember.coachAsignado || coachNombre || 'Coach')
-        .replace(/^coach\s+/i, '')
-        .trim();
-      return {
-        isPersonalized: true,
-        label: `Rutina personalizada · Asignada por Coach ${cleanCoach}`,
-      };
-    }
-    if (hasLiveAutoRpcData) {
-      const genderTag = /mujer|fem|^\s*f\s*$/i.test(String(rawMember?.gender || member?.sexo || ''))
-        ? 'Mujer'
-        : 'Hombre';
-      const levelTag =
-        athleticProfile.experienceLevel === 'beginner'
-          ? 'Principiante'
-          : athleticProfile.experienceLevel === 'advanced'
-          ? 'Avanzado'
-          : 'Intermedio';
-      return {
-        isPersonalized: false,
-        isLiveRpc: true,
-        label: `Plan Inteligente ${tenantBrandName} · ${genderTag} ${levelTag}`,
-      };
-    }
-    if (
-      generalFallbackTemplate &&
-      Array.isArray(generalFallbackTemplate.days) &&
-      generalFallbackTemplate.days.length > 0
-    ) {
-      return {
-        isPersonalized: false,
-        label: `Rutina Experta · ${getDisciplineLabel(
-          athleticProfile.discipline,
-          athleticProfile.subGoal
-        )}`,
-      };
-    }
-    return {
-      isPersonalized: false,
-      label: `Rutina Inteligente · ${getDisciplineLabel(
-        athleticProfile.discipline,
-        athleticProfile.subGoal
-      )}`,
-    };
-  }, [
-    personalCoachRoutine,
-    generalFallbackTemplate,
-    hasLiveAutoRpcData,
-    rawMember?.rutinaManual,
-    rawMember?.coachAsignado,
-    rawMember?.gender,
-    member?.sexo,
-    coachNombre,
-    athleticProfile.discipline,
-    athleticProfile.subGoal,
-    athleticProfile.experienceLevel,
-  ]);
 
   const todayKey = getWeekdayKey(new Date(`${todayISO}T18:00:00.000Z`));
   const baseMonthlyDays = useMemo(() => {
@@ -5339,15 +4986,6 @@ export default function MemberPortalPage({
       active = false;
     };
   }, [member?.id, member?.gym_id, gymId, selectedStrengthExercise, hasCloudPortal, exerciseLoadSummary]);
-
-  const dailyQuote = useMemo(
-    () =>
-      pickDailyMotivationalQuote(
-        remoteGym?.frasesMotivacionales || gymConfig?.frasesMotivacionales,
-        quoteOffset
-      ),
-    [remoteGym?.frasesMotivacionales, gymConfig?.frasesMotivacionales, quoteOffset]
-  );
 
   const goalRecommendations = useMemo(
     () =>
@@ -6607,7 +6245,6 @@ export default function MemberPortalPage({
     }
   };
 
-  const prices = gymConfig?.preciosPlanes || { Mensualidad: 750, Semana: 260 };
   const brandingTargetId = useMemo(
     () =>
       resolveBrandingGymId(
@@ -6757,7 +6394,6 @@ export default function MemberPortalPage({
       routineSubTab !== 'plantillas' &&
       routineSubTab !== 'rangos' &&
       routineSubTab !== 'progreso' &&
-      routineSubTab !== 'peso' &&
       workoutViewState === 'active'
   );
   const isFloatingWorkoutBarVisible = Boolean(
@@ -7410,7 +7046,6 @@ export default function MemberPortalPage({
         : effectiveMembersList.filter((m) => m?.enPiso).length
     )
   );
-  const occupancyPct = Math.min(100, Math.round((currentOccupancyCount / maxGymCapacity) * 100));
   const isPortalGymSuspended = Boolean(
     remoteGym?.status === 'suspended' ||
       remoteGym?.suspended === true ||
@@ -7674,12 +7309,6 @@ export default function MemberPortalPage({
   const isExpired = member.estadoVencimiento === 'vencido';
   const isExpiring = member.estadoVencimiento === 'por_vencer';
   const activeMemberPlanName = member?.plan || member?.tarifaHabitual || 'Mensualidad';
-  const planTotalDays = resolvePlanDurationDays(activeMemberPlanName, activeMembershipPlans);
-  const remainingCycleDays = isExpired ? 0 : Math.max(0, Number(member.diasRestantes) || 0);
-  const membershipProgressPct = Math.min(
-    100,
-    Math.max(0, Math.round((remainingCycleDays / planTotalDays) * 100))
-  );
 
   const latestEntryToday = memberLogsToday.find(
     (l) => l?.tipo !== 'salida' && l?.tipoEvento !== 'salida' && l?.permitido !== false
@@ -8113,31 +7742,6 @@ export default function MemberPortalPage({
   const hasPendingNotice = memberPendingNotices.length > 0;
   const currentStreak = resolveCanonicalMemberStreak(member, attendanceStats?.rachaActual ?? 0);
   const streakRank = getBlackHorseStreakRank(currentStreak, tenantBrandName);
-  const currentWeekStrip = buildCurrentWeekStreakStrip({
-    member,
-    accessLogs: effectiveAccessLogsList,
-    diasApertura: effectiveOpeningDays,
-    announcements: remoteAnnouncements,
-  });
-  const streakNextGoal = streakRank.nextTarget || Math.max(30, getNextStreakGoal(currentStreak));
-  const streakProgressPct = streakRank.progressPct;
-
-  const formatMexicoDisplayDate = () => {
-    try {
-      const d = new Date(`${todayISO}T18:00:00.000Z`);
-      return d
-        .toLocaleDateString('es-MX', {
-          timeZone: 'America/Mexico_City',
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        })
-        .toUpperCase()
-        .replace('.', '');
-    } catch {
-      return todayISO;
-    }
-  };
 
   const closeAvatarCropper = () => {
     setAvatarCropper((prev) => {
@@ -8249,33 +7853,6 @@ export default function MemberPortalPage({
     }
   };
 
-  const handleSelectSelfieFile = async (file) => {
-    if (!file || !finishCanvasRef.current) return;
-    setIsRenderingSelfie(true);
-    setSelfieShareFeedback('');
-    try {
-      const renderedUrl = await renderStravaSelfieToCanvas({
-        canvas: finishCanvasRef.current,
-        file,
-        dayLabel: activeDayPlan?.dayLabel || 'HOY',
-        focusLabel: activeDayPlan?.focusLabel || 'ENTRENAMIENTO',
-        doneCount: doneCount > 0 ? doneCount : activeExercises.length,
-        totalCount: activeExercises.length,
-        streakDays: currentStreak,
-        dateDisplay: formatMexicoDisplayDate(),
-        brandName: tenantBrandName,
-        slogan: effectiveGymSlogan,
-      });
-      if (renderedUrl) {
-        setSelfiePreviewDataUrl(renderedUrl);
-      }
-    } catch {
-      setSelfieShareFeedback('No se pudo procesar la foto. Intenta tomar otra o elige de galería.');
-    } finally {
-      setIsRenderingSelfie(false);
-    }
-  };
-
   const handleDirectWorkoutPhotoSelect = async (file) => {
     if (!file) return;
     setIsUploadingWorkoutPhoto(true);
@@ -8320,97 +7897,6 @@ export default function MemberPortalPage({
     }
   };
 
-  const triggerSelfiePngDownload = (canvasEl) => {
-    if (!canvasEl) return;
-    const url = canvasEl.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${slugifyBrandForFile(tenantBrandName)}_${todayISO}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
-  const handleCompleteAndShareSelfie = async () => {
-    if (!finishCanvasRef.current) return;
-    setSelfieShareFeedback('');
-    await handleFinishDailyRoutine(activeDayPlan);
-    try {
-      const blob = await new Promise((resolve) =>
-        finishCanvasRef.current.toBlob((b) => resolve(b), 'image/png')
-      );
-      if (blob && hasCloudPortal && member?.id) {
-        saveWorkoutSessionWithPhotoToCloud({
-          blobOrFile: blob,
-          memberId: member.id,
-          memberName: member.nombre || member.name || 'Socio',
-          gymId: member?.gym_id || gymId || 'black-horse',
-          dayLabel: activeDayPlan?.dayLabel || activeDayPlan?.focusLabel || 'Hoy',
-          exercisesCompleted: doneCount > 0 ? doneCount : activeExercises.length,
-          streakAfter: Math.max(1, Number(currentStreak) || 1),
-        })
-          .then(() => loadWorkoutWall())
-          .catch(() => {});
-      }
-      if (!blob) {
-        triggerSelfiePngDownload(finishCanvasRef.current);
-        setSelfieShareFeedback('Imagen descargada en PNG para compartir en tu historia.');
-        return;
-      }
-      const pngFile = new File([blob], `${slugifyBrandForFile(tenantBrandName)}-${todayISO}.png`, {
-        type: 'image/png',
-      });
-      if (typeof navigator !== 'undefined' && navigator.share) {
-        const canShareFiles =
-          typeof navigator.canShare === 'function' ? navigator.canShare({ files: [pngFile] }) : true;
-        if (canShareFiles) {
-          await navigator.share({
-            files: [pngFile],
-            title: `Entrenamiento ${tenantBrandName}`,
-            text: `Rutina completada en ${tenantBrandName} (${activeDayPlan?.focusLabel || 'Gym'}) · Racha ${currentStreak} días`,
-          });
-          setWorkoutFinishModalOpen(false);
-          return;
-        }
-      }
-      triggerSelfiePngDownload(finishCanvasRef.current);
-      setSelfieShareFeedback('Imagen PNG descargada. Súbela a tu Historia o WhatsApp.');
-    } catch (err) {
-      if (err?.name === 'AbortError') return;
-      try {
-        triggerSelfiePngDownload(finishCanvasRef.current);
-        setSelfieShareFeedback('Imagen PNG descargada lista para compartir en Safari / WhatsApp.');
-      } catch {
-        setSelfieShareFeedback('Tu rutina quedó guardada. No se pudo abrir el menú de compartir.');
-      }
-    }
-  };
-
-  const handleFinalizeWorkoutOnly = async () => {
-    await handleFinishDailyRoutine(activeDayPlan);
-    if (hasCloudPortal && member?.id) {
-      let cardBlob = null;
-      if (selfiePreviewDataUrl && finishCanvasRef.current) {
-        cardBlob = await new Promise((resolve) =>
-          finishCanvasRef.current.toBlob((b) => resolve(b), 'image/png')
-        );
-      }
-      saveWorkoutSessionWithPhotoToCloud({
-        blobOrFile: cardBlob,
-        memberId: member.id,
-        memberName: member.nombre || member.name || 'Socio',
-        gymId: member?.gym_id || gymId || 'black-horse',
-        dayLabel: activeDayPlan?.dayLabel || activeDayPlan?.focusLabel || 'Hoy',
-        exercisesCompleted: doneCount > 0 ? doneCount : activeExercises.length,
-        streakAfter: Math.max(1, Number(currentStreak) || 1),
-      })
-        .then(() => loadWorkoutWall())
-        .catch(() => {});
-    }
-    setWorkoutFinishModalOpen(false);
-    setSelfiePreviewDataUrl('');
-    setSelfieShareFeedback('');
-  };
   const firstName = getFirstName(member?.nombre);
   const rawCodeToken = String(member?.huellaId || member?.id || 'SOCIO').trim();
   const cleanMemberIdToken = String(member?.id || '').trim();
@@ -8423,7 +7909,6 @@ export default function MemberPortalPage({
       : memberCodeLabel;
 
   const top3 = communityRanking?.top3 ?? [];
-  const restRanking = communityRanking?.rest ?? [];
   const myPosition = communityRanking?.currentUserEntry ?? {
     rank: 1,
     totalMembers: 1,
@@ -8476,82 +7961,12 @@ export default function MemberPortalPage({
     }
   };
 
-  const handleRequestOsvaldoCoach = async () => {
-    if (!member?.id || osvaldoRequestBusy) return;
-    setOsvaldoRequestBusy(true);
-    setOsvaldoRequestFeedback('');
-    try {
-      let resolvedCoachId = '';
-      let resolvedCoachName = 'Lic. Nutrición Osvaldo Sánchez';
-      const client = getSupabaseClient();
-      if (client && hasCloudPortal) {
-        try {
-          const { data } = await client
-            .from('gym_coaches')
-            .select('id, name, phone, specialty')
-            .ilike('name', '%osvaldo%')
-            .limit(1);
-          if (Array.isArray(data) && data[0]?.id) {
-            resolvedCoachId = String(data[0].id);
-            resolvedCoachName = String(data[0].name || resolvedCoachName);
-          }
-        } catch {
-          // fallback safe below
-        }
-      }
-      if (!resolvedCoachId) {
-        const localHit = activeCoachesList.find((c) => /osvaldo/i.test(String(c?.name || '')));
-        if (localHit?.id) resolvedCoachId = String(localHit.id);
-      }
-
-      if (onSubmitFrequencyRequest) {
-        const res = await onSubmitFrequencyRequest(
-          {
-            memberId: member.id,
-            memberName: member.nombre || member.name || 'Socio',
-            memberPhone: member.telefono || member.phone || '',
-            coachId: resolvedCoachId,
-            coachName: resolvedCoachName,
-            requestType: `Valoración nutricional y entreno · ${advisoryGoal}`,
-            nota: freqNote.trim() || 'Solicitud desde ficha profesional Lic. Nutrición Osvaldo Sánchez',
-          },
-          portalSession?.portalToken || ''
-        );
-        if (res?.ok) {
-          setOsvaldoRequestFeedback('✅ Solicitud enviada a Lic. Nutrición Osvaldo Sánchez.');
-          setFreqStatusMsg('Tu solicitud ya está en la bandeja del coach.');
-        } else {
-          setOsvaldoRequestFeedback(res?.error || 'Tu solicitud quedó registrada.');
-        }
-      } else if (hasCloudPortal) {
-        const cRes = await createCoachRequestInCloud({
-          gymId: member?.gym_id || gymId || 'default',
-          memberId: member.id,
-          memberName: member.nombre || member.name || 'Socio',
-          memberPhone: member.telefono || member.phone || '',
-          coachId: resolvedCoachId,
-          coachName: resolvedCoachName,
-          requestType: `Valoración nutricional y entreno · ${advisoryGoal}`,
-          notes: freqNote.trim() || 'Solicitud desde ficha profesional Lic. Nutrición Osvaldo Sánchez',
-        });
-        setOsvaldoRequestFeedback(cRes?.message || '✅ Solicitud enviada.');
-      }
-    } finally {
-      setOsvaldoRequestBusy(false);
-    }
-  };
-
-  const liveCheckinsCount = effectiveAccessLogsList.filter(
-    (l) => l && l.permitido !== false && l.tipo !== 'salida'
-  ).length;
-
   const streakRouletteWidgetProps = {
     gymName: tenantBrandName,
     activeRoulette: rouletteSelection.activeRoulette,
     nextRoulette: rouletteSelection.nextRoulette,
     lastFinishedRoulette: rouletteSelection.lastFinishedRoulette,
     eligibleParticipants: rouletteEligibleParticipants,
-    liveCheckinsCount,
     currentMember: member,
     currentMemberStreak: currentStreak,
     currentMemberRank: seasonTop100.currentMemberRank || myPosition?.rank || 0,
@@ -9743,7 +9158,7 @@ export default function MemberPortalPage({
                   ? 'plantillas'
                   : routineSubTab === 'rangos'
                   ? 'rangos'
-                  : routineSubTab === 'progreso' || routineSubTab === 'peso'
+                  : routineSubTab === 'progreso'
                   ? 'progreso'
                   : 'entrenar';
               return (
@@ -9777,8 +9192,7 @@ export default function MemberPortalPage({
             {/* Sub-tab 1: Entrenar (V3.0 Hevy / Apple Fitness Experience) */}
             {(routineSubTab !== 'plantillas' &&
               routineSubTab !== 'rangos' &&
-              routineSubTab !== 'progreso' &&
-              routineSubTab !== 'peso') && (
+              routineSubTab !== 'progreso') && (
               <div
                 key="entrenar"
                 className={`space-y-4 ${routineBottomPadClass} animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
@@ -10547,7 +9961,6 @@ export default function MemberPortalPage({
                             <button
                               type="button"
                               onClick={() => {
-                                setOsvaldoRequestFeedback('');
                                 setOsvaldoCoachModalOpen(true);
                               }}
                               className="h-10 rounded-xl inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/[0.06] hover:text-white transition cursor-pointer"
@@ -10728,96 +10141,6 @@ export default function MemberPortalPage({
                       key={activeDayPlan?.dayKey || selectedDayKey}
                       className="space-y-3 animate-bh-tab"
                     >
-                      {/* Editor custom de descanso (si se abrió manualmente) */}
-                      {customTimerOpen && (
-                        <div className="text-center space-y-2 pt-0.5">
-                          <div className="max-w-sm mx-auto rounded-2xl border border-white/10 bg-[#141416] p-4 space-y-3 animate-bh-pop">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs font-black uppercase tracking-wider text-white">
-                                      Ajustar descanso
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => setCustomTimerOpen(false)}
-                                      aria-label="Cerrar editor de descanso"
-                                      className="h-7 w-7 rounded-full border border-white/15 bg-white/[0.04] inline-flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
-                                    >
-                                      <X className="h-3.5 w-3.5" />
-                                    </button>
-                                  </div>
-
-                                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                                    {[45, 60, 75, 90, 120].map((presetSecs) => {
-                                      const isSelectedPreset = Number(restDurationSecs) === presetSecs;
-                                      return (
-                                        <button
-                                          key={presetSecs}
-                                          type="button"
-                                          onClick={() => {
-                                            handleSelectRestDuration(presetSecs);
-                                            setCustomRestMin(Math.floor(presetSecs / 60));
-                                            setCustomRestSec(presetSecs % 60);
-                                          }}
-                                          className={`rounded-full px-3 py-1 text-[11px] font-bold border transition active:scale-95 cursor-pointer tabular-nums ${
-                                            isSelectedPreset
-                                              ? 'border-[#DC2626] bg-[#DC2626] text-white'
-                                              : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white hover:border-white/30'
-                                          }`}
-                                        >
-                                          {presetSecs}s
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-
-                                  <div className="flex items-center justify-center gap-3 text-xs">
-                                    <label className="inline-flex items-center gap-1.5 text-zinc-300 font-bold">
-                                      <span>Min</span>
-                                      <input
-                                        type="number"
-                                        inputMode="numeric"
-                                        min={0}
-                                        max={10}
-                                        value={customRestMin}
-                                        onChange={(e) =>
-                                          setCustomRestMin(Math.max(0, Math.min(10, Number(e.target.value) || 0)))
-                                        }
-                                        className="w-16 rounded-xl border border-white/15 bg-zinc-950 px-2 py-1.5 text-center font-mono text-base font-bold text-white"
-                                      />
-                                    </label>
-                                    <label className="inline-flex items-center gap-1.5 text-zinc-300 font-bold">
-                                      <span>Seg</span>
-                                      <input
-                                        type="number"
-                                        inputMode="numeric"
-                                        min={0}
-                                        max={59}
-                                        step={5}
-                                        value={customRestSec}
-                                        onChange={(e) =>
-                                          setCustomRestSec(Math.max(0, Math.min(59, Number(e.target.value) || 0)))
-                                        }
-                                        className="w-16 rounded-xl border border-white/15 bg-zinc-950 px-2 py-1.5 text-center font-mono text-base font-bold text-white"
-                                      />
-                                    </label>
-                                  </div>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const total = Math.max(15, Math.min(600, customRestMin * 60 + customRestSec));
-                                      handleSelectRestDuration(total);
-                                      startRestTimer(total, 'rest', 'Descanso');
-                                      setCustomTimerOpen(false);
-                                    }}
-                                    className="w-full rounded-full bg-[#DC2626] px-4 py-2.5 text-xs font-black text-white hover:bg-red-700 active:scale-[0.98] transition cursor-pointer"
-                                  >
-                                    Guardar e iniciar ({Math.max(15, customRestMin * 60 + customRestSec)}s)
-                                  </button>
-                                </div>
-                        </div>
-                      )}
-
                       {activeDayPlan.cardioPostNote && (
                         <div className="rounded-2xl border border-white/[0.07] bg-[#141416] px-3.5 py-2.5 text-[11px] font-semibold text-zinc-300 text-center whitespace-normal">
                           🔥 <strong className="text-white">Post-entreno:</strong> {activeDayPlan.cardioPostNote}
@@ -11675,6 +10998,35 @@ export default function MemberPortalPage({
                           (doneCount >= 1 || ownRoutineMode) &&
                           !isCompletingRoutine &&
                           !isUploadingWorkoutPhoto;
+                        const lastIdx = Math.max(0, activeExercises.length - 1);
+                        const currentSafeIdx = Math.max(0, Math.min(activeExerciseIdx, lastIdx));
+                        const currentActiveEx = activeExercises[currentSafeIdx];
+                        const isLastExerciseReadyToFinish = (() => {
+                          if (ownRoutineMode || isRoutineDone || !currentActiveEx || currentSafeIdx < lastIdx) {
+                            return false;
+                          }
+                          if (getExerciseStatus(currentActiveEx, activeDayPlan.dayKey, currentSafeIdx) === 'hecho') {
+                            return true;
+                          }
+                          const exDisplayName =
+                            resolveExerciseDisplayName(currentActiveEx) || `Ejercicio ${currentSafeIdx + 1}`;
+                          const supersetParts = splitExerciseSupersetParts(
+                            exDisplayName,
+                            currentActiveEx?.reps || '8–12 reps'
+                          );
+                          const exKey = currentActiveEx?.uid || `${activeDayPlan.dayKey}-${currentSafeIdx}`;
+                          const activeRowKey =
+                            supersetParts.length > 1
+                              ? `${activeDayPlan.dayKey}::${exKey}__p${Math.max(
+                                  0,
+                                  Math.min(activeSupersetPartIdx, supersetParts.length - 1)
+                                )}`
+                              : `${activeDayPlan.dayKey}::${exKey}`;
+                          const activeRows = Array.isArray(workoutRowsByEx[activeRowKey])
+                            ? workoutRowsByEx[activeRowKey]
+                            : [];
+                          return activeRows.length > 0 && activeRows.every((r) => Boolean(r.completed));
+                        })();
                         return (
                           <div className="pt-2 space-y-2.5">
                             <input
@@ -11703,7 +11055,7 @@ export default function MemberPortalPage({
                                     ¿Te faltó algún ejercicio? Reabrir sesión
                                   </button>
                                 </div>
-                              ) : (
+                              ) : isLastExerciseReadyToFinish ? null : (
                                 <button
                                   type="button"
                                   disabled={!canFinishRoutine}
@@ -11734,7 +11086,7 @@ export default function MemberPortalPage({
                               )}
 
                               {hasPostedToday ? (
-                                <div className="w-full rounded-full border border-[#DC2626]/45 bg-[#DC2626]/15 py-3 px-4 text-center text-xs sm:text-sm font-semibold text-red-100 inline-flex items-center justify-center gap-2">
+                                <div className={`w-full rounded-full border border-[#DC2626]/45 bg-[#DC2626]/15 py-3 px-4 text-center text-xs sm:text-sm font-semibold text-red-100 inline-flex items-center justify-center gap-2 ${isLastExerciseReadyToFinish ? 'sm:col-span-2' : ''}`}>
                                   <Camera className="h-4 w-4 shrink-0" />
                                   <span>¡Foto publicada en el Muro!</span>
                                 </div>
@@ -11747,6 +11099,8 @@ export default function MemberPortalPage({
                                     directWorkoutPhotoInputRef.current?.click();
                                   }}
                                   className={`w-full rounded-full border py-3.5 px-4 text-xs sm:text-sm font-semibold transition inline-flex items-center justify-center gap-2 ${
+                                    isLastExerciseReadyToFinish ? 'sm:col-span-2 ' : ''
+                                  }${
                                     canSubmitWorkoutPhoto
                                       ? 'border-white/15 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.08] cursor-pointer'
                                       : 'border-white/[0.07] bg-white/[0.03] text-zinc-500 cursor-not-allowed opacity-70'
@@ -12959,9 +12313,9 @@ export default function MemberPortalPage({
             })()}
 
             {/* Sub-tab 4: Mi Progreso V3.0 (Telemetría HUD unificada con .bh-glass) */}
-            {(routineSubTab === 'progreso' || routineSubTab === 'peso') && (
+            {routineSubTab === 'progreso' && (
               <div
-                key={routineSubTab === 'progreso' || routineSubTab === 'peso' ? 'progreso' : 'hoy'}
+                key="progreso"
                 className={`space-y-4 ${
                   isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'
                 } animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
@@ -17426,18 +16780,11 @@ export default function MemberPortalPage({
                 )}
               </div>
 
-              {osvaldoRequestFeedback && (
-                <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3.5 py-2.5 text-xs font-bold text-emerald-200">
-                  {osvaldoRequestFeedback}
-                </div>
-              )}
-
               <div className="space-y-2">
                 <button
                   type="button"
-                  disabled={osvaldoRequestBusy || coachRequestCooldown.isLocked}
+                  disabled={coachRequestCooldown.isLocked}
                   onClick={() => {
-                    setOsvaldoRequestFeedback('');
                     setFreqErrorMsg('');
                     setFreqStatusMsg('');
                     const osvaldoMatch = activeCoachesList.find((c) =>
@@ -17479,138 +16826,6 @@ export default function MemberPortalPage({
                   </a>
                 </div>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Cierre de Rutina con Selfie Estilo Strava + workout-photos + workout_sessions */}
-      {workoutFinishModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm p-4 pb-8"
-          onClick={() => setWorkoutFinishModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg rounded-3xl border border-zinc-800 bg-[#141417] text-white shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
-              <div className="flex items-center gap-2">
-                <Camera className="h-4 w-4 text-[#DC2626]" />
-                <span className="text-sm font-black uppercase tracking-wide text-white">
-                  Cierre de Entrenamiento
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setWorkoutFinishModalOpen(false)}
-                className="h-8 w-8 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
-                aria-label="Cerrar resumen de rutina"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="overflow-y-auto p-5 space-y-4">
-              <input
-                ref={selfieFileInputRef}
-                type="file"
-                accept="image/*"
-                capture="user"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    handleSelectSelfieFile(file);
-                  }
-                  e.target.value = '';
-                }}
-              />
-
-              <canvas
-                ref={finishCanvasRef}
-                className={
-                  selfiePreviewDataUrl
-                    ? 'w-full max-h-[52vh] aspect-[9/16] object-contain mx-auto rounded-2xl border border-zinc-800 bg-black shadow-xl'
-                    : 'hidden'
-                }
-              />
-
-              {!selfiePreviewDataUrl ? (
-                <div className="rounded-3xl border border-zinc-800 bg-[#0A0A0B] p-5 text-center space-y-4">
-                  <div className="mx-auto h-14 w-14 rounded-2xl bg-[#DC2626]/20 border border-[#DC2626]/50 flex items-center justify-center">
-                    <Camera className="h-7 w-7 text-[#DC2626]" />
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="text-base font-black text-white">
-                      ¡Excelente trabajo hoy, {firstName}!
-                    </h3>
-                    <p className="text-xs text-zinc-400">
-                      Toma o elige una selfie para generar al instante tu tarjeta estilo Strava con{' '}
-                      <strong className="text-white">{tenantBrandName}</strong>, {doneCount > 0 ? doneCount : activeExercises.length}/{activeExercises.length} ejercicios y tu racha de{' '}
-                      <strong className="text-[#DC2626]">{currentStreak} días</strong> (100% privada en tu celular).
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={isRenderingSelfie}
-                    onClick={() => selfieFileInputRef.current?.click()}
-                    className="w-full rounded-2xl bg-[#DC2626] py-3.5 px-4 text-sm font-black text-white hover:bg-red-700 transition inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#DC2626]/25 disabled:opacity-50"
-                  >
-                    <Camera className="h-4 w-4" />
-                    {isRenderingSelfie ? 'Procesando foto...' : 'Tomar o elegir Selfie'}
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    disabled={isCompletingRoutine}
-                    onClick={handleCompleteAndShareSelfie}
-                    className="w-full rounded-2xl bg-[#DC2626] py-3.5 px-4 text-sm font-black text-white hover:bg-red-700 transition inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-[#DC2626]/25 disabled:opacity-50"
-                  >
-                    <Share className="h-4 w-4" />
-                    Compartir en Historia / WhatsApp
-                  </button>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelfiePreviewDataUrl('');
-                        setSelfieShareFeedback('');
-                        selfieFileInputRef.current?.click();
-                      }}
-                      className="rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 px-3 text-xs font-extrabold text-zinc-200 hover:border-white transition inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <RotateCw className="h-3.5 w-3.5" /> Repetir foto
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => triggerSelfiePngDownload(finishCanvasRef.current)}
-                      className="rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 px-3 text-xs font-extrabold text-zinc-200 hover:border-white transition inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Download className="h-3.5 w-3.5" /> Guardar PNG
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {selfieShareFeedback && (
-                <div className="rounded-xl border border-[#DC2626]/50 bg-[#DC2626]/15 px-3.5 py-2.5 text-xs font-bold text-red-100 text-center">
-                  {selfieShareFeedback}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={isCompletingRoutine}
-                onClick={handleFinalizeWorkoutOnly}
-                className="w-full rounded-xl border border-zinc-800 bg-zinc-900/70 py-2.5 px-4 text-xs font-bold text-zinc-300 hover:text-white hover:border-zinc-600 transition cursor-pointer disabled:opacity-50"
-              >
-                {selfiePreviewDataUrl ? 'Finalizar y cerrar' : 'Finalizar entrenamiento sin foto'}
-              </button>
             </div>
           </div>
         </div>

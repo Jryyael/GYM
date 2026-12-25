@@ -18,7 +18,6 @@ import {
   buildDefaultProteinTubImage,
   formatCountdownParts,
   formatRouletteScheduleDate,
-  formatSeasonPassTitle,
   normalizeSeasonLabel,
   resolveSeasonPrizeImage,
 } from '../utils/streakRoulette';
@@ -81,7 +80,6 @@ export default function StreakRouletteWidget({
   nextRoulette,
   lastFinishedRoulette,
   eligibleParticipants = [],
-  liveCheckinsCount = 0,
   currentMember = null,
   currentMemberStreak = 0,
   currentMemberRank = 0,
@@ -114,7 +112,6 @@ export default function StreakRouletteWidget({
     return new Date(2026, 11, 21, 18, 0, 0, 0).toISOString();
   }, []);
 
-  const hasActiveRoulette = Boolean(activeRoulette?.id);
   const canOpenRouletteModal = true;
 
   const displayRoulette = activeRoulette || lastFinishedRoulette || {
@@ -529,20 +526,6 @@ export default function StreakRouletteWidget({
   const countdownCompactText = isSpinningLive
     ? 'EN VIVO'
     : `${pad2(countdown.days)}d ${pad2(countdown.hours)}h ${pad2(countdown.minutes)}m`;
-  const rankSummaryLabel = currentMember
-    ? isExcludedStaff
-      ? 'Vista Staff / Admin'
-      : memberInTop100
-      ? `Tu boleto #${resolvedRank}`
-      : `#${resolvedRank || '—'} fuera Top 100`
-    : 'Top 100';
-  const membersSummaryLabel = `${top100Pool.length} ${top100Pool.length === 1 ? 'socio' : 'socios'}`;
-
-  const orbitParticipants = top100Pool.slice(0, 10);
-  const orbitCount = Math.max(1, orbitParticipants.length);
-  const orbitDurationSec = 18;
-  const orbitRadiusPx = orbitCount <= 4 ? 112 : 134;
-
   const memberFirstName = currentMember
     ? String(currentMember.nombre || currentMember.name || 'Socio').trim().split(' ')[0]
     : '';

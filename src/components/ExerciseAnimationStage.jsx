@@ -1,5 +1,3 @@
-import React from 'react';
-
 function resolveMuscleHighlightFlags(muscleGroup = '', exerciseName = '') {
   const raw = `${muscleGroup} ${exerciseName}`
     .normalize('NFD')
