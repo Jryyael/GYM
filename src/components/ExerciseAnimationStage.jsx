@@ -156,7 +156,7 @@ export default function ExerciseAnimationStage({
   if (cleanUrl) {
     return (
       <div
-        className={`relative w-full aspect-video max-h-56 rounded-2xl overflow-hidden bg-[#07070A] border border-white/10 flex items-center justify-center ${className}`}
+        className={`relative w-full aspect-video max-h-56 rounded-2xl overflow-hidden bg-[#07070A]/95 border border-white/[0.08] flex items-center justify-center ${className}`}
       >
         {isVideo ? (
           <video
@@ -193,7 +193,7 @@ export default function ExerciseAnimationStage({
 
   return (
     <div
-      className={`relative w-full min-h-[148px] rounded-2xl border border-white/10 bg-[#07070A] overflow-hidden grid grid-cols-[112px_1fr] items-center gap-3.5 px-3.5 py-3 ${className}`}
+      className={`relative w-full min-h-[148px] rounded-2xl border border-white/[0.08] bg-[#07070A]/95 overflow-hidden grid grid-cols-[112px_1fr] items-center gap-3.5 px-3.5 py-3 ${className}`}
     >
       {/* Resplandor carmesí ambiental */}
       <div
