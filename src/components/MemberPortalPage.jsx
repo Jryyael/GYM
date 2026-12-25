@@ -157,6 +157,7 @@ import {
 } from '../utils/streakRoulette';
 import StreakRouletteWidget from './StreakRouletteWidget';
 import ExerciseAnimationStage from './ExerciseAnimationStage';
+import ExerciseMotionSVG from './ExerciseMotionSVG';
 import {
   WEEKLY_PLANS_CATALOG,
   buildWeeklyPlanApplicationPayload,
@@ -2533,6 +2534,8 @@ export default function MemberPortalPage({
   const [todayOverrideWorkout, setTodayOverrideWorkout] = useState(null);
   const [todaySwapModalOpen, setTodaySwapModalOpen] = useState(false);
   const [todaySwapTab, setTodaySwapTab] = useState('week'); // 'week' | 'templates'
+  const [exerciseVisualMode, setExerciseVisualMode] = useState('motion'); // 'motion' | 'muscles'
+  const [exerciseMotionPaused, setExerciseMotionPaused] = useState(false);
   const [pushUiState, setPushUiState] = useState({
     supported: false,
     isIosSafariPrompt: false,
@@ -11723,13 +11726,65 @@ export default function MemberPortalPage({
 
                             {/* C. Contenedor del ejercicio (.bh-glass rounded-[28px] p-4 space-y-4) */}
                             <div className="bh-glass rounded-[28px] p-4 space-y-4">
-                              <div className="rounded-2xl overflow-hidden flex items-center justify-center">
-                                <ExerciseAnimationStage
-                                  exercise={stageExerciseProp}
-                                  animationUrl={stageAnimationUrl}
-                                  muscleGroup={canonicalMuscle}
-                                  accentColor={portalTheme?.brandPrimary || '#38BDF8'}
-                                />
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] p-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setExerciseVisualMode('motion')}
+                                      className={`rounded-full px-3 py-1 text-[10px] font-black transition bh-press cursor-pointer ${
+                                        exerciseVisualMode !== 'muscles'
+                                          ? 'bh-cta-skin text-white shadow-xs'
+                                          : 'text-zinc-400 hover:text-white'
+                                      }`}
+                                    >
+                                      Movimiento
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setExerciseVisualMode('muscles')}
+                                      className={`rounded-full px-3 py-1 text-[10px] font-black transition bh-press cursor-pointer ${
+                                        exerciseVisualMode === 'muscles'
+                                          ? 'bh-cta-skin text-white shadow-xs'
+                                          : 'text-zinc-400 hover:text-white'
+                                      }`}
+                                    >
+                                      Músculos
+                                    </button>
+                                  </div>
+
+                                  {exerciseVisualMode !== 'muscles' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setExerciseMotionPaused((prev) => !prev)}
+                                      aria-label={exerciseMotionPaused ? 'Reanudar animación' : 'Pausar animación'}
+                                      className="h-7 w-7 rounded-full border border-white/12 bg-white/[0.05] hover:bg-white/[0.12] flex items-center justify-center text-zinc-200 bh-press cursor-pointer"
+                                    >
+                                      {exerciseMotionPaused ? (
+                                        <Play className="h-3 w-3 fill-current" />
+                                      ) : (
+                                        <Pause className="h-3 w-3 fill-current" />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div className="rounded-2xl overflow-hidden flex items-center justify-center">
+                                  {exerciseVisualMode === 'muscles' ? (
+                                    <ExerciseAnimationStage
+                                      exercise={stageExerciseProp}
+                                      animationUrl={stageAnimationUrl}
+                                      muscleGroup={canonicalMuscle}
+                                      accentColor={portalTheme?.brandPrimary || '#38BDF8'}
+                                    />
+                                  ) : (
+                                    <ExerciseMotionSVG
+                                      exercise={stageExerciseProp}
+                                      paused={exerciseMotionPaused}
+                                      onTogglePause={() => setExerciseMotionPaused((prev) => !prev)}
+                                    />
+                                  )}
+                                </div>
                               </div>
 
                               <div className="space-y-2.5 text-center">
