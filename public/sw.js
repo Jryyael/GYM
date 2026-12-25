@@ -1,4 +1,4 @@
-/* Minimal Push-ONLY Service Worker for BLACK HORSE (/mi-gym) — zero fetch/data caching */
+/* Push & Network-First Navigation Service Worker for BLACK HORSE (/mi-gym) — zero HTML caching */
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
@@ -13,6 +13,36 @@ self.addEventListener('activate', (event) => {
       }
       await self.clients.claim();
     })()
+  );
+});
+
+self.addEventListener('message', (event) => {
+  if (event?.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
+// Network-first / no-store para rutas HTML (nunca cachea index.html ni vistas SPA)
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (!req || req.method !== 'GET') return;
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch {
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
+  const acceptHeader = req.headers.get('accept') || '';
+  const isHtmlRequest =
+    req.mode === 'navigate' ||
+    url.pathname === '/' ||
+    url.pathname.endsWith('.html') ||
+    acceptHeader.includes('text/html');
+  if (!isHtmlRequest) return;
+
+  event.respondWith(
+    fetch(new Request(req, { cache: 'no-store' })).catch(() => fetch(req))
   );
 });
 

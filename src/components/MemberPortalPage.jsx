@@ -3088,6 +3088,29 @@ export default function MemberPortalPage({
   }, [selectedDayKey]);
   const [isSavingExternalWorkout, setIsSavingExternalWorkout] = useState(false);
   const [externalWorkoutMsg, setExternalWorkoutMsg] = useState('');
+  const [swUpdatePending, setSwUpdatePending] = useState(() =>
+    typeof window !== 'undefined' ? Boolean(window.__bhSwUpdatePending) : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleUpdateReady = () => setSwUpdatePending(true);
+    window.addEventListener('bh:sw-update-ready', handleUpdateReady);
+    const sw = window.navigator?.serviceWorker;
+    let hadCtrl = Boolean(sw?.controller);
+    const handleCtrlChange = () => {
+      if (hadCtrl) {
+        setSwUpdatePending(true);
+      } else {
+        hadCtrl = true;
+      }
+    };
+    sw?.addEventListener?.('controllerchange', handleCtrlChange);
+    return () => {
+      window.removeEventListener('bh:sw-update-ready', handleUpdateReady);
+      sw?.removeEventListener?.('controllerchange', handleCtrlChange);
+    };
+  }, []);
   const [ownRoutineMode, setOwnRoutineMode] = useState(false);
   const [workoutViewState, setWorkoutViewState] = useState('preview'); // 'preview' | 'active'
   const [warmupExpandedInFocus, setWarmupExpandedInFocus] = useState(false);
@@ -6198,7 +6221,7 @@ export default function MemberPortalPage({
 
     let active = true;
     window.navigator.serviceWorker
-      .register('/sw.js')
+      .register('/sw.js', { updateViaCache: 'none' })
       .then((reg) => reg.pushManager.getSubscription())
       .then(async (sub) => {
         if (!active) return;
@@ -6257,7 +6280,7 @@ export default function MemberPortalPage({
         );
         return;
       }
-      await window.navigator.serviceWorker.register('/sw.js');
+      await window.navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
       const readyReg = await window.navigator.serviceWorker.ready;
       let subscription = await readyReg.pushManager.getSubscription();
       if (!subscription) {
@@ -21093,7 +21116,18 @@ export default function MemberPortalPage({
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}
         className="fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pt-6 bg-gradient-to-t from-[#050507] via-[#050507]/85 to-transparent"
       >
-        <div className="max-w-md mx-auto flex items-center justify-center gap-2.5 pointer-events-auto">
+        <div className="max-w-md mx-auto flex flex-col items-center gap-2 pointer-events-auto">
+          {swUpdatePending && (
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#0C0C10]/90 px-3 py-1 text-[11px] font-semibold text-zinc-200 hover:text-white shadow-lg backdrop-blur-xl bh-press cursor-pointer"
+            >
+              <RefreshCw className="h-3 w-3 text-emerald-400" />
+              <span>Actualizar vista</span>
+            </button>
+          )}
+          <div className="w-full flex items-center justify-center gap-2.5">
           <div
             className={`flex-1 rounded-full p-1.5 grid grid-cols-4 items-center gap-1 ${
               activeVipSkinTheme
@@ -21160,6 +21194,7 @@ export default function MemberPortalPage({
             <Timer className="relative z-10 h-5 w-5" />
             <span className="relative z-10 text-[9px] font-bold tracking-wider">Timer</span>
           </button>
+          </div>
         </div>
       </nav>
       )}

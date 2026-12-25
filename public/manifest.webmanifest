@@ -1,9 +1,10 @@
 {
+  "id": "/mi-gym",
   "name": "BLACK HORSE · Portal Móvil",
   "short_name": "BLACK HORSE",
   "description": "Portal móvil Black Horse: racha, rutina personalizada, pase QR y aforo en vivo.",
   "start_url": "/mi-gym",
-  "scope": "/",
+  "scope": "/mi-gym",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#09090B",

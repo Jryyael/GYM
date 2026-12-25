@@ -68,6 +68,46 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   } else {
     window.addEventListener('load', verifyLoadedStylesheets, { once: true });
   }
+
+  if ('serviceWorker' in window.navigator) {
+    const sw = window.navigator.serviceWorker;
+    let hadActiveController = Boolean(sw.controller);
+    const markUpdatePending = () => {
+      window.__bhSwUpdatePending = true;
+      window.dispatchEvent(new CustomEvent('bh:sw-update-ready'));
+    };
+
+    sw.addEventListener('controllerchange', () => {
+      if (hadActiveController) {
+        markUpdatePending();
+      } else {
+        hadActiveController = true;
+      }
+    });
+
+    sw.register('/sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        if (!reg) return;
+        if (reg.waiting && hadActiveController) {
+          markUpdatePending();
+        }
+        reg.addEventListener('updatefound', () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && sw.controller) {
+              markUpdatePending();
+            }
+          });
+        });
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            reg.update().catch(() => {});
+          }
+        });
+      })
+      .catch(() => {});
+  }
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(
