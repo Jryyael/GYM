@@ -23,6 +23,8 @@ import {
   Crown,
   Dumbbell,
   ExternalLink,
+  EyeOff,
+  Flag,
   Flame,
   Gift,
   HeartPulse,
@@ -44,6 +46,7 @@ import {
   Search,
   Send,
   Share,
+  Share2,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -69,10 +72,12 @@ import {
   createCoachRequestInCloud,
   createGymFeedbackInCloud,
   completeMemberDailyRoutineInCloud,
+  createCommunityPostInCloud,
   evaluateCoachRequestCooldown,
   fetchAnnouncementsFromCloud,
   fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
+  fetchCommunityPostsFromCloud,
   fetchGymBrandingFromCloud,
   fetchLatestMeasurementsForMembers,
   fetchLatestMemberCoachRequestFromCloud,
@@ -82,6 +87,7 @@ import {
   fetchMemberEffectiveRoutineFromCloud,
   fetchMemberRecentWorkoutSessionsFromCloud,
   fetchMemberSeasonVouchersFromCloud,
+  fetchSharedRoutinesFromCloud,
   fetchStreakRoulettesFromCloud,
   fetchWorkoutSessionsWallFromCloud,
   finalizeStreakRouletteSpinInCloud,
@@ -89,11 +95,15 @@ import {
   generateDailyRoutineRpc,
   getExerciseAlternativesRpc,
   getSupabaseClient,
+  incrementSharedRoutineCopyInCloud,
   isSupabaseConfigured,
+  likeCommunityPostInCloud,
   loadCachedGymBranding,
   logMemberExerciseSetRpc,
   normalizeExerciseLogKey,
+  publishSharedRoutineInCloud,
   registerMemberQrCheckinInCloud,
+  reportCommunityPostInCloud,
   resolveBrandingGymId,
   saveCoachAssignedRoutineToCloud,
   saveExternalHomeWorkoutInCloud,
@@ -111,9 +121,11 @@ import {
   toggleWorkoutSessionFireInCloud,
   updateActiveSlotStatusRpc,
   updateMemberPrivilegesInCloud,
+  uploadCommunityPhotoToStorage,
   uploadMemberAvatarToStorageAndCloud,
   upsertMemberRoutineInCloud,
 } from '../services/syncEngine';
+import { validateCommunityText } from '../utils/communityModeration';
 import {
   analyzeWorkoutProgressAndStaleSessions,
   applyMissedWorkoutAdjustment,
@@ -1605,7 +1617,45 @@ export default function MemberPortalPage({
   const [communityScope, setCommunityScope] = useState('mes'); // 'mes' | 'historico'
   const [communityTabMode, setCommunityTabMode] = useState('ranking'); // 'ranking' | 'muro'
   const [workoutWallSessions, setWorkoutWallSessions] = useState([]);
+  const [communityPosts, setCommunityPosts] = useState([]);
   const [isLoadingWorkoutWall, setIsLoadingWorkoutWall] = useState(false);
+  const [likedCommunityPostIds, setLikedCommunityPostIds] = useState(() => {
+    try {
+      const raw =
+        typeof window !== 'undefined' && window.localStorage
+          ? window.localStorage.getItem('bh_liked_community_posts_v1')
+          : null;
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [reportedCommunityPostIds, setReportedCommunityPostIds] = useState(() => {
+    try {
+      const raw =
+        typeof window !== 'undefined' && window.localStorage
+          ? window.localStorage.getItem('bh_reported_community_posts_v1')
+          : null;
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [postComposerOpen, setPostComposerOpen] = useState(false);
+  const [postComposerText, setPostComposerText] = useState('');
+  const [postComposerPhotoFile, setPostComposerPhotoFile] = useState(null);
+  const [postComposerPhotoPreview, setPostComposerPhotoPreview] = useState('');
+  const [postComposerIsAnonymous, setPostComposerIsAnonymous] = useState(false);
+  const [postComposerError, setPostComposerError] = useState('');
+  const [isSubmittingCommunityPost, setIsSubmittingCommunityPost] = useState(false);
+  const [sharedRoutines, setSharedRoutines] = useState([]);
+  const [isLoadingSharedRoutines, setIsLoadingSharedRoutines] = useState(false);
+  const [shareRoutineModalState, setShareRoutineModalState] = useState(null);
+  const [isPublishingSharedRoutine, setIsPublishingSharedRoutine] = useState(false);
+  const [shareRoutineError, setShareRoutineError] = useState('');
+  const [usingSharedRoutineId, setUsingSharedRoutineId] = useState(null);
   const [memberRecentWorkoutSessions, setMemberRecentWorkoutSessions] = useState([]);
   const userPickedDayRef = useRef(false);
 
@@ -1614,9 +1664,17 @@ export default function MemberPortalPage({
     const currentGymId = remoteMember?.gym_id || gymId || 'black-horse';
     setIsLoadingWorkoutWall(true);
     try {
-      const res = await fetchWorkoutSessionsWallFromCloud(currentGymId);
-      if (res?.ok) {
-        setWorkoutWallSessions(Array.isArray(res.sessions) ? res.sessions : []);
+      const [sessionsRes, postsRes] = await Promise.allSettled([
+        fetchWorkoutSessionsWallFromCloud(currentGymId),
+        fetchCommunityPostsFromCloud(currentGymId, 30),
+      ]);
+      if (sessionsRes.status === 'fulfilled' && sessionsRes.value?.ok) {
+        setWorkoutWallSessions(
+          Array.isArray(sessionsRes.value.sessions) ? sessionsRes.value.sessions : []
+        );
+      }
+      if (postsRes.status === 'fulfilled' && postsRes.value?.ok) {
+        setCommunityPosts(Array.isArray(postsRes.value.posts) ? postsRes.value.posts : []);
       }
     } catch {
       setWorkoutWallSessions([]);
@@ -1625,12 +1683,190 @@ export default function MemberPortalPage({
     }
   }, [hasCloudPortal, remoteMember?.gym_id, gymId]);
 
+  const loadSharedRoutines = useCallback(async () => {
+    if (!hasCloudPortal) return;
+    const currentGymId = remoteMember?.gym_id || gymId || 'black-horse';
+    setIsLoadingSharedRoutines(true);
+    try {
+      const res = await fetchSharedRoutinesFromCloud(currentGymId, 40);
+      if (res?.ok) {
+        setSharedRoutines(Array.isArray(res.routines) ? res.routines : []);
+      }
+    } catch {
+      setSharedRoutines([]);
+    } finally {
+      setIsLoadingSharedRoutines(false);
+    }
+  }, [hasCloudPortal, remoteMember?.gym_id, gymId]);
+
   useEffect(() => {
     if (!hasCloudPortal || !sessionMemberId) return undefined;
     loadWorkoutWall();
+    loadSharedRoutines();
     const timer = setInterval(loadWorkoutWall, 45000);
     return () => clearInterval(timer);
-  }, [hasCloudPortal, sessionMemberId, loadWorkoutWall]);
+  }, [hasCloudPortal, sessionMemberId, loadWorkoutWall, loadSharedRoutines]);
+
+  const handleToggleCommunityPostLike = async (postItem) => {
+    const pid = String(postItem?.id || '');
+    if (!pid) return;
+    const alreadyLiked = likedCommunityPostIds.includes(pid);
+    const currLikes = Math.max(0, Number(postItem?.likes_count) || 0);
+    const nextLikes = alreadyLiked ? Math.max(0, currLikes - 1) : currLikes + 1;
+    const nextLikedIds = alreadyLiked
+      ? likedCommunityPostIds.filter((id) => id !== pid)
+      : Array.from(new Set([...likedCommunityPostIds, pid]));
+
+    setLikedCommunityPostIds(nextLikedIds);
+    try {
+      window.localStorage?.setItem('bh_liked_community_posts_v1', JSON.stringify(nextLikedIds));
+    } catch {
+      // ignore storage errors
+    }
+    setCommunityPosts((prev) =>
+      prev.map((p) => (String(p.id) === pid ? { ...p, likes_count: nextLikes } : p))
+    );
+    await likeCommunityPostInCloud(pid, nextLikes);
+  };
+
+  const handleReportCommunityPost = async (postItem) => {
+    const pid = String(postItem?.id || '');
+    if (!pid || reportedCommunityPostIds.includes(pid)) return;
+    const nextReportedIds = Array.from(new Set([...reportedCommunityPostIds, pid]));
+    setReportedCommunityPostIds(nextReportedIds);
+    try {
+      window.localStorage?.setItem(
+        'bh_reported_community_posts_v1',
+        JSON.stringify(nextReportedIds)
+      );
+    } catch {
+      // ignore storage errors
+    }
+    const res = await reportCommunityPostInCloud(pid, Number(postItem?.reports_count) || 0);
+    if (res?.ok && res.flagged) {
+      setCommunityPosts((prev) => prev.filter((p) => String(p.id) !== pid));
+    } else if (res?.ok) {
+      setCommunityPosts((prev) =>
+        prev.map((p) =>
+          String(p.id) === pid
+            ? { ...p, reports_count: res.reportsCount ?? (Number(p.reports_count) || 0) + 1 }
+            : p
+        )
+      );
+    }
+  };
+
+  const handleSelectComposerPhoto = async (file) => {
+    if (!file) return;
+    setPostComposerError('');
+    try {
+      const compressed = await compressWorkoutPhotoJpeg(file);
+      const previewUrl = URL.createObjectURL(compressed);
+      setPostComposerPhotoFile(compressed);
+      setPostComposerPhotoPreview((prev) => {
+        if (prev) {
+          try {
+            URL.revokeObjectURL(prev);
+          } catch {
+            // ignore
+          }
+        }
+        return previewUrl;
+      });
+    } catch {
+      setPostComposerError('No pudimos procesar la imagen seleccionada.');
+    }
+  };
+
+  const closePostComposerModal = () => {
+    if (isSubmittingCommunityPost) return;
+    setPostComposerOpen(false);
+    setPostComposerText('');
+    setPostComposerPhotoFile(null);
+    setPostComposerError('');
+    setPostComposerIsAnonymous(false);
+    setPostComposerPhotoPreview((prev) => {
+      if (prev) {
+        try {
+          URL.revokeObjectURL(prev);
+        } catch {
+          // ignore
+        }
+      }
+      return '';
+    });
+  };
+
+  const handleSubmitCommunityPost = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    if (isSubmittingCommunityPost) return;
+    const rawText = String(postComposerText || '');
+    const validation = validateCommunityText(rawText, {
+      allowEmpty: Boolean(postComposerPhotoFile),
+    });
+    if (!validation.ok) {
+      setPostComposerError(
+        validation.reason ||
+          'Mantengamos el Muro positivo y respetuoso. Evita insultos, nombres o datos personales.'
+      );
+      return;
+    }
+    setPostComposerError('');
+    setIsSubmittingCommunityPost(true);
+    try {
+      const currentGymId = remoteMember?.gym_id || gymId || 'black-horse';
+      let uploadedPhotoUrl = '';
+      if (postComposerPhotoFile) {
+        const upRes = await uploadCommunityPhotoToStorage(
+          postComposerPhotoFile,
+          rawMember?.id || sessionMemberId,
+          currentGymId
+        );
+        if (!upRes?.ok || !upRes.publicUrl) {
+          setPostComposerError(upRes?.message || 'No se pudo subir tu foto. Intenta de nuevo.');
+          setIsSubmittingCommunityPost(false);
+          return;
+        }
+        uploadedPhotoUrl = upRes.publicUrl;
+      }
+
+      const res = await createCommunityPostInCloud({
+        gymId: currentGymId,
+        memberId: rawMember?.id || sessionMemberId || null,
+        authorName: rawMember?.nombre || rawMember?.name || 'Socio',
+        authorPhotoUrl: rawMember?.fotoUrl || rawMember?.photo_url || '',
+        isAnonymous: Boolean(postComposerIsAnonymous),
+        postType: uploadedPhotoUrl ? (rawText.trim() ? 'mixed' : 'photo') : 'text',
+        content: rawText.trim(),
+        photoUrl: uploadedPhotoUrl,
+      });
+      if (!res?.ok) {
+        setPostComposerError(res?.message || 'No se pudo publicar en el Muro.');
+        return;
+      }
+      if (res.data) {
+        setCommunityPosts((prev) => [res.data, ...prev]);
+      }
+      setPostComposerOpen(false);
+      setPostComposerText('');
+      setPostComposerPhotoFile(null);
+      setPostComposerIsAnonymous(false);
+      setPostComposerPhotoPreview((prev) => {
+        if (prev) {
+          try {
+            URL.revokeObjectURL(prev);
+          } catch {
+            // ignore
+          }
+        }
+        return '';
+      });
+      setWorkoutPhotoStatusMsg('¡Publicación compartida en el Muro! ✓');
+      setTimeout(() => setWorkoutPhotoStatusMsg(''), 3500);
+    } finally {
+      setIsSubmittingCommunityPost(false);
+    }
+  };
 
   const handleToggleWorkoutWallFire = async (sessionItem) => {
     const sid = String(sessionItem?.id || '');
@@ -6141,6 +6377,302 @@ export default function MemberPortalPage({
     }
   };
 
+  const openShareCustomRoutineModal = (tpl) => {
+    if (!tpl) return;
+    const exList = Array.isArray(tpl.exercises) ? tpl.exercises : [];
+    if (exList.length === 0) {
+      setPlantillasErrorMsg('Agrega al menos 1 ejercicio antes de compartir esta rutina.');
+      setTimeout(() => setPlantillasErrorMsg(''), 3000);
+      return;
+    }
+    const normalizedExs = normalizeSupersetGroups(
+      exList.map((ex, idx) => ({
+        uid: ex.uid || `SR-EX-${Date.now()}-${idx}`,
+        id: ex.id || undefined,
+        name: ex.name || ex.ejercicio || `Ejercicio ${idx + 1}`,
+        ejercicio: ex.name || ex.ejercicio || `Ejercicio ${idx + 1}`,
+        muscle_group: ex.muscle_group || 'General',
+        equipment_type: ex.equipment_type || 'Máquina',
+        animation_url: ex.animation_url || '',
+        series: Math.max(1, Math.min(10, Number(ex.series) || 4)),
+        reps: String(ex.reps || '10–12 reps').trim() || '10–12 reps',
+        descansoSeg: Number(ex.descansoSeg) || 90,
+        ...(ex.supersetGroup ? { supersetGroup: String(ex.supersetGroup).trim() } : {}),
+      }))
+    );
+    const primaryMuscle = String(normalizedExs[0]?.muscle_group || 'Hipertrofia').trim();
+    setShareRoutineError('');
+    setShareRoutineModalState({
+      routineType: 'single',
+      sourceId: tpl.id,
+      title: String(tpl.name || 'Mi Rutina').trim(),
+      description: '',
+      focus: primaryMuscle || 'Hipertrofia',
+      daysPerWeek: 1,
+      payload: {
+        name: String(tpl.name || 'Mi Rutina').trim(),
+        includeWarmupStretch: tpl.includeWarmupStretch !== false,
+        exercises: normalizedExs,
+      },
+    });
+  };
+
+  const openShareWeeklyScheduleModal = () => {
+    const scheduleSnapshot = {};
+    let activeDaysCount = 0;
+    const allMuscles = [];
+    CUSTOM_WEEK_DAYS.forEach((wd) => {
+      const assignedId = customWeekSchedule?.[wd.key];
+      if (!assignedId || assignedId === 'rest') {
+        scheduleSnapshot[wd.key] = null;
+        return;
+      }
+      const foundTpl =
+        customTemplates.find((t) => String(t.id) === String(assignedId)) ||
+        readyGymTemplates.find((t) => String(t.id) === String(assignedId)) ||
+        null;
+      const exList = Array.isArray(foundTpl?.exercises) ? foundTpl.exercises : [];
+      if (!foundTpl || exList.length === 0) {
+        scheduleSnapshot[wd.key] = null;
+        return;
+      }
+      activeDaysCount += 1;
+      exList.forEach((ex) => {
+        if (ex?.muscle_group) allMuscles.push(String(ex.muscle_group));
+      });
+      scheduleSnapshot[wd.key] = {
+        name: foundTpl.name || wd.label,
+        includeWarmupStretch: foundTpl.includeWarmupStretch !== false,
+        exercises: normalizeSupersetGroups(
+          exList.map((ex, idx) => ({
+            uid: ex.uid || `SRW-${wd.key}-${Date.now()}-${idx}`,
+            id: ex.id || undefined,
+            name: ex.name || ex.ejercicio || `Ejercicio ${idx + 1}`,
+            ejercicio: ex.name || ex.ejercicio || `Ejercicio ${idx + 1}`,
+            muscle_group: ex.muscle_group || 'General',
+            equipment_type: ex.equipment_type || 'Máquina',
+            animation_url: ex.animation_url || '',
+            series: Math.max(1, Math.min(10, Number(ex.series) || 4)),
+            reps: String(ex.reps || '10–12 reps').trim() || '10–12 reps',
+            descansoSeg: Number(ex.descansoSeg) || 90,
+            ...(ex.supersetGroup ? { supersetGroup: String(ex.supersetGroup).trim() } : {}),
+          }))
+        ),
+      };
+    });
+
+    if (activeDaysCount === 0) {
+      setPlantillasErrorMsg('Asigna al menos 1 día de entrenamiento en Mi Semana para compartirla.');
+      setTimeout(() => setPlantillasErrorMsg(''), 3500);
+      return;
+    }
+
+    const combinedText = normalizeExerciseText(allMuscles.join(' '));
+    let inferredFocus = 'Hipertrofia';
+    if (/glute|femoral|cuadricep|pierna/.test(combinedText) && !/pecho|espalda/.test(combinedText)) {
+      inferredFocus = 'Glúteo y Pierna';
+    } else if (/pecho|espalda|hombro/.test(combinedText) && !/cuadricep|femoral/.test(combinedText)) {
+      inferredFocus = 'Tren Superior';
+    }
+    setShareRoutineError('');
+    setShareRoutineModalState({
+      routineType: 'weekly',
+      title: `Plan ${activeDaysCount} Días`,
+      description: '',
+      focus: inferredFocus,
+      daysPerWeek: activeDaysCount,
+      payload: {
+        schedule: scheduleSnapshot,
+      },
+    });
+  };
+
+  const handlePublishSharedRoutine = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    if (!shareRoutineModalState || isPublishingSharedRoutine) return;
+    const cleanTitle = String(shareRoutineModalState.title || '').trim();
+    const cleanDesc = String(shareRoutineModalState.description || '').trim();
+    const titleCheck = validateCommunityText(cleanTitle);
+    if (!titleCheck.ok) {
+      setShareRoutineError(titleCheck.reason || 'Título inválido.');
+      return;
+    }
+    if (cleanDesc) {
+      const descCheck = validateCommunityText(cleanDesc, { allowEmpty: true });
+      if (!descCheck.ok) {
+        setShareRoutineError(descCheck.reason || 'Descripción inválida.');
+        return;
+      }
+    }
+    setShareRoutineError('');
+    setIsPublishingSharedRoutine(true);
+    try {
+      const currentGymId = member?.gym_id || gymId || 'black-horse';
+      const authorRole = isCoachMember ? 'coach' : 'member';
+      const res = await publishSharedRoutineInCloud({
+        gymId: currentGymId,
+        authorId: member?.id || sessionMemberId || null,
+        authorName: member?.nombre || member?.name || 'Socio',
+        authorRole,
+        routineType: shareRoutineModalState.routineType,
+        title: cleanTitle,
+        description: cleanDesc,
+        focus: shareRoutineModalState.focus || 'Hipertrofia',
+        daysPerWeek: shareRoutineModalState.daysPerWeek || 1,
+        payload: shareRoutineModalState.payload || {},
+      });
+      if (!res?.ok) {
+        setShareRoutineError(res?.message || 'No se pudo compartir tu rutina.');
+        return;
+      }
+      if (res.data) {
+        setSharedRoutines((prev) => [res.data, ...prev]);
+      }
+      setShareRoutineModalState(null);
+      setPlantillasCatalogTab('comunidad');
+      setPlantillasToastMsg('¡Rutina compartida con la comunidad! ✓');
+      setTimeout(() => setPlantillasToastMsg(''), 4000);
+    } finally {
+      setIsPublishingSharedRoutine(false);
+    }
+  };
+
+  const handleUseSharedRoutine = async (sharedItem) => {
+    if (!sharedItem || usingSharedRoutineId) return;
+    setUsingSharedRoutineId(sharedItem.id);
+    setPlantillasErrorMsg('');
+    try {
+      const catalog =
+        Array.isArray(remoteExercises) && remoteExercises.length > 0
+          ? remoteExercises
+          : machinesList;
+      const resolveExList = (rawList, prefixKey) =>
+        normalizeSupersetGroups(
+          (Array.isArray(rawList) ? rawList : []).map((rawEx, idx) => {
+            const matched = resolveExerciseWithAliases(rawEx, catalog, null, prefixKey, idx);
+            return {
+              ...matched,
+              uid: `SH-${Date.now()}-${idx}`,
+              series: Math.max(1, Math.min(10, Number(rawEx?.series ?? matched?.series ?? 4) || 4)),
+              reps: String(rawEx?.reps || matched?.reps || '10–12 reps').trim(),
+              descansoSeg: Number(rawEx?.descansoSeg ?? matched?.descansoSeg ?? 90) || 90,
+              ...(rawEx?.supersetGroup ? { supersetGroup: String(rawEx.supersetGroup).trim() } : {}),
+            };
+          })
+        );
+
+      const routineType = String(sharedItem.routine_type || 'single').toLowerCase();
+
+      if (routineType === 'weekly' && sharedItem.payload?.schedule) {
+        const incomingSchedule = sharedItem.payload.schedule || {};
+        const nextTemplates = [...customTemplates];
+        const nextSchedule = {};
+        const stamp = Date.now();
+        CUSTOM_WEEK_DAYS.forEach((wd) => {
+          const dayObj = incomingSchedule?.[wd.key];
+          if (!dayObj || !Array.isArray(dayObj.exercises) || dayObj.exercises.length === 0) {
+            nextSchedule[wd.key] = 'rest';
+            return;
+          }
+          const tplId = `tpl-sh-${sharedItem.id.slice(0, 6)}-${wd.key}-${stamp}`;
+          const clonedDayTpl = {
+            id: tplId,
+            sourceSharedId: sharedItem.id,
+            name: String(dayObj.name || `${sharedItem.title} · ${wd.pill}`).trim(),
+            includeWarmupStretch: dayObj.includeWarmupStretch !== false,
+            updatedAt: new Date().toISOString(),
+            exercises: resolveExList(dayObj.exercises, `${sharedItem.id}-${wd.key}`),
+          };
+          const existingIdx = nextTemplates.findIndex(
+            (t) =>
+              t?.sourceSharedId === sharedItem.id &&
+              normalizeExerciseText(t?.name || '') === normalizeExerciseText(clonedDayTpl.name)
+          );
+          if (existingIdx >= 0) {
+            nextSchedule[wd.key] = nextTemplates[existingIdx].id;
+            nextTemplates[existingIdx] = {
+              ...clonedDayTpl,
+              id: nextTemplates[existingIdx].id,
+            };
+          } else {
+            nextTemplates.unshift(clonedDayTpl);
+            nextSchedule[wd.key] = tplId;
+          }
+        });
+
+        setActiveCustomTemplateId('');
+        applyTodayOverrideWorkout(null);
+        setActiveExerciseIdx(0);
+        setActiveSupersetPartIdx(0);
+        setEditingWeekDayKey(realTodayKey || 'lun');
+        setWorkoutViewState('preview');
+        const saveRes = await persistRoutinePreferences({
+          nextTemplates,
+          nextSchedule,
+          nextUseCustomWeek: true,
+        });
+        setSharedRoutines((prev) =>
+          prev.map((r) =>
+            String(r.id) === String(sharedItem.id)
+              ? { ...r, copies_count: (Number(r.copies_count) || 0) + 1 }
+              : r
+          )
+        );
+        incrementSharedRoutineCopyInCloud(sharedItem.id, sharedItem.copies_count || 0).catch(
+          () => {}
+        );
+        if (saveRes?.ok) {
+          setPlantillasToastMsg(
+            `✓ Plan "${sharedItem.title}" aplicado a Mi Semana y activado en Entrenar`
+          );
+          setTimeout(() => setPlantillasToastMsg(''), 4500);
+        }
+      } else {
+        const rawExercises = Array.isArray(sharedItem.payload?.exercises)
+          ? sharedItem.payload.exercises
+          : [];
+        if (rawExercises.length === 0) {
+          setPlantillasErrorMsg('Esta rutina compartida no contiene ejercicios válidos.');
+          return;
+        }
+        const resolvedExercises = resolveExList(rawExercises, sharedItem.id);
+        const clonedTpl = {
+          id: `tpl-sh-${Date.now()}`,
+          sourceSharedId: sharedItem.id,
+          name: String(sharedItem.title || sharedItem.payload?.name || 'Rutina de Comunidad').trim(),
+          includeWarmupStretch: sharedItem.payload?.includeWarmupStretch !== false,
+          updatedAt: new Date().toISOString(),
+          exercises: resolvedExercises,
+        };
+        const saveRes = await persistCustomTemplates([clonedTpl, ...customTemplates]);
+        setSharedRoutines((prev) =>
+          prev.map((r) =>
+            String(r.id) === String(sharedItem.id)
+              ? { ...r, copies_count: (Number(r.copies_count) || 0) + 1 }
+              : r
+          )
+        );
+        incrementSharedRoutineCopyInCloud(sharedItem.id, sharedItem.copies_count || 0).catch(
+          () => {}
+        );
+        handleUseTemplateToday({
+          source: 'template',
+          key: `tpl:${clonedTpl.id}`,
+          templateId: clonedTpl.id,
+          dayKey: `tpl-${clonedTpl.id}`,
+          title: clonedTpl.name,
+          exercises: clonedTpl.exercises,
+        });
+        if (saveRes?.ok) {
+          setPlantillasToastMsg(`✓ "${clonedTpl.name}" guardada en Mis Rutinas y cargada para hoy`);
+          setTimeout(() => setPlantillasToastMsg(''), 4000);
+        }
+      }
+    } finally {
+      setUsingSharedRoutineId(null);
+    }
+  };
+
   const applyTodayOverrideWorkout = (nextOverride) => {
     const cleanOverride =
       nextOverride && typeof nextOverride === 'object'
@@ -8105,19 +8637,39 @@ export default function MemberPortalPage({
 
   const renderWorkoutWallSection = ({ compactForInicio = false } = {}) => {
     const currentGymId = member?.gym_id || gymId || 'black-horse';
-    const safeWallList = Array.isArray(workoutWallSessions) ? workoutWallSessions : [];
-    const todayPosts = safeWallList.filter(
-      (s) =>
-        (!s?.gym_id ||
-          String(s.gym_id) === String(currentGymId) ||
-          (currentGymId === 'default' && s.gym_id === 'default')) &&
-        getMexicoDateString(s?.completed_at) === todayISO
+    const matchesCurrentGym = (g) =>
+      !g || String(g) === String(currentGymId) || (currentGymId === 'default' && g === 'default');
+
+    const safeSessions = Array.isArray(workoutWallSessions) ? workoutWallSessions : [];
+    const safeCommunityPosts = Array.isArray(communityPosts) ? communityPosts : [];
+
+    const unifiedFeed = [
+      ...safeCommunityPosts
+        .filter((p) => p && matchesCurrentGym(p.gym_id))
+        .map((p) => ({
+          ...p,
+          _wallKind: 'community_post',
+          _rawDate: p.created_at,
+          _sortTs: p.created_at ? new Date(p.created_at).getTime() || 0 : 0,
+        })),
+      ...safeSessions
+        .filter((s) => s && matchesCurrentGym(s.gym_id))
+        .map((s) => ({
+          ...s,
+          _wallKind: 'workout_session',
+          _rawDate: s.completed_at || s.created_at,
+          _sortTs: (s.completed_at || s.created_at) ? new Date(s.completed_at || s.created_at).getTime() || 0 : 0,
+        })),
+    ].sort((a, b) => b._sortTs - a._sortTs);
+
+    const todayPosts = unifiedFeed.filter(
+      (item) => getMexicoDateString(item?._rawDate) === todayISO
     );
     const displayPosts = compactForInicio
       ? todayPosts
       : todayPosts.length > 0
       ? todayPosts
-      : safeWallList;
+      : unifiedFeed;
     const viewerId = String(member?.id || sessionMemberId || '');
 
     return (
@@ -8144,16 +8696,27 @@ export default function MemberPortalPage({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] font-bold text-zinc-300 bh-tabular">
+            <span className="hidden sm:inline-flex rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] font-bold text-zinc-300 bh-tabular">
               {todayPosts.length} hoy
             </span>
             <button
               type="button"
+              onClick={() => {
+                setPostComposerError('');
+                setPostComposerOpen(true);
+              }}
+              className="bh-cta-skin bh-press inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold text-white cursor-pointer"
+            >
+              <Plus className="h-3 w-3 shrink-0 stroke-[2.75]" />
+              <span>Publicar</span>
+            </button>
+            <button
+              type="button"
               disabled={isUploadingWorkoutPhoto}
               onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
-              className="bh-cta-skin bh-press inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1 text-[11px] font-bold text-zinc-100 bh-press cursor-pointer disabled:opacity-50"
             >
-              <span>{isUploadingWorkoutPhoto ? 'Subiendo...' : '📸 Subir foto'}</span>
+              <span>{isUploadingWorkoutPhoto ? 'Subiendo...' : '📸 Foto'}</span>
             </button>
             <button
               type="button"
@@ -8186,30 +8749,159 @@ export default function MemberPortalPage({
             </div>
             <div className="relative space-y-1">
               <div className="text-sm font-black text-white">
-                {compactForInicio ? 'Sé el primero en prender el Muro hoy' : 'Aún no hay fotos publicadas hoy'}
+                {compactForInicio ? 'Sé el primero en prender el Muro hoy' : 'Aún no hay publicaciones hoy'}
               </div>
               <p className="text-xs text-zinc-400">
-                Comparte tu foto al terminar para motivar a la comunidad de {effectiveGymName || 'BLACK HORSE'}.
+                Comparte una frase, reflexión anónima o tu foto post-entreno en {effectiveGymName || 'BLACK HORSE'}.
               </p>
             </div>
-            <button
-              type="button"
-              disabled={isUploadingWorkoutPhoto}
-              onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
-              className="bh-cta-skin bh-press relative inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3 text-xs font-black text-white cursor-pointer disabled:opacity-50"
-            >
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-transparent via-white/25 to-transparent bh-sheen"
-              />
-              <span className="relative">
-                {isUploadingWorkoutPhoto ? 'Subiendo foto...' : '📸 Subir foto'}
-              </span>
-            </button>
+            <div className="relative flex items-center justify-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setPostComposerError('');
+                  setPostComposerOpen(true);
+                }}
+                className="bh-cta-skin bh-press relative inline-flex items-center justify-center gap-1.5 rounded-2xl px-4 py-3 text-xs font-black text-white cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0 stroke-[2.75]" />
+                <span>+ Publicar</span>
+              </button>
+              <button
+                type="button"
+                disabled={isUploadingWorkoutPhoto}
+                onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
+                className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-4 py-3 text-xs font-bold text-white bh-press cursor-pointer disabled:opacity-50"
+              >
+                <span>{isUploadingWorkoutPhoto ? 'Subiendo foto...' : '📸 Subir foto'}</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-4">
             {displayPosts.map((post) => {
+              if (post._wallKind === 'community_post') {
+                const isAnon = Boolean(post.is_anonymous);
+                const postDate = getMexicoDateString(post.created_at);
+                const isTodayPost = postDate === todayISO;
+                const postAuthor = !isAnon
+                  ? (effectiveMembersList ?? []).find(
+                      (m) => String(m.id) === String(post.member_id)
+                    )
+                  : null;
+                const authorDisplayName = isAnon
+                  ? 'Socio Anónimo 🥷'
+                  : String(post.author_name || postAuthor?.nombre || `Atleta ${tenantBrandName}`).trim();
+                const authorAvatarSrc = isAnon
+                  ? ''
+                  : String(post.author_photo_url || postAuthor?.fotoUrl || postAuthor?.photo_url || '').trim();
+                const pid = String(post.id || '');
+                const likedByMe = likedCommunityPostIds.includes(pid);
+                const reportedByMe = reportedCommunityPostIds.includes(pid);
+                const likesTotal = Math.max(0, Number(post.likes_count) || 0);
+                const timeLabel = post.created_at
+                  ? new Intl.DateTimeFormat('es-MX', {
+                      timeZone: 'America/Mexico_City',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: true,
+                    }).format(new Date(post.created_at))
+                  : '';
+
+                return (
+                  <article
+                    key={`cp-${post.id}`}
+                    className="bh-glass rounded-[28px] overflow-hidden"
+                  >
+                    <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {isAnon ? (
+                          <div className="h-9 w-9 rounded-full ring-1 ring-white/20 bg-zinc-900 flex items-center justify-center text-base shrink-0">
+                            🥷
+                          </div>
+                        ) : authorAvatarSrc ? (
+                          <SafeImage
+                            src={authorAvatarSrc}
+                            fallbackLabel={authorDisplayName}
+                            className="h-9 w-9 rounded-full ring-1 ring-white/20 object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="h-9 w-9 rounded-full ring-1 ring-white/20 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
+                            {authorDisplayName.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white truncate">
+                            {authorDisplayName}
+                          </div>
+                          <div className="text-[11px] text-zinc-400 truncate bh-tabular">
+                            {isTodayPost
+                              ? `Hoy · ${timeLabel}`
+                              : `${formatReadableDateEs(postDate)} · ${timeLabel}`}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isAnon && (
+                        <span className="shrink-0 rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-bold text-zinc-300">
+                          Anónimo
+                        </span>
+                      )}
+                    </div>
+
+                    {post.content && (
+                      <div className="px-4 pb-3">
+                        <p className="text-[13px] sm:text-sm text-zinc-100 leading-relaxed whitespace-pre-wrap break-words">
+                          {post.content}
+                        </p>
+                      </div>
+                    )}
+
+                    {post.photo_url && (
+                      <div className="px-4 pb-3">
+                        <img
+                          src={post.photo_url}
+                          alt="Publicación del Muro"
+                          loading="lazy"
+                          className="w-full max-h-[380px] object-cover rounded-2xl border border-white/10 bg-black"
+                        />
+                      </div>
+                    )}
+
+                    <div className="px-4 py-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCommunityPostLike(post)}
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold bh-press cursor-pointer ${
+                          likedByMe
+                            ? 'bh-cta-skin border-white/25 text-white'
+                            : 'border-white/12 bg-white/[0.05] text-zinc-200 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        <Flame
+                          className={`h-3.5 w-3.5 ${likedByMe ? 'text-amber-300' : 'text-orange-400'}`}
+                        />
+                        <span className="bh-tabular">{likesTotal}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={reportedByMe}
+                        onClick={() => handleReportCommunityPost(post)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                          reportedByMe
+                            ? 'text-amber-300/80 cursor-default'
+                            : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
+                        }`}
+                      >
+                        <Flag className="h-3 w-3 shrink-0" />
+                        <span>{reportedByMe ? 'Reportado' : 'Reportar'}</span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              }
+
               const postDate = getMexicoDateString(post.completed_at);
               const isTodayPost = postDate === todayISO;
               const postAuthor = (effectiveMembersList ?? []).find(
@@ -11741,6 +12433,14 @@ export default function MemberPortalPage({
                             ✎ Editar ejercicios
                           </button>
                         </div>
+                        <button
+                          type="button"
+                          onClick={openShareWeeklyScheduleModal}
+                          className="w-full rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-3 py-2 text-[11px] font-bold text-zinc-200 inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer"
+                        >
+                          <Share2 className="h-3.5 w-3.5 text-[var(--bh-accent-bright)]" />
+                          <span>Compartir mi semana</span>
+                        </button>
                       </div>
 
                       {weekPickerModalNode &&
@@ -11767,7 +12467,7 @@ export default function MemberPortalPage({
                       return /glute|femoral|pierna|cuadricep/.test(hay);
                     }
                     if (plantillasFocusFilter === 'tren_superior') {
-                      return /pecho|espalda|hombro|torso|empuje|traccion|bicep|tricep|upper/.test(hay);
+                      return /pecho|espalda|hombro|torso|empuje|traccion|bicep|tricep|upper|tren superior/.test(hay);
                     }
                     if (plantillasFocusFilter === 'full_body') {
                       return /full body|express|cuerpo completo/.test(hay);
@@ -11816,6 +12516,26 @@ export default function MemberPortalPage({
                     return normalizeExerciseText(textAll).includes(qPlantNorm);
                   });
 
+                  const filteredSharedRoutines = (Array.isArray(sharedRoutines) ? sharedRoutines : []).filter(
+                    (sr) => {
+                      const exTexts =
+                        sr.routine_type === 'weekly' && sr.payload?.schedule
+                          ? CUSTOM_WEEK_DAYS.map((wd) => {
+                              const d = sr.payload.schedule?.[wd.key];
+                              return `${d?.name || ''} ${(Array.isArray(d?.exercises) ? d.exercises : [])
+                                .map((e) => `${e?.name || ''} ${e?.muscle_group || ''}`)
+                                .join(' ')}`;
+                            }).join(' ')
+                          : (Array.isArray(sr.payload?.exercises) ? sr.payload.exercises : [])
+                              .map((e) => `${e?.name || ''} ${e?.muscle_group || ''}`)
+                              .join(' ');
+                      const textAll = `${sr?.title || ''} ${sr?.description || ''} ${sr?.focus || ''} ${sr?.author_name || ''} ${exTexts}`;
+                      if (!matchesFocusFilter('', textAll)) return false;
+                      if (!qPlantNorm) return true;
+                      return normalizeExerciseText(textAll).includes(qPlantNorm);
+                    }
+                  );
+
                   const catalogForPlans =
                     Array.isArray(remoteExercises) && remoteExercises.length > 0
                       ? remoteExercises
@@ -11824,19 +12544,25 @@ export default function MemberPortalPage({
                   return (
                 <div className="space-y-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="grid grid-cols-3 flex-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1 gap-1">
+                    <div className="grid grid-cols-4 flex-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1 gap-1">
                       {[
-                        { id: 'planes', label: `Planes (${WEEKLY_PLANS_CATALOG.length})` },
+                        { id: 'planes', label: 'Planes' },
                         { id: 'mis', label: `Mis (${customTemplates.length})` },
-                        { id: 'biblioteca', label: `Sesiones (${readyGymTemplates.length})` },
+                        { id: 'biblioteca', label: 'Sesiones' },
+                        { id: 'comunidad', label: 'Comunidad' },
                       ].map((tabItem) => {
                         const isTabActive = plantillasCatalogTab === tabItem.id;
                         return (
                           <button
                             key={tabItem.id}
                             type="button"
-                            onClick={() => setPlantillasCatalogTab(tabItem.id)}
-                            className={`rounded-xl py-1.5 px-1.5 text-[11px] transition-all bh-press cursor-pointer truncate ${
+                            onClick={() => {
+                              setPlantillasCatalogTab(tabItem.id);
+                              if (tabItem.id === 'comunidad') {
+                                loadSharedRoutines();
+                              }
+                            }}
+                            className={`rounded-xl py-1.5 px-1 text-[10.5px] sm:text-[11px] transition-all bh-press cursor-pointer truncate ${
                               isTabActive
                                 ? 'bg-white text-zinc-950 font-black shadow-sm'
                                 : 'text-zinc-400 hover:text-white font-semibold'
@@ -12251,15 +12977,15 @@ export default function MemberPortalPage({
                                 </div>
                               )}
 
-                              {/* Botones claros: Usar hoy / Editar */}
-                              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                              {/* Botones claros: Usar hoy / Editar / Compartir */}
+                              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
                                 <button
                                   type="button"
                                   onClick={() => handleUseTemplateToday(tplTarget)}
-                                  className="rounded-xl bg-white text-black hover:bg-zinc-200 py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer shadow"
+                                  className="rounded-xl bg-white text-black hover:bg-zinc-200 py-2.5 px-2 text-xs font-bold inline-flex items-center justify-center gap-1 bh-press cursor-pointer shadow"
                                 >
-                                  <Play className="h-3.5 w-3.5 fill-current" />
-                                  <span>Usar hoy</span>
+                                  <Play className="h-3.5 w-3.5 fill-current shrink-0" />
+                                  <span className="truncate">Usar hoy</span>
                                 </button>
                                 <button
                                   type="button"
@@ -12276,10 +13002,18 @@ export default function MemberPortalPage({
                                       exercises: exList.map((e) => ({ ...e })),
                                     });
                                   }}
-                                  className="rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] py-2.5 px-3 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer"
+                                  className="rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] py-2.5 px-2 text-xs font-bold text-white inline-flex items-center justify-center gap-1 bh-press cursor-pointer"
                                 >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                  <span>Editar</span>
+                                  <Pencil className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="truncate">Editar</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openShareCustomRoutineModal(tpl)}
+                                  className="rounded-xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.1] py-2.5 px-2 text-xs font-bold text-zinc-200 inline-flex items-center justify-center gap-1 bh-press cursor-pointer"
+                                >
+                                  <Share2 className="h-3.5 w-3.5 shrink-0 text-[var(--bh-accent-bright)]" />
+                                  <span className="truncate">Compartir</span>
                                 </button>
                               </div>
 
@@ -12343,6 +13077,156 @@ export default function MemberPortalPage({
                       <p className="text-xs text-zinc-400">
                         Limpia la búsqueda o cambia el enfoque para ver todas las sesiones listas.
                       </p>
+                    </div>
+                  ) : plantillasCatalogTab === 'comunidad' ? (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2 px-1">
+                        <span className="text-[11px] font-semibold text-zinc-400">
+                          Rutinas compartidas por coaches y atletas de {effectiveGymName || 'tu gimnasio'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={loadSharedRoutines}
+                          disabled={isLoadingSharedRoutines}
+                          className="h-7 w-7 rounded-full border border-white/12 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white bh-press cursor-pointer shrink-0"
+                          aria-label="Actualizar rutinas de la comunidad"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${
+                              isLoadingSharedRoutines ? 'animate-spin text-[var(--bh-accent-bright)]' : ''
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      {isLoadingSharedRoutines && filteredSharedRoutines.length === 0 ? (
+                        <div className="bh-glass rounded-[24px] p-6 text-center text-xs font-semibold text-zinc-400">
+                          Cargando rutinas de la comunidad...
+                        </div>
+                      ) : filteredSharedRoutines.length === 0 ? (
+                        <div className="bh-glass rounded-[24px] p-6 text-center space-y-2.5">
+                          <div className="h-10 w-10 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center text-zinc-300">
+                            <Users className="h-4 w-4" />
+                          </div>
+                          <div className="text-sm font-black text-white">
+                            {sharedRoutines.length === 0
+                              ? 'Aún no hay rutinas compartidas'
+                              : 'Sin rutinas compartidas con ese filtro'}
+                          </div>
+                          <p className="text-xs text-zinc-400 max-w-xs mx-auto">
+                            Sé el primero en compartir una rutina desde <strong className="text-white">Mis Rutinas</strong> o <strong className="text-white">Mi Semana</strong>.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {filteredSharedRoutines.map((sr) => {
+                            const isCoach = String(sr.author_role || '').toLowerCase() === 'coach';
+                            const isWeekly = String(sr.routine_type || '').toLowerCase() === 'weekly';
+                            const copies = Math.max(0, Number(sr.copies_count) || 0);
+                            const daysNum = Math.max(1, Number(sr.days_per_week) || 1);
+                            const singleExCount = Array.isArray(sr.payload?.exercises)
+                              ? sr.payload.exercises.length
+                              : 0;
+                            const isUsingThis = usingSharedRoutineId === sr.id;
+
+                            return (
+                              <div
+                                key={sr.id}
+                                className={`bh-glass rounded-[24px] p-4 space-y-3 ${
+                                  isCoach ? 'border-amber-400/25' : ''
+                                }`}
+                              >
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span
+                                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider ${
+                                          isCoach
+                                            ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                                            : 'border-white/15 bg-white/[0.06] text-zinc-200'
+                                        }`}
+                                      >
+                                        {isCoach ? 'COACH' : 'SOCIO'}
+                                      </span>
+                                      <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-bold text-zinc-300 bh-tabular">
+                                        {isWeekly ? `Plan ${daysNum} días` : '1 día'}
+                                      </span>
+                                      {sr.focus && (
+                                        <span className="rounded-full border border-[var(--bh-accent)]/35 bg-[rgba(var(--bh-accent-rgb),0.12)] px-2.5 py-0.5 text-[10px] font-bold text-red-200">
+                                          {sr.focus}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-[10px] font-semibold text-zinc-400 bh-tabular">
+                                      {copies} {copies === 1 ? 'persona la usa' : 'personas la usan'}
+                                    </span>
+                                  </div>
+
+                                  <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
+                                    {sr.title}
+                                  </h3>
+
+                                  <div className="text-[11px] font-semibold text-zinc-400">
+                                    Por <span className="text-zinc-200">{sr.author_name || 'Atleta'}</span>
+                                    {!isWeekly && singleExCount > 0 && (
+                                      <span className="bh-tabular"> · {singleExCount} ejercicios</span>
+                                    )}
+                                  </div>
+
+                                  {sr.description && (
+                                    <p className="text-xs text-zinc-300 leading-relaxed">
+                                      {sr.description}
+                                    </p>
+                                  )}
+                                </div>
+
+                                {isWeekly && sr.payload?.schedule ? (
+                                  <div className="grid grid-cols-7 gap-1">
+                                    {CUSTOM_WEEK_DAYS.map((wd) => {
+                                      const hasDay = Boolean(
+                                        sr.payload.schedule?.[wd.key]?.exercises?.length
+                                      );
+                                      return (
+                                        <div
+                                          key={`${sr.id}-${wd.key}`}
+                                          className={`rounded-xl border py-1.5 text-center text-[10px] font-bold ${
+                                            hasDay
+                                              ? 'border-white/15 bg-white/[0.07] text-white'
+                                              : 'border-white/[0.04] bg-white/[0.01] text-zinc-600'
+                                          }`}
+                                        >
+                                          {wd.pill}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                ) : (
+                                  Array.isArray(sr.payload?.exercises) &&
+                                  sr.payload.exercises.length > 0 && (
+                                    <div className="text-[11px] text-zinc-400 truncate">
+                                      {sr.payload.exercises
+                                        .slice(0, 4)
+                                        .map((e) => e?.name || e?.ejercicio || '')
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </div>
+                                  )
+                                )}
+
+                                <button
+                                  type="button"
+                                  disabled={Boolean(usingSharedRoutineId)}
+                                  onClick={() => handleUseSharedRoutine(sr)}
+                                  className="w-full bh-cta-skin bh-press rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Check className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{isUsingThis ? 'Aplicando...' : 'Usar rutina'}</span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-3">
@@ -14243,7 +15127,10 @@ export default function MemberPortalPage({
               >
                 <Flame className="h-3.5 w-3.5 shrink-0" />
                 <span className="bh-tabular">
-                  Muro del Día ({workoutWallSessions.filter((s) => getMexicoDateString(s.completed_at) === todayISO).length})
+                  Muro del Día ({
+                    workoutWallSessions.filter((s) => getMexicoDateString(s.completed_at) === todayISO).length +
+                    communityPosts.filter((p) => getMexicoDateString(p.created_at) === todayISO).length
+                  })
                 </span>
               </button>
             </div>
@@ -19244,6 +20131,313 @@ export default function MemberPortalPage({
         );
         return typeof document !== 'undefined' ? createPortal(tplModalNode, document.body) : tplModalNode;
       })()}
+
+      {/* Modal Compositor Rápido del Muro Social (+ Publicar) */}
+      {postComposerOpen &&
+        (() => {
+          const anonPreviewName = 'Socio Anónimo 🥷';
+          const trimmedLen = postComposerText.length;
+          const composerModalNode = (
+            <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 animate-bh-pop">
+              <form
+                onSubmit={handleSubmitCommunityPost}
+                className="bh-glass rounded-[28px] w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="bh-kicker text-[var(--bh-accent-bright)]">Muro del Día</div>
+                    <h3 className="text-base font-black text-white">Publicar en la comunidad</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closePostComposerModal}
+                    className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.06] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                    aria-label="Cerrar"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <input
+                  id="bh-composer-photo-input"
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) handleSelectComposerPhoto(file);
+                  }}
+                />
+
+                <div className="space-y-1.5">
+                  <textarea
+                    rows={4}
+                    maxLength={280}
+                    value={postComposerText}
+                    onChange={(e) => {
+                      setPostComposerText(e.target.value);
+                      if (postComposerError) setPostComposerError('');
+                    }}
+                    placeholder="Comparte una frase motivacional, cómo te fue hoy o un logro del entreno..."
+                    className="w-full rounded-2xl border border-white/12 bg-[#07070A] px-3.5 py-3 text-sm text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none resize-none"
+                  />
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span className="text-zinc-500">Muro positivo · sin insultos ni funas</span>
+                    <span
+                      className={`bh-tabular ${
+                        trimmedLen > 280 ? 'text-amber-300 font-bold' : 'text-zinc-400'
+                      }`}
+                    >
+                      {trimmedLen}/280
+                    </span>
+                  </div>
+                </div>
+
+                {postComposerPhotoPreview ? (
+                  <div className="relative rounded-2xl overflow-hidden border border-white/12 bg-black">
+                    <img
+                      src={postComposerPhotoPreview}
+                      alt="Vista previa"
+                      className="w-full max-h-52 object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPostComposerPhotoFile(null);
+                        setPostComposerPhotoPreview((prev) => {
+                          if (prev) {
+                            try {
+                              URL.revokeObjectURL(prev);
+                            } catch {
+                              // ignore
+                            }
+                          }
+                          return '';
+                        });
+                      }}
+                      className="absolute top-2 right-2 h-8 w-8 rounded-full bg-black/75 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                      aria-label="Quitar foto"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => document.getElementById('bh-composer-photo-input')?.click()}
+                    className="w-full rounded-2xl border border-dashed border-white/15 bg-white/[0.03] hover:bg-white/[0.06] py-2.5 px-3 text-xs font-bold text-zinc-300 inline-flex items-center justify-center gap-2 bh-press cursor-pointer"
+                  >
+                    <Camera className="h-4 w-4 text-zinc-400" />
+                    <span>Adjuntar foto (opcional)</span>
+                  </button>
+                )}
+
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <EyeOff className="h-4 w-4 text-zinc-300 shrink-0" />
+                      <span className="text-xs font-bold text-white">
+                        Publicar en modo Anónimo
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={postComposerIsAnonymous}
+                      onClick={() => setPostComposerIsAnonymous((v) => !v)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        postComposerIsAnonymous ? 'bg-[var(--bh-accent)]' : 'bg-zinc-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                          postComposerIsAnonymous ? 'translate-x-4.5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <div className="text-[11px] font-semibold text-zinc-400">
+                    {postComposerIsAnonymous
+                      ? `Publicado como: ${anonPreviewName}`
+                      : `Publicado como: ${member?.nombre || member?.name || 'Socio'}`}
+                  </div>
+                </div>
+
+                {postComposerError && (
+                  <div
+                    role="alert"
+                    className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2.5 text-xs font-bold text-amber-200"
+                  >
+                    ⚠️ {postComposerError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isSubmittingCommunityPost}
+                    onClick={closePostComposerModal}
+                    className="rounded-2xl border border-white/15 bg-white/[0.05] py-3 text-xs font-bold text-zinc-300 hover:text-white bh-press cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingCommunityPost}
+                    className="bh-cta-skin bh-press rounded-2xl py-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Send className="h-3.5 w-3.5 shrink-0" />
+                    <span>{isSubmittingCommunityPost ? 'Publicando...' : 'Publicar'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          );
+          return typeof document !== 'undefined'
+            ? createPortal(composerModalNode, document.body)
+            : composerModalNode;
+        })()}
+
+      {/* Mini-modal para Compartir Rutina o Semana en Comunidad */}
+      {shareRoutineModalState &&
+        (() => {
+          const focusOptions = [
+            'Hipertrofia',
+            'Glúteo y Pierna',
+            'Tren Superior',
+            'Fuerza',
+            'Full Body',
+            'Definición',
+          ];
+          const shareModalNode = (
+            <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 animate-bh-pop">
+              <form
+                onSubmit={handlePublishSharedRoutine}
+                className="bh-glass rounded-[28px] w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="bh-kicker text-[var(--bh-accent-bright)]">
+                      {shareRoutineModalState.routineType === 'weekly'
+                        ? `Plan semanal (${shareRoutineModalState.daysPerWeek} días)`
+                        : 'Rutina de 1 día'}
+                    </div>
+                    <h3 className="text-base font-black text-white">Compartir con la comunidad</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => !isPublishingSharedRoutine && setShareRoutineModalState(null)}
+                    className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.06] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                    aria-label="Cerrar"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                      Título de la rutina
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={shareRoutineModalState.title}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setShareRoutineModalState((prev) => (prev ? { ...prev, title: val } : prev));
+                        if (shareRoutineError) setShareRoutineError('');
+                      }}
+                      placeholder="Ej. Empuje intenso + hombro"
+                      className="w-full rounded-2xl border border-white/12 bg-[#07070A] px-3.5 py-2.5 text-sm font-bold text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                      Descripción corta (opcional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      maxLength={200}
+                      value={shareRoutineModalState.description}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setShareRoutineModalState((prev) =>
+                          prev ? { ...prev, description: val } : prev
+                        );
+                        if (shareRoutineError) setShareRoutineError('');
+                      }}
+                      placeholder="Ej. Ideal para hipertrofia en 60 min con biserie final..."
+                      className="w-full rounded-2xl border border-white/12 bg-[#07070A] px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none resize-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1.5">
+                      Enfoque principal
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {focusOptions.map((fOpt) => {
+                        const activeF = shareRoutineModalState.focus === fOpt;
+                        return (
+                          <button
+                            key={fOpt}
+                            type="button"
+                            onClick={() =>
+                              setShareRoutineModalState((prev) =>
+                                prev ? { ...prev, focus: fOpt } : prev
+                              )
+                            }
+                            className={`rounded-full border px-3 py-1 text-[11px] font-bold bh-press cursor-pointer ${
+                              activeF
+                                ? 'border-white bg-white text-black'
+                                : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            {fOpt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {shareRoutineError && (
+                  <div
+                    role="alert"
+                    className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2.5 text-xs font-bold text-amber-200"
+                  >
+                    ⚠️ {shareRoutineError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isPublishingSharedRoutine}
+                    onClick={() => setShareRoutineModalState(null)}
+                    className="rounded-2xl border border-white/15 bg-white/[0.05] py-3 text-xs font-bold text-zinc-300 hover:text-white bh-press cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isPublishingSharedRoutine}
+                    className="bh-cta-skin bh-press rounded-2xl py-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Share2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{isPublishingSharedRoutine ? 'Compartiendo...' : 'Publicar rutina'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          );
+          return typeof document !== 'undefined'
+            ? createPortal(shareModalNode, document.body)
+            : shareModalNode;
+        })()}
     </div>
   );
 }

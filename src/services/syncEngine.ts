@@ -11583,3 +11583,323 @@ export async function deleteMemberRoutineInCloud(
     };
   }
 }
+
+// ============================================================================
+// MURO SOCIAL (public.community_posts) Y RUTINAS COMPARTIDAS (public.shared_routines)
+// ============================================================================
+
+export async function uploadCommunityPhotoToStorage(
+  blobOrFile: Blob | File,
+  memberId?: string | null,
+  gymId = 'default'
+): Promise<{ ok: boolean; publicUrl?: string; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client || !blobOrFile) {
+    return { ok: false, message: 'Supabase no configurado o archivo inválido.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  const cleanGym = String(effectiveGymId || 'default').replace(/[^a-zA-Z0-9_-]/g, '') || 'default';
+  const safeMember = String(memberId || 'member').replace(/[^a-zA-Z0-9_-]/g, '') || 'member';
+  const storagePath = `${cleanGym}/community-${safeMember}-${Date.now()}.jpg`;
+  try {
+    const { error: uploadErr } = await client.storage
+      .from('workout-photos')
+      .upload(storagePath, blobOrFile, {
+        cacheControl: '3600',
+        upsert: true,
+        contentType: (blobOrFile as File)?.type || 'image/jpeg',
+      });
+    if (uploadErr) {
+      return {
+        ok: false,
+        message: `No se pudo subir la foto a Storage: ${uploadErr.message}`,
+      };
+    }
+    const { data: pubData } = client.storage.from('workout-photos').getPublicUrl(storagePath);
+    const publicUrl = String(pubData?.publicUrl || '').trim();
+    if (!publicUrl) {
+      return { ok: false, message: 'No se obtuvo URL pública de la foto.' };
+    }
+    return { ok: true, publicUrl };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error subiendo foto al Muro.',
+    };
+  }
+}
+
+export async function fetchCommunityPostsFromCloud(
+  gymId = 'default',
+  limit = 30
+): Promise<{ ok: boolean; posts: Record<string, any>[]; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, posts: [], message: 'Supabase no configurado.' };
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  const safeLimit = Math.max(1, Math.min(100, Math.round(Number(limit) || 30)));
+  try {
+    const { data, error } = await client
+      .from('community_posts')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .eq('status', 'approved')
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
+    if (error) {
+      return { ok: false, posts: [], message: error.message };
+    }
+    return { ok: true, posts: Array.isArray(data) ? data : [] };
+  } catch (err: any) {
+    return {
+      ok: false,
+      posts: [],
+      message: err instanceof Error ? err.message : 'Error cargando publicaciones del Muro.',
+    };
+  }
+}
+
+export async function createCommunityPostInCloud({
+  gymId,
+  memberId,
+  authorName,
+  authorPhotoUrl,
+  isAnonymous = false,
+  postType = 'text',
+  content = '',
+  photoUrl = '',
+}: {
+  gymId?: string | null;
+  memberId?: string | null;
+  authorName?: string | null;
+  authorPhotoUrl?: string | null;
+  isAnonymous?: boolean;
+  postType?: string;
+  content?: string;
+  photoUrl?: string | null;
+}): Promise<{ ok: boolean; data?: Record<string, any>; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, message: 'Supabase no configurado.' };
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  const anon = Boolean(isAnonymous);
+  const cleanPhotoUrl = String(photoUrl || '').trim() || null;
+  const cleanContent = String(content || '').trim();
+  const row = {
+    id: ensureValidUuid(),
+    gym_id: effectiveGymId,
+    member_id: memberId ? String(memberId).trim() : null,
+    author_name: anon ? 'Socio Anónimo' : String(authorName || 'Socio').trim(),
+    author_photo_url: anon ? null : String(authorPhotoUrl || '').trim() || null,
+    is_anonymous: anon,
+    post_type: String(postType || (cleanPhotoUrl ? 'photo' : 'text')).trim(),
+    content: cleanContent,
+    photo_url: cleanPhotoUrl,
+    likes_count: 0,
+    reports_count: 0,
+    status: 'approved',
+    created_at: new Date().toISOString(),
+  };
+  try {
+    const { data, error } = await client
+      .from('community_posts')
+      .insert(row)
+      .select()
+      .single();
+    if (error) {
+      return { ok: false, message: error.message || 'No se pudo publicar en el Muro.' };
+    }
+    return { ok: true, data: data || row, message: 'Publicación compartida en el Muro ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error guardando publicación en el Muro.',
+    };
+  }
+}
+
+export async function likeCommunityPostInCloud(
+  postId: string,
+  nextLikes: number
+): Promise<{ ok: boolean; data?: Record<string, any>; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(postId || '').trim();
+  if (!client || !cleanId) return { ok: false, message: 'ID de publicación inválido.' };
+  const safeLikes = Math.max(0, Math.round(Number(nextLikes) || 0));
+  try {
+    const { data, error } = await client
+      .from('community_posts')
+      .update({ likes_count: safeLikes })
+      .eq('id', cleanId)
+      .select()
+      .single();
+    if (error) return { ok: false, message: error.message };
+    return { ok: true, data };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error actualizando like.',
+    };
+  }
+}
+
+export async function reportCommunityPostInCloud(
+  postId: string,
+  currentReports = 0
+): Promise<{
+  ok: boolean;
+  data?: Record<string, any>;
+  flagged?: boolean;
+  reportsCount?: number;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  const cleanId = String(postId || '').trim();
+  if (!client || !cleanId) return { ok: false, message: 'ID de publicación inválido.' };
+  const nextReports = Math.max(0, Math.round(Number(currentReports) || 0)) + 1;
+  const shouldFlag = nextReports >= 3;
+  const patch: Record<string, any> = {
+    reports_count: nextReports,
+    ...(shouldFlag ? { status: 'flagged' } : {}),
+  };
+  try {
+    const { data, error } = await client
+      .from('community_posts')
+      .update(patch)
+      .eq('id', cleanId)
+      .select()
+      .single();
+    if (error) return { ok: false, message: error.message };
+    return {
+      ok: true,
+      data,
+      flagged: shouldFlag,
+      reportsCount: nextReports,
+      message: shouldFlag
+        ? 'Publicación ocultada por múltiples reportes.'
+        : 'Reporte enviado para revisión.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error reportando publicación.',
+    };
+  }
+}
+
+export async function fetchSharedRoutinesFromCloud(
+  gymId = 'default',
+  limit = 40
+): Promise<{ ok: boolean; routines: Record<string, any>[]; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, routines: [], message: 'Supabase no configurado.' };
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  const safeLimit = Math.max(1, Math.min(100, Math.round(Number(limit) || 40)));
+  try {
+    const { data, error } = await client
+      .from('shared_routines')
+      .select('*')
+      .eq('gym_id', effectiveGymId)
+      .eq('status', 'approved')
+      .order('copies_count', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
+    if (error) {
+      return { ok: false, routines: [], message: error.message };
+    }
+    return { ok: true, routines: Array.isArray(data) ? data : [] };
+  } catch (err: any) {
+    return {
+      ok: false,
+      routines: [],
+      message: err instanceof Error ? err.message : 'Error cargando rutinas compartidas.',
+    };
+  }
+}
+
+export async function publishSharedRoutineInCloud({
+  gymId,
+  authorId,
+  authorName,
+  authorRole = 'member',
+  routineType = 'single',
+  title,
+  description = '',
+  focus = 'General',
+  daysPerWeek = 1,
+  payload = {},
+}: {
+  gymId?: string | null;
+  authorId?: string | null;
+  authorName?: string | null;
+  authorRole?: 'coach' | 'member' | string;
+  routineType?: 'single' | 'weekly' | string;
+  title: string;
+  description?: string;
+  focus?: string;
+  daysPerWeek?: number;
+  payload: Record<string, any>;
+}): Promise<{ ok: boolean; data?: Record<string, any>; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, message: 'Supabase no configurado.' };
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) return { ok: false, message: 'Escribe un título para compartir tu rutina.' };
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  const cleanRole = String(authorRole || 'member').trim().toLowerCase() === 'coach' ? 'coach' : 'member';
+  const cleanType = String(routineType || 'single').trim().toLowerCase() === 'weekly' ? 'weekly' : 'single';
+  const row = {
+    id: ensureValidUuid(),
+    gym_id: effectiveGymId,
+    author_id: authorId ? String(authorId).trim() : null,
+    author_name: String(authorName || 'Socio').trim(),
+    author_role: cleanRole,
+    routine_type: cleanType,
+    title: cleanTitle,
+    description: String(description || '').trim(),
+    focus: String(focus || 'General').trim(),
+    days_per_week: Math.max(1, Math.min(7, Math.round(Number(daysPerWeek) || 1))),
+    payload: payload && typeof payload === 'object' ? payload : {},
+    copies_count: 0,
+    status: 'approved',
+    created_at: new Date().toISOString(),
+  };
+  try {
+    const { data, error } = await client
+      .from('shared_routines')
+      .insert(row)
+      .select()
+      .single();
+    if (error) {
+      return { ok: false, message: error.message || 'No se pudo compartir la rutina.' };
+    }
+    return { ok: true, data: data || row, message: '¡Rutina compartida con la comunidad! ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error compartiendo rutina en la nube.',
+    };
+  }
+}
+
+export async function incrementSharedRoutineCopyInCloud(
+  routineId: string,
+  currentCopies = 0
+): Promise<{ ok: boolean; copiesCount?: number; data?: Record<string, any>; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(routineId || '').trim();
+  if (!client || !cleanId) return { ok: false, message: 'ID de rutina inválido.' };
+  const nextCopies = Math.max(0, Math.round(Number(currentCopies) || 0)) + 1;
+  try {
+    const { data, error } = await client
+      .from('shared_routines')
+      .update({ copies_count: nextCopies })
+      .eq('id', cleanId)
+      .select()
+      .single();
+    if (error) return { ok: false, message: error.message };
+    return { ok: true, copiesCount: nextCopies, data };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error actualizando contador de copias.',
+    };
+  }
+}
