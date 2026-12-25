@@ -11967,13 +11967,33 @@ export async function fetchCommunityCommentsFromCloud(
     return { ok: true, byPostId: {} };
   }
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('community_comments')
-      .select('*')
+      .select(
+        'id, post_id, gym_id, member_id, author_name, author_photo_url, is_anonymous, parent_id, content, status, likes_by, created_at'
+      )
       .in('post_id', cleanIds)
       .eq('status', 'approved')
       .order('created_at', { ascending: true })
       .limit(400);
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /likes_by|parent_id/i.test(String(error.message || '')))
+    ) {
+      const retry = await client
+        .from('community_comments')
+        .select('*')
+        .in('post_id', cleanIds)
+        .eq('status', 'approved')
+        .order('created_at', { ascending: true })
+        .limit(400);
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error) {
       return { ok: false, byPostId: {}, message: error.message };
     }
@@ -11985,6 +12005,10 @@ export async function fetchCommunityCommentsFromCloud(
       byPostId[pid].push({
         ...row,
         parent_id: row?.parent_id ? String(row.parent_id).trim() : null,
+        likes_by:
+          row?.likes_by && typeof row.likes_by === 'object' && !Array.isArray(row.likes_by)
+            ? row.likes_by
+            : {},
       });
     });
     return { ok: true, byPostId };
@@ -11993,6 +12017,102 @@ export async function fetchCommunityCommentsFromCloud(
       ok: false,
       byPostId: {},
       message: err instanceof Error ? err.message : 'Error cargando comentarios.',
+    };
+  }
+}
+
+export async function toggleCommunityCommentLikeInCloud({
+  commentId,
+  memberId,
+  memberName,
+  gymId,
+}: {
+  commentId: string;
+  memberId: string;
+  memberName?: string | null;
+  gymId?: string | null;
+}): Promise<{
+  ok: boolean;
+  likes_by: Record<string, any>;
+  liked?: boolean;
+  columnMissing?: boolean;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  const cleanCommentId = String(commentId || '').trim();
+  const cleanMemberId = String(memberId || '').trim();
+  if (!client || !cleanCommentId || !cleanMemberId) {
+    return { ok: false, likes_by: {}, message: 'Datos inválidos para dar me gusta al comentario.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  try {
+    const { data: currentRow, error: readErr } = await client
+      .from('community_comments')
+      .select('id, likes_by')
+      .eq('id', cleanCommentId)
+      .eq('gym_id', effectiveGymId)
+      .maybeSingle();
+
+    if (readErr) {
+      if (
+        readErr.code === 'PGRST204' ||
+        readErr.code === '42703' ||
+        /likes_by/i.test(String(readErr.message || ''))
+      ) {
+        return { ok: false, likes_by: {}, columnMissing: true, message: readErr.message };
+      }
+      return { ok: false, likes_by: {}, message: readErr.message };
+    }
+
+    const prevLikesBy =
+      currentRow?.likes_by &&
+      typeof currentRow.likes_by === 'object' &&
+      !Array.isArray(currentRow.likes_by)
+        ? { ...currentRow.likes_by }
+        : {};
+    const alreadyLiked = Boolean(prevLikesBy[cleanMemberId]);
+    if (alreadyLiked) {
+      delete prevLikesBy[cleanMemberId];
+    } else {
+      prevLikesBy[cleanMemberId] = {
+        name: String(memberName || 'Socio').trim() || 'Socio',
+        at: new Date().toISOString(),
+      };
+    }
+
+    const { data: updated, error: updateErr } = await client
+      .from('community_comments')
+      .update({ likes_by: prevLikesBy })
+      .eq('id', cleanCommentId)
+      .eq('gym_id', effectiveGymId)
+      .select('id, likes_by')
+      .maybeSingle();
+
+    if (updateErr) {
+      if (
+        updateErr.code === 'PGRST204' ||
+        updateErr.code === '42703' ||
+        /likes_by/i.test(String(updateErr.message || ''))
+      ) {
+        return { ok: false, likes_by: prevLikesBy, liked: !alreadyLiked, columnMissing: true, message: updateErr.message };
+      }
+      return { ok: false, likes_by: prevLikesBy, message: updateErr.message };
+    }
+
+    const finalLikes =
+      updated?.likes_by && typeof updated.likes_by === 'object' && !Array.isArray(updated.likes_by)
+        ? updated.likes_by
+        : prevLikesBy;
+    return {
+      ok: true,
+      likes_by: finalLikes,
+      liked: !alreadyLiked,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      likes_by: {},
+      message: err instanceof Error ? err.message : 'Error actualizando me gusta en comentario.',
     };
   }
 }

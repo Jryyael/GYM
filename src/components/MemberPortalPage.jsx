@@ -27,6 +27,7 @@ import {
   Flag,
   Flame,
   Gift,
+  Heart,
   HeartPulse,
   Home,
   Info,
@@ -34,6 +35,7 @@ import {
   List,
   Lock,
   LogOut,
+  MessageCircle,
   MessageSquare,
   MoreVertical,
   Pause,
@@ -124,6 +126,7 @@ import {
   subscribeRealtimeMemberPortal,
   swapActiveExerciseRpc,
   syncMemberActiveSlotsRpc,
+  toggleCommunityCommentLikeInCloud,
   toggleWorkoutSessionFireInCloud,
   updateActiveSlotStatusRpc,
   updateCommunityPostContentInCloud,
@@ -1598,6 +1601,12 @@ export default function MemberPortalPage({
   const [isSavingPostEdit, setIsSavingPostEdit] = useState(false);
   const [deletingPostId, setDeletingPostId] = useState('');
   const [reactionInspectPost, setReactionInspectPost] = useState(null);
+  const [wallPageSize, setWallPageSize] = useState(10);
+  const [activeReactionTrayPostId, setActiveReactionTrayPostId] = useState(null);
+  const [detailPostId, setDetailPostId] = useState(null);
+  const detailCommentInputRef = useRef(null);
+  const reactionHoldTimerRef = useRef(null);
+  const reactionLongPressedRef = useRef(false);
   const [memberOwnPosts, setMemberOwnPosts] = useState([]);
   const [isLoadingOwnPosts, setIsLoadingOwnPosts] = useState(false);
   const rouletteTriggerHostRef = useRef(null);
@@ -1623,9 +1632,22 @@ export default function MemberPortalPage({
     const currentGymId = remoteMember?.gym_id || gymId || 'black-horse';
     setIsLoadingOwnPosts(true);
     try {
-      const res = await fetchMemberOwnPostsFromCloud({ memberId: mid, gymId: currentGymId, limit: 50 });
+      const res = await fetchMemberOwnPostsFromCloud({ memberId: mid, gymId: currentGymId, limit: 80 });
       if (res?.ok) {
-        setMemberOwnPosts(Array.isArray(res.posts) ? res.posts : []);
+        const ownList = Array.isArray(res.posts) ? res.posts : [];
+        setMemberOwnPosts(ownList);
+        if (ownList.length > 0) {
+          fetchCommunityCommentsFromCloud(ownList.map((p) => p.id))
+            .then((cRes) => {
+              if (cRes?.ok && cRes.byPostId) {
+                setCommunityCommentsByPostId((prev) => ({
+                  ...prev,
+                  ...cRes.byPostId,
+                }));
+              }
+            })
+            .catch(() => {});
+        }
       }
     } catch {
       // ignore
@@ -1865,6 +1887,49 @@ export default function MemberPortalPage({
     }
   };
 
+  const handleToggleCommentLike = async (postId, commentItem) => {
+    const pid = String(postId || '').trim();
+    const cid = String(commentItem?.id || '').trim();
+    const mid = String(rawMember?.id || sessionMemberId || '').trim();
+    if (!pid || !cid || !mid) return;
+    const mName = String(rawMember?.nombre || rawMember?.name || 'Socio').trim() || 'Socio';
+    const currentGymId = remoteMember?.gym_id || gymId || 'black-horse';
+    const currLikesBy =
+      commentItem?.likes_by &&
+      typeof commentItem.likes_by === 'object' &&
+      !Array.isArray(commentItem.likes_by)
+        ? { ...commentItem.likes_by }
+        : {};
+    const nextOptimistic = { ...currLikesBy };
+    if (nextOptimistic[mid]) {
+      delete nextOptimistic[mid];
+    } else {
+      nextOptimistic[mid] = { name: mName, at: new Date().toISOString() };
+    }
+
+    setCommunityCommentsByPostId((prev) => ({
+      ...prev,
+      [pid]: (Array.isArray(prev[pid]) ? prev[pid] : []).map((c) =>
+        String(c.id) === cid ? { ...c, likes_by: nextOptimistic } : c
+      ),
+    }));
+
+    const res = await toggleCommunityCommentLikeInCloud({
+      commentId: cid,
+      memberId: mid,
+      memberName: mName,
+      gymId: currentGymId,
+    });
+    if (res?.ok && res.likes_by) {
+      setCommunityCommentsByPostId((prev) => ({
+        ...prev,
+        [pid]: (Array.isArray(prev[pid]) ? prev[pid] : []).map((c) =>
+          String(c.id) === cid ? { ...c, likes_by: res.likes_by } : c
+        ),
+      }));
+    }
+  };
+
   const handleSaveEditedPost = async () => {
     const pid = String(editingPostState?.id || '').trim();
     const rawContent = String(editingPostState?.content || '');
@@ -1934,6 +1999,7 @@ export default function MemberPortalPage({
       setMemberOwnPosts((prev) => prev.filter((p) => String(p.id) !== pid));
       setPostMenuOpenId(null);
       if (editingPostState?.id === pid) setEditingPostState(null);
+      if (detailPostId === pid) setDetailPostId(null);
       setWorkoutPhotoStatusMsg('Publicación eliminada ✓');
       setTimeout(() => setWorkoutPhotoStatusMsg(''), 3000);
     } finally {
@@ -8163,6 +8229,104 @@ export default function MemberPortalPage({
       ? { label: 'Moderado', dotClass: 'bg-amber-400', textClass: 'text-amber-300' }
       : { label: 'Tranquilo', dotClass: 'bg-emerald-400', textClass: 'text-emerald-300' };
 
+  const effectiveUnifiedWallFeed = useMemo(() => {
+    const currentGymId = member?.gym_id || remoteMember?.gym_id || gymId || 'black-horse';
+    const matchesCurrentGym = (g) =>
+      !g || String(g) === String(currentGymId) || (currentGymId === 'default' && g === 'default');
+    const safeSessions = Array.isArray(workoutWallSessions) ? workoutWallSessions : [];
+    const safeCommunityPosts = Array.isArray(communityPosts) ? communityPosts : [];
+    return [
+      ...safeCommunityPosts
+        .filter((p) => p && matchesCurrentGym(p.gym_id))
+        .map((p) => ({
+          ...p,
+          _wallKind: 'community_post',
+          _rawDate: p.created_at,
+          _sortTs: p.created_at ? new Date(p.created_at).getTime() || 0 : 0,
+        })),
+      ...safeSessions
+        .filter((s) => s && matchesCurrentGym(s.gym_id))
+        .map((s) => ({
+          ...s,
+          _wallKind: 'workout_session',
+          _rawDate: s.completed_at || s.created_at,
+          _sortTs:
+            s.completed_at || s.created_at
+              ? new Date(s.completed_at || s.created_at).getTime() || 0
+              : 0,
+        })),
+    ].sort((a, b) => b._sortTs - a._sortTs);
+  }, [member?.gym_id, remoteMember?.gym_id, gymId, workoutWallSessions, communityPosts]);
+
+  const effectiveOwnWallPosts = useMemo(() => {
+    const currentGymId = member?.gym_id || remoteMember?.gym_id || gymId || 'black-horse';
+    const matchesCurrentGym = (g) =>
+      !g || String(g) === String(currentGymId) || (currentGymId === 'default' && g === 'default');
+    const viewerId = String(member?.id || remoteMember?.id || sessionMemberId || '').trim();
+    if (!viewerId) return [];
+    const byId = new Map();
+    const pushItem = (rawItem, kind) => {
+      if (!rawItem || !matchesCurrentGym(rawItem.gym_id)) return;
+      if (String(rawItem.member_id || '').trim() !== viewerId) return;
+      const itemId = String(rawItem.id || '').trim();
+      if (!itemId) return;
+      const dedupeKey = `${kind}:${itemId}`;
+      if (byId.has(dedupeKey)) return;
+      const rawDate =
+        kind === 'community_post'
+          ? rawItem.created_at
+          : rawItem.completed_at || rawItem.created_at;
+      byId.set(dedupeKey, {
+        ...rawItem,
+        _wallKind: kind,
+        _rawDate: rawDate,
+        _sortTs: rawDate ? new Date(rawDate).getTime() || 0 : 0,
+      });
+    };
+    (Array.isArray(memberOwnPosts) ? memberOwnPosts : []).forEach((p) =>
+      pushItem(p, 'community_post')
+    );
+    (Array.isArray(communityPosts) ? communityPosts : []).forEach((p) =>
+      pushItem(p, 'community_post')
+    );
+    (Array.isArray(workoutWallSessions) ? workoutWallSessions : []).forEach((s) =>
+      pushItem(s, 'workout_session')
+    );
+    return Array.from(byId.values()).sort((a, b) => b._sortTs - a._sortTs);
+  }, [
+    member?.gym_id,
+    remoteMember?.gym_id,
+    gymId,
+    member?.id,
+    remoteMember?.id,
+    sessionMemberId,
+    memberOwnPosts,
+    communityPosts,
+    workoutWallSessions,
+  ]);
+
+  const detailPost = useMemo(() => {
+    if (!detailPostId) return null;
+    const cleanTarget = String(detailPostId);
+    return (
+      effectiveUnifiedWallFeed.find((p) => String(p.id) === cleanTarget) ||
+      effectiveOwnWallPosts.find((p) => String(p.id) === cleanTarget) ||
+      null
+    );
+  }, [detailPostId, effectiveUnifiedWallFeed, effectiveOwnWallPosts]);
+
+  useEffect(() => {
+    if ((!activeReactionTrayPostId && !postMenuOpenId) || typeof document === 'undefined') {
+      return undefined;
+    }
+    const handleDismissPopovers = () => {
+      setActiveReactionTrayPostId(null);
+      setPostMenuOpenId(null);
+    };
+    document.addEventListener('click', handleDismissPopovers);
+    return () => document.removeEventListener('click', handleDismissPopovers);
+  }, [activeReactionTrayPostId, postMenuOpenId]);
+
   const hasModalBlockingScroll = Boolean(
     isSwapModalOpen ||
       proTimerOpen ||
@@ -8180,7 +8344,8 @@ export default function MemberPortalPage({
       readOnlyDayModalOpen ||
       readOnlyPreviewEx ||
       reactionInspectPost ||
-      todaySummaryModalOpen
+      todaySummaryModalOpen ||
+      detailPostId
   );
 
   useEffect(() => {
@@ -9153,51 +9318,332 @@ export default function MemberPortalPage({
     },
   };
 
-  const renderWorkoutWallSection = ({ compactForInicio = false } = {}) => {
-    const currentGymId = member?.gym_id || gymId || 'black-horse';
-    const matchesCurrentGym = (g) =>
-      !g || String(g) === String(currentGymId) || (currentGymId === 'default' && g === 'default');
+  const communityReactionItems = [
+    { key: 'heart', emoji: '❤️', label: 'Me gusta', textCls: 'text-rose-400 border-rose-400/35 bg-rose-500/10' },
+    { key: 'fire', emoji: '🔥', label: 'Fuego', textCls: 'text-amber-300 border-amber-400/35 bg-amber-500/10' },
+    { key: 'laugh', emoji: '😂', label: 'Risa', textCls: 'text-yellow-300 border-yellow-400/35 bg-yellow-500/10' },
+    { key: 'sad', emoji: '😢', label: 'Triste', textCls: 'text-sky-300 border-sky-400/35 bg-sky-500/10' },
+  ];
 
-    const safeSessions = Array.isArray(workoutWallSessions) ? workoutWallSessions : [];
-    const safeCommunityPosts = Array.isArray(communityPosts) ? communityPosts : [];
-
-    const unifiedFeed = [
-      ...safeCommunityPosts
-        .filter((p) => p && matchesCurrentGym(p.gym_id))
-        .map((p) => ({
-          ...p,
-          _wallKind: 'community_post',
-          _rawDate: p.created_at,
-          _sortTs: p.created_at ? new Date(p.created_at).getTime() || 0 : 0,
-        })),
-      ...safeSessions
-        .filter((s) => s && matchesCurrentGym(s.gym_id))
-        .map((s) => ({
-          ...s,
-          _wallKind: 'workout_session',
-          _rawDate: s.completed_at || s.created_at,
-          _sortTs: (s.completed_at || s.created_at) ? new Date(s.completed_at || s.created_at).getTime() || 0 : 0,
-        })),
-    ].sort((a, b) => b._sortTs - a._sortTs);
-
-    const todayPosts = unifiedFeed.filter(
-      (item) => getMexicoDateString(item?._rawDate) === todayISO
+  const resolveCommunityPostMeta = (post) => {
+    const viewerId = String(member?.id || sessionMemberId || '').trim();
+    const pid = String(post?.id || '');
+    const isAnon = Boolean(post?.is_anonymous);
+    const rawDate = post?._rawDate || post?.created_at || post?.completed_at;
+    const postDate = getMexicoDateString(rawDate);
+    const isTodayPost = postDate === todayISO;
+    const postAuthor = !isAnon
+      ? (effectiveMembersList ?? []).find((m) => String(m.id) === String(post?.member_id))
+      : null;
+    const authorDisplayName = isAnon
+      ? 'Socio Anónimo 🥷'
+      : String(
+          post?.author_name || post?.member_name || postAuthor?.nombre || `Atleta ${tenantBrandName}`
+        ).trim();
+    const authorAvatarSrc = isAnon
+      ? ''
+      : String(post?.author_photo_url || postAuthor?.fotoUrl || postAuthor?.photo_url || '').trim();
+    const timeLabel = rawDate
+      ? new Intl.DateTimeFormat('es-MX', {
+          timeZone: 'America/Mexico_City',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        }).format(new Date(rawDate))
+      : '';
+    const shortDateTime = isTodayPost
+      ? `Hoy · ${timeLabel}`
+      : `${formatReadableDateEs(postDate)} · ${timeLabel}`;
+    const isOwnPost = Boolean(viewerId && post?.member_id && String(post.member_id) === viewerId);
+    const reportedByMe = reportedCommunityPostIds.includes(pid);
+    const postReactions =
+      post?.reactions && typeof post.reactions === 'object' && !Array.isArray(post.reactions)
+        ? post.reactions
+        : {
+            heart: 0,
+            fire: Math.max(0, Number(post?.likes_count) || 0),
+            laugh: 0,
+            sad: 0,
+          };
+    const byUserMap =
+      postReactions?._byUser && typeof postReactions._byUser === 'object'
+        ? postReactions._byUser
+        : {};
+    const myReactionMap =
+      userReactionsByPostId[pid] && typeof userReactionsByPostId[pid] === 'object'
+        ? userReactionsByPostId[pid]
+        : {};
+    const myReactionKey =
+      byUserMap[viewerId]?.key ||
+      communityReactionItems.find((r) => Boolean(myReactionMap[r.key]))?.key ||
+      null;
+    const activeReactionMeta = myReactionKey
+      ? communityReactionItems.find((r) => r.key === myReactionKey) || communityReactionItems[0]
+      : null;
+    const reactionSummaryCount = communityReactionItems.reduce(
+      (sum, r) => sum + Math.max(0, Number(postReactions?.[r.key]) || 0),
+      0
     );
-    const baseFeedPosts = compactForInicio
-      ? todayPosts.length > 0
-        ? todayPosts
-        : unifiedFeed
-      : todayPosts.length > 0
-      ? todayPosts
-      : unifiedFeed;
-    const displayPosts = compactForInicio ? baseFeedPosts.slice(0, 2) : baseFeedPosts;
-    const officialWallNotices = compactForInicio
-      ? []
-      : (Array.isArray(gymNotices) ? gymNotices : []).filter((n) => n && !n.isFallback);
-    const viewerId = String(member?.id || sessionMemberId || '');
+    const activeReactionEmojis = communityReactionItems.filter(
+      (r) => Number(postReactions?.[r.key] || 0) > 0
+    );
+    const postComments = Array.isArray(communityCommentsByPostId[pid])
+      ? communityCommentsByPostId[pid]
+      : [];
+    const matchedLiveMember =
+      (member && String(member.id) === String(post?.member_id) ? member : null) ||
+      postAuthor ||
+      (Array.isArray(gymState?.members)
+        ? gymState.members.find((m) => String(m?.id) === String(post?.member_id))
+        : null);
+    const liveStreak = matchedLiveMember ? resolveCanonicalMemberStreak(matchedLiveMember, 0) : 0;
+    const displayPostStreak = isTodayPost
+      ? Math.max(Number(post?.streak_after || 0), liveStreak)
+      : Number(post?.streak_after || 0);
+
+    return {
+      viewerId,
+      pid,
+      isAnon,
+      postDate,
+      isTodayPost,
+      authorDisplayName,
+      authorAvatarSrc,
+      shortDateTime,
+      isOwnPost,
+      reportedByMe,
+      postReactions,
+      byUserMap,
+      myReactionKey,
+      activeReactionMeta,
+      reactionSummaryCount,
+      activeReactionEmojis,
+      postComments,
+      displayPostStreak,
+    };
+  };
+
+  const renderCommunityPostMenu = (post, meta, menuKey) => {
+    const isMenuOpen = postMenuOpenId === menuKey;
+    return (
+      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          aria-label="Opciones de publicación"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveReactionTrayPostId(null);
+            setPostMenuOpenId((prev) => (prev === menuKey ? null : menuKey));
+          }}
+          className="h-8 w-8 rounded-full hover:bg-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer transition"
+        >
+          <MoreVertical className="h-4 w-4" />
+        </button>
+        {isMenuOpen && (
+          <div className="absolute right-0 top-9 z-30 w-40 rounded-2xl border border-white/15 bg-[#121216] p-1 shadow-2xl space-y-0.5">
+            {meta.isOwnPost ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPostMenuOpenId(null);
+                    setEditingPostState({ id: meta.pid, content: post.content || '' });
+                  }}
+                  className="w-full rounded-xl px-3 py-2 text-left text-xs font-semibold text-zinc-100 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
+                >
+                  <Pencil className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>Editar</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingPostId === meta.pid}
+                  onClick={() => handleDeleteCommunityPost(post)}
+                  className="w-full rounded-xl px-3 py-2 text-left text-xs font-semibold text-red-300 hover:bg-red-500/15 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5 text-red-400" />
+                  <span>{deletingPostId === meta.pid ? 'Eliminando...' : 'Eliminar'}</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={meta.reportedByMe}
+                onClick={() => {
+                  setPostMenuOpenId(null);
+                  handleReportCommunityPost(post);
+                }}
+                className="w-full rounded-xl px-3 py-2 text-left text-xs font-semibold text-zinc-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <Flag className="h-3.5 w-3.5 text-amber-400" />
+                <span>{meta.reportedByMe ? 'Reportado' : 'Reportar'}</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderCommunityReactionRow = (post, meta, { inDetail = false, trayPrefix = 'feed' } = {}) => {
+    const trayKey = `${trayPrefix}-${meta.pid}`;
+    const isTrayOpen = activeReactionTrayPostId === trayKey;
+    const activeMeta = meta.activeReactionMeta;
+
+    const clearHoldTimer = () => {
+      if (reactionHoldTimerRef.current) {
+        clearTimeout(reactionHoldTimerRef.current);
+        reactionHoldTimerRef.current = null;
+      }
+    };
+
+    const startHoldTimer = () => {
+      clearHoldTimer();
+      reactionLongPressedRef.current = false;
+      reactionHoldTimerRef.current = setTimeout(() => {
+        reactionLongPressedRef.current = true;
+        setActiveReactionTrayPostId(trayKey);
+      }, 360);
+    };
 
     return (
-      <section key={compactForInicio ? 'muro-inicio' : 'muro'} className="space-y-3.5 animate-bh-tab">
+      <div
+        className="relative px-4 py-2 border-t border-white/[0.06] flex items-center justify-between gap-2"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {isTrayOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute bottom-full left-3 mb-1.5 z-30 inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#16161B] px-2 py-1 shadow-[0_12px_32px_rgba(0,0,0,0.85)] animate-bh-pop"
+          >
+            {communityReactionItems.map((rx) => {
+              const selected = meta.myReactionKey === rx.key;
+              return (
+                <button
+                  key={`${trayKey}-${rx.key}`}
+                  type="button"
+                  aria-label={rx.label}
+                  onClick={() => {
+                    setActiveReactionTrayPostId(null);
+                    handleReactCommunityPost(post, rx.key);
+                  }}
+                  className={`h-9 w-9 rounded-full flex items-center justify-center text-lg transition-transform hover:scale-125 active:scale-95 cursor-pointer ${
+                    selected ? 'bg-white/15 ring-1 ring-white/30' : ''
+                  }`}
+                >
+                  <span>{rx.emoji}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="flex items-center gap-1.5">
+          <div
+            className={`inline-flex items-center rounded-full border transition ${
+              activeMeta
+                ? activeMeta.textCls
+                : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white'
+            }`}
+          >
+            <button
+              type="button"
+              onMouseDown={startHoldTimer}
+              onMouseUp={clearHoldTimer}
+              onMouseLeave={clearHoldTimer}
+              onTouchStart={startHoldTimer}
+              onTouchEnd={clearHoldTimer}
+              onTouchCancel={clearHoldTimer}
+              onClick={() => {
+                if (reactionLongPressedRef.current) {
+                  reactionLongPressedRef.current = false;
+                  return;
+                }
+                setActiveReactionTrayPostId(null);
+                handleReactCommunityPost(post, meta.myReactionKey || 'heart');
+              }}
+              className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 text-xs font-bold cursor-pointer select-none"
+            >
+              <span className="text-sm leading-none">{activeMeta ? activeMeta.emoji : '❤️'}</span>
+              <span>{activeMeta ? activeMeta.label : 'Reaccionar'}</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Elegir otra reacción"
+              onClick={() => {
+                setPostMenuOpenId(null);
+                setActiveReactionTrayPostId((prev) => (prev === trayKey ? null : trayKey));
+              }}
+              className="pr-2.5 pl-1 py-1.5 text-zinc-400 hover:text-white cursor-pointer"
+            >
+              <ChevronUp className="h-3 w-3" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveReactionTrayPostId(null);
+              if (inDetail) {
+                detailCommentInputRef.current?.focus();
+              } else {
+                setDetailPostId(meta.pid);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-bold text-zinc-300 hover:border-white/25 hover:text-white bh-press cursor-pointer"
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            <span className="bh-tabular">
+              {meta.postComments.length > 0 ? meta.postComments.length : 'Comentar'}
+            </span>
+          </button>
+        </div>
+
+        {(meta.reactionSummaryCount > 0 || Object.keys(meta.byUserMap).length > 0) && (
+          <button
+            type="button"
+            onClick={() => setReactionInspectPost(post)}
+            className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-white/25 hover:text-white bh-press cursor-pointer shrink-0"
+          >
+            <span>{meta.activeReactionEmojis.map((r) => r.emoji).join('')}</span>
+            <span className="bh-tabular">{meta.reactionSummaryCount}</span>
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderWorkoutWallSection = ({ mode = 'inicio', compactForInicio = false } = {}) => {
+    const resolvedMode = mode || (compactForInicio ? 'inicio' : 'mi_muro');
+    const isMiMuro = resolvedMode === 'mi_muro';
+    const allFeedPosts = isMiMuro ? effectiveOwnWallPosts : effectiveUnifiedWallFeed;
+    const displayPosts = isMiMuro ? allFeedPosts : allFeedPosts.slice(0, wallPageSize);
+    const hasMoreGeneralPosts = !isMiMuro && allFeedPosts.length > wallPageSize;
+
+    const ownReactionsTotal = isMiMuro
+      ? allFeedPosts.reduce((acc, item) => {
+          if (item._wallKind === 'community_post') {
+            const rx =
+              item.reactions && typeof item.reactions === 'object' && !Array.isArray(item.reactions)
+                ? item.reactions
+                : { fire: Number(item.likes_count) || 0 };
+            return (
+              acc +
+              (Number(rx.heart) || 0) +
+              (Number(rx.fire) || 0) +
+              (Number(rx.laugh) || 0) +
+              (Number(rx.sad) || 0) +
+              (Number(rx.muscle) || 0) +
+              (Number(rx.clap) || 0) +
+              (Number(rx.goat) || 0)
+            );
+          }
+          const actors = Array.isArray(item.fireActors) ? item.fireActors.length : 0;
+          return acc + Number(item.fireCount ?? actors);
+        }, 0)
+      : 0;
+
+    return (
+      <section key={isMiMuro ? 'mi-muro' : 'muro-gym'} className="space-y-3.5 animate-bh-tab">
         <input
           id="bh-muro-photo-input"
           type="file"
@@ -9211,68 +9657,49 @@ export default function MemberPortalPage({
           }}
         />
 
+        {/* Cabecera limpia que nunca se trunca con '...' */}
         <div className="flex items-center justify-between gap-2 px-1">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 shrink-0">
             <span className="h-2 w-2 rounded-full bg-[var(--bh-accent-bright)] animate-pulse shrink-0" />
-            <h2 className="bh-kicker text-zinc-200 truncate">
-              {compactForInicio ? 'Último en el Muro' : 'Muro del Gimnasio'}
+            <h2 className="text-sm font-black tracking-tight text-white whitespace-nowrap">
+              {isMiMuro ? 'Mi Muro' : 'Muro del gym'}
             </h2>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {!compactForInicio && (
-              <span className="hidden sm:inline-flex rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] font-bold text-zinc-300 bh-tabular">
-                {todayPosts.length} hoy
-              </span>
-            )}
             <button
               type="button"
               onClick={() => {
                 setPostComposerError('');
                 setPostComposerOpen(true);
               }}
-              className="bh-cta-skin bh-press inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold text-white cursor-pointer"
+              className="bh-cta-skin bh-press inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer whitespace-nowrap"
             >
               <Plus className="h-3 w-3 shrink-0 stroke-[2.75]" />
               <span>Publicar</span>
             </button>
-            {compactForInicio ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('comunidad');
-                  setCommunityTabMode('muro');
-                  loadWorkoutWall();
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1 text-[11px] font-bold text-zinc-100 bh-press cursor-pointer"
-              >
-                <span>Ver todo el Muro →</span>
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  disabled={isUploadingWorkoutPhoto}
-                  onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1 text-[11px] font-bold text-zinc-100 bh-press cursor-pointer disabled:opacity-50"
-                >
-                  <span>{isUploadingWorkoutPhoto ? 'Subiendo...' : '📸 Foto'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={loadWorkoutWall}
-                  disabled={isLoadingWorkoutWall}
-                  className="h-7 w-7 rounded-full border border-white/12 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white bh-press cursor-pointer"
-                  aria-label="Actualizar muro social"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${isLoadingWorkoutWall ? 'animate-spin text-[var(--bh-accent-bright)]' : ''}`}
-                  />
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              disabled={isUploadingWorkoutPhoto}
+              onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
+              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1.5 text-[11px] font-bold text-zinc-100 bh-press cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <Camera className="h-3 w-3 shrink-0" />
+              <span>{isUploadingWorkoutPhoto ? 'Subiendo...' : 'Foto'}</span>
+            </button>
           </div>
         </div>
+
+        {/* Resumen discreto de actividad propia en Mi Muro */}
+        {isMiMuro && (
+          <div className="rounded-2xl border border-white/10 bg-[#0B0B0F] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+            <span className="text-zinc-400 font-medium">Tu actividad en el Muro</span>
+            <span className="font-bold text-white bh-tabular">
+              {allFeedPosts.length} {allFeedPosts.length === 1 ? 'publicación' : 'publicaciones'} ·{' '}
+              <span className="text-rose-300">❤️ {ownReactionsTotal} reacciones</span>
+            </span>
+          </div>
+        )}
 
         {workoutPhotoStatusMsg && (
           <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 text-center">
@@ -9280,39 +9707,11 @@ export default function MemberPortalPage({
           </div>
         )}
 
-        {/* Avisos oficiales fijados arriba del Muro completo */}
-        {officialWallNotices.length > 0 && (
-          <div className="space-y-2">
-            {officialWallNotices.map((notice) => (
-              <div
-                key={`wall-notice-${notice.id}`}
-                className="rounded-2xl border border-[rgba(var(--bh-accent-rgb),0.32)] bg-gradient-to-br from-[rgba(var(--bh-accent-rgb),0.1)] via-[#0B0B0F] to-[#0B0B0F] px-4 py-3 space-y-1.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(var(--bh-accent-rgb),0.4)] bg-[rgba(var(--bh-accent-rgb),0.16)] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
-                    <Sparkles className="h-3 w-3 text-[var(--bh-accent-bright)]" />
-                    <span>Aviso oficial · {effectiveGymName || tenantBrandName}</span>
-                  </span>
-                  {notice.fecha && (
-                    <span className="text-[10px] font-semibold text-zinc-400 bh-tabular">
-                      {notice.fecha}
-                    </span>
-                  )}
-                </div>
-                <div className="text-sm font-black text-white leading-snug">
-                  {notice.titulo}
-                </div>
-                {notice.detalle && (
-                  <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap">
-                    {notice.detalle}
-                  </p>
-                )}
-              </div>
-            ))}
+        {isMiMuro && isLoadingOwnPosts && displayPosts.length === 0 ? (
+          <div className="bh-glass rounded-[28px] p-6 text-center text-xs text-zinc-400">
+            Cargando tus publicaciones...
           </div>
-        )}
-
-        {displayPosts.length === 0 ? (
+        ) : displayPosts.length === 0 ? (
           <div className="relative overflow-hidden bh-glass rounded-[28px] p-6 text-center space-y-4">
             <div
               aria-hidden="true"
@@ -9323,10 +9722,10 @@ export default function MemberPortalPage({
             </div>
             <div className="relative space-y-1">
               <div className="text-sm font-black text-white">
-                {compactForInicio ? 'Sé el primero en prender el Muro hoy' : 'Aún no hay publicaciones hoy'}
+                {isMiMuro ? 'Aún no has publicado en el Muro' : 'Sé el primero en publicar en el Muro'}
               </div>
               <p className="text-xs text-zinc-400">
-                Comparte una frase, reflexión anónima o tu foto post-entreno en {effectiveGymName || 'BLACK HORSE'}.
+                Comparte una frase, reflexión anónima o tu foto post-entreno en {effectiveGymName || 'tu gimnasio'}.
               </p>
             </div>
             <div className="relative flex items-center justify-center gap-2 flex-wrap">
@@ -9339,7 +9738,7 @@ export default function MemberPortalPage({
                 className="bh-cta-skin bh-press relative inline-flex items-center justify-center gap-1.5 rounded-2xl px-4 py-3 text-xs font-black text-white cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0 stroke-[2.75]" />
-                <span>+ Publicar</span>
+                <span>Publicar</span>
               </button>
               <button
                 type="button"
@@ -9347,168 +9746,62 @@ export default function MemberPortalPage({
                 onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
                 className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-4 py-3 text-xs font-bold text-white bh-press cursor-pointer disabled:opacity-50"
               >
-                <span>{isUploadingWorkoutPhoto ? 'Subiendo foto...' : '📸 Subir foto'}</span>
+                <Camera className="h-3.5 w-3.5 shrink-0" />
+                <span>{isUploadingWorkoutPhoto ? 'Subiendo foto...' : 'Subir foto'}</span>
               </button>
             </div>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             {displayPosts.map((post) => {
-              if (post._wallKind === 'community_post') {
-                const isAnon = Boolean(post.is_anonymous);
-                const postDate = getMexicoDateString(post.created_at);
-                const isTodayPost = postDate === todayISO;
-                const postAuthor = !isAnon
-                  ? (effectiveMembersList ?? []).find(
-                      (m) => String(m.id) === String(post.member_id)
-                    )
-                  : null;
-                const authorDisplayName = isAnon
-                  ? 'Socio Anónimo 🥷'
-                  : String(post.author_name || postAuthor?.nombre || `Atleta ${tenantBrandName}`).trim();
-                const authorAvatarSrc = isAnon
-                  ? ''
-                  : String(post.author_photo_url || postAuthor?.fotoUrl || postAuthor?.photo_url || '').trim();
-                const pid = String(post.id || '');
-                const isOwnPost = Boolean(viewerId && post.member_id && String(post.member_id) === viewerId);
-                const reportedByMe = reportedCommunityPostIds.includes(pid);
-                const postReactions =
-                  post.reactions && typeof post.reactions === 'object' && !Array.isArray(post.reactions)
-                    ? post.reactions
-                    : {
-                        heart: 0,
-                        fire: Math.max(0, Number(post.likes_count) || 0),
-                        laugh: 0,
-                        sad: 0,
-                      };
-                const myReactionMap =
-                  userReactionsByPostId[pid] && typeof userReactionsByPostId[pid] === 'object'
-                    ? userReactionsByPostId[pid]
-                    : {};
-                const postComments = Array.isArray(communityCommentsByPostId[pid])
-                  ? communityCommentsByPostId[pid]
-                  : [];
-                const topLevelComments = postComments.filter((c) => !c?.parent_id);
-                const repliesByParentId = postComments.reduce((acc, c) => {
-                  if (c?.parent_id) {
-                    const pKey = String(c.parent_id);
-                    acc[pKey] = acc[pKey] || [];
-                    acc[pKey].push(c);
-                  }
-                  return acc;
-                }, {});
-                const isCommentsOpen = !compactForInicio || expandedCommentsPostId === pid;
-                const commentDraft = String(commentDraftByPostId[pid] || '');
-                const commentIsAnon = Boolean(commentAnonByPostId[pid]);
-                const commentError = String(commentErrorByPostId[pid] || '');
-                const replyTarget = replyTargetByPostId[pid] || null;
-                const isSendingComment = submittingCommentPostId === pid;
-                const isEditingThisPost = editingPostState?.id === pid;
-                const reactionItems = [
-                  { key: 'heart', emoji: '❤️', label: 'Me gusta' },
-                  { key: 'fire', emoji: '🔥', label: 'Fuego' },
-                  { key: 'laugh', emoji: '😂', label: 'Risa' },
-                  { key: 'sad', emoji: '😢', label: 'Triste' },
-                ];
-                const byUserMap =
-                  postReactions?._byUser && typeof postReactions._byUser === 'object'
-                    ? postReactions._byUser
-                    : {};
-                const reactionSummaryCount = reactionItems.reduce(
-                  (sum, r) => sum + Math.max(0, Number(postReactions?.[r.key]) || 0),
-                  0
-                );
-                const activeReactionEmojis = reactionItems.filter(
-                  (r) => Number(postReactions?.[r.key] || 0) > 0
-                );
-                const timeLabel = post.created_at
-                  ? new Intl.DateTimeFormat('es-MX', {
-                      timeZone: 'America/Mexico_City',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      hour12: true,
-                    }).format(new Date(post.created_at))
-                  : '';
+              const meta = resolveCommunityPostMeta(post);
 
+              if (post._wallKind === 'community_post') {
+                const isEditingThisPost = editingPostState?.id === meta.pid;
                 return (
                   <article
-                    key={`cp-${post.id}`}
-                    className="bh-glass rounded-[28px] overflow-hidden"
+                    key={`cp-${meta.pid}`}
+                    className="bh-glass rounded-3xl overflow-visible"
                   >
-                    <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2.5 relative">
+                    {/* Cabecera compacta */}
+                    <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        {isAnon ? (
+                        {meta.isAnon ? (
                           <div className="h-9 w-9 rounded-full ring-1 ring-white/20 bg-zinc-900 flex items-center justify-center text-base shrink-0">
                             🥷
                           </div>
-                        ) : authorAvatarSrc ? (
+                        ) : meta.authorAvatarSrc ? (
                           <SafeImage
-                            src={authorAvatarSrc}
-                            fallbackLabel={authorDisplayName}
+                            src={meta.authorAvatarSrc}
+                            fallbackLabel={meta.authorDisplayName}
                             className="h-9 w-9 rounded-full ring-1 ring-white/20 object-cover shrink-0"
                           />
                         ) : (
                           <div className="h-9 w-9 rounded-full ring-1 ring-white/20 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
-                            {authorDisplayName.slice(0, 2).toUpperCase()}
+                            {meta.authorDisplayName.slice(0, 2).toUpperCase()}
                           </div>
                         )}
                         <div className="min-w-0">
-                          <div className="text-xs font-black text-white truncate">
-                            {authorDisplayName}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-xs font-black text-white truncate">
+                              {meta.authorDisplayName}
+                            </span>
+                            {meta.isAnon && (
+                              <span className="shrink-0 rounded-full border border-white/12 bg-white/[0.05] px-2 py-0.2 text-[9px] font-bold text-zinc-300">
+                                Anónimo
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-zinc-400 truncate bh-tabular">
-                            {isTodayPost
-                              ? `Hoy · ${timeLabel}`
-                              : `${formatReadableDateEs(postDate)} · ${timeLabel}`}
+                            {meta.shortDateTime}
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {isAnon && (
-                          <span className="rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-bold text-zinc-300">
-                            Anónimo
-                          </span>
-                        )}
-                        {isOwnPost && (
-                          <div className="relative">
-                            <button
-                              type="button"
-                              aria-label="Opciones de publicación"
-                              onClick={() => setPostMenuOpenId((prev) => (prev === pid ? null : pid))}
-                              className="h-7 w-7 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
-                            >
-                              <MoreVertical className="h-3.5 w-3.5" />
-                            </button>
-                            {postMenuOpenId === pid && (
-                              <div className="absolute right-0 top-8 z-20 w-36 rounded-2xl border border-white/15 bg-[#121216] p-1 shadow-2xl space-y-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setPostMenuOpenId(null);
-                                    setEditingPostState({ id: pid, content: post.content || '' });
-                                  }}
-                                  className="w-full rounded-xl px-3 py-2 text-left text-xs font-semibold text-zinc-100 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
-                                >
-                                  <Pencil className="h-3.5 w-3.5 text-zinc-400" />
-                                  <span>Editar</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={deletingPostId === pid}
-                                  onClick={() => handleDeleteCommunityPost(post)}
-                                  className="w-full rounded-xl px-3 py-2 text-left text-xs font-semibold text-red-300 hover:bg-red-500/15 flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5 text-red-400" />
-                                  <span>{deletingPostId === pid ? 'Eliminando...' : 'Eliminar'}</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                      {renderCommunityPostMenu(post, meta, `${resolvedMode}-${meta.pid}`)}
                     </div>
 
+                    {/* Cuerpo (tocar abre Detalle estilo Facebook) */}
                     {isEditingThisPost ? (
                       <div className="px-4 pb-3 space-y-2">
                         <textarea
@@ -9541,466 +9834,144 @@ export default function MemberPortalPage({
                         </div>
                       </div>
                     ) : (
-                      post.content && (
-                        <div className="px-4 pb-3">
-                          <p className="text-[13px] sm:text-sm text-zinc-100 leading-relaxed whitespace-pre-wrap break-words">
-                            {post.content}
-                          </p>
-                        </div>
-                      )
-                    )}
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setDetailPostId(meta.pid)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setDetailPostId(meta.pid);
+                          }
+                        }}
+                        className="cursor-pointer focus:outline-none"
+                      >
+                        {post.content && (
+                          <div className="px-4 pb-3">
+                            <p className="text-[13px] sm:text-sm text-zinc-100 leading-relaxed whitespace-pre-wrap break-words">
+                              {post.content}
+                            </p>
+                          </div>
+                        )}
 
-                    {post.photo_url && (
-                      <div className="px-4 pb-3">
-                        <img
-                          src={post.photo_url}
-                          alt="Publicación del Muro"
-                          loading="lazy"
-                          className="w-full max-h-[380px] object-cover rounded-2xl border border-white/10 bg-black"
-                        />
-                      </div>
-                    )}
-
-                    <div className="px-4 py-2.5 border-t border-white/[0.06] space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {reactionItems.map((rx) => {
-                            const count = Math.max(0, Number(postReactions?.[rx.key]) || 0);
-                            const activeRx = Boolean(myReactionMap[rx.key] || byUserMap[viewerId]?.key === rx.key);
-                            return (
-                              <button
-                                key={`${pid}-${rx.key}`}
-                                type="button"
-                                aria-label={`${rx.label} (${count})`}
-                                onClick={() => handleReactCommunityPost(post, rx.key)}
-                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold bh-press cursor-pointer ${
-                                  activeRx
-                                    ? 'bh-cta-skin border-white/25 text-white'
-                                    : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:border-white/25 hover:text-white'
-                                }`}
-                              >
-                                <span>{rx.emoji}</span>
-                                {count > 0 && <span className="bh-tabular">{count}</span>}
-                              </button>
-                            );
-                          })}
-
-                          {(reactionSummaryCount > 0 || Object.keys(byUserMap).length > 0) && (
-                            <button
-                              type="button"
-                              onClick={() => setReactionInspectPost(post)}
-                              className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:text-white hover:border-white/25 bh-press cursor-pointer"
-                            >
-                              <span>{activeReactionEmojis.map((r) => r.emoji).join('')}</span>
-                              <span className="bh-tabular">{reactionSummaryCount}</span>
-                            </button>
-                          )}
-
-                          {compactForInicio ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedCommentsPostId((prev) => (prev === pid ? null : pid))
-                              }
-                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold bh-press cursor-pointer ${
-                                expandedCommentsPostId === pid
-                                  ? 'border-white/30 bg-white/15 text-white'
-                                  : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
-                              }`}
-                            >
-                              <span>💬</span>
-                              <span className="bh-tabular">{postComments.length}</span>
-                            </button>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-bold text-zinc-400 bh-tabular">
-                              <span>💬</span>
-                              <span>{postComments.length}</span>
-                            </span>
-                          )}
-                        </div>
-
-                        {!isOwnPost && (
-                          <button
-                            type="button"
-                            disabled={reportedByMe}
-                            onClick={() => handleReportCommunityPost(post)}
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                              reportedByMe
-                                ? 'text-amber-300/80 cursor-default'
-                                : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
-                            }`}
-                          >
-                            <Flag className="h-3 w-3 shrink-0" />
-                            <span>{reportedByMe ? 'Reportado' : 'Reportar'}</span>
-                          </button>
+                        {post.photo_url && (
+                          <div className="px-4 pb-3">
+                            <img
+                              src={post.photo_url}
+                              alt="Publicación del Muro"
+                              loading="lazy"
+                              className="w-full max-h-[380px] object-cover rounded-2xl border border-white/10 bg-black"
+                            />
+                          </div>
                         )}
                       </div>
+                    )}
 
-                      {isCommentsOpen && (
-                        <div className="rounded-2xl border border-white/[0.08] bg-[#07070A]/80 p-3 space-y-2.5 animate-bh-pop">
-                          {topLevelComments.length === 0 ? (
-                            <div className="text-[11px] text-zinc-500 text-center py-0.5">
-                              Sé el primero en comentar con buena vibra.
-                            </div>
-                          ) : (
-                            <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
-                              {topLevelComments.map((c) => {
-                                const cAnon = Boolean(c.is_anonymous);
-                                const cName = cAnon
-                                  ? 'Socio Anónimo 🥷'
-                                  : String(c.author_name || 'Socio').trim();
-                                const cTime = c.created_at
-                                  ? new Intl.DateTimeFormat('es-MX', {
-                                      timeZone: 'America/Mexico_City',
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                      hour12: true,
-                                    }).format(new Date(c.created_at))
-                                  : '';
-                                const nestedReplies = repliesByParentId[String(c.id)] || [];
-                                return (
-                                  <div key={c.id} className="space-y-1.5">
-                                    <div className="rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 space-y-1">
-                                      <div className="flex items-center justify-between gap-2 text-[10px]">
-                                        <span className="font-black text-zinc-200 truncate">
-                                          {cName}
-                                        </span>
-                                        <div className="flex items-center gap-2 shrink-0">
-                                          {cTime && (
-                                            <span className="text-zinc-500 bh-tabular">
-                                              {cTime}
-                                            </span>
-                                          )}
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setReplyTargetByPostId((prev) => ({
-                                                ...prev,
-                                                [pid]: { id: c.id, authorName: cName },
-                                              }))
-                                            }
-                                            className="text-[10px] font-bold text-zinc-400 hover:text-white cursor-pointer"
-                                          >
-                                            Responder
-                                          </button>
-                                        </div>
-                                      </div>
-                                      <p className="text-xs text-zinc-300 leading-relaxed break-words">
-                                        {c.content}
-                                      </p>
-                                    </div>
-
-                                    {nestedReplies.length > 0 && (
-                                      <div className="pl-4 border-l border-white/10 space-y-1.5">
-                                        {nestedReplies.map((r) => {
-                                          const rAnon = Boolean(r.is_anonymous);
-                                          const rName = rAnon
-                                            ? 'Socio Anónimo 🥷'
-                                            : String(r.author_name || 'Socio').trim();
-                                          const rTime = r.created_at
-                                            ? new Intl.DateTimeFormat('es-MX', {
-                                                timeZone: 'America/Mexico_City',
-                                                hour: '2-digit',
-                                                minute: '2-digit',
-                                                hour12: true,
-                                              }).format(new Date(r.created_at))
-                                            : '';
-                                          return (
-                                            <div
-                                              key={r.id}
-                                              className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-2.5 py-1.5 space-y-0.5"
-                                            >
-                                              <div className="flex items-center justify-between gap-2 text-[10px]">
-                                                <span className="font-bold text-zinc-200 truncate">
-                                                  {rName}
-                                                </span>
-                                                {rTime && (
-                                                  <span className="text-zinc-500 bh-tabular shrink-0">
-                                                    {rTime}
-                                                  </span>
-                                                )}
-                                              </div>
-                                              <p className="text-[11px] text-zinc-300 leading-relaxed break-words">
-                                                {r.content}
-                                              </p>
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-
-                          <div className="space-y-1.5 pt-1 border-t border-white/[0.06]">
-                            {replyTarget && (
-                              <div className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1 text-[10px] text-zinc-300">
-                                <span className="truncate">
-                                  Respondiendo a <strong className="text-white">{replyTarget.authorName}</strong>
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setReplyTargetByPostId((prev) => ({ ...prev, [pid]: null }))
-                                  }
-                                  className="text-zinc-400 hover:text-white cursor-pointer"
-                                >
-                                  ✕
-                                </button>
-                              </div>
-                            )}
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                maxLength={280}
-                                value={commentDraft}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setCommentDraftByPostId((prev) => ({ ...prev, [pid]: val }));
-                                  if (commentError) {
-                                    setCommentErrorByPostId((prev) => ({ ...prev, [pid]: '' }));
-                                  }
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' && !e.shiftKey) {
-                                    e.preventDefault();
-                                    handleSubmitCommunityComment(post);
-                                  }
-                                }}
-                                placeholder={
-                                  replyTarget
-                                    ? `Responder a ${replyTarget.authorName}...`
-                                    : 'Escribir un comentario...'
-                                }
-                                className="flex-1 min-w-0 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                disabled={isSendingComment}
-                                onClick={() => handleSubmitCommunityComment(post)}
-                                aria-label="Enviar comentario"
-                                className="bh-cta-skin bh-press h-8 w-8 rounded-xl text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
-                              >
-                                <Send className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCommentAnonByPostId((prev) => ({
-                                    ...prev,
-                                    [pid]: !prev[pid],
-                                  }))
-                                }
-                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold transition cursor-pointer ${
-                                  commentIsAnon
-                                    ? 'border-white/30 bg-white/15 text-white'
-                                    : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-zinc-200'
-                                }`}
-                              >
-                                <span>🥷 Anónimo</span>
-                                <span>{commentIsAnon ? 'ON' : 'OFF'}</span>
-                              </button>
-                              <span className="text-[10px] text-zinc-500 bh-tabular">
-                                {commentDraft.length}/280
-                              </span>
-                            </div>
-
-                            {commentError && (
-                              <div
-                                role="alert"
-                                className="rounded-xl border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200"
-                              >
-                                ⚠️ {commentError}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                    {/* Barra inferior minimalista de 1 sola fila */}
+                    {renderCommunityReactionRow(post, meta, {
+                      inDetail: false,
+                      trayPrefix: resolvedMode,
+                    })}
                   </article>
                 );
               }
 
-              const postDate = getMexicoDateString(post.completed_at);
-              const isTodayPost = postDate === todayISO;
-              const postAuthor = (effectiveMembersList ?? []).find(
-                (m) => String(m.id) === String(post.member_id)
-              );
-              const matchedLiveMember =
-                (member && String(member.id) === String(post.member_id) ? member : null) ||
-                postAuthor ||
-                (Array.isArray(gymState?.members)
-                  ? gymState.members.find((m) => String(m?.id) === String(post.member_id))
-                  : null);
-              const liveStreak = matchedLiveMember
-                ? resolveCanonicalMemberStreak(matchedLiveMember, 0)
-                : 0;
-              const displayPostStreak = isTodayPost
-                ? Math.max(Number(post.streak_after || 0), liveStreak)
-                : Number(post.streak_after || 0);
+              // Tarjeta compacta para registro automático de sesión de entreno (workout_session)
               const fireActors = Array.isArray(post.fireActors) ? post.fireActors : [];
-              const reactedByMe = fireActors.includes(viewerId);
+              const reactedByMe = fireActors.includes(meta.viewerId);
               const fireTotal = Number(post.fireCount ?? fireActors.length) || 0;
-              const timeLabel = post.completed_at
-                ? new Intl.DateTimeFormat('es-MX', {
-                    timeZone: 'America/Mexico_City',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: true,
-                  }).format(new Date(post.completed_at))
-                : '';
 
               return (
                 <article
-                  key={post.id}
-                  className="bh-glass rounded-[28px] overflow-hidden"
+                  key={`ws-${meta.pid}`}
+                  className="bh-glass rounded-3xl overflow-hidden"
                 >
-                  {post.photo_url ? (
-                    <div className="relative bg-black">
-                      <img
-                        src={post.photo_url}
-                        alt={`Entreno de ${post.member_name || 'Atleta'}`}
-                        loading="lazy"
-                        className="w-full aspect-[4/5] max-h-[420px] object-cover"
-                      />
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-[#050507]/80 via-[#050507]/30 to-transparent"
-                      />
-                      <div className="absolute inset-x-0 top-0 px-4 py-3 flex items-center justify-between gap-2.5">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {postAuthor?.fotoUrl || postAuthor?.photo_url ? (
-                            <SafeImage
-                              src={postAuthor.fotoUrl || postAuthor.photo_url}
-                              fallbackLabel={post.member_name}
-                              className="h-9 w-9 rounded-full ring-1 ring-white/30 object-cover shrink-0 shadow"
-                            />
-                          ) : (
-                            <div className="h-9 w-9 rounded-full ring-1 ring-white/30 bg-zinc-900/90 flex items-center justify-center text-xs font-black text-white shrink-0">
-                              {String(post.member_name || 'AT').slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
-                          <div className="min-w-0 drop-shadow">
-                            <div className="text-xs font-black text-white truncate">
-                              {post.member_name || `Atleta ${tenantBrandName}`}
-                            </div>
-                            <div className="text-[11px] text-zinc-200/90 truncate bh-tabular">
-                              {isTodayPost
-                                ? `Hoy · ${timeLabel}`
-                                : `${formatReadableDateEs(postDate)} · ${timeLabel}`}
-                            </div>
-                          </div>
+                  <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {meta.authorAvatarSrc ? (
+                        <SafeImage
+                          src={meta.authorAvatarSrc}
+                          fallbackLabel={meta.authorDisplayName}
+                          className="h-9 w-9 rounded-full ring-1 ring-white/20 object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="h-9 w-9 rounded-full ring-1 ring-white/20 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
+                          {meta.authorDisplayName.slice(0, 2).toUpperCase()}
                         </div>
-
-                        {displayPostStreak > 0 && (
-                          <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/20 bg-black/60 backdrop-blur-md px-2.5 py-1 text-[11px] font-black text-white bh-tabular shadow">
-                            🔥 {displayPostStreak}d
-                          </span>
-                        )}
-                      </div>
-
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#050507] via-[#050507]/40 to-transparent"
-                      />
-                      <div className="absolute inset-x-0 bottom-0 px-4 pb-3.5 pt-8 flex items-end justify-between gap-3">
-                        <div className="min-w-0 drop-shadow">
-                          <div className="text-xs font-black text-white truncate">
-                            {post.day_label || 'Sesión completada'}
-                          </div>
-                          <div className="text-[11px] text-zinc-300 bh-tabular">
-                            {Number(post.exercises_completed) || 0} ej. completados
-                          </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-white truncate">
+                          {meta.authorDisplayName}
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() => handleToggleWorkoutWallFire(post)}
-                          className={`shrink-0 inline-flex items-center justify-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold bh-press cursor-pointer backdrop-blur-md ${
-                            reactedByMe
-                              ? 'bh-cta-skin border-white/25 text-white'
-                              : 'border-white/20 bg-[#050507]/70 text-zinc-100 hover:border-white/35 hover:text-white'
-                          }`}
-                        >
-                          <Flame
-                            className={`h-3.5 w-3.5 ${reactedByMe ? 'text-amber-300' : 'text-orange-400'}`}
-                          />
-                          <span className="bh-tabular">{fireTotal}</span>
-                        </button>
+                        <div className="text-[11px] text-zinc-400 truncate bh-tabular">
+                          {meta.shortDateTime}
+                        </div>
                       </div>
                     </div>
+
+                    {meta.displayPostStreak > 0 && (
+                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-black text-zinc-100 bh-tabular">
+                        🔥 {meta.displayPostStreak}d
+                      </span>
+                    )}
+                  </div>
+
+                  {post.photo_url ? (
+                    <div className="px-4 pb-3 space-y-2">
+                      <div className="text-xs text-zinc-300">
+                        Completó <strong className="text-white">{post.day_label || 'su rutina'}</strong>{' '}
+                        <span className="text-zinc-500 bh-tabular">
+                          ({Number(post.exercises_completed) || 0} ej.)
+                        </span>
+                      </div>
+                      <img
+                        src={post.photo_url}
+                        alt={`Entreno de ${meta.authorDisplayName}`}
+                        loading="lazy"
+                        className="w-full max-h-[380px] object-cover rounded-2xl border border-white/10 bg-black"
+                      />
+                    </div>
                   ) : (
-                    <>
-                      <div className="px-4 pt-4 pb-1 flex items-center justify-between gap-2.5">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {postAuthor?.fotoUrl || postAuthor?.photo_url ? (
-                            <SafeImage
-                              src={postAuthor.fotoUrl || postAuthor.photo_url}
-                              fallbackLabel={post.member_name}
-                              className="h-9 w-9 rounded-full ring-1 ring-white/20 object-cover shrink-0"
-                            />
-                          ) : (
-                            <div className="h-9 w-9 rounded-full ring-1 ring-white/20 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
-                              {String(post.member_name || 'AT').slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <div className="text-xs font-black text-white truncate">
-                              {post.member_name || `Atleta ${tenantBrandName}`}
-                            </div>
-                            <div className="text-[11px] text-zinc-400 truncate bh-tabular">
-                              {isTodayPost
-                                ? `Hoy · ${timeLabel}`
-                                : `${formatReadableDateEs(postDate)} · ${timeLabel}`}
-                            </div>
-                          </div>
-                        </div>
-
-                        {displayPostStreak > 0 && (
-                          <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[11px] font-black text-zinc-100 bh-tabular">
-                            🔥 {displayPostStreak}d
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="px-4 py-3 flex items-center justify-between gap-3 border-t border-white/[0.06]">
-                        <div className="min-w-0 text-xs text-zinc-300 truncate">
-                          {post.day_label ? (
-                            <strong className="text-white font-bold">{post.day_label}</strong>
-                          ) : (
-                            <strong className="text-white font-bold">Sesión completada</strong>
-                          )}
-                          <span className="text-zinc-500"> · </span>
-                          <span className="text-zinc-400 bh-tabular">
-                            {Number(post.exercises_completed) || 0} ej.
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => handleToggleWorkoutWallFire(post)}
-                          className={`shrink-0 inline-flex items-center justify-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold bh-press cursor-pointer ${
-                            reactedByMe
-                              ? 'bh-cta-skin border-white/25 text-white'
-                              : 'border-white/12 bg-white/[0.05] text-zinc-200 hover:border-white/25 hover:text-white'
-                          }`}
-                        >
-                          <Flame
-                            className={`h-3.5 w-3.5 ${reactedByMe ? 'text-amber-300' : 'text-orange-400'}`}
-                          />
-                          <span className="bh-tabular">{fireTotal}</span>
-                        </button>
-                      </div>
-                    </>
+                    <div className="px-4 pb-3 text-xs text-zinc-300">
+                      Completó <strong className="text-white">{post.day_label || 'Sesión'}</strong> ·{' '}
+                      <span className="text-zinc-400 bh-tabular">
+                        {Number(post.exercises_completed) || 0} ejercicios
+                      </span>
+                    </div>
                   )}
+
+                  <div className="px-4 py-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleWorkoutWallFire(post)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold bh-press cursor-pointer ${
+                        reactedByMe
+                          ? 'border-amber-400/35 bg-amber-500/10 text-amber-300'
+                          : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <Flame className="h-3.5 w-3.5" />
+                      <span>{reactedByMe ? 'Fuego' : 'Motivar'}</span>
+                    </button>
+                    {fireTotal > 0 && (
+                      <span className="text-[11px] font-bold text-zinc-300 bh-tabular">
+                        🔥 {fireTotal}
+                      </span>
+                    )}
+                  </div>
                 </article>
               );
             })}
+
+            {hasMoreGeneralPosts && (
+              <button
+                type="button"
+                onClick={() => setWallPageSize((n) => n + 10)}
+                className="w-full rounded-2xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] py-3 text-xs font-bold text-zinc-200 hover:text-white bh-press cursor-pointer"
+              >
+                Ver más publicaciones ({allFeedPosts.length - wallPageSize} más)
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -10769,16 +10740,13 @@ export default function MemberPortalPage({
               </section>
             )}
 
-            {/* 2. Muro del Día integrado directo en Inicio */}
-            {renderWorkoutWallSection({ compactForInicio: true })}
-
-            {/* 3. Avisos y Eventos (Feed Vertical limpio sin recorte) */}
+            {/* 1. Avisos oficiales del gym (filtrados reales, sin genéricos ni vacíos) */}
             {(() => {
               const closedId = todayClosedAnnouncement?.id
                 ? String(todayClosedAnnouncement.id)
                 : '';
               const filteredRealNotices = gymNotices.filter((n) => {
-                if (!n) return false;
+                if (!n || n.isFallback) return false;
                 if (closedId && String(n.id || '') === closedId) return false;
                 if (
                   todayClosedAnnouncement &&
@@ -10787,43 +10755,26 @@ export default function MemberPortalPage({
                 ) {
                   return false;
                 }
-                return true;
+                const hasText = Boolean(String(n.titulo || n.detalle || '').trim());
+                return hasText;
               });
 
-              const feedNotices =
-                filteredRealNotices.length > 0
-                  ? filteredRealNotices
-                  : todayClosedAnnouncement
-                  ? []
-                  : [
-                      {
-                        id: 'default-schedule',
-                        tipo: 'Horario',
-                        fecha: 'Lunes a Sábado',
-                        titulo: 'Horario general de entrenamiento (06:00 – 22:00)',
-                        detalle:
-                          'Consulta el aforo en vivo arriba antes de salir para entrenar sin filas en máquinas.',
-                        images: [],
-                        isFallback: true,
-                      },
-                    ];
-
-              if (feedNotices.length === 0) return null;
+              if (filteredRealNotices.length === 0) return null;
 
               return (
                 <section className="space-y-3.5 pt-1">
                   <div className="flex items-center justify-between px-1">
                     <h2 className="bh-kicker text-zinc-200 flex items-center gap-1.5">
                       <Calendar className="h-3.5 w-3.5 text-[var(--bh-accent-bright)]" />
-                      <span>AVISOS Y EVENTOS</span>
+                      <span>Avisos del gym</span>
                     </h2>
                     <span className="rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-300 bh-tabular">
-                      {feedNotices.length}
+                      {filteredRealNotices.length}
                     </span>
                   </div>
 
                   <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
-                    {feedNotices.map((noticeItem, nIdx) => {
+                    {filteredRealNotices.map((noticeItem, nIdx) => {
                       const coverUrl = noticeItem?.images?.[0] || '';
                       const extraCount = Math.max(0, (noticeItem?.images?.length || 0) - 1);
                       const noticeDateText = /^\d{4}-\d{2}-\d{2}/.test(
@@ -10840,15 +10791,10 @@ export default function MemberPortalPage({
                           <button
                             type="button"
                             onClick={() => {
-                              if (noticeItem?.isFallback) return;
                               setSelectedNoticeModal(noticeItem);
                               setSelectedNoticePhotoIdx(0);
                             }}
-                            className={`w-full block p-5 space-y-4 text-left transition ${
-                              noticeItem?.isFallback
-                                ? 'cursor-default'
-                                : 'hover:bg-white/[0.025] bh-press cursor-pointer'
-                            }`}
+                            className="w-full block p-5 space-y-4 text-left transition hover:bg-white/[0.025] bh-press cursor-pointer"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span
@@ -10901,6 +10847,9 @@ export default function MemberPortalPage({
                 </section>
               );
             })()}
+
+            {/* 2. Muro del gym (Feed general paginado de 10 en 10) */}
+            {renderWorkoutWallSection({ mode: 'inicio' })}
           </div>
         )}
 
@@ -16292,10 +16241,10 @@ export default function MemberPortalPage({
           </div>
         )}
 
-        {/* ==================== TAB 4: COMUNIDAD (MINIMALISTA + MURO COMPLETO) ==================== */}
+        {/* ==================== TAB 4: COMUNIDAD (MINIMALISTA + MI MURO) ==================== */}
         {activeTab === 'comunidad' && (
           <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'}`}>
-            {/* Nivel Superior: Pestañas underline minimalistas Ranking | Muro */}
+            {/* Nivel Superior: Pestañas underline minimalistas Ranking | Mi Muro (N) */}
             <div className="border-b border-white/10 grid grid-cols-2">
               <button
                 type="button"
@@ -16321,6 +16270,7 @@ export default function MemberPortalPage({
                 type="button"
                 onClick={() => {
                   setCommunityTabMode('muro');
+                  loadMemberOwnPosts();
                   loadWorkoutWall();
                 }}
                 className={`relative py-3 text-center text-sm font-bold transition-colors cursor-pointer ${
@@ -16331,12 +16281,7 @@ export default function MemberPortalPage({
               >
                 <span className="inline-flex items-center justify-center gap-1.5 bh-tabular">
                   <Flame className="h-4 w-4 shrink-0" />
-                  <span>
-                    Muro ({
-                      workoutWallSessions.filter((s) => getMexicoDateString(s.completed_at) === todayISO).length +
-                      communityPosts.filter((p) => getMexicoDateString(p.created_at) === todayISO).length
-                    })
-                  </span>
+                  <span>Mi Muro ({effectiveOwnWallPosts.length})</span>
                 </span>
                 {communityTabMode === 'muro' && (
                   <span
@@ -16348,7 +16293,7 @@ export default function MemberPortalPage({
             </div>
 
             {communityTabMode === 'muro' ? (
-              renderWorkoutWallSection({ compactForInicio: false })
+              renderWorkoutWallSection({ mode: 'mi_muro' })
             ) : (
               <div key="ranking" className="space-y-4 pb-4 animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]">
                 {/* Selector compacto Este Mes | Histórico */}
@@ -17477,147 +17422,26 @@ export default function MemberPortalPage({
               </div>
             </section>
 
-            {/* Bloque 6: Mis publicaciones */}
-            <section className="bh-glass rounded-[28px] p-5 space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-300">
-                  Mis publicaciones ({memberOwnPosts.length})
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPostComposerError('');
-                    setPostComposerOpen(true);
-                  }}
-                  className="rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3 py-1 text-[11px] font-bold text-white bh-press cursor-pointer"
-                >
-                  + Publicar
-                </button>
+            {/* Acceso discreto a Comunidad -> Mi Muro (sin duplicar la lista aquí) */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('comunidad');
+                setCommunityTabMode('muro');
+                loadMemberOwnPosts();
+              }}
+              className="w-full bh-glass rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 text-left bh-press cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <MessageCircle className="h-4 w-4 text-[var(--bh-accent-bright)] shrink-0" />
+                <span className="text-xs font-bold text-white truncate">
+                  Mis publicaciones en el Muro
+                </span>
               </div>
-
-              {isLoadingOwnPosts ? (
-                <div className="py-4 text-center text-xs text-zinc-400">
-                  Cargando tus publicaciones...
-                </div>
-              ) : memberOwnPosts.length === 0 ? (
-                <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 text-center text-xs text-zinc-400">
-                  Aún no has publicado fotos o mensajes en el Muro.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {memberOwnPosts.map((ownPost) => {
-                    const pid = String(ownPost.id || '');
-                    const isEditingThis = editingPostState && editingPostState.id === pid;
-                    const ownRx =
-                      ownPost.reactions && typeof ownPost.reactions === 'object'
-                        ? ownPost.reactions
-                        : {};
-                    const rxCount =
-                      (Number(ownRx.heart) || 0) +
-                      (Number(ownRx.fire) || 0) +
-                      (Number(ownRx.laugh) || 0) +
-                      (Number(ownRx.sad) || 0) +
-                      (Number(ownRx.muscle) || 0) +
-                      (Number(ownRx.clap) || 0) +
-                      (Number(ownRx.goat) || 0);
-                    const cCount = Array.isArray(communityCommentsByPostId[pid])
-                      ? communityCommentsByPostId[pid].length
-                      : 0;
-                    const postDate = getMexicoDateString(ownPost.created_at);
-                    return (
-                      <div
-                        key={`own-post-${pid}`}
-                        className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5 space-y-2.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-zinc-400 bh-tabular">
-                            {formatReadableDateEs(postDate)}
-                            {ownPost.is_anonymous ? ' · Anónimo 🥷' : ''}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEditingPostState({
-                                  id: pid,
-                                  content: String(ownPost.content || ''),
-                                })
-                              }
-                              className="rounded-lg border border-white/12 bg-white/[0.05] hover:bg-white/[0.12] px-2.5 py-1 text-[11px] font-bold text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Pencil className="h-3 w-3" />
-                              <span>Editar</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={deletingPostId === pid}
-                              onClick={() => handleDeleteCommunityPost(ownPost)}
-                              className="rounded-lg border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 px-2.5 py-1 text-[11px] font-bold text-red-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                              <span>{deletingPostId === pid ? '...' : 'Eliminar'}</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {ownPost.photo_url && (
-                          <img
-                            src={ownPost.photo_url}
-                            alt="Tu publicación"
-                            loading="lazy"
-                            className="w-full max-h-48 object-cover rounded-xl border border-white/10 bg-black"
-                          />
-                        )}
-
-                        {isEditingThis ? (
-                          <div className="space-y-2">
-                            <textarea
-                              rows={2}
-                              maxLength={500}
-                              value={editingPostState.content}
-                              onChange={(e) =>
-                                setEditingPostState((prev) =>
-                                  prev ? { ...prev, content: e.target.value } : prev
-                                )
-                              }
-                              className="w-full rounded-xl border border-white/15 bg-[#050507] px-3 py-2 text-xs text-white focus:border-white/35 focus:outline-none"
-                            />
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setEditingPostState(null)}
-                                className="rounded-lg border border-white/12 px-3 py-1 text-[11px] font-bold text-zinc-300 cursor-pointer"
-                              >
-                                Cancelar
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isSavingPostEdit}
-                                onClick={handleSaveEditedPost}
-                                className="rounded-lg bg-white text-black px-3 py-1 text-[11px] font-black cursor-pointer disabled:opacity-50"
-                              >
-                                {isSavingPostEdit ? 'Guardando...' : 'Guardar'}
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          ownPost.content && (
-                            <p className="text-xs text-zinc-200 leading-relaxed whitespace-pre-wrap break-words">
-                              {ownPost.content}
-                            </p>
-                          )
-                        )}
-
-                        <div className="flex items-center gap-3 text-[11px] text-zinc-400 bh-tabular">
-                          <span>❤️🔥 {rxCount} reacciones</span>
-                          <span>💬 {cCount} comentarios</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+              <span className="text-xs font-bold text-zinc-400 shrink-0 bh-tabular">
+                {effectiveOwnWallPosts.length} · Ver Mi Muro →
+              </span>
+            </button>
 
             <button
               type="button"
@@ -19225,6 +19049,341 @@ export default function MemberPortalPage({
         return typeof document !== 'undefined' ? createPortal(summaryNode, document.body) : summaryNode;
       })()}
 
+      {/* Modal Portal: Vista de Detalle del Post y Comentarios en Hilo (Estilo Facebook) */}
+      {detailPost && (() => {
+        const meta = resolveCommunityPostMeta(detailPost);
+        const topLevelComments = meta.postComments.filter((c) => !c?.parent_id);
+        const repliesByParentId = meta.postComments.reduce((acc, c) => {
+          if (c?.parent_id) {
+            const pKey = String(c.parent_id);
+            acc[pKey] = acc[pKey] || [];
+            acc[pKey].push(c);
+          }
+          return acc;
+        }, {});
+        const commentDraft = String(commentDraftByPostId[meta.pid] || '');
+        const commentIsAnon = Boolean(commentAnonByPostId[meta.pid]);
+        const commentError = String(commentErrorByPostId[meta.pid] || '');
+        const replyTarget = replyTargetByPostId[meta.pid] || null;
+        const isSendingComment = submittingCommentPostId === meta.pid;
+        const isEditingThisPost = editingPostState?.id === meta.pid;
+        const viewerFirstName = getFirstName(member?.nombre || rawMember?.nombre || 'Socio');
+
+        const renderDetailCommentNode = (c, isReply = false) => {
+          const cAnon = Boolean(c.is_anonymous);
+          const cName = cAnon ? 'Socio Anónimo 🥷' : String(c.author_name || 'Socio').trim();
+          const cAvatar = cAnon ? '' : String(c.author_photo_url || '').trim();
+          const cTime = c.created_at
+            ? new Intl.DateTimeFormat('es-MX', {
+                timeZone: 'America/Mexico_City',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true,
+              }).format(new Date(c.created_at))
+            : '';
+          const likesObj =
+            c.likes_by && typeof c.likes_by === 'object' && !Array.isArray(c.likes_by)
+              ? c.likes_by
+              : {};
+          const likesCount = Object.keys(likesObj).length;
+          const likedByMe = Boolean(meta.viewerId && likesObj[meta.viewerId]);
+
+          return (
+            <div className="flex items-start gap-2.5">
+              {cAnon ? (
+                <div
+                  className={`${
+                    isReply ? 'h-7 w-7 text-sm' : 'h-8 w-8 text-base'
+                  } rounded-full bg-zinc-900 ring-1 ring-white/15 flex items-center justify-center shrink-0 mt-0.5`}
+                >
+                  🥷
+                </div>
+              ) : cAvatar ? (
+                <SafeImage
+                  src={cAvatar}
+                  fallbackLabel={cName}
+                  className={`${
+                    isReply ? 'h-7 w-7' : 'h-8 w-8'
+                  } rounded-full object-cover ring-1 ring-white/15 shrink-0 mt-0.5`}
+                />
+              ) : (
+                <div
+                  className={`${
+                    isReply ? 'h-7 w-7 text-[10px]' : 'h-8 w-8 text-[11px]'
+                  } rounded-full bg-zinc-800 ring-1 ring-white/15 flex items-center justify-center font-black text-white shrink-0 mt-0.5`}
+                >
+                  {cName.slice(0, 2).toUpperCase()}
+                </div>
+              )}
+
+              <div className="flex-1 min-w-0 space-y-1">
+                <div className="flex items-baseline gap-2 flex-wrap">
+                  <span className="text-xs font-black text-white">{cName}</span>
+                  {cTime && (
+                    <span className="text-[10px] text-zinc-500 bh-tabular">{cTime}</span>
+                  )}
+                </div>
+                <p className="text-[13px] text-zinc-200 leading-relaxed break-words whitespace-pre-wrap">
+                  {c.content}
+                </p>
+                <div className="flex items-center gap-4 pt-0.5 text-[11px] font-bold">
+                  {!isReply && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplyTargetByPostId((prev) => ({
+                          ...prev,
+                          [meta.pid]: { id: c.id, authorName: cName },
+                        }));
+                        setTimeout(() => detailCommentInputRef.current?.focus(), 40);
+                      }}
+                      className="text-zinc-400 hover:text-white cursor-pointer"
+                    >
+                      Responder
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleToggleCommentLike(meta.pid, c)}
+                    className={`inline-flex items-center gap-1 cursor-pointer transition ${
+                      likedByMe ? 'text-rose-400' : 'text-zinc-400 hover:text-rose-300'
+                    }`}
+                  >
+                    <Heart className={`h-3.5 w-3.5 ${likedByMe ? 'fill-rose-400' : ''}`} />
+                    <span>{likedByMe ? 'Te gusta' : 'Me gusta'}</span>
+                    {likesCount > 0 && <span className="bh-tabular">· {likesCount}</span>}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        };
+
+        const detailNode = (
+          <div
+            className="fixed inset-0 z-[115] bg-[#09090b] flex flex-col"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Detalle de publicación"
+          >
+            {/* Header fijo arriba */}
+            <header
+              style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 10px)' }}
+              className="shrink-0 border-b border-white/10 bg-[#09090b]/95 backdrop-blur-md px-3 pb-2.5 flex items-center justify-between gap-2"
+            >
+              <button
+                type="button"
+                aria-label="Volver al muro"
+                onClick={() => setDetailPostId(null)}
+                className="h-9 w-9 rounded-full hover:bg-white/[0.08] text-zinc-200 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+
+              <div className="min-w-0 text-center">
+                <div className="text-xs font-black text-white truncate">
+                  {meta.authorDisplayName}
+                </div>
+                <div className="text-[10px] text-zinc-400 truncate bh-tabular">
+                  {meta.shortDateTime}
+                </div>
+              </div>
+
+              {renderCommunityPostMenu(detailPost, meta, `detail-${meta.pid}`)}
+            </header>
+
+            {/* Cuerpo scrolleable */}
+            <div className="flex-1 overflow-y-auto">
+              <div className="max-w-md mx-auto">
+                {/* Post completo arriba */}
+                <div className="border-b border-white/10">
+                  {isEditingThisPost ? (
+                    <div className="p-4 space-y-2.5">
+                      <textarea
+                        rows={4}
+                        maxLength={500}
+                        value={editingPostState.content}
+                        onChange={(e) =>
+                          setEditingPostState((prev) =>
+                            prev ? { ...prev, content: e.target.value } : prev
+                          )
+                        }
+                        className="w-full rounded-2xl border border-white/20 bg-black/60 p-3 text-sm text-white focus:border-[var(--bh-accent)] focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingPostState(null)}
+                          className="rounded-xl border border-white/12 bg-white/[0.04] px-3.5 py-1.5 text-xs font-bold text-zinc-300 cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSavingPostEdit}
+                          onClick={handleSaveEditedPost}
+                          className="bh-cta-skin rounded-xl px-4 py-1.5 text-xs font-black text-white cursor-pointer disabled:opacity-50"
+                        >
+                          {isSavingPostEdit ? 'Guardando...' : 'Guardar'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {detailPost.content && (
+                        <div className="px-4 py-3.5">
+                          <p className="text-sm text-zinc-100 leading-relaxed whitespace-pre-wrap break-words">
+                            {detailPost.content}
+                          </p>
+                        </div>
+                      )}
+                      {detailPost.photo_url && (
+                        <div className="px-4 pb-3.5">
+                          <img
+                            src={detailPost.photo_url}
+                            alt="Publicación del Muro"
+                            className="w-full max-h-[460px] object-cover rounded-2xl border border-white/10 bg-black"
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {renderCommunityReactionRow(detailPost, meta, {
+                    inDetail: true,
+                    trayPrefix: 'detail',
+                  })}
+                </div>
+
+                {/* Lista limpia de comentarios y respuestas anidadas */}
+                <div className="px-4 py-4 space-y-4">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 bh-tabular">
+                    Comentarios ({meta.postComments.length})
+                  </div>
+
+                  {topLevelComments.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-zinc-500">
+                      Sé el primero en dejar un comentario positivo.
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {topLevelComments.map((c) => {
+                        const nestedReplies = repliesByParentId[String(c.id)] || [];
+                        return (
+                          <div key={c.id} className="space-y-3">
+                            {renderDetailCommentNode(c, false)}
+                            {nestedReplies.length > 0 && (
+                              <div className="ml-8 pl-3 border-l border-white/12 space-y-3">
+                                {nestedReplies.map((r) => (
+                                  <div key={r.id}>{renderDetailCommentNode(r, true)}</div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Barra de escritura fija abajo */}
+            <div
+              style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 12px)' }}
+              className="shrink-0 border-t border-white/10 bg-[#09090b] px-3 pt-2"
+            >
+              <div className="max-w-md mx-auto space-y-2">
+                {replyTarget && (
+                  <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-zinc-300">
+                    <span className="truncate">
+                      Respondiendo a <strong className="text-white">{replyTarget.authorName}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReplyTargetByPostId((prev) => ({ ...prev, [meta.pid]: null }))
+                      }
+                      className="text-zinc-400 hover:text-white font-bold cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )}
+
+                {commentError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200"
+                  >
+                    ⚠️ {commentError}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label={commentIsAnon ? 'Desactivar modo anónimo' : 'Activar modo anónimo'}
+                    title={commentIsAnon ? 'Modo Anónimo activado' : 'Comentar como Anónimo'}
+                    onClick={() =>
+                      setCommentAnonByPostId((prev) => ({
+                        ...prev,
+                        [meta.pid]: !prev[meta.pid],
+                      }))
+                    }
+                    className={`h-9 w-9 rounded-full border flex items-center justify-center text-base shrink-0 cursor-pointer transition ${
+                      commentIsAnon
+                        ? 'border-white/40 bg-white/15'
+                        : 'border-white/12 bg-white/[0.04] opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <span>🥷</span>
+                  </button>
+
+                  <input
+                    ref={detailCommentInputRef}
+                    type="text"
+                    maxLength={280}
+                    value={commentDraft}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCommentDraftByPostId((prev) => ({ ...prev, [meta.pid]: val }));
+                      if (commentError) {
+                        setCommentErrorByPostId((prev) => ({ ...prev, [meta.pid]: '' }));
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        handleSubmitCommunityComment(detailPost);
+                      }
+                    }}
+                    placeholder={
+                      commentIsAnon
+                        ? 'Comentar como Anónimo'
+                        : `Comentar como ${viewerFirstName}`
+                    }
+                    className="flex-1 min-w-0 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none"
+                  />
+
+                  <button
+                    type="button"
+                    disabled={isSendingComment || !commentDraft.trim()}
+                    onClick={() => handleSubmitCommunityComment(detailPost)}
+                    aria-label="Enviar comentario"
+                    className="bh-cta-skin bh-press h-9 w-9 rounded-full text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+
+        return typeof document !== 'undefined' ? createPortal(detailNode, document.body) : detailNode;
+      })()}
+
       {/* Modal Portal: Bottom Sheet de Quiénes Reaccionaron */}
       {reactionInspectPost && (() => {
         const rxObj =
@@ -19250,7 +19409,7 @@ export default function MemberPortalPage({
 
         const inspectNode = (
           <div
-            className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-bh-pop"
+            className="fixed inset-0 z-[125] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-bh-pop"
             role="dialog"
             aria-modal="true"
             aria-label="Reacciones a la publicación"
