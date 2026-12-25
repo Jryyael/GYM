@@ -2138,6 +2138,110 @@ export async function uploadAnnouncementImagesToStorage(
 }
 
 /**
+ * Sube un video (.mp4/.webm) o animación (.gif/.webp) de ejercicio al bucket público `exercise-animations`.
+ */
+export async function uploadExerciseAnimationToStorage(
+  file: File,
+  exerciseId = ''
+): Promise<{
+  ok: boolean;
+  publicUrl: string;
+  storagePath: string;
+  errorMessage?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, publicUrl: '', storagePath: '', errorMessage: 'Supabase no configurado.' };
+  }
+  if (!file) {
+    return { ok: false, publicUrl: '', storagePath: '', errorMessage: 'Selecciona un archivo MP4, WebM, GIF o WebP.' };
+  }
+
+  const maxBytes = 15 * 1024 * 1024;
+  if (Number(file.size || 0) > maxBytes) {
+    return {
+      ok: false,
+      publicUrl: '',
+      storagePath: '',
+      errorMessage: 'El archivo excede el límite de 15 MB.',
+    };
+  }
+
+  const extMatch = String(file.name || '').match(/\.([a-z0-9]+)$/i);
+  const rawExt = extMatch ? extMatch[1].toLowerCase() : '';
+  const mimeLower = String(file.type || '').toLowerCase();
+  const mimeToExt: Record<string, string> = {
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'image/gif': 'gif',
+    'image/webp': 'webp',
+  };
+  const resolvedExt = ['mp4', 'webm', 'gif', 'webp'].includes(rawExt)
+    ? rawExt
+    : mimeToExt[mimeLower] || '';
+
+  if (!resolvedExt) {
+    return {
+      ok: false,
+      publicUrl: '',
+      storagePath: '',
+      errorMessage: 'Formato no soportado. Usa MP4, WebM, GIF o WebP.',
+    };
+  }
+
+  const fallbackMimeMap: Record<string, string> = {
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    gif: 'image/gif',
+    webp: 'image/webp',
+  };
+  const contentType = mimeLower || fallbackMimeMap[resolvedExt] || 'application/octet-stream';
+  const safeExId = String(exerciseId || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '');
+  const storagePath = `exercises/${safeExId || Date.now()}-${ensureValidUuid().slice(0, 8)}.${resolvedExt}`;
+
+  try {
+    const { error: uploadErr } = await client.storage
+      .from('exercise-animations')
+      .upload(storagePath, file, {
+        cacheControl: '31536000',
+        upsert: true,
+        contentType,
+      });
+
+    if (uploadErr) {
+      return {
+        ok: false,
+        publicUrl: '',
+        storagePath: '',
+        errorMessage: `Error subiendo animación a exercise-animations: ${uploadErr.message}`,
+      };
+    }
+
+    const { data: pubData } = client.storage.from('exercise-animations').getPublicUrl(storagePath);
+    const publicUrl = String(pubData?.publicUrl || '').trim();
+    if (!publicUrl) {
+      return {
+        ok: false,
+        publicUrl: '',
+        storagePath,
+        errorMessage: 'Archivo subido pero no se pudo obtener la URL pública.',
+      };
+    }
+
+    return { ok: true, publicUrl, storagePath };
+  } catch (err: any) {
+    return {
+      ok: false,
+      publicUrl: '',
+      storagePath: '',
+      errorMessage: err instanceof Error ? err.message : 'Error subiendo animación de ejercicio.',
+    };
+  }
+}
+
+/**
  * Sube la foto de perfil del socio (400x400 .webp) al bucket `member-photos` y actualiza `public.members.photo_url`.
  */
 export async function uploadMemberAvatarToStorageAndCloud({

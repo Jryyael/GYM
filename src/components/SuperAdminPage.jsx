@@ -5,8 +5,10 @@ import {
   Crown,
   Dumbbell,
   ExternalLink,
+  Film,
   KeyRound,
   LifeBuoy,
+  Link2,
   Lock,
   LogOut,
   Pencil,
@@ -29,6 +31,7 @@ import {
   deleteGymCoachInCloud,
   deleteMemberRoutineInCloud,
   ensureValidUuid,
+  fetchGymExercisesFromCloud,
   fetchSuperAdminDashboardDataFromCloud,
   getSupabaseClient,
   isGymSubscriptionBlocked,
@@ -39,6 +42,8 @@ import {
   updateSupportTicketReplyInCloud,
   updateUserPhoneAndPinInCloud,
   uploadAnnouncementImagesToStorage,
+  uploadExerciseAnimationToStorage,
+  upsertGymExerciseInCloud,
   upsertMemberRoutineInCloud,
   upsertSeasonRouletteSuperAdminInCloud,
   verifySuperAdminByEmailInCloud,
@@ -148,9 +153,16 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     return d.toISOString().slice(0, 10);
   });
 
-  // Inspección de rutinas
+  // Inspección de rutinas + Gestor de Videos de Ejercicios
   const [routineGymFilter, setRoutineGymFilter] = useState('all');
   const [routineSearch, setRoutineSearch] = useState('');
+  const [routinesSubTab, setRoutinesSubTab] = useState('routines'); // 'routines' | 'videos'
+  const [exerciseVideoSearch, setExerciseVideoSearch] = useState('');
+  const [exerciseVideoFilter, setExerciseVideoFilter] = useState('all'); // 'all' | 'with_video' | 'no_video'
+  const [uploadingExerciseId, setUploadingExerciseId] = useState('');
+  const [editingExerciseUrlId, setEditingExerciseUrlId] = useState('');
+  const [exerciseUrlDraft, setExerciseUrlDraft] = useState('');
+  const [isRefreshingExercises, setIsRefreshingExercises] = useState(false);
 
   // Visor de foto con zoom y privilegios VIP integrados en ficha de usuario
   const [photoZoomUrl, setPhotoZoomUrl] = useState('');
@@ -333,6 +345,112 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     () => tickets.filter((t) => String(t?.status || 'Abierto') !== 'Resuelto').length,
     [tickets]
   );
+
+  const exercisesWithVideoCount = useMemo(
+    () => exercises.filter((ex) => Boolean(String(ex?.animation_url || '').trim())).length,
+    [exercises]
+  );
+
+  const filteredExercisesForVideos = useMemo(() => {
+    const q = String(exerciseVideoSearch || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+    return exercises.filter((ex) => {
+      if (!ex || ex.is_active === false) return false;
+      const hasVideo = Boolean(String(ex.animation_url || '').trim());
+      if (exerciseVideoFilter === 'with_video' && !hasVideo) return false;
+      if (exerciseVideoFilter === 'no_video' && hasVideo) return false;
+      if (!q) return true;
+      const hay = `${ex.name || ''} ${ex.muscle_group || ''} ${ex.equipment_type || ''}`
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [exercises, exerciseVideoSearch, exerciseVideoFilter]);
+
+  const handleRefreshExercisesCatalog = async () => {
+    setIsRefreshingExercises(true);
+    setErrorMsg('');
+    try {
+      const res = await fetchGymExercisesFromCloud('default');
+      if (res.ok) {
+        setExercises(res.exercises || []);
+      } else {
+        setErrorMsg('No se pudo recargar el catálogo de ejercicios.');
+      }
+    } finally {
+      setIsRefreshingExercises(false);
+    }
+  };
+
+  const handleSaveExerciseAnimationUrl = async (ex, rawNextUrl) => {
+    if (!ex?.id) return;
+    const cleanUrl = String(rawNextUrl || '').trim();
+    setUploadingExerciseId(String(ex.id));
+    setErrorMsg('');
+    setFeedback('');
+    try {
+      const saveRes = await upsertGymExerciseInCloud({
+        ...ex,
+        animation_url: cleanUrl || null,
+      });
+      if (!saveRes.ok) {
+        setErrorMsg(saveRes.message || 'No se pudo actualizar animation_url.');
+        return;
+      }
+      const savedUrl = String(saveRes.exercise?.animation_url || cleanUrl || '').trim();
+      setExercises((prev) =>
+        prev.map((row) =>
+          String(row.id) === String(ex.id) ? { ...row, animation_url: savedUrl } : row
+        )
+      );
+      setEditingExerciseUrlId('');
+      setExerciseUrlDraft('');
+      setFeedback(
+        savedUrl
+          ? `✓ Video guardado para "${ex.name}"`
+          : `✓ Video quitado de "${ex.name}"`
+      );
+    } finally {
+      setUploadingExerciseId('');
+    }
+  };
+
+  const handleUploadExerciseAnimationFile = async (ex, file) => {
+    if (!ex?.id || !file) return;
+    setUploadingExerciseId(String(ex.id));
+    setErrorMsg('');
+    setFeedback('');
+    try {
+      const upRes = await uploadExerciseAnimationToStorage(file, ex.id);
+      if (!upRes.ok || !upRes.publicUrl) {
+        setErrorMsg(upRes.errorMessage || 'Error subiendo video al bucket exercise-animations.');
+        return;
+      }
+      const saveRes = await upsertGymExerciseInCloud({
+        ...ex,
+        animation_url: upRes.publicUrl,
+      });
+      if (!saveRes.ok) {
+        setErrorMsg(saveRes.message || 'Archivo subido pero falló guardar en gym_exercises.');
+        return;
+      }
+      setExercises((prev) =>
+        prev.map((row) =>
+          String(row.id) === String(ex.id)
+            ? { ...row, animation_url: upRes.publicUrl }
+            : row
+        )
+      );
+      setEditingExerciseUrlId('');
+      setFeedback(`✓ Video MP4/GIF subido y guardado en "${ex.name}"`);
+    } finally {
+      setUploadingExerciseId('');
+    }
+  };
 
   const cloneMemberCandidates = useMemo(() => {
     const q = String(routineCloneMemberQuery || '').trim().toLowerCase();
@@ -1371,72 +1489,302 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
           );
         })()}
 
-        {/* TAB 3: INSPECCIÓN, EDICIÓN Y CLONACIÓN DE RUTINAS */}
+        {/* TAB 3: INSPECCIÓN DE RUTINAS Y GESTOR DE VIDEOS DE EJERCICIOS */}
         {activeTab === 'routines' && (
-          <section className="space-y-3">
-            <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Inspeccionar, Editar y Clonar Rutinas (toca cualquier tarjeta)
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <select
-                value={routineGymFilter}
-                onChange={(e) => setRoutineGymFilter(e.target.value)}
-                className="rounded-xl border border-zinc-700 bg-[#141417] px-3 py-2 text-sm text-white"
+          <section className="space-y-4">
+            <div className="grid grid-cols-2 rounded-2xl border border-zinc-800 bg-[#141417] p-1 gap-1">
+              <button
+                type="button"
+                onClick={() => setRoutinesSubTab('routines')}
+                className={`rounded-xl py-2 px-3 text-xs font-black transition cursor-pointer ${
+                  routinesSubTab === 'routines'
+                    ? 'bg-white text-zinc-950 shadow-sm'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
               >
-                <option value="all">Todas las sucursales</option>
-                {gyms.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name || g.nombreGym}
-                  </option>
-                ))}
-              </select>
-              <div className="relative">
-                <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={routineSearch}
-                  onChange={(e) => setRoutineSearch(e.target.value)}
-                  placeholder="Buscar por socio, coach o título..."
-                  className="w-full rounded-xl border border-zinc-700 bg-[#141417] pl-9 pr-3 py-2 text-sm text-white"
-                />
-              </div>
+                Rutinas de Socios ({filteredRoutines.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoutinesSubTab('videos')}
+                className={`rounded-xl py-2 px-3 text-xs font-black transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                  routinesSubTab === 'videos'
+                    ? 'bg-[#DC2626] text-white shadow-sm'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                <Film className="h-3.5 w-3.5 shrink-0" />
+                <span>Videos de Ejercicios ({exercisesWithVideoCount}/{exercises.length})</span>
+              </button>
             </div>
 
-            <div className="space-y-2.5">
-              {filteredRoutines.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => openRoutineInspector(r)}
-                  className="w-full text-left rounded-2xl border border-zinc-800 bg-[#141417] hover:border-[#DC2626] p-4 space-y-2 transition cursor-pointer"
-                >
+            {routinesSubTab === 'videos' ? (
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="text-sm font-black text-white">{r.title}</div>
-                      <div className="text-xs text-zinc-400">
-                        {r.is_general ? 'Rutina General' : `Socio: ${r.member_name || r.member_id}`} · Coach:{' '}
-                        {r.coach_name} · {r.days_per_week} días
-                      </div>
+                      <h2 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-1.5">
+                        <Film className="h-4 w-4 text-[#DC2626]" /> Videos de Ejercicios
+                      </h2>
+                      <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
+                        {exercisesWithVideoCount} / {exercises.length} con video en Supabase (`exercise-animations`)
+                      </p>
                     </div>
-                    <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-[10px] font-mono text-zinc-300">
-                      {gymNameById.get(r.gym_id) || r.gym_id}
-                    </span>
+                    <button
+                      type="button"
+                      disabled={isRefreshingExercises}
+                      onClick={handleRefreshExercisesCatalog}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:border-zinc-500 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingExercises ? 'animate-spin text-[#DC2626]' : ''}`} />
+                      <span>Recargar</span>
+                    </button>
                   </div>
-                  {Array.isArray(r.days) && r.days.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {r.days.map((d, dIdx) => (
-                        <span
-                          key={dIdx}
-                          className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] font-bold text-zinc-300"
+
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+                    <div className="relative">
+                      <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={exerciseVideoSearch}
+                        onChange={(e) => setExerciseVideoSearch(e.target.value)}
+                        placeholder="Buscar ejercicio o músculo..."
+                        className="w-full rounded-xl border border-zinc-700 bg-zinc-950 pl-9 pr-3 py-2 text-sm text-white focus:border-[#DC2626] focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-1">
+                      {[
+                        { id: 'all', label: 'Todos' },
+                        { id: 'with_video', label: 'Con video' },
+                        { id: 'no_video', label: 'Sin video' },
+                      ].map((flt) => (
+                        <button
+                          key={flt.id}
+                          type="button"
+                          onClick={() => setExerciseVideoFilter(flt.id)}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                            exerciseVideoFilter === flt.id
+                              ? 'bg-[#DC2626] text-white'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
                         >
-                          {d.label}: {d.exercises?.length || 0} ej.
-                        </span>
+                          {flt.label}
+                        </button>
                       ))}
                     </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {filteredExercisesForVideos.length === 0 ? (
+                    <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-6 text-center text-xs text-zinc-400">
+                      No hay ejercicios que coincidan con el filtro actual.
+                    </div>
+                  ) : (
+                    filteredExercisesForVideos.map((ex) => {
+                      const animUrl = String(ex.animation_url || '').trim();
+                      const isVideo = /\.(mp4|webm)(\?|#|$)/i.test(animUrl);
+                      const isBusy = uploadingExerciseId === String(ex.id);
+                      const isEditingUrl = editingExerciseUrlId === String(ex.id);
+
+                      return (
+                        <div
+                          key={ex.id}
+                          className="rounded-2xl border border-zinc-800 bg-[#141417] p-3 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              {animUrl ? (
+                                <div className="h-14 w-14 rounded-xl border border-emerald-500/40 bg-black overflow-hidden shrink-0">
+                                  {isVideo ? (
+                                    <video
+                                      src={animUrl}
+                                      muted
+                                      playsInline
+                                      preload="metadata"
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    <img
+                                      src={animUrl}
+                                      alt={ex.name}
+                                      loading="lazy"
+                                      className="h-full w-full object-cover"
+                                    />
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="h-14 w-14 rounded-xl border border-zinc-800 bg-zinc-950 flex flex-col items-center justify-center text-center px-1 shrink-0">
+                                  <span className="text-[9px] font-bold uppercase text-zinc-500 leading-tight">
+                                    Sin video
+                                  </span>
+                                </div>
+                              )}
+
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs sm:text-sm font-black text-white leading-snug line-clamp-2">
+                                  {ex.name}
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                  <span className="rounded-full bg-red-500/15 border border-red-500/30 px-2 py-0.5 font-bold text-red-200">
+                                    {ex.muscle_group || 'General'}
+                                  </span>
+                                  {ex.equipment_type && (
+                                    <span className="rounded-full bg-zinc-900 border border-zinc-800 px-2 py-0.5 font-semibold text-zinc-400">
+                                      {ex.equipment_type}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <label
+                                className={`inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white text-zinc-950 hover:bg-zinc-200 px-2.5 py-2 text-[11px] font-black transition cursor-pointer ${
+                                  isBusy ? 'opacity-50 pointer-events-none' : ''
+                                }`}
+                              >
+                                <Upload className="h-3.5 w-3.5 shrink-0" />
+                                <span>{isBusy ? 'Subiendo...' : 'Subir MP4/GIF'}</span>
+                                <input
+                                  type="file"
+                                  accept="video/mp4,video/webm,image/gif,image/webp"
+                                  disabled={isBusy}
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const picked = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (picked) void handleUploadExerciseAnimationFile(ex, picked);
+                                  }}
+                                />
+                              </label>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  if (isEditingUrl) {
+                                    setEditingExerciseUrlId('');
+                                    setExerciseUrlDraft('');
+                                  } else {
+                                    setEditingExerciseUrlId(String(ex.id));
+                                    setExerciseUrlDraft(animUrl);
+                                  }
+                                }}
+                                title="Pegar URL directa"
+                                className="h-9 w-9 rounded-xl border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 flex items-center justify-center cursor-pointer"
+                              >
+                                <Link2 className="h-3.5 w-3.5" />
+                              </button>
+
+                              {animUrl && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleSaveExerciseAnimationUrl(ex, '')}
+                                  title="Quitar video"
+                                  className="h-9 w-9 rounded-xl border border-red-500/30 bg-red-950/40 hover:bg-red-900/50 text-red-300 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {isEditingUrl && (
+                            <div className="flex items-center gap-2 pt-1 border-t border-zinc-800">
+                              <input
+                                type="url"
+                                value={exerciseUrlDraft}
+                                onChange={(e) => setExerciseUrlDraft(e.target.value)}
+                                placeholder="https://.../ejercicio.mp4"
+                                className="flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white focus:border-[#DC2626] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleSaveExerciseAnimationUrl(ex, exerciseUrlDraft)
+                                }
+                                className="rounded-xl bg-[#DC2626] px-3 py-1.5 text-xs font-black text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                              >
+                                Guardar URL
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
                   )}
-                </button>
-              ))}
-            </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <h2 className="text-sm font-black uppercase tracking-wider text-white">
+                  Inspeccionar, Editar y Clonar Rutinas (toca cualquier tarjeta)
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <select
+                    value={routineGymFilter}
+                    onChange={(e) => setRoutineGymFilter(e.target.value)}
+                    className="rounded-xl border border-zinc-700 bg-[#141417] px-3 py-2 text-sm text-white"
+                  >
+                    <option value="all">Todas las sucursales</option>
+                    {gyms.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name || g.nombreGym}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="relative">
+                    <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={routineSearch}
+                      onChange={(e) => setRoutineSearch(e.target.value)}
+                      placeholder="Buscar por socio, coach o título..."
+                      className="w-full rounded-xl border border-zinc-700 bg-[#141417] pl-9 pr-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  {filteredRoutines.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => openRoutineInspector(r)}
+                      className="w-full text-left rounded-2xl border border-zinc-800 bg-[#141417] hover:border-[#DC2626] p-4 space-y-2 transition cursor-pointer"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-black text-white">{r.title}</div>
+                          <div className="text-xs text-zinc-400">
+                            {r.is_general ? 'Rutina General' : `Socio: ${r.member_name || r.member_id}`} · Coach:{' '}
+                            {r.coach_name} · {r.days_per_week} días
+                          </div>
+                        </div>
+                        <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2.5 py-0.5 text-[10px] font-mono text-zinc-300">
+                          {gymNameById.get(r.gym_id) || r.gym_id}
+                        </span>
+                      </div>
+                      {Array.isArray(r.days) && r.days.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {r.days.map((d, dIdx) => (
+                            <span
+                              key={dIdx}
+                              className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] font-bold text-zinc-300"
+                            >
+                              {d.label}: {d.exercises?.length || 0} ej.
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </section>
         )}
 
