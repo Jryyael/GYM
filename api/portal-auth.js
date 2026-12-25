@@ -148,9 +148,17 @@ export default async function handler(req, res) {
     process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || ''
   ).trim();
 
-  if (!supabaseUrl || !serviceKey || !anonKey) {
+  const missing = [];
+  if (!supabaseUrl) missing.push('SUPABASE_URL');
+  if (!serviceKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (!anonKey) missing.push('SUPABASE_ANON_KEY');
+
+  if (missing.length > 0) {
+    console.error('[portal-auth] missing env:', missing);
     return res.status(500).json({
       ok: false,
+      errorCode: 'MISSING_ENV',
+      missing,
       message: 'Missing Supabase server configuration.',
     });
   }
@@ -163,6 +171,9 @@ export default async function handler(req, res) {
   }
 
   const { mode, gymId, phone, pin, coachId } = body || {};
+  if (mode === 'health') {
+    return res.status(200).json({ ok: true, healthy: true });
+  }
 
   const adminClient = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -289,6 +300,7 @@ export default async function handler(req, res) {
 
     return res.status(400).json({ ok: false, message: 'Modo inválido.' });
   } catch (err) {
+    console.error('[portal-auth] unhandled:', err);
     return res.status(500).json({
       ok: false,
       message: err instanceof Error ? err.message : 'Error interno de autenticación.',

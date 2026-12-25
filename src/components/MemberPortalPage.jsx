@@ -108,6 +108,7 @@ import {
   hasActivePortalSupabaseSession,
   incrementSharedRoutineCopyInCloud,
   incrementSponsoredPostClickInCloud,
+  isPortalAuthEndpointHealthy,
   isSupabaseConfigured,
   likeCommunityPostInCloud,
   loadCachedGymBranding,
@@ -3085,9 +3086,9 @@ export default function MemberPortalPage({
       return undefined;
     }
     let active = true;
-    hasActivePortalSupabaseSession()
-      .then((hasJwt) => {
-        if (!active || hasJwt) return;
+    Promise.all([hasActivePortalSupabaseSession(), isPortalAuthEndpointHealthy()])
+      .then(([hasJwt, authEndpointHealthy]) => {
+        if (!active || hasJwt || !authEndpointHealthy) return;
         try {
           window.sessionStorage?.setItem('bh_portal_jwt_reauth_prompted', '1');
         } catch {
@@ -4768,6 +4769,8 @@ export default function MemberPortalPage({
         let serverUnreachable = false;
         let gymSuspended = false;
         let wrongPin = false;
+        let notFoundInCloud = false;
+        let notFoundMsg = '';
         let cloudLocked = false;
         let cloudLockedMsg = '';
         let backendError = null;
@@ -4786,6 +4789,10 @@ export default function MemberPortalPage({
               supaRes.message ||
               'Demasiados intentos fallidos. Acceso bloqueado temporalmente.';
           } else if (supaRes?.ok && supaRes.member?.id) {
+            clearPortalLoginFailures(gymId, cleanPhone);
+            if (supaRes.member.gym_id) {
+              clearPortalLoginFailures(supaRes.member.gym_id, cleanPhone);
+            }
             matchedId = supaRes.member.id;
             matchedGymId = supaRes.member.gym_id || gymId;
             matchedName = supaRes.member.nombre || '';
@@ -4793,6 +4800,9 @@ export default function MemberPortalPage({
             portalGym = supaRes.gym || null;
             cloudMembersPool = Array.isArray(supaRes.gymMembers) ? supaRes.gymMembers : [];
             cloudLogsList = Array.isArray(supaRes.accessLogs) ? supaRes.accessLogs : [];
+          } else if (supaRes?.notFound) {
+            notFoundInCloud = true;
+            notFoundMsg = supaRes.message || `Número ${cleanPhone} no encontrado en este gimnasio.`;
           } else if (supaRes?.wrongPin) {
             wrongPin = true;
           } else if (supaRes?.cloudError) {
@@ -4801,11 +4811,14 @@ export default function MemberPortalPage({
               message: supaRes.message || 'Error consultando base de datos en la nube.',
             };
           } else {
-            wrongPin = true;
+            cloudDiagError = {
+              code: supaRes?.errorCode || 'AUTH_ERROR',
+              message: supaRes?.message || 'No se pudo validar tu acceso. Intenta de nuevo.',
+            };
           }
         }
 
-        if (!gymSuspended && !cloudLocked && !wrongPin && !matchedId && !isOfflineEffective && !cloudDiagError && hasRemoteBackendApi()) {
+        if (!gymSuspended && !cloudLocked && !wrongPin && !notFoundInCloud && !matchedId && !isOfflineEffective && !cloudDiagError && hasRemoteBackendApi()) {
           const res = await backendSync.portalLogin({
             gym_id: gymId,
             whatsapp: cleanPhone,
@@ -4834,6 +4847,7 @@ export default function MemberPortalPage({
           !gymSuspended &&
           !cloudLocked &&
           !wrongPin &&
+          !notFoundInCloud &&
           !backendError &&
           !matchedId &&
           (isOfflineEffective || !isSupabaseConfigured())
@@ -4874,6 +4888,8 @@ export default function MemberPortalPage({
           cloudLocked,
           cloudLockedMsg,
           wrongPin,
+          notFoundInCloud,
+          notFoundMsg,
           backendError,
           phoneMatch,
         };
@@ -4899,6 +4915,12 @@ export default function MemberPortalPage({
       }
 
       if (!matchedCoach && !memberRes.matchedId) {
+        if (memberRes.notFoundInCloud) {
+          setAuthError(
+            memberRes.notFoundMsg || `Número ${cleanPhone} no encontrado en este gimnasio.`
+          );
+          return;
+        }
         if (memberRes.wrongPin) {
           const failState = recordPortalLoginFailure(gymId, cleanPhone);
           setAuthError(

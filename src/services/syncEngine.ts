@@ -161,10 +161,14 @@ export async function signOutPortalSupabaseSession(): Promise<void> {
   }
 }
 
+let portalAuthLastServerFailureAt = 0;
+
 async function requestPortalAuthEndpoint(payload: Record<string, any>): Promise<{
   reachable: boolean;
   status?: number;
   data?: any;
+  serverMessage?: string;
+  missingEnv?: string[];
 }> {
   if (typeof fetch !== 'function') {
     return { reachable: false };
@@ -179,19 +183,60 @@ async function requestPortalAuthEndpoint(payload: Record<string, any>): Promise<
       ...(controller ? { signal: controller.signal } : {}),
     });
     const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
-    if (res.status === 404 || !contentType.includes('application/json')) {
-      return { reachable: false };
+    const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+    const missingEnv = Array.isArray(data?.missing) ? data.missing : [];
+    const serverMessage = String(data?.message || '');
+
+    if (res.status >= 500 || res.status === 404 || res.status === 405) {
+      portalAuthLastServerFailureAt = Date.now();
+      console.warn(
+        '[portal-auth] Endpoint devolvió HTTP',
+        res.status,
+        serverMessage || '',
+        missingEnv.length > 0 ? missingEnv : ''
+      );
+      return {
+        reachable: false,
+        status: res.status,
+        serverMessage,
+        missingEnv,
+      };
     }
-    const data = await res.json().catch(() => null);
-    if (!data || typeof data !== 'object') {
-      return { reachable: false };
+
+    const isValidCredentialStatus = [200, 400, 401, 403, 429].includes(res.status);
+    if (!isValidCredentialStatus || !contentType.includes('application/json') || !data || typeof data !== 'object') {
+      portalAuthLastServerFailureAt = Date.now();
+      console.warn(
+        '[portal-auth] Endpoint devolvió HTTP',
+        res.status,
+        serverMessage || '',
+        missingEnv.length > 0 ? missingEnv : ''
+      );
+      return {
+        reachable: false,
+        status: res.status,
+        serverMessage,
+        missingEnv,
+      };
     }
+
+    portalAuthLastServerFailureAt = 0;
     return { reachable: true, status: res.status, data };
   } catch {
+    portalAuthLastServerFailureAt = Date.now();
+    console.warn('[portal-auth] Endpoint devolvió HTTP', 0, 'Network/abort error', '');
     return { reachable: false };
   } finally {
     if (timerId) clearTimeout(timerId);
   }
+}
+
+export async function isPortalAuthEndpointHealthy(): Promise<boolean> {
+  if (portalAuthLastServerFailureAt > 0 && Date.now() - portalAuthLastServerFailureAt < 5 * 60 * 1000) {
+    return false;
+  }
+  const probe = await requestPortalAuthEndpoint({ mode: 'health' });
+  return Boolean(probe.reachable && probe.status === 200 && probe.data?.ok);
 }
 
 export function isNetworkFailureError(code?: string, message?: string): boolean {
@@ -5820,14 +5865,24 @@ export async function authenticateMemberPortalInCloud({
       };
     }
     const msg = String(data?.message || 'Teléfono o PIN incorrecto.');
+    const blockedOrMissing =
+      Boolean(data?.locked) || Boolean(data?.gymSuspended) || Boolean(data?.notFound);
+    const isWrongPin =
+      !blockedOrMissing && (Boolean(data?.wrongPin) || endpointRes.status === 401);
+    if (!blockedOrMissing && !isWrongPin) {
+      return {
+        ok: false,
+        cloudError: true,
+        errorCode: String(data?.errorCode || `HTTP_${endpointRes.status || 400}`),
+        message: msg,
+      };
+    }
     return {
       ok: false,
       locked: Boolean(data?.locked),
       gymSuspended: Boolean(data?.gymSuspended),
       notFound: Boolean(data?.notFound),
-      wrongPin:
-        Boolean(data?.wrongPin) ||
-        (!data?.locked && !data?.gymSuspended && /pin|incorrect/i.test(msg)),
+      wrongPin: isWrongPin,
       message: msg,
     };
   }
