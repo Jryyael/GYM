@@ -844,10 +844,10 @@ export default function StreakRouletteWidget({
                         <span>BOLETO DORADO VIP</span>
                       </div>
                       <div className="mt-1 inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-sky-200">
-                        VISTA STAFF / ADMIN
+                        PREMIO DEL MES
                       </div>
-                      <div className="mt-1 text-[11px] font-semibold text-zinc-300 truncate">
-                        {memberFirstName || 'Staff'} · Supervisión sin boleto en tómbola
+                      <div className="mt-1 text-[11px] font-semibold text-zinc-200 truncate">
+                        {displayRoulette?.prize_name || `Premio ${resolvedGymBrand}`}
                       </div>
                     </div>
                   </div>
@@ -1082,15 +1082,15 @@ export default function StreakRouletteWidget({
                 }`}
               >
                 {isExcludedStaff
-                  ? 'Vista Staff'
+                  ? 'PREMIO DEL MES'
                   : memberInTop100
                   ? 'Boleto Asegurado'
                   : resolvedRank > 0
                   ? `Puesto #${resolvedRank}`
                   : 'Top 100'}
               </span>
-              <span className="text-[11px] text-zinc-300 font-semibold bh-tabular">
-                {top100Pool.length}/100 en tómbola
+              <span className="text-[11px] text-zinc-200 font-semibold bh-tabular">
+                {top100Pool.length} {top100Pool.length === 1 ? 'participante' : 'participantes'}
               </span>
             </div>
           </div>

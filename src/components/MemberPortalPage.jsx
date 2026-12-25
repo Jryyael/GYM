@@ -7170,8 +7170,15 @@ export default function MemberPortalPage({
       routineSubTab !== 'progreso' &&
       workoutViewState === 'active'
   );
+  const isTodayWorkoutDoneGlobal = Boolean(
+    !isDayExplicitlyReopened &&
+      (isTodayRoutineCompleted ||
+        member?.routine?.completedDays?.[todayISO]?.status === 'external' ||
+        (member?.lastWorkoutCompletedAt &&
+          getMexicoDateString(member.lastWorkoutCompletedAt) === todayISO))
+  );
   const isFloatingWorkoutBarVisible = Boolean(
-    activeWorkoutContext && !isFocusWorkoutMode
+    activeWorkoutContext && !isFocusWorkoutMode && !isTodayWorkoutDoneGlobal
   );
   const isRestBarVisible = Boolean(
     restTimerEndTs !== null && activeTimerState?.mode !== 'warmup'
@@ -9786,13 +9793,9 @@ export default function MemberPortalPage({
                       />
                       <span>{membershipBadgeText}</span>
                     </span>
-                    <div className="text-[11px] font-medium text-zinc-400 flex items-center justify-center gap-2">
-                      <span>{activeMemberPlanName}</span>
-                      <span className="text-zinc-600">·</span>
-                      <span className="inline-flex items-center gap-1 text-zinc-300 bh-tabular">
-                        <span className="h-1.5 w-1.5 rounded-full bg-[var(--bh-accent-bright)] animate-pulse" />
-                        {currentOccupancyCount}/{maxGymCapacity} en gym
-                      </span>
+                    <div className="text-xs sm:text-sm font-semibold text-zinc-200 flex items-center justify-center gap-2 bh-tabular">
+                      <span className="h-2 w-2 rounded-full bg-[var(--bh-accent-bright)] animate-pulse" />
+                      <span>Visitas este mes: {diasEntrenadosMes}</span>
                     </div>
                   </div>
 
@@ -10809,17 +10812,14 @@ export default function MemberPortalPage({
 
                           <div className="relative space-y-2">
                             <div className="flex flex-col items-center gap-1">
-                              <span className="bh-kicker text-zinc-400">
-                                {planTitleDisplay}
-                              </span>
                               {activeDayPlan?.isTodayOverride ? (
                                 <button
                                   type="button"
                                   onClick={() => applyTodayOverrideWorkout(null)}
-                                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-amber-500/15 px-3 py-0.5 text-[10px] font-black uppercase tracking-[0.14em] text-amber-200 hover:bg-amber-500/25 bh-press cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-amber-500/15 px-3.5 py-1 text-[11px] font-black uppercase tracking-[0.14em] text-amber-200 hover:bg-amber-500/25 bh-press cursor-pointer"
                                 >
                                   <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                                  <span>Cambiado por hoy · Restaurar</span>
+                                  <span>RUTINA DE HOY · CAMBIO TEMPORAL (RESTAURAR)</span>
                                 </button>
                               ) : (
                                 <button
@@ -10828,28 +10828,28 @@ export default function MemberPortalPage({
                                     setActiveCustomTemplateId('');
                                     persistRoutinePreferences({ nextUseCustomWeek: !useCustomWeek });
                                   }}
-                                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] bh-press cursor-pointer ${
+                                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-[11px] font-black uppercase tracking-[0.14em] bh-press cursor-pointer ${
                                     useCustomWeek
-                                      ? 'border-sky-400/35 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20'
-                                      : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
+                                      ? 'border-sky-400/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+                                      : 'border-white/15 bg-white/[0.06] text-zinc-200 hover:bg-white/[0.12] hover:text-white'
                                   }`}
                                 >
                                   <span
                                     aria-hidden="true"
-                                    className={`h-1.5 w-1.5 rounded-full ${
+                                    className={`h-2 w-2 rounded-full ${
                                       useCustomWeek ? 'bg-sky-400' : 'bg-[var(--bh-accent)]'
                                     }`}
                                   />
                                   <span>
                                     {useCustomWeek
-                                      ? 'MI SEMANA · Cambiar a Plan del Coach'
-                                      : 'PLAN DEL COACH · Usar Mi Semana'}
+                                      ? 'RUTINA DE HOY · MI SEMANA'
+                                      : 'RUTINA DE HOY · COACH'}
                                   </span>
                                 </button>
                               )}
                             </div>
 
-                            <h2 className="text-xl font-black tracking-tight text-white leading-tight">
+                            <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white leading-tight">
                               {heroTitle}
                             </h2>
 
@@ -10902,14 +10902,14 @@ export default function MemberPortalPage({
                                   />
                                 ))}
                               </div>
-                              <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] font-semibold text-zinc-300">
+                              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-sm font-semibold text-zinc-200">
                                 {distribution.map((item, dIdx) => (
                                   <span
                                     key={`lbl-${item.muscle}`}
-                                    className="inline-flex items-center gap-1"
+                                    className="inline-flex items-center gap-1.5"
                                   >
                                     <span
-                                      className={`h-1.5 w-1.5 rounded-full ${
+                                      className={`h-2 w-2 rounded-full ${
                                         dIdx === 0
                                           ? 'bg-[var(--bh-accent-bright)]'
                                           : dIdx === 1
@@ -10921,7 +10921,7 @@ export default function MemberPortalPage({
                                     />
                                     <span>
                                       {item.muscle}{' '}
-                                      <strong className="font-mono text-white bh-tabular">{item.pct}%</strong>
+                                      <strong className="font-mono text-white font-bold bh-tabular">{item.pct}%</strong>
                                     </span>
                                   </span>
                                 ))}
@@ -11196,30 +11196,30 @@ export default function MemberPortalPage({
                                       className="min-w-0 flex-1 flex items-center gap-3 text-left bh-press cursor-pointer"
                                     >
                                       <span
-                                        className={`bh-tabular text-xs font-bold shrink-0 w-6 text-center ${
-                                          done ? 'text-emerald-400' : 'text-zinc-500'
+                                        className={`bh-tabular text-sm font-bold shrink-0 w-6 text-center ${
+                                          done ? 'text-emerald-400' : 'text-zinc-300'
                                         }`}
                                       >
                                         {done ? '✓' : numBadge}
                                       </span>
                                       <div className="min-w-0 flex-1">
                                         {ssInfo && (
-                                          <div className="mb-0.5 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-[1px] text-[9px] font-black uppercase tracking-wider text-white">
+                                          <div className="mb-0.5 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-[1px] text-[10px] font-black uppercase tracking-wider text-white">
                                             <span>
                                               {ssInfo.label} {ssInfo.group}
                                             </span>
                                           </div>
                                         )}
-                                        <div className="text-xs sm:text-sm font-bold text-white truncate">
+                                        <div className="text-sm sm:text-base font-bold text-white leading-snug">
                                           {exName}
                                         </div>
-                                        <div className="text-[11px] font-mono text-zinc-400 truncate bh-tabular">
+                                        <div className="text-xs sm:text-sm font-semibold text-zinc-200 truncate bh-tabular">
                                           {reps}
                                         </div>
                                       </div>
                                     </button>
                                     <div className="flex items-center gap-2 shrink-0">
-                                      <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-semibold text-zinc-200 bh-tabular">
+                                      <span className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs sm:text-sm font-bold text-zinc-100 bh-tabular">
                                         {sets} series
                                       </span>
                                       {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
@@ -11448,8 +11448,8 @@ export default function MemberPortalPage({
                             {/* B. Selector superior de ejercicios en pills numerados compactos */}
                             <div className="space-y-2">
                               <div className="flex items-center justify-between px-1">
-                                <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400 bh-tabular">
-                                  Ejercicio {safeIdx + 1} de {activeExercises.length}
+                                <span className="text-xs sm:text-sm font-extrabold uppercase tracking-[0.12em] text-zinc-200 bh-tabular">
+                                  EJERCICIOS DE HOY ({safeIdx + 1} de {activeExercises.length})
                                 </span>
                               </div>
 
@@ -11555,15 +11555,15 @@ export default function MemberPortalPage({
                                           setActiveSupersetPartIdx(0);
                                         }}
                                         aria-label={cName}
-                                        className={`relative shrink-0 h-10 min-w-[42px] px-2.5 rounded-2xl border flex items-center justify-center gap-1 bh-press cursor-pointer ${
+                                        className={`relative shrink-0 h-11 min-w-[46px] px-3 rounded-2xl border flex items-center justify-center gap-1 bh-press cursor-pointer ${
                                           cSelected
-                                            ? 'bh-cta-skin text-white font-black border-white/25'
+                                            ? 'bh-cta-skin text-white font-black border-white/30'
                                             : cDone
-                                            ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300'
-                                            : 'bh-glass text-zinc-400 hover:text-white'
+                                            ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                                            : 'bh-glass text-zinc-200 hover:text-white'
                                         }`}
                                       >
-                                        <span className="text-xs font-mono font-black leading-none bh-tabular">
+                                        <span className="text-sm font-mono font-black leading-none bh-tabular">
                                           {cIdx + 1}
                                         </span>
                                         {cDone && (
@@ -11642,28 +11642,39 @@ export default function MemberPortalPage({
                                       : activeTargetName}
                                   </h3>
                                   <div className="flex flex-wrap items-center justify-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setRankSheetInfo({
-                                          exerciseName: activeTargetName,
-                                          muscleGroup: canonicalMuscle,
-                                          rankInfo,
-                                          summaryEntry: loadSummaryEntry,
-                                        })
-                                      }
-                                      className={`inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-[11px] font-black bh-press cursor-pointer ${rankInfo.colorClasses.pill}`}
-                                    >
-                                      <span>◆ {rankInfo.currentRank}</span>
-                                    </button>
-                                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-semibold text-zinc-200 bh-tabular">
-                                      {totalSetsCount} × {activeTargetRepsText}
+                                    {rankInfo?.tierId && rankInfo.tierId !== 'unranked' && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setRankSheetInfo({
+                                            exerciseName: activeTargetName,
+                                            muscleGroup: canonicalMuscle,
+                                            rankInfo,
+                                            summaryEntry: loadSummaryEntry,
+                                          })
+                                        }
+                                        className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-black bh-press cursor-pointer ${rankInfo.colorClasses.pill}`}
+                                      >
+                                        <span>◆ {rankInfo.currentRank}</span>
+                                      </button>
+                                    )}
+                                    <span className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs font-bold text-zinc-100 bh-tabular">
+                                      {(() => {
+                                        const cleanedReps = String(activeTargetRepsText || '10')
+                                          .replace(/\b(?:repeticiones|reps?)\b/gi, '')
+                                          .trim();
+                                        const seriesWord = totalSetsCount === 1 ? 'serie' : 'series';
+                                        const isSpecialMode = /fallo|min|seg/i.test(cleanedReps);
+                                        return isSpecialMode
+                                          ? `Meta: ${totalSetsCount} ${seriesWord} × ${cleanedReps}`
+                                          : `Meta: ${totalSetsCount} ${seriesWord} × ${cleanedReps || '10'} repeticiones`;
+                                      })()}
                                     </span>
-                                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                                    <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-200">
                                       {shortEquipment}
                                     </span>
                                     {isDone && (
-                                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black text-emerald-300">
+                                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-black text-emerald-200">
                                         ✓ Completado
                                       </span>
                                     )}
@@ -11727,13 +11738,13 @@ export default function MemberPortalPage({
 
                               {/* D. Tabla de series de alto contraste (.bh-tabular) */}
                               <div className={`space-y-2 pt-1 ${isRestBarVisible ? 'pb-44' : ''}`}>
-                                <div className="grid grid-cols-[44px_1fr_72px_14px_66px_40px] items-center gap-1.5 px-2 bh-kicker text-zinc-500 text-center">
-                                  <span>SERIE</span>
-                                  <span>PREVIA</span>
-                                  <span>KG</span>
+                                <div className="grid grid-cols-[40px_1fr_68px_10px_72px_42px] items-center gap-1 px-1.5 text-[11px] font-bold text-zinc-200 text-center leading-tight">
+                                  <span>Serie</span>
+                                  <span>Anterior</span>
+                                  <span>Peso (kg)</span>
                                   <span />
-                                  <span>REPES</span>
-                                  <span>✓</span>
+                                  <span>Repeticiones</span>
+                                  <span>Hecha</span>
                                 </div>
 
                                 <div className="space-y-1.5">
@@ -11752,7 +11763,7 @@ export default function MemberPortalPage({
                                     return (
                                       <div
                                         key={row.id || `${rowStorageKey}-${rowIdx}`}
-                                        className={`grid grid-cols-[44px_1fr_72px_14px_66px_40px] items-center gap-1.5 rounded-2xl border px-2 py-1.5 transition-all duration-200 bh-tabular ${
+                                        className={`grid grid-cols-[40px_1fr_68px_10px_72px_42px] items-center gap-1 rounded-2xl border px-1.5 py-1.5 transition-all duration-200 bh-tabular ${
                                           rowChecked
                                             ? 'bg-emerald-500/15 border-emerald-400/40'
                                             : isNextPendingRow
@@ -11812,13 +11823,13 @@ export default function MemberPortalPage({
                                                 };
                                               });
                                             }}
-                                            title="Toca para autocompletar carga previa"
-                                            className="text-center font-mono text-[11px] font-semibold text-zinc-300 hover:text-white underline decoration-white/25 underline-offset-2 truncate bh-tabular cursor-pointer disabled:no-underline disabled:opacity-50"
+                                            title="Toca para autocompletar carga anterior"
+                                            className="text-center font-mono text-xs font-bold text-zinc-200 hover:text-white underline decoration-white/30 underline-offset-2 truncate bh-tabular cursor-pointer disabled:no-underline disabled:opacity-60"
                                           >
                                             {prevLabel}
                                           </button>
                                         ) : (
-                                          <div className="text-center font-mono text-[11px] font-semibold text-zinc-500 truncate bh-tabular">
+                                          <div className="text-center font-mono text-xs font-bold text-zinc-400 truncate bh-tabular">
                                             —
                                           </div>
                                         )}
@@ -11826,7 +11837,7 @@ export default function MemberPortalPage({
                                         <input
                                           type="text"
                                           inputMode="decimal"
-                                          aria-label={`Kg serie ${rowIdx + 1}`}
+                                          aria-label={`Peso en kg serie ${rowIdx + 1}`}
                                           disabled={exerciseButtonsDisabled}
                                           value={row.kg}
                                           placeholder={isTargetBodyweight ? '0' : 'kg'}
@@ -11846,10 +11857,10 @@ export default function MemberPortalPage({
                                               };
                                             });
                                           }}
-                                          className="w-full min-w-0 rounded-xl bg-black/40 border border-white/15 focus:border-[var(--bh-accent)] focus:outline-none px-1.5 py-1.5 text-center font-mono text-base font-black text-white placeholder:text-zinc-600 disabled:opacity-45 bh-tabular"
+                                          className="w-full min-w-0 rounded-xl bg-black/50 border border-white/20 focus:border-[var(--bh-accent)] focus:outline-none px-1.5 py-2 text-center font-mono text-base font-bold text-white placeholder:text-zinc-400 disabled:opacity-45 bh-tabular"
                                         />
 
-                                        <span className="text-center text-xs font-bold text-zinc-500">
+                                        <span className="text-center text-sm font-bold text-zinc-300">
                                           ×
                                         </span>
 
@@ -11876,7 +11887,7 @@ export default function MemberPortalPage({
                                               };
                                             });
                                           }}
-                                          className="w-full min-w-0 rounded-xl bg-black/40 border border-white/15 focus:border-[var(--bh-accent)] focus:outline-none px-1.5 py-1.5 text-center font-mono text-base font-black text-white placeholder:text-zinc-600 disabled:opacity-45 bh-tabular"
+                                          className="w-full min-w-0 rounded-xl bg-black/50 border border-white/20 focus:border-[var(--bh-accent)] focus:outline-none px-1.5 py-2 text-center font-mono text-base font-bold text-white placeholder:text-zinc-400 disabled:opacity-45 bh-tabular"
                                         />
 
                                         <button
@@ -15504,7 +15515,7 @@ export default function MemberPortalPage({
 
         {/* ==================== TAB 4: COMUNIDAD (SALÓN DE LA FAMA V3.5) ==================== */}
         {activeTab === 'comunidad' && (
-          <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
+          <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'}`}>
             {/* Nivel Superior: Switch segmentado limpio Salón de la Fama | Muro del Día */}
             <div className="bh-glass rounded-2xl p-1 grid grid-cols-2 gap-1 text-xs">
               <button
@@ -15544,7 +15555,7 @@ export default function MemberPortalPage({
             {communityTabMode === 'muro' ? (
               renderWorkoutWallSection({ compactForInicio: false })
             ) : (
-              <div key="ranking" className="space-y-5 animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]">
+              <div key="ranking" className="space-y-5 pb-6 animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]">
                 {/* Título Centrado Dorado Metálico + Nivel Inferior: Este Mes | Histórico */}
                 <div className="flex flex-col items-center gap-3 pt-0.5">
                   <h1 className="text-center text-xl sm:text-2xl font-black tracking-tight flex items-center justify-center gap-2">
