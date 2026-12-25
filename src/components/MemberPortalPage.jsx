@@ -8551,6 +8551,221 @@ export default function MemberPortalPage({
     },
   };
 
+  const renderWorkoutWallSection = ({ compactForInicio = false } = {}) => {
+    const currentGymId = member?.gym_id || gymId || 'black-horse';
+    const safeWallList = Array.isArray(workoutWallSessions) ? workoutWallSessions : [];
+    const todayPosts = safeWallList.filter(
+      (s) =>
+        (!s?.gym_id ||
+          String(s.gym_id) === String(currentGymId) ||
+          (currentGymId === 'default' && s.gym_id === 'default')) &&
+        getMexicoDateString(s?.completed_at) === todayISO
+    );
+    const displayPosts = compactForInicio
+      ? todayPosts
+      : todayPosts.length > 0
+      ? todayPosts
+      : safeWallList;
+    const viewerId = String(member?.id || sessionMemberId || '');
+
+    return (
+      <section key={compactForInicio ? 'muro-inicio' : 'muro'} className="space-y-3.5 animate-bh-tab">
+        <input
+          id="bh-muro-photo-input"
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) handleDirectWorkoutPhotoSelect(file);
+          }}
+        />
+
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="h-2 w-2 rounded-full bg-[#EF4444] animate-pulse shrink-0" />
+            <h2 className="text-xs font-black uppercase tracking-[0.16em] text-zinc-200 truncate">
+              {compactForInicio ? 'MURO DEL DÍA' : 'Muro Social Post-Entreno'}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] font-bold text-zinc-300 tabular-nums">
+              {todayPosts.length} hoy
+            </span>
+            <button
+              type="button"
+              disabled={isUploadingWorkoutPhoto}
+              onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
+              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.07] hover:bg-white/[0.14] px-3 py-1 text-[11px] font-bold text-white transition active:scale-95 cursor-pointer disabled:opacity-50"
+            >
+              <span>{isUploadingWorkoutPhoto ? 'Subiendo...' : '📸 Subir foto'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={loadWorkoutWall}
+              disabled={isLoadingWorkoutWall}
+              className="h-7 w-7 rounded-full border border-white/12 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+              aria-label="Actualizar muro social"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isLoadingWorkoutWall ? 'animate-spin text-[#EF4444]' : ''}`}
+              />
+            </button>
+          </div>
+        </div>
+
+        {workoutPhotoStatusMsg && (
+          <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 text-center">
+            {workoutPhotoStatusMsg}
+          </div>
+        )}
+
+        {displayPosts.length === 0 ? (
+          <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-6 text-center space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full bg-[#EF4444]/15 blur-2xl"
+            />
+            <div className="relative h-12 w-12 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center">
+              <Camera className="h-6 w-6 text-zinc-300" />
+            </div>
+            <div className="relative space-y-1">
+              <div className="text-sm font-black text-white">
+                {compactForInicio ? 'Sé el primero en prender el Muro hoy' : 'Aún no hay fotos publicadas hoy'}
+              </div>
+              <p className="text-xs text-zinc-400">
+                Comparte tu foto al terminar para motivar a la comunidad de {effectiveGymName || 'BLACK HORSE'}.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isUploadingWorkoutPhoto}
+              onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
+              className="relative inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-black text-zinc-950 hover:bg-zinc-200 active:scale-95 transition shadow-[0_0_20px_rgba(255,255,255,0.18)] cursor-pointer disabled:opacity-50"
+            >
+              <span>
+                {isUploadingWorkoutPhoto ? 'Subiendo foto...' : '📸 Subir mi foto post-entreno'}
+              </span>
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {displayPosts.map((post) => {
+              const postDate = getMexicoDateString(post.completed_at);
+              const isTodayPost = postDate === todayISO;
+              const postAuthor = (effectiveMembersList ?? []).find(
+                (m) => String(m.id) === String(post.member_id)
+              );
+              const matchedLiveMember =
+                (member && String(member.id) === String(post.member_id) ? member : null) ||
+                postAuthor ||
+                (Array.isArray(gymState?.members)
+                  ? gymState.members.find((m) => String(m?.id) === String(post.member_id))
+                  : null);
+              const liveStreak = matchedLiveMember
+                ? resolveCanonicalMemberStreak(matchedLiveMember, 0)
+                : 0;
+              const displayPostStreak = isTodayPost
+                ? Math.max(Number(post.streak_after || 0), liveStreak)
+                : Number(post.streak_after || 0);
+              const fireActors = Array.isArray(post.fireActors) ? post.fireActors : [];
+              const reactedByMe = fireActors.includes(viewerId);
+              const fireTotal = Number(post.fireCount ?? fireActors.length) || 0;
+              const timeLabel = post.completed_at
+                ? new Intl.DateTimeFormat('es-MX', {
+                    timeZone: 'America/Mexico_City',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: true,
+                  }).format(new Date(post.completed_at))
+                : '';
+
+              return (
+                <article
+                  key={post.id}
+                  className="rounded-3xl overflow-hidden bg-[#0B0B0F] border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                >
+                  <div className="px-4 py-3.5 flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {postAuthor?.fotoUrl || postAuthor?.photo_url ? (
+                        <SafeImage
+                          src={postAuthor.fotoUrl || postAuthor.photo_url}
+                          fallbackLabel={post.member_name}
+                          className="h-9 w-9 rounded-full border border-white/15 object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="h-9 w-9 rounded-full border border-white/15 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
+                          {String(post.member_name || 'AT').slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-white truncate">
+                          {post.member_name || `Atleta ${tenantBrandName}`}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 truncate">
+                          {isTodayPost
+                            ? `Hoy · ${timeLabel}`
+                            : `${formatReadableDateEs(postDate)} · ${timeLabel}`}
+                        </div>
+                      </div>
+                    </div>
+
+                    {displayPostStreak > 0 && (
+                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-[#EF4444]/40 bg-[#EF4444]/15 px-2.5 py-1 text-[11px] font-black text-red-200 tabular-nums">
+                        🔥 {displayPostStreak}d
+                      </span>
+                    )}
+                  </div>
+
+                  {post.photo_url && (
+                    <div className="bg-black border-y border-white/[0.07]">
+                      <img
+                        src={post.photo_url}
+                        alt={`Entreno de ${post.member_name || 'Atleta'}`}
+                        loading="lazy"
+                        className="w-full aspect-[4/5] max-h-[420px] object-cover"
+                      />
+                    </div>
+                  )}
+
+                  <div className="px-4 py-3.5 space-y-2.5 text-center">
+                    <div className="text-xs font-semibold text-zinc-300">
+                      {post.day_label ? `${post.day_label} · ` : ''}
+                      <span className="text-zinc-400">
+                        {Number(post.exercises_completed) || 0} ejercicios completados
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleWorkoutWallFire(post)}
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-black transition active:scale-95 cursor-pointer ${
+                          reactedByMe
+                            ? 'border-[#DC2626] bg-[#DC2626] text-white shadow-[0_0_16px_rgba(220,38,38,0.35)]'
+                            : 'border-white/15 bg-white/[0.05] text-zinc-200 hover:border-[#DC2626] hover:text-white'
+                        }`}
+                      >
+                        <Flame
+                          className={`h-3.5 w-3.5 ${reactedByMe ? 'text-amber-300' : 'text-orange-400'}`}
+                        />
+                        <span className="tabular-nums">{fireTotal}</span>
+                        <span>{reactedByMe ? 'Apoyado' : 'Dar fuego'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    );
+  };
+
   return (
     <div
       style={portalTheme.cssVars}
@@ -8697,7 +8912,7 @@ export default function MemberPortalPage({
 
       <main
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 6.5rem)' }}
-        className="max-w-3xl mx-auto px-4 pt-4 space-y-4"
+        className="max-w-md mx-auto px-4 pt-4 space-y-5"
       >
         {/* Selector rápido de Coach dentro de /mi-gym: Vista Socio vs Mis Alumnos */}
         {isCoachMember && (
@@ -8819,232 +9034,10 @@ export default function MemberPortalPage({
         })()}
 
         <div key={activeTab} className="animate-bh-tab">
-        {/* ==================== TAB 1: INICIO ==================== */}
+        {/* ==================== TAB 1: INICIO V2.0 ==================== */}
         {activeTab === 'inicio' && (
-          <div className={`space-y-3.5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
-            {/* 1. Frase del Día al Tope (Protagonista) */}
-            {dailyQuote && (() => {
-              const rawAuthor = String(dailyQuote.autor || '').trim();
-              const cleanAuthor = /^(?:j\$o|black\s*horse)$/i.test(rawAuthor)
-                ? tenantBrandName
-                : rawAuthor;
-              return (
-                <section className="relative overflow-hidden bg-[#0B0B0F]/90 border border-white/10 rounded-3xl p-4 shadow-[inset_0_1px_0_rgba(239,68,68,0.28)] animate-bh-pop space-y-2.5">
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full bg-[#EF4444]/12 blur-2xl"
-                  />
-                  <div className="relative flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#EF4444]/12 border border-[#EF4444]/30 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-red-300">
-                      ⚡ FRASE DEL DÍA
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="Cambiar frase motivacional"
-                      onClick={() => setQuoteOffset((prev) => prev + 1)}
-                      className="h-7 w-7 inline-flex items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09] hover:text-white active:scale-90 transition cursor-pointer"
-                      title="Ver otra frase"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                    </button>
-                  </div>
-                  <p className="relative text-lg md:text-xl font-bold leading-snug text-white text-center px-1">
-                    &ldquo;{dailyQuote.texto}&rdquo;
-                  </p>
-                  <div className="relative text-[11px] font-medium text-zinc-400 text-center">
-                    — {cleanAuthor || tenantBrandName}
-                  </div>
-                </section>
-              );
-            })()}
-
-            {/* 2. Hero Principal — Entrenamiento de Hoy */}
-            {(() => {
-              const totalTodayEx = Math.max(0, activeExercises.length);
-              const heroFocusTitle =
-                String(
-                  activeDayPlan?.focusLabel ||
-                    (activeDayPlan?.fromMemberRoutines && effectiveMemberRoutine?.title) ||
-                    activeDayPlan?.dayLabel ||
-                    ''
-                ).trim() || 'Tu sesión de hoy';
-              const heroProgressText =
-                totalTodayEx > 0
-                  ? doneCount > 0
-                    ? `${doneCount}/${totalTodayEx} ejercicios completados`
-                    : `${totalTodayEx} ejercicios · Listo para empezar`
-                  : 'Listo para empezar';
-              const todayReadable = formatEditorialDateEs(todayISO) || todayISO;
-              return (
-                <section
-                  className={`rounded-3xl border p-4.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] relative overflow-hidden space-y-3 ${
-                    activeVipSkinTheme
-                      ? activeVipSkinTheme.cardClass
-                      : 'bg-[#0B0B0F]/90 border-white/10'
-                  }`}
-                >
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -top-12 -right-12 h-40 w-40 rounded-full opacity-20 blur-3xl"
-                    style={{
-                      background:
-                        'radial-gradient(circle at center, var(--brand-primary, #E10600) 0%, transparent 70%)',
-                    }}
-                  />
-                  <div className="relative space-y-1">
-                    <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400">
-                      ENTRENAMIENTO DE HOY · {todayReadable}
-                    </div>
-                    {isTodayRoutineHydrating ? (
-                      <div
-                        className="space-y-2 pt-1 animate-pulse"
-                        aria-busy="true"
-                        aria-label="Cargando entrenamiento de hoy"
-                      >
-                        <div className="h-7 w-52 max-w-[85%] rounded-lg bg-white/10" />
-                        <div className="h-3.5 w-36 rounded-lg bg-white/10" />
-                      </div>
-                    ) : (
-                      <>
-                        <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white leading-tight">
-                          {heroFocusTitle}
-                        </h1>
-                        <p className="text-xs font-medium text-zinc-400 inline-flex items-center gap-1.5">
-                          <Dumbbell className="h-3.5 w-3.5 text-[#EF4444] shrink-0" />
-                          <span>{heroProgressText}</span>
-                        </p>
-                      </>
-                    )}
-                  </div>
-
-                  {isTodayRoutineHydrating ? (
-                    <div
-                      aria-hidden="true"
-                      className="relative w-full h-11 rounded-full bg-white/10 animate-pulse"
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('rutinas');
-                        setRoutineSubTab('hoy');
-                      }}
-                      className="relative w-full rounded-full bg-white text-zinc-950 font-black py-3 text-sm tracking-tight active:scale-[0.98] transition-transform inline-flex items-center justify-center gap-2 hover:bg-zinc-200 shadow-[0_0_24px_rgba(255,255,255,0.16)] cursor-pointer"
-                    >
-                      <span>Mi entrenamiento</span>
-                      <ArrowRight className="h-4 w-4 shrink-0" />
-                    </button>
-                  )}
-                </section>
-              );
-            })()}
-
-            {/* Banner Día Cerrado + Racha Protegida + Entreno Externo Opcional */}
-            {todayClosedAnnouncement && (
-              <section
-                role="status"
-                className="rounded-3xl border border-amber-500/35 bg-gradient-to-br from-amber-950/45 via-[#0B0B0F] to-[#0B0B0F] p-4 space-y-2.5 shadow-[inset_0_1px_0_rgba(251,191,36,0.2)]"
-              >
-                <div className="flex items-start gap-2.5">
-                  <Lock className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="text-xs font-bold text-amber-200">
-                      Hoy {effectiveGymName || 'Black Horse'} permanece cerrado — Tu racha está protegida automáticamente
-                    </div>
-                    {todayClosedAnnouncement.title && (
-                      <div className="text-[11px] text-zinc-300">
-                        {todayClosedAnnouncement.title}
-                        {todayClosedAnnouncement.description
-                          ? ` · ${todayClosedAnnouncement.description}`
-                          : ''}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  {member?.routine?.completedDays?.[todayISO]?.status === 'external' ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#EF4444]/50 bg-[#EF4444]/15 px-3 py-1 text-[11px] font-semibold text-red-200">
-                      <Check className="h-3.5 w-3.5 text-[#EF4444]" /> Entreno por tu cuenta registrado hoy
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={isSavingExternalWorkout}
-                      onClick={handleLogExternalHomeWorkout}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3.5 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-amber-400/60 hover:text-white disabled:opacity-50 cursor-pointer transition"
-                    >
-                      <Dumbbell className="h-3.5 w-3.5 text-amber-400" />
-                      {isSavingExternalWorkout ? 'Guardando...' : 'Entrené por mi cuenta hoy'}
-                    </button>
-                  )}
-                  {externalWorkoutMsg && (
-                    <span className="text-[11px] font-semibold text-red-200">
-                      {externalWorkoutMsg}
-                    </span>
-                  )}
-                </div>
-              </section>
-            )}
-
-            {/* Tarjeta Compacta de Notificaciones Push */}
-            {pushUiState.checked && pushUiState.supported && !pushUiState.isSubscribed && (
-              <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-3.5 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-                {pushUiState.isIosSafariPrompt ? (
-                  <div className="flex items-start gap-2.5">
-                    <span className="h-8 w-8 rounded-full border border-[#EF4444]/35 bg-[#EF4444]/10 flex items-center justify-center shrink-0">
-                      <Share className="h-3.5 w-3.5 text-[#EF4444]" />
-                    </span>
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="text-xs font-bold uppercase tracking-wider text-white">
-                        Activa tus recordatorios en iPhone
-                      </div>
-                      <p className="text-[11px] text-zinc-400 leading-relaxed">
-                        1. Toca <strong className="text-white">Compartir ⬆️</strong> → 2. Elige{' '}
-                        <strong className="text-white">&lsquo;Agregar a inicio&rsquo;</strong> para activar alertas.
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="h-8 w-8 rounded-full border border-[#EF4444]/35 bg-[#EF4444]/10 flex items-center justify-center shrink-0">
-                          <Bell className="h-3.5 w-3.5 text-[#EF4444]" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-white truncate">
-                            Recordatorios de racha y vencimiento
-                          </div>
-                          <p className="text-[11px] text-zinc-400 truncate">
-                            Alertas antes de vencer o perder tu racha.
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isSubscribingPush}
-                        onClick={handleEnablePushNotifications}
-                        className="shrink-0 rounded-full bg-[#DC2626] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer transition"
-                      >
-                        {isSubscribingPush ? 'Activando...' : 'Activar'}
-                      </button>
-                    </div>
-                    {pushErrorMsg && (
-                      <div className="rounded-xl border border-red-500/50 bg-red-950/50 px-3 py-1.5 text-[11px] font-semibold text-red-200">
-                        {pushErrorMsg}
-                      </div>
-                    )}
-                    {pushSuccessMsg && (
-                      <div className="rounded-xl border border-[#DC2626]/40 bg-[#DC2626]/10 px-3 py-1.5 text-[11px] font-semibold text-red-200">
-                        {pushSuccessMsg}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </section>
-            )}
-
-            {/* 3. Bento Grid 2 Columnas: Aforo en Vivo + Membresía */}
+          <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
+            {/* 1. Centro de Mando (HUD de Estado Simétrico) */}
             {(() => {
               const expIso = String(member?.fechaVencimiento || '').slice(0, 10);
               const hasValidExp = /^\d{4}-\d{2}-\d{2}$/.test(expIso);
@@ -9060,6 +9053,16 @@ export default function MemberPortalPage({
                   : isExpired
                   ? -(member?.diasVencido ?? 1)
                   : Number(member?.diasRestantes ?? 0);
+
+              const membershipBadgeText =
+                resolvedDaysLeft < 0
+                  ? `MEMBRESÍA VENCIDA · HACE ${Math.abs(resolvedDaysLeft)}D`
+                  : resolvedDaysLeft === 0
+                  ? 'SOCIO ACTIVO · VENCE HOY'
+                  : resolvedDaysLeft === 1
+                  ? 'SOCIO ACTIVO · 1 DÍA RESTANTE'
+                  : `SOCIO ACTIVO · ${resolvedDaysLeft} DÍAS RESTANTES`;
+
               const shouldShowRenewCta =
                 isExpired ||
                 resolvedDaysLeft <= 7 ||
@@ -9068,101 +9071,124 @@ export default function MemberPortalPage({
                 Boolean(noticeError) ||
                 Boolean(noticeMessage);
 
-              const membershipNumberText =
-                resolvedDaysLeft < 0
-                  ? `Venció ${Math.abs(resolvedDaysLeft)}d`
-                  : resolvedDaysLeft === 0
-                  ? 'Vence hoy'
-                  : resolvedDaysLeft === 1
-                  ? '1 día'
-                  : `${resolvedDaysLeft} días`;
+              const globalStrengthTier = muscleRankOverview?.globalTier || EXERCISE_RANK_TIERS[0];
+              const totalTodayEx = Math.max(0, activeExercises.length);
+              const heroFocusTitle =
+                String(
+                  activeDayPlan?.focusLabel ||
+                    (activeDayPlan?.fromMemberRoutines && effectiveMemberRoutine?.title) ||
+                    activeDayPlan?.dayLabel ||
+                    ''
+                ).trim() || 'Tu entreno de hoy';
 
               return (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-3">
-                    {/* Bento Izquierdo: Aforo en Vivo */}
-                    <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-3.5 min-h-[7rem] flex flex-col justify-between gap-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-400 truncate">
-                          AFORO EN VIVO
-                        </span>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.05] border border-white/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-zinc-200 shrink-0">
+                <div className="space-y-4">
+                  <section
+                    className={`relative overflow-hidden rounded-3xl border p-5 space-y-4 text-center ${
+                      activeVipSkinTheme
+                        ? activeVipSkinTheme.cardClass
+                        : 'bg-[#0B0B0F]/95 border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    }`}
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-14 left-1/2 -translate-x-1/2 h-36 w-56 rounded-full opacity-25 blur-3xl"
+                      style={{
+                        background:
+                          'radial-gradient(circle at center, var(--brand-primary, #E10600) 0%, transparent 70%)',
+                      }}
+                    />
+
+                    {/* Arriba: Badge de estado centrado + subtítulo vivo */}
+                    <div className="relative flex flex-col items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center justify-center rounded-full border px-3.5 py-1 text-[10px] font-black uppercase tracking-[0.14em] ${
+                          isExpired
+                            ? 'border-red-500/50 bg-red-500/15 text-red-200'
+                            : isExpiring
+                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                            : 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                        }`}
+                      >
+                        {membershipBadgeText}
+                      </span>
+                      <div className="text-[11px] font-medium text-zinc-400 flex items-center justify-center gap-2">
+                        <span>{activeMemberPlanName}</span>
+                        <span className="text-zinc-600">·</span>
+                        <span className="inline-flex items-center gap-1 text-zinc-300 tabular-nums">
                           <span className="h-1.5 w-1.5 rounded-full bg-[#EF4444] animate-pulse" />
-                          LIVE
+                          {currentOccupancyCount}/{maxGymCapacity} en gym
                         </span>
                       </div>
+                    </div>
 
-                      <div className="text-2xl font-black tracking-tight text-white tabular-nums leading-none">
-                        {currentOccupancyCount}
-                        <span className="text-xs font-semibold text-zinc-500 ml-0.5">
-                          /{maxGymCapacity}
-                        </span>
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              occupancyPct >= 75
-                                ? 'bg-[#EF4444]'
-                                : occupancyPct >= 45
-                                ? 'bg-amber-400'
-                                : 'bg-white/80'
-                            }`}
-                            style={{ width: `${occupancyPct}%` }}
-                          />
+                    {/* Centro: 3 KPIs simétricos grid-cols-3 */}
+                    <div className="relative grid grid-cols-3 gap-2.5">
+                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3 min-h-[78px] flex flex-col items-center justify-center text-center">
+                        <div className="text-lg font-black text-white tabular-nums leading-none">
+                          🔥 {currentStreak}D
                         </div>
-                        <div className="text-[10px] text-zinc-400 tabular-nums truncate">
-                          {occupancyPct >= 75
-                            ? 'Concurrido'
-                            : occupancyPct >= 45
-                            ? 'Moderado'
-                            : 'Fluido'}{' '}
-                          · {occupancyPct}% cap.
+                        <div className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                          Racha
                         </div>
                       </div>
-                    </section>
 
-                    {/* Bento Derecho: Membresía */}
-                    <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-3.5 min-h-[7rem] flex flex-col justify-between gap-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-400 truncate">
-                          MEMBRESÍA
-                        </span>
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider border shrink-0 ${
-                            isExpired
-                              ? 'border-red-500/50 bg-red-500/15 text-red-300'
-                              : isExpiring
-                              ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
-                              : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                          }`}
+                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3 min-h-[78px] flex flex-col items-center justify-center text-center">
+                        <div className="text-lg font-black text-white tabular-nums leading-none">
+                          {diasEntrenados}
+                        </div>
+                        <div className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                          {diasEntrenados === 1 ? 'Entreno Mes' : 'Entrenos Mes'}
+                        </div>
+                      </div>
+
+                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3 min-h-[78px] flex flex-col items-center justify-center text-center">
+                        <div className="text-sm sm:text-base font-black text-amber-300 leading-tight truncate max-w-full">
+                          {globalStrengthTier?.name || 'Novato'}
+                        </div>
+                        <div className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                          Fuerza
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Resumen de hoy + CTA principal ancho completo */}
+                    <div className="relative space-y-2.5">
+                      {isTodayRoutineHydrating ? (
+                        <div
+                          aria-busy="true"
+                          aria-label="Cargando entrenamiento de hoy"
+                          className="space-y-2 animate-pulse"
                         >
-                          {isExpired ? 'VENCIDO' : isExpiring ? 'POR VENCER' : 'ACTIVO'}
-                        </span>
-                      </div>
-
-                      <div className="space-y-0.5 min-w-0">
-                        <div className="text-[11px] font-semibold text-zinc-300 truncate">
-                          {activeMemberPlanName}
+                          <div className="h-3.5 w-44 rounded-full bg-white/10 mx-auto" />
+                          <div className="h-12 w-full rounded-full bg-white/10" />
                         </div>
-                        <div className="text-2xl font-black tracking-tight text-white tabular-nums leading-none">
-                          {membershipNumberText}
-                        </div>
-                      </div>
+                      ) : (
+                        <>
+                          <div className="text-xs font-semibold text-zinc-300 truncate px-2">
+                            Hoy toca:{' '}
+                            <strong className="text-white font-black">{heroFocusTitle}</strong>
+                            {totalTodayEx > 0 ? ` · ${totalTodayEx} ejercicios` : ''}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('rutinas');
+                              setRoutineSubTab('entrenar');
+                            }}
+                            className="w-full rounded-full bg-white text-zinc-950 font-black py-3.5 px-4 text-sm tracking-tight active:scale-[0.98] transition-transform inline-flex items-center justify-center gap-2 hover:bg-zinc-200 shadow-[0_0_24px_rgba(255,255,255,0.16)] cursor-pointer"
+                          >
+                            <Play className="h-4 w-4 fill-zinc-950 shrink-0" />
+                            <span>Ir a mi entreno de hoy</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </section>
 
-                      <div className="text-[10px] text-zinc-400 truncate tabular-nums">
-                        Vence el{' '}
-                        <span className="font-semibold text-zinc-200">
-                          {hasValidExp ? formatReadableDateEs(expIso) : 'Sin fecha'}
-                        </span>
-                      </div>
-                    </section>
-                  </div>
-
-                  {/* Aviso de renovación: visible solo cuando falta <= 7 días, está vencido o ya hay un aviso */}
+                  {/* Aviso de renovación compacto (solo si vence pronto / vencido / aviso activo) */}
                   {shouldShowRenewCta && (
-                    <div className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-3.5 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                    <div className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-5 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                       <button
                         type="button"
                         disabled={hasPendingNotice}
@@ -9183,14 +9209,14 @@ export default function MemberPortalPage({
                       {noticeError && (
                         <div
                           role="alert"
-                          className="rounded-xl border border-red-500/50 bg-red-950/50 p-2.5 text-xs font-semibold text-red-200"
+                          className="rounded-xl border border-red-500/50 bg-red-950/50 p-2.5 text-xs font-semibold text-red-200 text-center"
                         >
                           {noticeError}
                         </div>
                       )}
 
                       {noticeMessage && (
-                        <div className="rounded-xl border border-[#DC2626]/40 bg-[#DC2626]/10 p-2.5 text-xs font-semibold text-red-100">
+                        <div className="rounded-xl border border-[#DC2626]/40 bg-[#DC2626]/10 p-2.5 text-xs font-semibold text-red-100 text-center">
                           {noticeMessage}
                         </div>
                       )}
@@ -9199,9 +9225,9 @@ export default function MemberPortalPage({
                         const pendingNotice = memberPendingNotices[0];
                         const isConfirmingCancel = confirmingCancelNoticeId === pendingNotice?.id;
                         return (
-                          <div className="rounded-2xl border border-white/10 border-dashed bg-white/[0.02] p-3 space-y-2">
+                          <div className="rounded-2xl border border-white/10 border-dashed bg-white/[0.02] p-3 space-y-2 text-center">
                             <div className="space-y-0.5">
-                              <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                              <div className="text-xs font-bold text-white inline-flex items-center justify-center gap-1.5">
                                 <Clock className="h-3.5 w-3.5 text-amber-400" /> Aviso pendiente en recepción
                               </div>
                               <div className="text-[11px] text-zinc-300">
@@ -9212,7 +9238,7 @@ export default function MemberPortalPage({
                             </div>
 
                             {isConfirmingCancel ? (
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+                              <div className="flex flex-wrap items-center justify-center gap-2 pt-1 border-t border-white/[0.06]">
                                 <span className="text-[11px] font-semibold text-zinc-300">
                                   ¿Cancelar este aviso?
                                 </span>
@@ -9253,7 +9279,7 @@ export default function MemberPortalPage({
                           onSubmit={handleSubmitNotice}
                           className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5 space-y-2.5"
                         >
-                          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-300">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-300 text-center">
                             Aviso de pago en recepción (sin cargo automático)
                           </div>
                           <div className="grid grid-cols-2 gap-2">
@@ -9314,18 +9340,18 @@ export default function MemberPortalPage({
                               </select>
                             </div>
                           </div>
-                          <div className="flex gap-2">
+                          <div className="grid grid-cols-2 gap-2">
                             <button
                               type="button"
                               onClick={() => setShowNoticeForm(false)}
-                              className="flex-1 rounded-full border border-white/12 bg-white/[0.04] py-2 text-xs font-semibold text-zinc-300 cursor-pointer"
+                              className="rounded-full border border-white/12 bg-white/[0.04] py-2 text-xs font-semibold text-zinc-300 cursor-pointer"
                             >
                               Cancelar
                             </button>
                             <button
                               type="submit"
                               disabled={isSendingNotice}
-                              className="flex-1 rounded-full bg-white text-zinc-950 py-2 text-xs font-bold hover:bg-zinc-200 cursor-pointer disabled:opacity-50"
+                              className="rounded-full bg-white text-zinc-950 py-2 text-xs font-bold hover:bg-zinc-200 cursor-pointer disabled:opacity-50"
                             >
                               {isSendingNotice ? 'Enviando...' : 'Enviar aviso'}
                             </button>
@@ -9338,76 +9364,114 @@ export default function MemberPortalPage({
               );
             })()}
 
-            {/* 4. Tarjeta Compacta de Racha */}
-            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-2.5 shadow-[inset_0_1px_0_rgba(239,68,68,0.2)]">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0 text-xs font-bold text-white">
-                  <Flame className="h-4 w-4 text-[#EF4444] fill-[#EF4444] shrink-0" />
-                  <span className="truncate tabular-nums">
-                    {currentStreak} {currentStreak === 1 ? 'día' : 'días'} · Rango {streakRank.title}
-                  </span>
+            {/* Pill/Banner único de Día Cerrado o Horario Especial (cero duplicados) */}
+            {todayClosedAnnouncement && (
+              <section
+                role="status"
+                className="rounded-3xl border border-amber-500/35 bg-gradient-to-br from-amber-950/45 via-[#0B0B0F] to-[#0B0B0F] p-5 text-center space-y-2.5 shadow-[inset_0_1px_0_rgba(251,191,36,0.2)]"
+              >
+                <div className="inline-flex items-center justify-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-200">
+                  <Lock className="h-3 w-3 text-amber-300" />
+                  <span>Horario Especial / Día Cerrado</span>
                 </div>
-                <span className="text-[11px] font-bold text-zinc-400 tabular-nums shrink-0">
-                  {streakProgressPct}%
-                </span>
-              </div>
+                <p className="text-xs font-bold text-amber-100 leading-relaxed">
+                  Hoy {effectiveGymName || 'Black Horse'} permanece cerrado — Tu racha está protegida automáticamente.
+                </p>
+                {todayClosedAnnouncement.title && (
+                  <p className="text-[11px] text-zinc-300">
+                    {todayClosedAnnouncement.title}
+                    {todayClosedAnnouncement.description
+                      ? ` · ${todayClosedAnnouncement.description}`
+                      : ''}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                  {member?.routine?.completedDays?.[todayISO]?.status === 'external' ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#EF4444]/50 bg-[#EF4444]/15 px-3.5 py-1 text-[11px] font-semibold text-red-200">
+                      <Check className="h-3.5 w-3.5 text-[#EF4444]" /> Entreno por tu cuenta registrado hoy
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isSavingExternalWorkout}
+                      onClick={handleLogExternalHomeWorkout}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-amber-400/60 hover:text-white disabled:opacity-50 cursor-pointer transition"
+                    >
+                      <Dumbbell className="h-3.5 w-3.5 text-amber-400" />
+                      {isSavingExternalWorkout ? 'Guardando...' : 'Entrené por mi cuenta hoy'}
+                    </button>
+                  )}
+                  {externalWorkoutMsg && (
+                    <span className="text-[11px] font-semibold text-red-200">
+                      {externalWorkoutMsg}
+                    </span>
+                  )}
+                </div>
+              </section>
+            )}
 
-              <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#EF4444] transition-all shadow-[0_0_8px_rgba(239,68,68,0.6)]"
-                  style={{ width: `${streakProgressPct}%` }}
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-0.5">
-                <div className="grid grid-cols-7 gap-1 flex-1 max-w-[230px]">
-                  {currentWeekStrip.map((day) => (
-                    <div key={day.dateISO} className="flex flex-col items-center gap-1">
-                      <span
-                        className={`text-[9px] font-bold ${
-                          day.isToday ? 'text-white' : 'text-zinc-500'
-                        }`}
-                      >
-                        {day.short}
-                      </span>
-                      <span
-                        title={
-                          day.attended
-                            ? `${day.dateISO}: Asistió`
-                            : day.isClosed
-                            ? `${day.dateISO}: Día cerrado / Protegido`
-                            : day.dateISO
-                        }
-                        className={`h-5 w-5 rounded-md border flex items-center justify-center ${
-                          day.attended
-                            ? 'border-[#EF4444]/70 bg-[#EF4444]/15 text-[#EF4444]'
-                            : day.isClosed
-                            ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
-                            : day.isToday
-                            ? 'border-white/30 border-dashed bg-white/[0.04] text-zinc-300'
-                            : 'border-white/[0.06] bg-white/[0.02] text-zinc-600'
-                        }`}
-                      >
-                        {day.attended ? (
-                          <Flame className="h-3 w-3 fill-[#EF4444] text-[#EF4444]" />
-                        ) : day.isClosed ? (
-                          <Shield className="h-2.5 w-2.5 text-amber-300" />
-                        ) : (
-                          <span className="h-1 w-1 rounded-full bg-current" />
-                        )}
-                      </span>
+            {/* Banner compacto de Notificaciones Push (si aún no está suscrito) */}
+            {pushUiState.checked && pushUiState.supported && !pushUiState.isSubscribed && (
+              <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-5 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                {pushUiState.isIosSafariPrompt ? (
+                  <div className="flex flex-col items-center text-center gap-2">
+                    <span className="h-9 w-9 rounded-full border border-[#EF4444]/35 bg-[#EF4444]/10 flex items-center justify-center">
+                      <Share className="h-4 w-4 text-[#EF4444]" />
+                    </span>
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-bold uppercase tracking-wider text-white">
+                        Activa tus recordatorios en iPhone
+                      </div>
+                      <p className="text-[11px] text-zinc-400 leading-relaxed">
+                        1. Toca <strong className="text-white">Compartir ⬆️</strong> → 2. Elige{' '}
+                        <strong className="text-white">&lsquo;Agregar a inicio&rsquo;</strong>.
+                      </p>
                     </div>
-                  ))}
-                </div>
-                <span className="text-[10px] text-zinc-400 text-right leading-tight max-w-[115px]">
-                  {streakRank.nextTitle
-                    ? `Faltan ${streakRank.daysToNext}d para ${streakRank.nextTitle}`
-                    : '¡Rango máximo!'}
-                </span>
-              </div>
-            </section>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 text-center">
+                    <div className="flex items-center justify-between gap-2.5 text-left">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="h-8 w-8 rounded-full border border-[#EF4444]/35 bg-[#EF4444]/10 flex items-center justify-center shrink-0">
+                          <Bell className="h-3.5 w-3.5 text-[#EF4444]" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">
+                            Recordatorios de racha y vencimiento
+                          </div>
+                          <p className="text-[11px] text-zinc-400 truncate">
+                            Alertas antes de vencer o perder tu racha.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isSubscribingPush}
+                        onClick={handleEnablePushNotifications}
+                        className="shrink-0 rounded-full bg-[#DC2626] px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer transition"
+                      >
+                        {isSubscribingPush ? 'Activando...' : 'Activar'}
+                      </button>
+                    </div>
+                    {pushErrorMsg && (
+                      <div className="rounded-xl border border-red-500/50 bg-red-950/50 px-3 py-1.5 text-[11px] font-semibold text-red-200">
+                        {pushErrorMsg}
+                      </div>
+                    )}
+                    {pushSuccessMsg && (
+                      <div className="rounded-xl border border-[#DC2626]/40 bg-[#DC2626]/10 px-3 py-1.5 text-[11px] font-semibold text-red-200">
+                        {pushSuccessMsg}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
 
-            {/* 5. Avisos y Eventos (Feed Vertical tipo Facebook/Instagram sin recorte) */}
+            {/* 2. Muro del Día integrado directo en Inicio */}
+            {renderWorkoutWallSection({ compactForInicio: true })}
+
+            {/* 3. Avisos y Eventos (Feed Vertical limpio sin recorte) */}
             {(() => {
               const closedId = todayClosedAnnouncement?.id
                 ? String(todayClosedAnnouncement.id)
@@ -9437,7 +9501,7 @@ export default function MemberPortalPage({
                         fecha: 'Lunes a Sábado',
                         titulo: 'Horario general de entrenamiento (06:00 – 22:00)',
                         detalle:
-                          'Consulta el aforo en vivo antes de salir para entrenar sin filas en máquinas.',
+                          'Consulta el aforo en vivo arriba antes de salir para entrenar sin filas en máquinas.',
                         images: [],
                         isFallback: true,
                       },
@@ -9446,18 +9510,18 @@ export default function MemberPortalPage({
               if (feedNotices.length === 0) return null;
 
               return (
-                <section className="space-y-3 pt-1">
+                <section className="space-y-3.5 pt-1">
                   <div className="flex items-center justify-between px-1">
-                    <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
+                    <h2 className="text-xs font-black uppercase tracking-[0.16em] text-zinc-200 flex items-center gap-1.5">
                       <Calendar className="h-3.5 w-3.5 text-[#EF4444]" />
                       <span>AVISOS Y EVENTOS</span>
                     </h2>
-                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] font-bold text-zinc-400 tabular-nums">
+                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-300 tabular-nums">
                       {feedNotices.length}
                     </span>
                   </div>
 
-                  <div className="space-y-3.5">
+                  <div className="space-y-4">
                     {feedNotices.map((noticeItem, nIdx) => {
                       const coverUrl = noticeItem?.images?.[0] || '';
                       const extraCount = Math.max(0, (noticeItem?.images?.length || 0) - 1);
@@ -9470,7 +9534,7 @@ export default function MemberPortalPage({
                       return (
                         <article
                           key={noticeItem?.id || `feed-notice-${nIdx}`}
-                          className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                          className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                         >
                           <button
                             type="button"
@@ -9479,34 +9543,33 @@ export default function MemberPortalPage({
                               setSelectedNoticeModal(noticeItem);
                               setSelectedNoticePhotoIdx(0);
                             }}
-                            className={`w-full text-left block transition ${
+                            className={`w-full block p-5 space-y-3.5 transition ${
                               noticeItem?.isFallback
                                 ? 'cursor-default'
                                 : 'hover:bg-white/[0.025] cursor-pointer'
                             }`}
                           >
-                            <div className="px-4 pt-4 pb-3 space-y-2">
-                              <div className="flex items-center justify-between gap-2">
-                                <span
-                                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                                    noticeItem?.day_status === 'closed'
-                                      ? 'bg-red-500/15 border-red-500/40 text-red-200'
-                                      : noticeItem?.day_status === 'special_hours'
-                                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-                                      : 'bg-white/[0.05] border-white/10 text-zinc-300'
-                                  }`}
-                                >
-                                  {noticeItem?.tipo || 'Aviso'}
-                                </span>
-                                <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
-                                  {noticeDateText}
-                                </span>
-                              </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                                  noticeItem?.day_status === 'closed'
+                                    ? 'bg-red-500/15 border-red-500/40 text-red-200'
+                                    : noticeItem?.day_status === 'special_hours'
+                                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                                    : 'bg-white/[0.05] border-white/10 text-zinc-300'
+                                }`}
+                              >
+                                {noticeItem?.tipo || 'Aviso'}
+                              </span>
+                              <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                                {noticeDateText}
+                              </span>
+                            </div>
 
+                            <div className="space-y-1.5 text-center">
                               <h3 className="text-base font-black text-white leading-snug">
                                 {noticeItem?.titulo}
                               </h3>
-
                               {noticeItem?.detalle && (
                                 <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed whitespace-pre-line">
                                   {noticeItem.detalle}
@@ -9515,20 +9578,18 @@ export default function MemberPortalPage({
                             </div>
 
                             {coverUrl && (
-                              <div className="px-3 pb-3">
-                                <div className="relative rounded-2xl overflow-hidden bg-black/70 border border-white/[0.06]">
-                                  <img
-                                    src={coverUrl}
-                                    alt={noticeItem.titulo}
-                                    loading="lazy"
-                                    className="w-full max-h-[420px] object-contain bg-black/70 rounded-2xl"
-                                  />
-                                  {extraCount > 0 && (
-                                    <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/80 border border-white/15 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-md">
-                                      +{extraCount} {extraCount === 1 ? 'foto' : 'fotos'}
-                                    </span>
-                                  )}
-                                </div>
+                              <div className="relative rounded-2xl overflow-hidden bg-black/60 border border-white/[0.06]">
+                                <img
+                                  src={coverUrl}
+                                  alt={noticeItem.titulo}
+                                  loading="lazy"
+                                  className="w-full max-h-[420px] object-contain bg-black/60 rounded-2xl"
+                                />
+                                {extraCount > 0 && (
+                                  <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/80 border border-white/15 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-md">
+                                    +{extraCount} {extraCount === 1 ? 'foto' : 'fotos'}
+                                  </span>
+                                )}
                               </div>
                             )}
                           </button>
@@ -13733,203 +13794,9 @@ export default function MemberPortalPage({
               </div>
             </div>
 
-            {communityTabMode === 'muro' ? (() => {
-              const currentGymId = member?.gym_id || gymId || 'black-horse';
-              const safeWallList = Array.isArray(workoutWallSessions) ? workoutWallSessions : [];
-              const todayPosts = safeWallList.filter(
-                (s) =>
-                  (!s?.gym_id || String(s.gym_id) === String(currentGymId) || currentGymId === 'default' && s.gym_id === 'default') &&
-                  getMexicoDateString(s?.completed_at) === todayISO
-              );
-              const displayPosts = todayPosts.length > 0 ? todayPosts : safeWallList;
-              const viewerId = String(member?.id || sessionMemberId || '');
-
-              return (
-              <section key="muro" className="space-y-3 animate-bh-tab">
-                <input
-                  id="bh-muro-photo-input"
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    if (file) handleDirectWorkoutPhotoSelect(file);
-                  }}
-                />
-                <div className="flex items-center justify-between gap-2 px-1">
-                  <div>
-                    <h2 className="text-base font-black text-white flex items-center gap-1.5">
-                      <Flame className="h-4 w-4 text-[#EF4444]" /> Muro Social Post-Entreno
-                    </h2>
-                    <p className="text-[11px] text-zinc-400">
-                      Fotos y rutinas completadas en {effectiveGymName || 'BLACK HORSE'} ·{' '}
-                      {formatEditorialDateEs(todayISO) || formatReadableDateEs(todayISO)}.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {displayPosts.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={isUploadingWorkoutPhoto}
-                        onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
-                        className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
-                      >
-                        <Camera className="h-3.5 w-3.5 text-[#EF4444]" />
-                        <span>{isUploadingWorkoutPhoto ? 'Subiendo...' : 'Subir'}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={loadWorkoutWall}
-                      disabled={isLoadingWorkoutWall}
-                      className="rounded-full border border-white/12 bg-white/[0.04] p-2 text-zinc-300 hover:text-white cursor-pointer"
-                      aria-label="Actualizar muro social"
-                    >
-                      <RefreshCw className={`h-4 w-4 ${isLoadingWorkoutWall ? 'animate-spin text-[#EF4444]' : ''}`} />
-                    </button>
-                  </div>
-                </div>
-
-                {workoutPhotoStatusMsg && (
-                  <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 text-center">
-                    {workoutPhotoStatusMsg}
-                  </div>
-                )}
-
-                {displayPosts.length === 0 ? (
-                  <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-6 text-center space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full bg-[#EF4444]/15 blur-2xl"
-                    />
-                    <div className="relative h-12 w-12 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center">
-                      <Camera className="h-6 w-6 text-zinc-300" />
-                    </div>
-                    <div className="relative space-y-1">
-                      <div className="text-sm font-black text-white">
-                        Aún no hay fotos publicadas hoy
-                      </div>
-                      <p className="text-xs text-zinc-400">
-                        Sé el primero en compartir tu entreno con la comunidad.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isUploadingWorkoutPhoto}
-                      onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
-                      className="relative inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-black text-zinc-950 hover:bg-zinc-200 active:scale-95 transition shadow-[0_0_20px_rgba(255,255,255,0.18)] cursor-pointer disabled:opacity-50"
-                    >
-                      <span>{isUploadingWorkoutPhoto ? 'Subiendo foto...' : '📸 Subir mi foto de hoy'}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {displayPosts.map((post) => {
-                      const postDate = getMexicoDateString(post.completed_at);
-                      const isTodayPost = postDate === todayISO;
-                      const postAuthor = (effectiveMembersList ?? []).find(
-                        (m) => String(m.id) === String(post.member_id)
-                      );
-                      const matchedLiveMember =
-                        (member && String(member.id) === String(post.member_id) ? member : null) ||
-                        postAuthor ||
-                        (Array.isArray(gymState?.members)
-                          ? gymState.members.find((m) => String(m?.id) === String(post.member_id))
-                          : null);
-                      const liveStreak = matchedLiveMember
-                        ? resolveCanonicalMemberStreak(matchedLiveMember, 0)
-                        : 0;
-                      const displayPostStreak = isTodayPost
-                        ? Math.max(Number(post.streak_after || 0), liveStreak)
-                        : Number(post.streak_after || 0);
-                      const fireActors = Array.isArray(post.fireActors) ? post.fireActors : [];
-                      const reactedByMe = fireActors.includes(viewerId);
-                      const fireTotal = Number(post.fireCount ?? fireActors.length) || 0;
-                      const timeLabel = post.completed_at
-                        ? new Intl.DateTimeFormat('es-MX', {
-                            timeZone: 'America/Mexico_City',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            hour12: true,
-                          }).format(new Date(post.completed_at))
-                        : '';
-
-                      return (
-                        <article
-                          key={post.id}
-                          className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                        >
-                          <div className="px-4 py-3 flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              {postAuthor?.fotoUrl || postAuthor?.photo_url ? (
-                                <SafeImage
-                                  src={postAuthor.fotoUrl || postAuthor.photo_url}
-                                  fallbackLabel={post.member_name}
-                                  className="h-9 w-9 rounded-full border border-white/15 object-cover shrink-0"
-                                />
-                              ) : (
-                                <div className="h-9 w-9 rounded-full border border-white/15 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
-                                  {String(post.member_name || 'AT').slice(0, 2).toUpperCase()}
-                                </div>
-                              )}
-                              <div className="min-w-0">
-                                <div className="text-xs font-black text-white truncate">
-                                  {post.member_name || `Atleta ${tenantBrandName}`}
-                                </div>
-                                <div className="text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                                  <span>
-                                    {isTodayPost
-                                      ? `Hoy · ${timeLabel}`
-                                      : `${formatReadableDateEs(postDate)} · ${timeLabel}`}
-                                  </span>
-                                  {post.day_label && (
-                                    <span>· {post.day_label}</span>
-                                  )}
-                                  <span>
-                                    · {Number(post.exercises_completed) || 0} ejercicios
-                                  </span>
-                                  {displayPostStreak > 0 && (
-                                    <span className="font-bold text-red-300">
-                                      · 🔥 {displayPostStreak}d
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleWorkoutWallFire(post)}
-                              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                                reactedByMe
-                                  ? 'border-[#DC2626] bg-[#DC2626] text-white shadow-sm'
-                                  : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:border-[#DC2626]'
-                              }`}
-                            >
-                              <Flame className={`h-3.5 w-3.5 ${reactedByMe ? 'text-amber-300' : 'text-orange-400'}`} />
-                              <span className="tabular-nums">{fireTotal}</span>
-                            </button>
-                          </div>
-
-                          {post.photo_url && (
-                            <div className="bg-black border-t border-white/[0.07]">
-                              <img
-                                src={post.photo_url}
-                                alt={`Entreno de ${post.member_name || 'Atleta'}`}
-                                loading="lazy"
-                                className="w-full max-h-96 object-cover"
-                              />
-                            </div>
-                          )}
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-              );
-            })() : (
+            {communityTabMode === 'muro' ? (
+              renderWorkoutWallSection({ compactForInicio: false })
+            ) : (
               <div key="ranking" className="space-y-4 animate-bh-tab">
             {/* Título Centrado Dorado Metálico */}
             <div className="flex justify-center pt-0.5">
