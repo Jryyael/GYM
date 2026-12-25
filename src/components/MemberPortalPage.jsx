@@ -143,6 +143,7 @@ import ExerciseAnimationStage from './ExerciseAnimationStage';
 import {
   WEEKLY_PLANS_CATALOG,
   buildWeeklyPlanApplicationPayload,
+  matchesExerciseQuery,
   normalizeExerciseText,
   resolveExerciseWithAliases,
 } from '../data/weeklyPlansCatalog';
@@ -2037,7 +2038,6 @@ export default function MemberPortalPage({
   useEffect(() => {
     setActiveExerciseIdx(0);
     setActiveSupersetPartIdx(0);
-    setShowAllPreviewExercises(false);
   }, [selectedDayKey]);
   const [isSavingExternalWorkout, setIsSavingExternalWorkout] = useState(false);
   const [externalWorkoutMsg, setExternalWorkoutMsg] = useState('');
@@ -2053,7 +2053,6 @@ export default function MemberPortalPage({
   const [templateMenuOpenId, setTemplateMenuOpenId] = useState(null);
   const [activeCustomTemplateId, setActiveCustomTemplateId] = useState('');
   const [selectedRankZone, setSelectedRankZone] = useState('Pecho');
-  const [showAllPreviewExercises, setShowAllPreviewExercises] = useState(false);
   const [planCooldownNotice, setPlanCooldownNotice] = useState('');
   const [customWeekSchedule, setCustomWeekSchedule] = useState({});
   const [useCustomWeek, setUseCustomWeek] = useState(false);
@@ -2066,6 +2065,7 @@ export default function MemberPortalPage({
   const [expandedWeeklyPlanId, setExpandedWeeklyPlanId] = useState(null);
   const [assignMenuTplId, setAssignMenuTplId] = useState(null);
   const [plantillasToastMsg, setPlantillasToastMsg] = useState('');
+  const [plantillasErrorMsg, setPlantillasErrorMsg] = useState('');
   const [todayOverrideWorkout, setTodayOverrideWorkout] = useState(null);
   const [todaySwapModalOpen, setTodaySwapModalOpen] = useState(false);
   const [pushUiState, setPushUiState] = useState({
@@ -5979,18 +5979,33 @@ export default function MemberPortalPage({
         savePortalSession({ ...portalSession, memberSnapshot: nextMember });
       }
     }
-    if (hasCloudPortal && member?.id) {
-      await saveMemberCustomTemplatesInCloud({
-        memberId: member.id,
-        gymId: member?.gym_id || gymId,
-        existingRoutine: nextBaseRoutine,
-        customTemplates: cleanTemplates,
-      });
+    setPlantillasErrorMsg('');
+    if (!hasCloudPortal || !member?.id) {
+      const localOnlyMsg = 'Guardado solo en este dispositivo. Sin conexión con la nube, reintenta.';
+      setPlantillasErrorMsg(localOnlyMsg);
+      setPlantillasToastMsg('');
+      return { ok: false, message: localOnlyMsg };
     }
+    const res = await saveMemberCustomTemplatesInCloud({
+      memberId: member.id,
+      gymId: member?.gym_id || gymId,
+      existingRoutine: nextBaseRoutine,
+      customTemplates: cleanTemplates,
+    });
+    if (!res?.ok) {
+      const failMsg =
+        res?.message && !/sin conexión/i.test(res.message)
+          ? `Guardado solo en este dispositivo. Error en la nube: ${res.message}`
+          : 'Guardado solo en este dispositivo. Sin conexión con la nube, reintenta.';
+      setPlantillasErrorMsg(failMsg);
+      setPlantillasToastMsg('');
+      return { ok: false, message: failMsg };
+    }
+    return { ok: true, message: res?.message || 'Plantillas guardadas en la nube ✓' };
   };
 
   const persistCustomTemplates = async (nextTemplates) => {
-    await persistRoutinePreferences({ nextTemplates });
+    return await persistRoutinePreferences({ nextTemplates });
   };
 
   const handleSaveTemplateModal = async () => {
@@ -6031,6 +6046,7 @@ export default function MemberPortalPage({
           ? customTemplates.map((t, idx) => (idx === existsIdx ? nextItem : t))
           : [nextItem, ...customTemplates];
       const assignDayKey = templateModalState.assignToWeekDayKey || '';
+      let saveRes;
       if (assignDayKey) {
         const nextSched = {
           ...(customWeekSchedule || {}),
@@ -6038,13 +6054,17 @@ export default function MemberPortalPage({
         };
         setActiveCustomTemplateId('');
         applyTodayOverrideWorkout(null);
-        await persistRoutinePreferences({
+        saveRes = await persistRoutinePreferences({
           nextTemplates: nextList,
           nextSchedule: nextSched,
           nextUseCustomWeek: true,
         });
       } else {
-        await persistCustomTemplates(nextList);
+        saveRes = await persistCustomTemplates(nextList);
+      }
+      if (saveRes?.ok) {
+        setPlantillasToastMsg(`✓ "${cleanName}" guardada en la nube`);
+        setTimeout(() => setPlantillasToastMsg(''), 3500);
       }
       setTemplateModalState(null);
     } finally {
@@ -6059,7 +6079,6 @@ export default function MemberPortalPage({
     setActiveCustomTemplateId('');
     setActiveExerciseIdx(0);
     setActiveSupersetPartIdx(0);
-    setShowAllPreviewExercises(true);
     applyTodayOverrideWorkout({
       kind: 'template',
       sourceId: tplTarget.templateId || tplTarget.id,
@@ -6093,15 +6112,17 @@ export default function MemberPortalPage({
       setActiveSupersetPartIdx(0);
       setEditingWeekDayKey(realTodayKey || 'lun');
       setWorkoutViewState('preview');
-      await persistRoutinePreferences({
+      const saveRes = await persistRoutinePreferences({
         nextTemplates,
         nextSchedule,
         nextUseCustomWeek: true,
       });
-      setPlantillasToastMsg(
-        `✓ Plan "${plan.title}" (${plan.daysPerWeek}d) aplicado a Mi Semana y activo en Entrenar`
-      );
-      setTimeout(() => setPlantillasToastMsg(''), 4500);
+      if (saveRes?.ok) {
+        setPlantillasToastMsg(
+          `✓ Plan "${plan.title}" (${plan.daysPerWeek}d) aplicado a Mi Semana y guardado en la nube`
+        );
+        setTimeout(() => setPlantillasToastMsg(''), 4500);
+      }
     } finally {
       setIsSavingTemplate(false);
     }
@@ -11320,21 +11341,23 @@ export default function MemberPortalPage({
                       ) || null
                     : null;
 
-                  const selectWeekOption = (val) => {
+                  const selectWeekOption = async (val) => {
                     const nextSched = {
                       ...(customWeekSchedule || {}),
                       [summaryDayMeta.key]: val,
                     };
                     setActiveCustomTemplateId('');
                     applyTodayOverrideWorkout(null);
-                    persistRoutinePreferences({
+                    const saveRes = await persistRoutinePreferences({
                       nextSchedule: nextSched,
                       nextUseCustomWeek: true,
                     });
-                    setPlantillasToastMsg(
-                      `✓ ${summaryDayMeta.label} actualizado y Mi Semana activa en Entrenar`
-                    );
-                    setTimeout(() => setPlantillasToastMsg(''), 3000);
+                    if (saveRes?.ok) {
+                      setPlantillasToastMsg(
+                        `✓ ${summaryDayMeta.label} actualizado y Mi Semana guardada en la nube`
+                      );
+                      setTimeout(() => setPlantillasToastMsg(''), 3000);
+                    }
                   };
 
                   const openCreateOrEditDayExercises = () => {
@@ -11808,6 +11831,15 @@ export default function MemberPortalPage({
                     </div>
                   </div>
 
+                  {plantillasErrorMsg && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2.5 text-xs font-bold text-amber-200 text-center animate-bh-pop"
+                    >
+                      ⚠️ {plantillasErrorMsg}
+                    </div>
+                  )}
+
                   {plantillasToastMsg && (
                     <div
                       role="status"
@@ -12118,6 +12150,7 @@ export default function MemberPortalPage({
                                       name: tpl.name || '',
                                       searchQuery: '',
                                       muscleFilter: 'Todos',
+                                      activeTab: 'selected',
                                       exercises: exList.map((e) => ({ ...e })),
                                     });
                                   }}
@@ -12142,23 +12175,25 @@ export default function MemberPortalPage({
                                         <button
                                           key={`assign-${tpl.id}-${wd.key}`}
                                           type="button"
-                                          onClick={() => {
+                                          onClick={async () => {
                                             const nextSched = {
                                               ...(customWeekSchedule || {}),
                                               [wd.key]: tpl.id,
                                             };
                                             setActiveCustomTemplateId('');
                                             applyTodayOverrideWorkout(null);
-                                            persistRoutinePreferences({
+                                            setEditingWeekDayKey(wd.key);
+                                            setAssignMenuTplId(null);
+                                            const saveRes = await persistRoutinePreferences({
                                               nextSchedule: nextSched,
                                               nextUseCustomWeek: true,
                                             });
-                                            setEditingWeekDayKey(wd.key);
-                                            setAssignMenuTplId(null);
-                                            setPlantillasToastMsg(
-                                              `✓ "${tpl.name}" asignada a ${wd.label} (Mi Semana activa)`
-                                            );
-                                            setTimeout(() => setPlantillasToastMsg(''), 3000);
+                                            if (saveRes?.ok) {
+                                              setPlantillasToastMsg(
+                                                `✓ "${tpl.name}" asignada a ${wd.label} en la nube`
+                                              );
+                                              setTimeout(() => setPlantillasToastMsg(''), 3000);
+                                            }
                                           }}
                                           className={`rounded-xl border py-1.5 text-[11px] font-bold bh-press cursor-pointer ${
                                             isDayAssigned
@@ -12270,7 +12305,7 @@ export default function MemberPortalPage({
                               <button
                                 type="button"
                                 disabled={isSavingTemplate}
-                                onClick={() => {
+                                onClick={async () => {
                                   const cloned = {
                                     id: `tpl-${Date.now()}`,
                                     sourceReadyId: readyTpl.id,
@@ -12281,11 +12316,13 @@ export default function MemberPortalPage({
                                       uid: `TPL-EX-${Date.now()}-${idx}`,
                                     })),
                                   };
-                                  persistCustomTemplates([cloned, ...customTemplates]);
-                                  setPlantillasToastMsg(
-                                    `✓ "${readyTpl.name}" guardada en Mis Rutinas`
-                                  );
-                                  setTimeout(() => setPlantillasToastMsg(''), 3000);
+                                  const saveRes = await persistCustomTemplates([cloned, ...customTemplates]);
+                                  if (saveRes?.ok) {
+                                    setPlantillasToastMsg(
+                                      `✓ "${readyTpl.name}" guardada en Mis Rutinas (nube)`
+                                    );
+                                    setTimeout(() => setPlantillasToastMsg(''), 3000);
+                                  }
                                 }}
                                 className={`rounded-xl border py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1 bh-press cursor-pointer ${
                                   alreadyCloned
@@ -18303,10 +18340,7 @@ export default function MemberPortalPage({
           } else if (fZone !== 'Todos' && mapMuscleToBodyZone(iMuscle, iName) !== fZone) {
             return false;
           }
-          if (!qNorm) return true;
-          return (
-            normalizeText(iName).includes(qNorm) || normalizeText(iMuscle).includes(qNorm)
-          );
+          return matchesExerciseQuery(item, templateModalState.searchQuery || '');
         });
 
         const sortedCatalog =

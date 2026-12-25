@@ -51,7 +51,7 @@ export const PRELOADED_102_EXERCISES = [
   ex('EX-010', 'Curl femoral unilateral en polea con tobillera', 'Femoral', 'Polea', 'Polea Baja + Tobillera', 'Aislamiento por pierna'),
 
   // === GLÚTEOS (10) ===
-  ex('EX-011', 'Hip Thrust con barra', 'Glúteos', 'Barra', 'Barra Olímpica + Banco', 'Pausa 1 seg arriba'),
+  ex('EX-011', 'Hip Thrust (Empuje de cadera) con barra', 'Glúteos', 'Barra', 'Barra Olímpica + Banco', 'Pausa 1 seg arriba'),
   ex('EX-012', 'Hip Thrust en máquina dedicada', 'Glúteos', 'Máquina', 'Máquina Hip Thrust', 'Empuje explosivo con talones'),
   ex('EX-013', 'Hip Thrust en máquina Smith', 'Glúteos', 'Smith', 'Máquina Smith + Banco', 'Retroversión pélvica arriba'),
   ex('EX-014', 'Patada de glúteo en polea baja', 'Glúteos', 'Polea', 'Polea Baja + Tobillera', 'Sin arquear lumbar'),
@@ -63,9 +63,9 @@ export const PRELOADED_102_EXERCISES = [
   ex('EX-020', 'Patada trasera en máquina de glúteo', 'Glúteos', 'Máquina', 'Máquina Glúteo Kickback', 'Extensión completa'),
 
   // === CUÁDRICEPS (12) ===
-  ex('EX-021', 'Sentadilla libre con barra', 'Cuádriceps', 'Barra', 'Rack Sentadilla + Barra', 'Profundidad paralela o mayor'),
+  ex('EX-021', 'Sentadilla con barra', 'Cuádriceps', 'Barra', 'Rack Sentadilla + Barra', 'Profundidad paralela o mayor'),
   ex('EX-022', 'Sentadilla frontal con barra', 'Cuádriceps', 'Barra', 'Rack Sentadilla + Barra', 'Codos altos y torso erguido'),
-  ex('EX-023', 'Prensa de pierna 45°', 'Cuádriceps', 'Máquina', 'Prensa 45°', 'No bloquear rodillas'),
+  ex('EX-023', 'Prensa de piernas 45°', 'Cuádriceps', 'Máquina', 'Prensa 45°', 'No bloquear rodillas'),
   ex('EX-024', 'Prensa horizontal en máquina', 'Cuádriceps', 'Máquina', 'Prensa Horizontal', 'Pies al ancho de hombros'),
   ex('EX-025', 'Sentadilla Hack en máquina', 'Cuádriceps', 'Máquina', 'Máquina Hack Squat', 'Pies bajos para cuádriceps'),
   ex('EX-026', 'Sentadilla Péndulo en máquina', 'Cuádriceps', 'Máquina', 'Máquina Péndulo', 'Máxima flexión de rodilla'),
@@ -77,28 +77,28 @@ export const PRELOADED_102_EXERCISES = [
   ex('EX-032', 'Sentadilla Sissy / Libre con peso corporal', 'Cuádriceps', 'Peso Corporal', 'Peso Corporal / Soporte Sissy', 'Estiramiento profundo'),
 
   // === PECHO (12) ===
-  ex('EX-033', 'Press plano con barra', 'Pecho', 'Barra', 'Banco Plano + Barra', 'Escápulas retraídas'),
+  ex('EX-033', 'Press de banca plano con barra', 'Pecho', 'Barra', 'Banco Plano + Barra', 'Escápulas retraídas'),
   ex('EX-034', 'Press inclinado con barra', 'Pecho', 'Barra', 'Banco Inclinado + Barra', 'Pecho superior'),
   ex('EX-035', 'Press inclinado con mancuernas', 'Pecho', 'Mancuernas', 'Mancuernas + Banco Inclinado', 'Rango amplio'),
   ex('EX-036', 'Press plano con mancuernas', 'Pecho', 'Mancuernas', 'Mancuernas + Banco Plano', 'Control en bajada'),
   ex('EX-037', 'Press inclinado en máquina Smith', 'Pecho', 'Smith', 'Máquina Smith + Banco', 'Trayectoria estable'),
   ex('EX-038', 'Press de pecho en máquina convergente', 'Pecho', 'Máquina', 'Chest Press Máquina', 'Empuje controlado'),
-  ex('EX-039', 'Press inclinado en máquina hammer', 'Pecho', 'Máquina', 'Hammer Inclinado', 'No despegar hombros'),
-  ex('EX-040', 'Aperturas en máquina Peck Deck', 'Pecho', 'Máquina', 'Peck Deck / Mariposa', 'Codos semiflexionados'),
-  ex('EX-041', 'Cruce de poleas altas (Cable Crossover)', 'Pecho', 'Polea', 'Doble Polea Alta', 'Pecho medio y bajo'),
+  ex('EX-039', 'Press inclinado en máquina (Hammer)', 'Pecho', 'Máquina', 'Hammer Inclinado', 'No despegar hombros'),
+  ex('EX-040', 'Aperturas en máquina (Peck Deck)', 'Pecho', 'Máquina', 'Peck Deck / Mariposa', 'Codos semiflexionados'),
+  ex('EX-041', 'Cruce de poleas altas', 'Pecho', 'Polea', 'Doble Polea Alta', 'Pecho medio y bajo'),
   ex('EX-042', 'Cruce de poleas bajas para pecho superior', 'Pecho', 'Polea', 'Doble Polea Baja', 'Trayectoria ascendente'),
   ex('EX-043', 'Aperturas inclinadas con mancuernas', 'Pecho', 'Mancuernas', 'Mancuernas + Banco Inclinado', 'Estiramiento pectoral'),
   ex('EX-044', 'Lagartijas / Flexiones de pecho', 'Pecho', 'Peso Corporal', 'Peso Corporal', 'Core firme de pies a hombros'),
 
   // === ESPALDA (12) ===
-  ex('EX-045', 'Jalón al pecho agarre prono ancho', 'Espalda', 'Polea', 'Polea Alta Dorsalera', 'Retracción escapular'),
+  ex('EX-045', 'Jalón al pecho (agarre ancho)', 'Espalda', 'Polea', 'Polea Alta Dorsalera', 'Retracción escapular'),
   ex('EX-046', 'Jalón al pecho agarre neutro estrecho', 'Espalda', 'Polea', 'Polea Alta + Triángulo', 'Codos pegados al torso'),
   ex('EX-047', 'Jalón supino en polea alta', 'Espalda', 'Polea', 'Polea Alta', 'Enfoque dorsal bajo'),
   ex('EX-048', 'Remo sentado en polea baja', 'Espalda', 'Polea', 'Polea Baja / Remo Gironda', 'Pecho erguido, aprieta 1 seg'),
   ex('EX-049', 'Pull-over en polea alta con cuerda/barra', 'Espalda', 'Polea', 'Polea Alta', 'Brazos semiextendidos'),
   ex('EX-050', 'Remo en máquina con apoyo al pecho', 'Espalda', 'Máquina', 'Máquina Remo Sentado', 'Tracción limpia sin impulso'),
   ex('EX-051', 'Jalón dorsal en máquina Hammer', 'Espalda', 'Máquina', 'Hammer Pulldown', 'Unilateral o bilateral'),
-  ex('EX-052', 'Remo con barra olímpica', 'Espalda', 'Barra', 'Barra Olímpica', 'Torso a 45° estable'),
+  ex('EX-052', 'Remo con barra', 'Espalda', 'Barra', 'Barra Olímpica', 'Torso a 45° estable'),
   ex('EX-053', 'Remo en máquina Smith', 'Espalda', 'Smith', 'Máquina Smith', 'Subida explosiva al abdomen'),
   ex('EX-054', 'Remo unilateral con mancuerna', 'Espalda', 'Mancuernas', 'Mancuernas + Banco', 'Estira dorsal abajo'),
   ex('EX-055', 'Dominadas pronas / asistidas', 'Espalda', 'Peso Corporal', 'Barra Dominadas / Asistida', 'Sube pecho hacia barra'),
@@ -106,7 +106,7 @@ export const PRELOADED_102_EXERCISES = [
 
   // === HOMBRO (11) ===
   ex('EX-057', 'Press militar con barra de pie', 'Hombro', 'Barra', 'Barra Olímpica', 'Glúteos y abdomen tensos'),
-  ex('EX-058', 'Press militar sentado con mancuernas', 'Hombro', 'Mancuernas', 'Mancuernas + Banco Respaldo', 'Sin arquear espalda'),
+  ex('EX-058', 'Press militar con mancuernas', 'Hombro', 'Mancuernas', 'Mancuernas + Banco Respaldo', 'Sin arquear espalda'),
   ex('EX-059', 'Press Arnold con mancuernas', 'Hombro', 'Mancuernas', 'Mancuernas + Banco', 'Rotación controlada'),
   ex('EX-060', 'Press de hombro en máquina Smith', 'Hombro', 'Smith', 'Máquina Smith + Banco', 'Bajada hasta barbilla'),
   ex('EX-061', 'Press de hombro en máquina guiada', 'Hombro', 'Máquina', 'Shoulder Press Máquina', 'Codos alineados al frente'),
@@ -154,7 +154,7 @@ export const PRELOADED_102_EXERCISES = [
   // === PANTORRILLA (7) ===
   ex('EX-096', 'Elevación de talones de pie en máquina', 'Pantorrilla', 'Máquina', 'Máquina Pantorrilla Pie', 'Pausa 2 seg abajo y arriba'),
   ex('EX-097', 'Elevación de talones sentado (Costurera)', 'Pantorrilla', 'Máquina', 'Costurera / Sóleo Máquina', 'Enfoque en sóleo'),
-  ex('EX-098', 'Pantorrilla en prensa de pierna 45°', 'Pantorrilla', 'Máquina', 'Prensa 45°', 'Rango completo de tobillo'),
+  ex('EX-098', 'Pantorrilla en prensa de piernas 45°', 'Pantorrilla', 'Máquina', 'Prensa 45°', 'Rango completo de tobillo'),
   ex('EX-099', 'Elevación de talones en máquina Smith sobre step', 'Pantorrilla', 'Smith', 'Máquina Smith + Step', 'Subida explosiva'),
   ex('EX-100', 'Elevación de talones con barra de pie', 'Pantorrilla', 'Barra', 'Barra Olímpica', 'Control arriba'),
   ex('EX-101', 'Elevación de talones unilateral con mancuerna', 'Pantorrilla', 'Mancuernas', 'Mancuernas + Step', 'Trabajo unilateral'),

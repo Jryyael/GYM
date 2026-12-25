@@ -15,7 +15,7 @@ export function normalizeExerciseText(value = '') {
  * para empatar plantillas con `public.gym_exercises` sin perder ejercicios.
  */
 export const EXERCISE_ALIAS_GROUPS = [
-  ['hip thrust', 'empuje de cadera', 'puente de gluteo', 'puente gluteo', 'hip thrust con barra', 'maquina hip thrust'],
+  ['hip thrust', 'empuje de cadera', 'puente de gluteo', 'puente gluteo', 'hip thrust empuje de cadera con barra', 'hip thrust con barra', 'maquina hip thrust'],
   ['hip thrust en maquina', 'hip thrust maquina', 'maquina hip thrust', 'booty builder'],
   ['peso muerto rumano', 'rdl', 'romanian deadlift', 'peso muerto piernas semirigidas', 'peso muerto piernas rigidas'],
   ['curl femoral acostado', 'femoral acostado', 'leg curl acostado', 'lying leg curl'],
@@ -24,27 +24,29 @@ export const EXERCISE_ALIAS_GROUPS = [
   ['patada de gluteo', 'patada trasera', 'glute kickback', 'patada en polea', 'kickback'],
   ['abduccion de cadera', 'abductor de cadera', 'abduccion en maquina', 'abductor', 'hip abduction'],
   ['zancada bulgara', 'sentadilla bulgara', 'bulgarian split squat', 'bulgara'],
-  ['sentadilla libre', 'sentadilla con barra', 'back squat', 'squat con barra'],
+  ['sentadilla con barra', 'sentadilla libre', 'sentadilla libre con barra', 'back squat', 'squat con barra'],
   ['sentadilla hack', 'hack squat', 'maquina hack'],
-  ['prensa de pierna', 'prensa 45', 'prensa de piernas', 'leg press', 'prensa horizontal'],
-  ['extension de cuadriceps', 'extension de pierna', 'leg extension', 'cuadriceps en maquina'],
+  ['prensa de piernas 45', 'prensa de pierna', 'prensa 45', 'prensa inclinada 45', 'prensa de piernas', 'leg press', 'prensa horizontal'],
+  ['extension de cuadriceps', 'extensiones de cuadriceps', 'extension de pierna', 'leg extension', 'cuadriceps en maquina'],
+  ['extensiones', 'extension'],
   ['desplantes', 'zancadas', 'lunges', 'desplantes caminando'],
   ['elevacion de talones de pie', 'pantorrilla de pie', 'gemelos de pie', 'standing calf raise'],
   ['elevacion de talones sentado', 'costurera', 'soleo en maquina', 'seated calf raise'],
   ['pantorrilla', 'gemelo', 'elevacion de talones', 'calf raise'],
-  ['press plano con barra', 'press de banca', 'press banca', 'bench press', 'barbell bench press'],
+  ['press de banca plano con barra', 'press de banca', 'press plano con barra', 'press banca', 'bench press', 'barbell bench press'],
   ['press inclinado con mancuernas', 'incline dumbbell press', 'press inclinado mancuerna'],
   ['press inclinado con barra', 'incline bench press', 'press inclinado smith'],
+  ['press inclinado en maquina hammer', 'press inclinado hammer', 'hammer inclinado'],
   ['press de pecho en maquina', 'chest press', 'press convergente', 'hammer pecho'],
-  ['aperturas en maquina', 'peck deck', 'pec deck', 'mariposa', 'chest fly'],
-  ['cruce de poleas', 'cable crossover', 'cruces en polea', 'poleas pecho'],
-  ['jalon al pecho', 'lat pulldown', 'jalon dorsal', 'polea al pecho', 'pulldown'],
+  ['aperturas en maquina peck deck', 'aperturas en maquina', 'peck deck', 'pec deck', 'mariposa', 'chest fly'],
+  ['cruce de poleas altas', 'cruce de poleas', 'cable crossover', 'cruces en polea', 'poleas pecho'],
+  ['jalon al pecho', 'jalon al pecho agarre ancho', 'jalon', 'lat pulldown', 'jalon dorsal', 'polea al pecho', 'pulldown'],
   ['dominadas', 'pull ups', 'pullups', 'barra dominadas', 'jalon asistido'],
   ['remo sentado en polea', 'remo gironda', 'remo en polea baja', 'seated cable row', 'cable row'],
-  ['remo con barra', 'barbell row', 'remo en barra t', 't bar row', 'remo inclinado con barra'],
+  ['remo con barra', 'remo con barra olimpica', 'barbell row', 'remo en barra t', 't bar row', 'remo inclinado con barra'],
   ['remo en maquina', 'remo con apoyo al pecho', 'chest supported row', 'machine row'],
   ['remo unilateral con mancuerna', 'remo con mancuerna', 'dumbbell row', 'serrucho'],
-  ['press militar', 'shoulder press', 'overhead press', 'press de hombro', 'press arnold'],
+  ['press militar', 'press militar con mancuernas', 'press militar sentado con mancuernas', 'shoulder press', 'overhead press', 'press de hombro', 'press arnold'],
   ['elevaciones laterales', 'vuelos laterales', 'lateral raise', 'lateral raises'],
   ['face pull', 'tiron a la cara', 'facepull'],
   ['pajaros inversos', 'peck deck inverso', 'deltoide posterior', 'reverse fly', 'rear delt'],
@@ -60,26 +62,95 @@ export const EXERCISE_ALIAS_GROUPS = [
   ['crunch abdominal', 'crunch en maquina', 'abdominales en maquina'],
   ['elevacion de piernas colgado', 'hanging leg raise', 'leg raises'],
   ['plancha abdominal', 'plancha isometrica', 'plank'],
+  ['pecho', 'pectoral'],
+  ['espalda', 'dorsal'],
+  ['cuadriceps', 'cuadricep'],
+  ['femoral', 'isquios', 'isquiotibiales'],
+  ['gluteo', 'gluteos'],
 ];
 
 const FALLBACK_EXERCISE_POOL = Array.isArray(PRELOADED_102_EXERCISES) ? PRELOADED_102_EXERCISES : [];
 
-function findAliasMatchesForText(normalizedTarget = '') {
+function findAliasMatchesForText(normalizedTarget = '', { excludeBroad = false } = {}) {
   if (!normalizedTarget) return [];
+  const BROAD_QUERY_ONLY_TERMS = new Set([
+    'pecho',
+    'pectoral',
+    'espalda',
+    'dorsal',
+    'gluteo',
+    'gluteos',
+    'cuadriceps',
+    'cuadricep',
+    'femoral',
+    'isquios',
+    'isquiotibiales',
+    'extensiones',
+    'extension',
+    'jalon',
+  ]);
   const related = new Set([normalizedTarget]);
   EXERCISE_ALIAS_GROUPS.forEach((group) => {
     const normGroup = group.map(normalizeExerciseText);
     const hitsGroup = normGroup.some(
       (alias) =>
-        normalizedTarget === alias ||
-        normalizedTarget.includes(alias) ||
-        alias.includes(normalizedTarget)
+        (!excludeBroad || !BROAD_QUERY_ONLY_TERMS.has(alias)) &&
+        (normalizedTarget === alias ||
+          (normalizedTarget.length >= 4 && normalizedTarget.includes(alias)) ||
+          (normalizedTarget.length >= 3 && alias.includes(normalizedTarget)))
     );
     if (hitsGroup) {
-      normGroup.forEach((alias) => related.add(alias));
+      normGroup.forEach((alias) => {
+        if (!excludeBroad || !BROAD_QUERY_ONLY_TERMS.has(alias)) {
+          related.add(alias);
+        }
+      });
     }
   });
   return Array.from(related);
+}
+
+/**
+ * Evalúa si un ejercicio coincide con la búsqueda del usuario comparando
+ * nombre, grupo muscular, equipo/máquina y cualquier alias/sinónimo en `EXERCISE_ALIAS_GROUPS`.
+ */
+export function matchesExerciseQuery(exercise, rawQuery = '') {
+  const q = normalizeExerciseText(rawQuery);
+  if (!q) return true;
+  if (!exercise) return false;
+
+  const exName = normalizeExerciseText(exercise.name || exercise.nombre || exercise.ejercicio || '');
+  const exMuscle = normalizeExerciseText(
+    exercise.muscle_group || exercise.zonaMuscular || exercise.grupoMuscular || ''
+  );
+  const exEquip = normalizeExerciseText(
+    `${exercise.equipment_type || ''} ${exercise.machine_name || ''}`
+  );
+  const hay = `${exName} ${exMuscle} ${exEquip}`.trim();
+  if (!hay) return false;
+
+  if (hay.includes(q)) return true;
+
+  const qWords = q.split(' ').filter((w) => w.length >= 2);
+  if (qWords.length > 1 && qWords.every((w) => hay.includes(w))) {
+    return true;
+  }
+
+  const queryTerms = findAliasMatchesForText(q);
+  for (const term of queryTerms) {
+    if (term && term.length >= 3 && hay.includes(term)) {
+      return true;
+    }
+  }
+
+  const itemTerms = findAliasMatchesForText(exName);
+  for (const term of itemTerms) {
+    if (term && term.includes(q)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function scoreCatalogMatch(catalogItem, spec, targetTerms = []) {
@@ -153,8 +224,8 @@ export function resolveExerciseWithAliases(spec, catalog = [], usedKeys = null, 
   const aliasList = Array.isArray(specObj.aliases) ? specObj.aliases : [];
   const targetTerms = Array.from(
     new Set([
-      ...findAliasMatchesForText(normalizeExerciseText(primaryName)),
-      ...aliasList.flatMap((a) => findAliasMatchesForText(normalizeExerciseText(a))),
+      ...findAliasMatchesForText(normalizeExerciseText(primaryName), { excludeBroad: true }),
+      ...aliasList.flatMap((a) => findAliasMatchesForText(normalizeExerciseText(a), { excludeBroad: true })),
     ])
   );
 
@@ -241,7 +312,7 @@ export const WEEKLY_PLANS_CATALOG = [
       lun: {
         name: 'Glúteo y Femoral Fuerza',
         exercises: [
-          exSpec('Hip Thrust con barra', 'Glúteos', 4, '8–10 reps', 105),
+          exSpec('Hip Thrust (Empuje de cadera) con barra', 'Glúteos', 4, '8–10 reps', 105),
           exSpec('Peso muerto rumano con barra', 'Femoral', 4, '8–10 reps', 105),
           exSpec('Curl femoral acostado en máquina', 'Femoral', 3, '12 reps', 75),
           exSpec('Patada de glúteo en polea baja', 'Glúteos', 3, '12–15 reps', 60),
@@ -252,9 +323,9 @@ export const WEEKLY_PLANS_CATALOG = [
       mar: {
         name: 'Tren Superior Estilizado',
         exercises: [
-          exSpec('Jalón al pecho agarre prono ancho', 'Espalda', 4, '10–12 reps', 75),
+          exSpec('Jalón al pecho (agarre ancho)', 'Espalda', 4, '10–12 reps', 75),
           exSpec('Remo en máquina con apoyo al pecho', 'Espalda', 3, '10–12 reps', 75),
-          exSpec('Press militar sentado con mancuernas', 'Hombro', 3, '10–12 reps', 75),
+          exSpec('Press militar con mancuernas', 'Hombro', 3, '10–12 reps', 75),
           exSpec('Elevaciones laterales con mancuernas', 'Hombro', 4, '12–15 reps', 60),
           exSpec('Extensión de tríceps en polea alta con cuerda', 'Tríceps', 3, '12–15 reps', 60),
         ],
@@ -263,8 +334,8 @@ export const WEEKLY_PLANS_CATALOG = [
       jue: {
         name: 'Cuádriceps y Glúteo',
         exercises: [
-          exSpec('Sentadilla libre con barra', 'Cuádriceps', 4, '8–10 reps', 105),
-          exSpec('Prensa de pierna 45°', 'Cuádriceps', 4, '10–12 reps', 90),
+          exSpec('Sentadilla con barra', 'Cuádriceps', 4, '8–10 reps', 105),
+          exSpec('Prensa de piernas 45°', 'Cuádriceps', 4, '10–12 reps', 90),
           exSpec('Zancada búlgara enfocada a glúteo', 'Glúteos', 3, '10–12 reps', 75),
           exSpec('Extensión de cuádriceps en máquina', 'Cuádriceps', 3, '12–15 reps', 60),
           exSpec('Pull Through en polea baja con cuerda', 'Glúteos', 3, '12–15 reps', 60),
@@ -320,7 +391,7 @@ export const WEEKLY_PLANS_CATALOG = [
         name: 'Cuádriceps y Pantorrilla',
         exercises: [
           exSpec('Sentadilla Hack en máquina', 'Cuádriceps', 4, '10 reps', 90),
-          exSpec('Prensa de pierna 45°', 'Cuádriceps', 4, '12 reps', 90),
+          exSpec('Prensa de piernas 45°', 'Cuádriceps', 4, '12 reps', 90),
           exSpec('Desplantes caminando con mancuernas', 'Cuádriceps', 3, '12 c/pierna', 75),
           exSpec('Extensión de cuádriceps en máquina', 'Cuádriceps', 3, '15 reps', 60),
           exSpec('Elevación de talones sentado (Costurera)', 'Pantorrilla', 4, '15 reps', 60),
@@ -330,7 +401,7 @@ export const WEEKLY_PLANS_CATALOG = [
         name: 'Pecho, Tríceps y Abdomen',
         exercises: [
           exSpec('Press inclinado con mancuernas', 'Pecho', 3, '10–12 reps', 75),
-          exSpec('Aperturas en máquina Peck Deck', 'Pecho', 3, '12–15 reps', 60),
+          exSpec('Aperturas en máquina (Peck Deck)', 'Pecho', 3, '12–15 reps', 60),
           exSpec('Press de hombro en máquina guiada', 'Hombro', 3, '12 reps', 75),
           exSpec('Extensión de tríceps en polea alta con cuerda', 'Tríceps', 3, '12–15 reps', 60),
           exSpec('Elevación de piernas colgado en barra', 'Abdomen', 3, '12–15 reps', 45),
@@ -340,7 +411,7 @@ export const WEEKLY_PLANS_CATALOG = [
       vie: {
         name: 'Femoral y Glúteo Estético',
         exercises: [
-          exSpec('Hip Thrust con barra', 'Glúteos', 4, '10 reps', 90),
+          exSpec('Hip Thrust (Empuje de cadera) con barra', 'Glúteos', 4, '10 reps', 90),
           exSpec('Curl femoral sentado en máquina', 'Femoral', 4, '12 reps', 75),
           exSpec('Patada trasera en máquina de glúteo', 'Glúteos', 4, '12–15 reps', 60),
           exSpec('Abducción lateral en polea baja', 'Glúteos', 3, '15 reps', 60),
@@ -367,7 +438,7 @@ export const WEEKLY_PLANS_CATALOG = [
         exercises: [
           exSpec('Prensa horizontal en máquina', 'Cuádriceps', 3, '12 reps', 75),
           exSpec('Press de pecho en máquina convergente', 'Pecho', 3, '10–12 reps', 75),
-          exSpec('Jalón al pecho agarre prono ancho', 'Espalda', 3, '10–12 reps', 75),
+          exSpec('Jalón al pecho (agarre ancho)', 'Espalda', 3, '10–12 reps', 75),
           exSpec('Curl femoral sentado en máquina', 'Femoral', 3, '12 reps', 60),
           exSpec('Press de hombro en máquina guiada', 'Hombro', 3, '12 reps', 60),
           exSpec('Plancha abdominal isométrica', 'Abdomen', 3, '30–40 seg', 45),
@@ -380,7 +451,7 @@ export const WEEKLY_PLANS_CATALOG = [
           exSpec('Hip Thrust en máquina dedicada', 'Glúteos', 3, '12 reps', 75),
           exSpec('Sentadilla Goblet con mancuerna', 'Cuádriceps', 3, '12 reps', 75),
           exSpec('Remo en máquina con apoyo al pecho', 'Espalda', 3, '12 reps', 75),
-          exSpec('Aperturas en máquina Peck Deck', 'Pecho', 3, '12–15 reps', 60),
+          exSpec('Aperturas en máquina (Peck Deck)', 'Pecho', 3, '12–15 reps', 60),
           exSpec('Elevaciones laterales con mancuernas', 'Hombro', 3, '12–15 reps', 60),
           exSpec('Curl de bíceps en máquina predicador', 'Bíceps', 3, '12 reps', 60),
         ],
@@ -389,7 +460,7 @@ export const WEEKLY_PLANS_CATALOG = [
       vie: {
         name: 'Full Body C (Balance Total)',
         exercises: [
-          exSpec('Prensa de pierna 45°', 'Cuádriceps', 3, '12 reps', 75),
+          exSpec('Prensa de piernas 45°', 'Cuádriceps', 3, '12 reps', 75),
           exSpec('Peso muerto rumano con mancuernas', 'Femoral', 3, '12 reps', 75),
           exSpec('Press inclinado con mancuernas', 'Pecho', 3, '10–12 reps', 75),
           exSpec('Remo sentado en polea baja', 'Espalda', 3, '12 reps', 75),
@@ -414,9 +485,9 @@ export const WEEKLY_PLANS_CATALOG = [
       lun: {
         name: 'Torso A (Fuerza)',
         exercises: [
-          exSpec('Press plano con barra', 'Pecho', 4, '6–8 reps', 105),
-          exSpec('Remo con barra olímpica', 'Espalda', 4, '8–10 reps', 90),
-          exSpec('Press militar sentado con mancuernas', 'Hombro', 3, '8–10 reps', 90),
+          exSpec('Press de banca plano con barra', 'Pecho', 4, '6–8 reps', 105),
+          exSpec('Remo con barra', 'Espalda', 4, '8–10 reps', 90),
+          exSpec('Press militar con mancuernas', 'Hombro', 3, '8–10 reps', 90),
           exSpec('Jalón al pecho agarre neutro estrecho', 'Espalda', 3, '10–12 reps', 75),
           exSpec('Curl de bíceps con barra recta/Z', 'Bíceps', 3, '10–12 reps', 60),
           exSpec('Fondos en paralelas o banco', 'Tríceps', 3, '10–12 reps', 60),
@@ -425,9 +496,9 @@ export const WEEKLY_PLANS_CATALOG = [
       mar: {
         name: 'Pierna A (Cuádriceps y Femoral)',
         exercises: [
-          exSpec('Sentadilla libre con barra', 'Cuádriceps', 4, '6–8 reps', 120),
+          exSpec('Sentadilla con barra', 'Cuádriceps', 4, '6–8 reps', 120),
           exSpec('Peso muerto rumano con barra', 'Femoral', 4, '8–10 reps', 105),
-          exSpec('Prensa de pierna 45°', 'Cuádriceps', 3, '10–12 reps', 90),
+          exSpec('Prensa de piernas 45°', 'Cuádriceps', 3, '10–12 reps', 90),
           exSpec('Curl femoral acostado en máquina', 'Femoral', 3, '12 reps', 75),
           exSpec('Elevación de talones de pie en máquina', 'Pantorrilla', 4, '12–15 reps', 60),
           exSpec('Crunch en polea alta de rodillas', 'Abdomen', 3, '15 reps', 45),
@@ -438,8 +509,8 @@ export const WEEKLY_PLANS_CATALOG = [
         name: 'Torso B (Hipertrofia)',
         exercises: [
           exSpec('Press inclinado con mancuernas', 'Pecho', 4, '8–12 reps', 90),
-          exSpec('Jalón al pecho agarre prono ancho', 'Espalda', 4, '10–12 reps', 75),
-          exSpec('Cruce de poleas altas (Cable Crossover)', 'Pecho', 3, '12–15 reps', 60),
+          exSpec('Jalón al pecho (agarre ancho)', 'Espalda', 4, '10–12 reps', 75),
+          exSpec('Cruce de poleas altas', 'Pecho', 3, '12–15 reps', 60),
           exSpec('Remo en máquina con apoyo al pecho', 'Espalda', 3, '10–12 reps', 75),
           exSpec('Elevaciones laterales en polea baja unilateral', 'Hombro', 4, '12–15 reps', 60),
           exSpec('Extensión de tríceps en polea alta con cuerda', 'Tríceps', 3, '12–15 reps', 60),
@@ -448,7 +519,7 @@ export const WEEKLY_PLANS_CATALOG = [
       vie: {
         name: 'Pierna B (Glúteo y Posterior)',
         exercises: [
-          exSpec('Hip Thrust con barra', 'Glúteos', 4, '8–10 reps', 105),
+          exSpec('Hip Thrust (Empuje de cadera) con barra', 'Glúteos', 4, '8–10 reps', 105),
           exSpec('Sentadilla Hack en máquina', 'Cuádriceps', 4, '10 reps', 90),
           exSpec('Curl femoral sentado en máquina', 'Femoral', 3, '12 reps', 75),
           exSpec('Extensión de cuádriceps en máquina', 'Cuádriceps', 3, '12–15 reps', 60),
@@ -474,8 +545,8 @@ export const WEEKLY_PLANS_CATALOG = [
         name: 'Pecho y Tríceps Enfoque',
         exercises: [
           exSpec('Press inclinado con mancuernas', 'Pecho', 4, '8–10 reps', 90),
-          exSpec('Press plano con barra', 'Pecho', 4, '8–10 reps', 90),
-          exSpec('Aperturas en máquina Peck Deck', 'Pecho', 3, '12–15 reps', 60),
+          exSpec('Press de banca plano con barra', 'Pecho', 4, '8–10 reps', 90),
+          exSpec('Aperturas en máquina (Peck Deck)', 'Pecho', 3, '12–15 reps', 60),
           exSpec('Cruce de poleas bajas para pecho superior', 'Pecho', 3, '12–15 reps', 60),
           exSpec('Press francés acostado con barra Z', 'Tríceps', 3, '10–12 reps', 75),
           exSpec('Extensión de tríceps en polea alta con cuerda', 'Tríceps', 3, '12–15 reps', 60),
@@ -496,9 +567,9 @@ export const WEEKLY_PLANS_CATALOG = [
       jue: {
         name: 'Pierna Completa Sólida',
         exercises: [
-          exSpec('Sentadilla libre con barra', 'Cuádriceps', 4, '8–10 reps', 105),
+          exSpec('Sentadilla con barra', 'Cuádriceps', 4, '8–10 reps', 105),
           exSpec('Peso muerto rumano con barra', 'Femoral', 4, '8–10 reps', 90),
-          exSpec('Prensa de pierna 45°', 'Cuádriceps', 3, '10–12 reps', 90),
+          exSpec('Prensa de piernas 45°', 'Cuádriceps', 3, '10–12 reps', 90),
           exSpec('Extensión de cuádriceps en máquina', 'Cuádriceps', 3, '12–15 reps', 60),
           exSpec('Curl femoral acostado en máquina', 'Femoral', 3, '12 reps', 60),
           exSpec('Elevación de talones de pie en máquina', 'Pantorrilla', 4, '15 reps', 60),
@@ -532,19 +603,19 @@ export const WEEKLY_PLANS_CATALOG = [
       lun: {
         name: 'Empuje (Pecho, Hombro y Tríceps)',
         exercises: [
-          exSpec('Press plano con barra', 'Pecho', 4, '6–8 reps', 105),
+          exSpec('Press de banca plano con barra', 'Pecho', 4, '6–8 reps', 105),
           exSpec('Press inclinado con mancuernas', 'Pecho', 4, '8–10 reps', 90),
           exSpec('Press de hombro en máquina guiada', 'Hombro', 3, '10 reps', 75),
           exSpec('Elevaciones laterales con mancuernas', 'Hombro', 4, '12–15 reps', 60),
-          exSpec('Aperturas en máquina Peck Deck', 'Pecho', 3, '12–15 reps', 60),
+          exSpec('Aperturas en máquina (Peck Deck)', 'Pecho', 3, '12–15 reps', 60),
           exSpec('Jalón de tríceps en polea alta barra V/recta', 'Tríceps', 3, '12 reps', 60),
         ],
       },
       mar: {
         name: 'Tracción (Espalda y Bíceps)',
         exercises: [
-          exSpec('Jalón al pecho agarre prono ancho', 'Espalda', 4, '8–12 reps', 90),
-          exSpec('Remo con barra olímpica', 'Espalda', 4, '8–10 reps', 90),
+          exSpec('Jalón al pecho (agarre ancho)', 'Espalda', 4, '8–12 reps', 90),
+          exSpec('Remo con barra', 'Espalda', 4, '8–10 reps', 90),
           exSpec('Remo sentado en polea baja', 'Espalda', 3, '10–12 reps', 75),
           exSpec('Face Pull en polea alta con cuerda', 'Hombro', 3, '15 reps', 60),
           exSpec('Curl de bíceps con barra recta/Z', 'Bíceps', 3, '10–12 reps', 60),
@@ -554,9 +625,9 @@ export const WEEKLY_PLANS_CATALOG = [
       mie: {
         name: 'Pierna Completa',
         exercises: [
-          exSpec('Sentadilla libre con barra', 'Cuádriceps', 4, '8 reps', 120),
+          exSpec('Sentadilla con barra', 'Cuádriceps', 4, '8 reps', 120),
           exSpec('Peso muerto rumano con barra', 'Femoral', 4, '8–10 reps', 105),
-          exSpec('Prensa de pierna 45°', 'Cuádriceps', 3, '10–12 reps', 90),
+          exSpec('Prensa de piernas 45°', 'Cuádriceps', 3, '10–12 reps', 90),
           exSpec('Extensión de cuádriceps en máquina', 'Cuádriceps', 3, '12–15 reps', 60),
           exSpec('Curl femoral sentado en máquina', 'Femoral', 3, '12 reps', 60),
           exSpec('Elevación de talones de pie en máquina', 'Pantorrilla', 4, '15 reps', 60),
@@ -566,10 +637,10 @@ export const WEEKLY_PLANS_CATALOG = [
       vie: {
         name: 'Torso Hipertrofia',
         exercises: [
-          exSpec('Press inclinado en máquina hammer', 'Pecho', 4, '10–12 reps', 75),
+          exSpec('Press inclinado en máquina (Hammer)', 'Pecho', 4, '10–12 reps', 75),
           exSpec('Remo en máquina con apoyo al pecho', 'Espalda', 4, '10–12 reps', 75),
           exSpec('Elevaciones laterales en máquina', 'Hombro', 4, '12–15 reps', 60),
-          exSpec('Cruce de poleas altas (Cable Crossover)', 'Pecho', 3, '12–15 reps', 60),
+          exSpec('Cruce de poleas altas', 'Pecho', 3, '12–15 reps', 60),
           exSpec('Curl inclinado con mancuernas 45°', 'Bíceps', 3, '12 reps', 60),
           exSpec('Extensión tras nuca en polea con cuerda', 'Tríceps', 3, '12 reps', 60),
         ],
@@ -577,7 +648,7 @@ export const WEEKLY_PLANS_CATALOG = [
       sab: {
         name: 'Pierna Posterior y Glúteo',
         exercises: [
-          exSpec('Hip Thrust con barra', 'Glúteos', 4, '8–12 reps', 90),
+          exSpec('Hip Thrust (Empuje de cadera) con barra', 'Glúteos', 4, '8–12 reps', 90),
           exSpec('Sentadilla Hack en máquina', 'Cuádriceps', 3, '10–12 reps', 90),
           exSpec('Curl femoral acostado en máquina', 'Femoral', 4, '12 reps', 75),
           exSpec('Zancada búlgara enfocada a glúteo', 'Glúteos', 3, '10–12 reps', 75),
@@ -601,7 +672,7 @@ export const WEEKLY_PLANS_CATALOG = [
       lun: {
         name: 'Empuje A (Fuerza)',
         exercises: [
-          exSpec('Press plano con barra', 'Pecho', 4, '6–8 reps', 105),
+          exSpec('Press de banca plano con barra', 'Pecho', 4, '6–8 reps', 105),
           exSpec('Press militar con barra de pie', 'Hombro', 4, '8 reps', 90),
           exSpec('Press inclinado con mancuernas', 'Pecho', 3, '8–10 reps', 90),
           exSpec('Elevaciones laterales con mancuernas', 'Hombro', 4, '12–15 reps', 60),
@@ -613,7 +684,7 @@ export const WEEKLY_PLANS_CATALOG = [
         name: 'Tracción A (Fuerza Dorsal)',
         exercises: [
           exSpec('Dominadas pronas / asistidas', 'Espalda', 4, '8–10 reps', 90),
-          exSpec('Remo con barra olímpica', 'Espalda', 4, '8–10 reps', 90),
+          exSpec('Remo con barra', 'Espalda', 4, '8–10 reps', 90),
           exSpec('Jalón al pecho agarre neutro estrecho', 'Espalda', 3, '10–12 reps', 75),
           exSpec('Face Pull en polea alta con cuerda', 'Hombro', 3, '15 reps', 60),
           exSpec('Curl de bíceps con barra recta/Z', 'Bíceps', 4, '8–10 reps', 60),
@@ -623,8 +694,8 @@ export const WEEKLY_PLANS_CATALOG = [
       mie: {
         name: 'Pierna A (Cuádriceps Enfoque)',
         exercises: [
-          exSpec('Sentadilla libre con barra', 'Cuádriceps', 4, '6–8 reps', 120),
-          exSpec('Prensa de pierna 45°', 'Cuádriceps', 4, '10–12 reps', 90),
+          exSpec('Sentadilla con barra', 'Cuádriceps', 4, '6–8 reps', 120),
+          exSpec('Prensa de piernas 45°', 'Cuádriceps', 4, '10–12 reps', 90),
           exSpec('Extensión de cuádriceps en máquina', 'Cuádriceps', 4, '12–15 reps', 60),
           exSpec('Curl femoral sentado en máquina', 'Femoral', 3, '12 reps', 75),
           exSpec('Elevación de talones de pie en máquina', 'Pantorrilla', 4, '15 reps', 60),
@@ -636,7 +707,7 @@ export const WEEKLY_PLANS_CATALOG = [
         exercises: [
           exSpec('Press inclinado en máquina Smith', 'Pecho', 4, '8–12 reps', 90),
           exSpec('Press de pecho en máquina convergente', 'Pecho', 3, '10–12 reps', 75),
-          exSpec('Aperturas en máquina Peck Deck', 'Pecho', 3, '12–15 reps', 60),
+          exSpec('Aperturas en máquina (Peck Deck)', 'Pecho', 3, '12–15 reps', 60),
           exSpec('Elevaciones laterales en polea baja unilateral', 'Hombro', 4, '15 reps', 60),
           exSpec('Press francés acostado con barra Z', 'Tríceps', 3, '10–12 reps', 60),
           exSpec('Copa de tríceps a dos manos con mancuerna', 'Tríceps', 3, '12 reps', 60),
@@ -656,7 +727,7 @@ export const WEEKLY_PLANS_CATALOG = [
       sab: {
         name: 'Pierna B (Femoral y Glúteo)',
         exercises: [
-          exSpec('Hip Thrust con barra', 'Glúteos', 4, '8–10 reps', 105),
+          exSpec('Hip Thrust (Empuje de cadera) con barra', 'Glúteos', 4, '8–10 reps', 105),
           exSpec('Peso muerto rumano con barra', 'Femoral', 4, '8–10 reps', 105),
           exSpec('Sentadilla Péndulo en máquina', 'Cuádriceps', 3, '10–12 reps', 90),
           exSpec('Curl femoral acostado en máquina', 'Femoral', 3, '12 reps', 75),
@@ -690,7 +761,7 @@ export const WEEKLY_PLANS_CATALOG = [
       mar: {
         name: 'Express Pierna y Glúteo',
         exercises: [
-          exSpec('Prensa de pierna 45°', 'Cuádriceps', 3, '10–12 reps', 75),
+          exSpec('Prensa de piernas 45°', 'Cuádriceps', 3, '10–12 reps', 75),
           exSpec('Hip Thrust en máquina dedicada', 'Glúteos', 3, '10–12 reps', 75),
           exSpec('Extensión de cuádriceps en máquina', 'Cuádriceps', 3, '12–15 reps', 60),
           exSpec('Curl femoral sentado en máquina', 'Femoral', 3, '12 reps', 60),
@@ -701,7 +772,7 @@ export const WEEKLY_PLANS_CATALOG = [
       jue: {
         name: 'Express Espalda y Bíceps',
         exercises: [
-          exSpec('Jalón al pecho agarre prono ancho', 'Espalda', 3, '10–12 reps', 60),
+          exSpec('Jalón al pecho (agarre ancho)', 'Espalda', 3, '10–12 reps', 60),
           exSpec('Remo en máquina con apoyo al pecho', 'Espalda', 3, '10–12 reps', 60),
           exSpec('Face Pull en polea alta con cuerda', 'Hombro', 3, '15 reps', 45),
           exSpec('Curl de bíceps en máquina predicador', 'Bíceps', 3, '12 reps', 45),
