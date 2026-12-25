@@ -6433,9 +6433,7 @@ export default function MemberPortalPage({
     activeWorkoutContext && !isFocusWorkoutMode
   );
   const routineBottomPadClass = isFocusWorkoutMode
-    ? restTimerEndTs !== null && activeTimerState?.mode !== 'warmup'
-      ? 'pb-40'
-      : 'pb-24'
+    ? 'pb-36'
     : isFloatingWorkoutBarVisible
     ? 'pb-48'
     : 'pb-32';
@@ -8358,9 +8356,9 @@ export default function MemberPortalPage({
       {isFocusWorkoutMode ? (
         <header
           style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
-          className="sticky top-0 z-30 bg-[#050507]/80 backdrop-blur-2xl border-b border-white/[0.06]"
+          className="sticky top-0 z-30 bg-[#050507]/85 backdrop-blur-2xl border-b border-white/[0.08] px-4 py-3"
         >
-          <div className="max-w-md mx-auto px-4 pb-3 flex items-center justify-between gap-2">
+          <div className="max-w-md mx-auto flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => setWorkoutViewState('preview')}
@@ -8371,7 +8369,7 @@ export default function MemberPortalPage({
             </button>
 
             <div className="min-w-0 flex-1 text-center px-1">
-              <div className="text-xs font-black tracking-tight text-white truncate">
+              <div className="bh-kicker text-zinc-400 truncate">
                 {String(
                   activeDayPlan?.focusLabel ||
                     activeWorkoutContext?.title ||
@@ -8379,11 +8377,10 @@ export default function MemberPortalPage({
                     'Entreno'
                 ).trim()}
               </div>
-              <div className="mt-0.5 inline-flex items-center justify-center gap-1 font-mono text-[11px] font-black text-[#EF4444] bh-tabular">
-                <span>
-                  ⏱ {String(Math.floor(sessionElapsedSecs / 60)).padStart(2, '0')}:
-                  {String(sessionElapsedSecs % 60).padStart(2, '0')}
-                </span>
+              <div className="mt-0.5 font-mono text-lg font-black text-white bh-tabular leading-none">
+                {String(Math.floor(sessionElapsedSecs / 3600)).padStart(2, '0')}:
+                {String(Math.floor((sessionElapsedSecs % 3600) / 60)).padStart(2, '0')}:
+                {String(sessionElapsedSecs % 60).padStart(2, '0')}
               </div>
             </div>
 
@@ -8392,7 +8389,7 @@ export default function MemberPortalPage({
               onClick={() => setShowAllExercisesList((prev) => !prev)}
               className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold bh-press cursor-pointer ${
                 showAllExercisesList
-                  ? 'border-white bg-white text-black font-black'
+                  ? 'bh-cta-skin text-white font-black border-white/25'
                   : 'border-white/12 bg-white/[0.06] text-zinc-100 hover:bg-white/[0.12]'
               }`}
             >
@@ -9225,7 +9222,7 @@ export default function MemberPortalPage({
                   ? 'progreso'
                   : 'entrenar';
               return (
-                <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-white/[0.04] backdrop-blur-xl border border-white/[0.08]">
+                <div className="bh-glass rounded-2xl p-1 grid grid-cols-4 gap-1">
                   {[
                     { id: 'entrenar', label: 'Entrenar' },
                     { id: 'plantillas', label: 'Plantillas' },
@@ -9240,7 +9237,7 @@ export default function MemberPortalPage({
                         onClick={() => setRoutineSubTab(st.id)}
                         className={`rounded-xl py-2 px-1 text-xs transition-all duration-200 bh-press cursor-pointer truncate ${
                           active
-                            ? 'bg-white text-black font-bold shadow-[0_4px_16px_rgba(255,255,255,0.18)]'
+                            ? 'bh-cta-skin text-white font-bold shadow-md'
                             : 'text-zinc-400 hover:text-white font-semibold'
                         }`}
                       >
@@ -9262,7 +9259,7 @@ export default function MemberPortalPage({
               >
                 {/* Tira limpia de 7 días Lun–Dom en grid-cols-7 */}
                 {!isFocusWorkoutMode && (
-                  <div className="grid grid-cols-7 gap-1 px-0.5">
+                  <div className="grid grid-cols-7 gap-1.5 px-0.5">
                     {useCustomWeek
                       ? CUSTOM_WEEK_DAYS.map((wd) => {
                           const active =
@@ -9282,9 +9279,9 @@ export default function MemberPortalPage({
                                 userPickedDayRef.current = true;
                                 setSelectedDayKey(wd.key);
                               }}
-                              className={`relative min-w-0 rounded-2xl py-2 px-1 text-center text-[11px] bh-press cursor-pointer whitespace-nowrap ${
+                              className={`relative min-w-0 rounded-2xl py-2.5 px-1 text-center text-[11px] bh-press cursor-pointer whitespace-nowrap ${
                                 active
-                                  ? 'bg-white text-black font-bold shadow-[0_0_20px_rgba(255,255,255,0.28)]'
+                                  ? 'bh-glass-accent text-white font-black'
                                   : 'bg-white/[0.03] border border-white/[0.06] text-zinc-400 hover:text-white hover:bg-white/[0.07] font-semibold'
                               }`}
                             >
@@ -9292,7 +9289,7 @@ export default function MemberPortalPage({
                               {hasAssigned && !active && (
                                 <span
                                   aria-hidden="true"
-                                  className="absolute bottom-1 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#EF4444] shadow-[0_0_8px_#EF4444]"
+                                  className="absolute bottom-1 left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full bg-[var(--bh-accent)] shadow-[0_0_8px_var(--bh-accent)]"
                                 />
                               )}
                             </button>
@@ -9321,9 +9318,9 @@ export default function MemberPortalPage({
                                 userPickedDayRef.current = true;
                                 setSelectedDayKey(d.dayKey);
                               }}
-                              className={`relative min-w-0 rounded-2xl py-2 px-1 text-center text-[11px] bh-press cursor-pointer whitespace-nowrap ${
+                              className={`relative min-w-0 rounded-2xl py-2.5 px-1 text-center text-[11px] bh-press cursor-pointer whitespace-nowrap ${
                                 active
-                                  ? 'bg-white text-black font-bold shadow-[0_0_20px_rgba(255,255,255,0.28)]'
+                                  ? 'bh-glass-accent text-white font-black'
                                   : 'bg-white/[0.03] border border-white/[0.06] text-zinc-400 hover:text-white hover:bg-white/[0.07] font-semibold'
                               }`}
                             >
@@ -9331,7 +9328,7 @@ export default function MemberPortalPage({
                               {hasDayWork && !active && (
                                 <span
                                   aria-hidden="true"
-                                  className="absolute bottom-1 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-[#EF4444] shadow-[0_0_8px_#EF4444]"
+                                  className="absolute bottom-1 left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full bg-[var(--bh-accent)] shadow-[0_0_8px_var(--bh-accent)]"
                                 />
                               )}
                             </button>
@@ -9372,7 +9369,7 @@ export default function MemberPortalPage({
 
                     return (
                       <div className="space-y-2">
-                        <div className="rounded-full border border-white/10 bg-[#0B0B0F]/95 px-3.5 py-2 flex items-center justify-between gap-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                        <div className="bh-glass rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2">
                           <button
                             type="button"
                             onClick={() => setWarmupExpandedInFocus((prev) => !prev)}
@@ -9390,10 +9387,10 @@ export default function MemberPortalPage({
                             <button
                               type="button"
                               onClick={stopRestTimer}
-                              className={`shrink-0 rounded-full border px-3 py-1 font-mono text-[11px] font-black transition cursor-pointer ${
+                              className={`shrink-0 rounded-full border px-3 py-1 font-mono text-[11px] font-black bh-tabular bh-press cursor-pointer ${
                                 wOvertime
                                   ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
-                                  : 'border-red-500/50 bg-[#DC2626]/20 text-red-200'
+                                  : 'bh-cta-skin text-white border-white/25'
                               }`}
                             >
                               {wOvertime ? `✓ +${wMm}:${wSs} · Parar` : `⏱ ${wMm}:${wSs} · Parar`}
@@ -9402,7 +9399,7 @@ export default function MemberPortalPage({
                             <button
                               type="button"
                               onClick={() => startRestTimer(180, 'warmup', 'Calentamiento')}
-                              className="shrink-0 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] px-3 py-1 text-[11px] font-bold text-white transition active:scale-95 cursor-pointer"
+                              className="shrink-0 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] px-3 py-1 text-[11px] font-bold text-white bh-press cursor-pointer"
                             >
                               Iniciar 3:00
                             </button>
@@ -9612,10 +9609,12 @@ export default function MemberPortalPage({
                   {prCelebrationMsg && (
                     <div
                       role="status"
-                      className="rounded-xl border border-amber-400/70 bg-gradient-to-r from-amber-950/80 via-amber-900/40 to-zinc-900 px-3 py-2.5 text-xs font-black text-amber-200 flex items-center justify-center gap-2 shadow-sm animate-bh-pop"
+                      className="fixed top-16 inset-x-0 z-40 px-4 pointer-events-none animate-bh-pop"
                     >
-                      <Trophy className="h-4 w-4 text-amber-300 shrink-0" />
-                      <span>{prCelebrationMsg}</span>
+                      <div className="max-w-md mx-auto bh-glass-gold rounded-2xl px-4 py-2.5 text-xs font-bold text-amber-200 shadow-lg flex items-center justify-center gap-2">
+                        <Trophy className="h-4 w-4 text-amber-300 shrink-0" />
+                        <span>{prCelebrationMsg}</span>
+                      </div>
                     </div>
                   )}
 
@@ -9727,15 +9726,18 @@ export default function MemberPortalPage({
 
                     return (
                       <div className="space-y-4">
-                        {/* Tarjeta Hero del día V3.0 (.bh-glass rounded-[28px] p-5) */}
+                        {/* Tarjeta Hero del día V3.5 (.bh-glass rounded-[28px] p-5 space-y-4) */}
                         <section className="relative overflow-hidden bh-glass rounded-[28px] p-5 text-center space-y-4">
                           <div
                             aria-hidden="true"
-                            className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-36 w-60 rounded-full bg-[#EF4444]/20 blur-3xl bh-pulse-glow"
+                            className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-36 w-60 rounded-full bg-[rgba(var(--bh-accent-rgb),0.2)] blur-3xl bh-pulse-glow"
                           />
 
-                          <div className="relative space-y-2.5">
-                            <div className="flex flex-col items-center gap-1.5">
+                          <div className="relative space-y-2">
+                            <div className="flex flex-col items-center gap-1">
+                              <span className="bh-kicker text-zinc-400">
+                                {planTitleDisplay}
+                              </span>
                               {activeDayPlan?.isTodayOverride ? (
                                 <button
                                   type="button"
@@ -9761,7 +9763,7 @@ export default function MemberPortalPage({
                                   <span
                                     aria-hidden="true"
                                     className={`h-1.5 w-1.5 rounded-full ${
-                                      useCustomWeek ? 'bg-sky-400' : 'bg-red-500'
+                                      useCustomWeek ? 'bg-sky-400' : 'bg-[var(--bh-accent)]'
                                     }`}
                                   />
                                   <span>
@@ -9773,24 +9775,16 @@ export default function MemberPortalPage({
                               )}
                             </div>
 
-                            <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white leading-tight">
+                            <h2 className="text-xl font-black tracking-tight text-white leading-tight">
                               {heroTitle}
                             </h2>
 
-                            <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-semibold">
+                            <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs font-semibold text-zinc-300">
                               {activeExercises.length > 0 ? (
-                                <>
-                                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-200 bh-tabular">
-                                    {activeExercises.length}{' '}
-                                    {activeExercises.length === 1 ? 'ejercicio' : 'ejercicios'}
-                                  </span>
-                                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-300 bh-tabular">
-                                    ~{estMins} min
-                                  </span>
-                                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-400 truncate max-w-[180px]">
-                                    {planTitleDisplay}
-                                  </span>
-                                </>
+                                <span className="bh-tabular text-zinc-300">
+                                  {activeExercises.length}{' '}
+                                  {activeExercises.length === 1 ? 'ejercicio' : 'ejercicios'} · ~{estMins} min · {totalSetsSum} series
+                                </span>
                               ) : (
                                 <div className="flex flex-col items-center gap-2">
                                   <span className="text-xs text-zinc-400">
@@ -9843,7 +9837,7 @@ export default function MemberPortalPage({
                                     <span
                                       className={`h-1.5 w-1.5 rounded-full ${
                                         dIdx === 0
-                                          ? 'bg-[#EF4444]'
+                                          ? 'bg-[var(--bh-accent-bright)]'
                                           : dIdx === 1
                                           ? 'bg-orange-400'
                                           : dIdx === 2
@@ -9866,13 +9860,17 @@ export default function MemberPortalPage({
                               <button
                                 type="button"
                                 onClick={() => handleRequestStartWorkout(currentStartTarget)}
-                                className="relative w-full rounded-2xl bg-white text-black hover:bg-zinc-200 py-3.5 px-5 text-sm font-bold tracking-tight bh-press shadow-[0_0_25px_rgba(255,255,255,0.18)] inline-flex items-center justify-center gap-2 cursor-pointer"
+                                className="bh-cta-skin bh-press relative w-full rounded-2xl py-3.5 px-5 text-sm font-black tracking-wide text-white overflow-hidden inline-flex items-center justify-center gap-2 cursor-pointer"
                               >
-                                <Play className="h-4 w-4 fill-current shrink-0" />
-                                <span>
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-white/25 to-transparent bh-sheen"
+                                />
+                                <Play className="relative h-4 w-4 fill-white shrink-0" />
+                                <span className="relative uppercase">
                                   {isSameActiveSession
-                                    ? 'Reanudar entrenamiento'
-                                    : 'Iniciar entrenamiento'}
+                                    ? 'REANUDAR ENTRENO'
+                                    : 'INICIAR ENTRENO'}
                                 </span>
                               </button>
                             )}
@@ -10108,7 +10106,7 @@ export default function MemberPortalPage({
                                 return (
                                   <div
                                     key={ex?.uid || `prev-ex-${idx}`}
-                                    className="bh-glass rounded-2xl px-3.5 py-3 flex items-center justify-between gap-2.5"
+                                    className="bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5"
                                   >
                                     <button
                                       type="button"
@@ -10119,10 +10117,8 @@ export default function MemberPortalPage({
                                       className="min-w-0 flex-1 flex items-center gap-3 text-left bh-press cursor-pointer"
                                     >
                                       <span
-                                        className={`h-7 w-7 rounded-xl border font-mono text-[11px] font-black flex items-center justify-center shrink-0 bh-tabular ${
-                                          done
-                                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                                            : 'border-white/10 bg-white/[0.04] text-zinc-400'
+                                        className={`bh-tabular text-xs font-bold shrink-0 w-6 text-center ${
+                                          done ? 'text-emerald-400' : 'text-zinc-500'
                                         }`}
                                       >
                                         {done ? '✓' : numBadge}
@@ -10132,20 +10128,25 @@ export default function MemberPortalPage({
                                           {exName}
                                         </div>
                                         <div className="text-[11px] font-mono text-zinc-400 truncate bh-tabular">
-                                          {sets} × {reps}
+                                          {reps}
                                         </div>
                                       </div>
                                     </button>
-                                    {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
-                                      <button
-                                        type="button"
-                                        aria-label={`Reemplazar ${exName}`}
-                                        onClick={() => handleSwapExercise(ex, idx)}
-                                        className="h-8 w-8 rounded-full border border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30 flex items-center justify-center shrink-0 bh-press cursor-pointer"
-                                      >
-                                        <ArrowLeftRight className="h-3.5 w-3.5" />
-                                      </button>
-                                    )}
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-semibold text-zinc-200 bh-tabular">
+                                        {sets} series
+                                      </span>
+                                      {!activeCustomTemplate && !activeDayPlan?.isCustomTemplate && (
+                                        <button
+                                          type="button"
+                                          aria-label={`Reemplazar ${exName}`}
+                                          onClick={() => handleSwapExercise(ex, idx)}
+                                          className="h-8 w-8 rounded-full border border-white/10 bg-white/[0.05] text-zinc-300 hover:text-white hover:border-white/30 flex items-center justify-center shrink-0 bh-press cursor-pointer"
+                                        >
+                                          <ArrowLeftRight className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
                                   </div>
                                 );
                               })}
@@ -10187,7 +10188,7 @@ export default function MemberPortalPage({
                         className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden"
                       >
                         <div
-                          className="h-full rounded-full bg-[var(--brand-primary,#DC2626)] transition-all duration-300"
+                          className="h-full rounded-full bg-[var(--bh-accent)] transition-all duration-300"
                           style={{
                             width: `${Math.min(
                               100,
@@ -10494,17 +10495,17 @@ export default function MemberPortalPage({
                                         aria-label={cName}
                                         className={`relative shrink-0 h-10 min-w-[42px] px-2.5 rounded-2xl border flex items-center justify-center gap-1 bh-press cursor-pointer ${
                                           cSelected
-                                            ? 'border-white bg-white text-black font-black shadow-[0_0_18px_rgba(255,255,255,0.28)]'
+                                            ? 'bh-cta-skin text-white font-black border-white/25'
                                             : cDone
-                                            ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                                            : 'border-white/[0.09] bg-white/[0.04] text-zinc-300 hover:border-white/25'
+                                            ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300'
+                                            : 'bh-glass text-zinc-400 hover:text-white'
                                         }`}
                                       >
                                         <span className="text-xs font-mono font-black leading-none bh-tabular">
                                           {cIdx + 1}
                                         </span>
                                         {cDone && (
-                                          <Check className="h-3 w-3 stroke-[3] text-emerald-400" />
+                                          <Check className="h-3 w-3 stroke-[3] text-emerald-300" />
                                         )}
                                       </button>
                                     );
@@ -10515,12 +10516,14 @@ export default function MemberPortalPage({
 
                             {/* C. Contenedor del ejercicio (.bh-glass rounded-[28px] p-4 space-y-4) */}
                             <div className="bh-glass rounded-[28px] p-4 space-y-4">
-                              <ExerciseAnimationStage
-                                exercise={ex}
-                                animationUrl={stageAnimationUrl}
-                                muscleGroup={canonicalMuscle}
-                                accentColor={portalTheme?.brandPrimary || '#38BDF8'}
-                              />
+                              <div className="rounded-2xl overflow-hidden">
+                                <ExerciseAnimationStage
+                                  exercise={ex}
+                                  animationUrl={stageAnimationUrl}
+                                  muscleGroup={canonicalMuscle}
+                                  accentColor={portalTheme?.brandPrimary || '#38BDF8'}
+                                />
+                              </div>
 
                               <div className="space-y-2.5 text-center">
                                 {isMultiPartSuperset && (
@@ -10607,17 +10610,17 @@ export default function MemberPortalPage({
                                         note: showCoachNote ? rawNote : '',
                                       });
                                     }}
-                                    className="h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/[0.05] px-2 text-[11px] font-semibold text-zinc-100 hover:bg-white/[0.1] bh-press cursor-pointer"
+                                    className="bh-glass bh-press rounded-xl py-2.5 px-2 text-xs font-semibold text-zinc-100 hover:text-white whitespace-nowrap inline-flex items-center justify-center gap-1.5 cursor-pointer"
                                   >
-                                    <Play className="h-3 w-3 text-[#DC2626] shrink-0 fill-current" />
+                                    <Play className="h-3.5 w-3.5 text-[var(--bh-accent-bright)] shrink-0 fill-current" />
                                     <span>Tutorial</span>
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => handleSwapExercise(ex, safeIdx)}
-                                    className="h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/[0.05] px-2 text-[11px] font-semibold text-zinc-100 hover:bg-white/[0.1] bh-press cursor-pointer"
+                                    className="bh-glass bh-press rounded-xl py-2.5 px-2 text-xs font-semibold text-zinc-100 hover:text-white whitespace-nowrap inline-flex items-center justify-center gap-1.5 cursor-pointer"
                                   >
-                                    <ArrowLeftRight className="h-3 w-3 text-zinc-300 shrink-0" />
+                                    <ArrowLeftRight className="h-3.5 w-3.5 text-zinc-300 shrink-0" />
                                     <span>Reemplazar</span>
                                   </button>
                                   <button
@@ -10625,17 +10628,17 @@ export default function MemberPortalPage({
                                     onClick={() => {
                                       startRestTimer(recommendedRestSecs, 'rest', 'Descanso');
                                     }}
-                                    className="h-9 whitespace-nowrap inline-flex items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/[0.05] px-2 text-[11px] font-semibold text-zinc-100 hover:bg-white/[0.1] bh-press cursor-pointer"
+                                    className="bh-glass bh-press rounded-xl py-2.5 px-2 text-xs font-semibold text-zinc-100 hover:text-white whitespace-nowrap inline-flex items-center justify-center gap-1.5 cursor-pointer"
                                   >
-                                    <Timer className="h-3 w-3 text-sky-400 shrink-0" />
-                                    <span className="bh-tabular">Descanso {restLabel}</span>
+                                    <Timer className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                                    <span className="bh-tabular">Descanso</span>
                                   </button>
                                 </div>
                               </div>
 
-                              {/* D. Tabla de series de alta precisión (.bh-tabular) */}
+                              {/* D. Tabla de series de alto contraste (.bh-tabular) */}
                               <div className="space-y-2 pt-1">
-                                <div className="grid grid-cols-[44px_1fr_72px_14px_66px_40px] items-center gap-1.5 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500 text-center">
+                                <div className="grid grid-cols-[44px_1fr_72px_14px_66px_40px] items-center gap-1.5 px-2 bh-kicker text-zinc-500 text-center">
                                   <span>SERIE</span>
                                   <span>PREVIA</span>
                                   <span>KG</span>
@@ -10645,8 +10648,16 @@ export default function MemberPortalPage({
                                 </div>
 
                                 <div className="space-y-1.5">
-                                  {activeRows.map((row, rowIdx) => {
+                                  {(() => {
+                                    const firstPendingRowIdx = activeRows.findIndex(
+                                      (r) => !Boolean(r.completed)
+                                    );
+                                    return activeRows.map((row, rowIdx) => {
                                     const rowChecked = Boolean(row.completed);
+                                    const isNextPendingRow =
+                                      !rowChecked &&
+                                      !exerciseButtonsDisabled &&
+                                      rowIdx === firstPendingRowIdx;
                                     const rowSaving = savingLoadUid === `${rowStorageKey}__r${rowIdx}`;
                                     const rowPrBadge = Boolean(sessionPrBadges?.[`${rowStorageKey}__r${rowIdx}`]);
                                     return (
@@ -10654,7 +10665,9 @@ export default function MemberPortalPage({
                                         key={row.id || `${rowStorageKey}-${rowIdx}`}
                                         className={`grid grid-cols-[44px_1fr_72px_14px_66px_40px] items-center gap-1.5 rounded-2xl border px-2 py-1.5 transition-all duration-200 bh-tabular ${
                                           rowChecked
-                                            ? 'border-emerald-500/35 bg-emerald-500/12'
+                                            ? 'bg-emerald-500/15 border-emerald-400/40'
+                                            : isNextPendingRow
+                                            ? 'bh-glass-accent'
                                             : 'border-white/[0.08] bg-white/[0.03]'
                                         }`}
                                       >
@@ -10744,7 +10757,7 @@ export default function MemberPortalPage({
                                               };
                                             });
                                           }}
-                                          className="w-full min-w-0 rounded-xl border border-white/10 bg-white/[0.05] px-1.5 py-1.5 text-center font-mono text-base font-bold text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none disabled:opacity-45 bh-tabular"
+                                          className="w-full min-w-0 rounded-xl bg-black/40 border border-white/15 focus:border-[var(--bh-accent)] focus:outline-none px-1.5 py-1.5 text-center font-mono text-base font-black text-white placeholder:text-zinc-600 disabled:opacity-45 bh-tabular"
                                         />
 
                                         <span className="text-center text-xs font-bold text-zinc-500">
@@ -10774,7 +10787,7 @@ export default function MemberPortalPage({
                                               };
                                             });
                                           }}
-                                          className="w-full min-w-0 rounded-xl border border-white/10 bg-white/[0.05] px-1.5 py-1.5 text-center font-mono text-base font-bold text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none disabled:opacity-45 bh-tabular"
+                                          className="w-full min-w-0 rounded-xl bg-black/40 border border-white/15 focus:border-[var(--bh-accent)] focus:outline-none px-1.5 py-1.5 text-center font-mono text-base font-black text-white placeholder:text-zinc-600 disabled:opacity-45 bh-tabular"
                                         />
 
                                         <button
@@ -10912,7 +10925,8 @@ export default function MemberPortalPage({
                                         </button>
                                       </div>
                                     );
-                                  })}
+                                  });
+                                  })()}
                                 </div>
 
                                 <button
@@ -10964,7 +10978,7 @@ export default function MemberPortalPage({
                                           setActiveExerciseIdx(safeIdx + 1);
                                           setActiveSupersetPartIdx(0);
                                         }}
-                                        className="w-full rounded-2xl bg-white text-black hover:bg-zinc-200 py-3.5 px-4 text-sm font-bold shadow-[0_0_25px_rgba(255,255,255,0.22)] bh-press cursor-pointer inline-flex items-center justify-center gap-2 animate-bh-pop"
+                                        className="bh-cta-skin bh-press w-full rounded-2xl py-3.5 px-4 text-sm font-black text-white cursor-pointer inline-flex items-center justify-center gap-2 animate-bh-pop"
                                       >
                                         <span>Siguiente ejercicio</span>
                                         <ArrowRight className="h-4 w-4 shrink-0" />
@@ -10977,7 +10991,7 @@ export default function MemberPortalPage({
                                         type="button"
                                         disabled={isCompletingRoutine}
                                         onClick={() => handleFinishDailyRoutine(activeDayPlan)}
-                                        className="w-full rounded-2xl bg-white text-black hover:bg-zinc-200 disabled:opacity-50 py-3.5 px-4 text-sm font-bold shadow-[0_0_25px_rgba(255,255,255,0.22)] bh-press cursor-pointer inline-flex items-center justify-center gap-2 animate-bh-pop"
+                                        className="bh-cta-skin bh-press w-full rounded-2xl disabled:opacity-50 py-3.5 px-4 text-sm font-black text-white cursor-pointer inline-flex items-center justify-center gap-2 animate-bh-pop"
                                       >
                                         <Check className="h-4 w-4 stroke-[2.75] shrink-0" />
                                         <span>
@@ -15554,7 +15568,7 @@ export default function MemberPortalPage({
           ? 0
           : Math.max(0, Math.min(100, (diffMs / (totalSecs * 1000)) * 100));
         const restBarBottom = isFocusWorkoutMode
-          ? 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)'
+          ? 'calc(env(safe-area-inset-bottom, 0px) + 1rem)'
           : isFloatingWorkoutBarVisible
           ? 'calc(env(safe-area-inset-bottom, 0px) + 9.25rem)'
           : 'calc(env(safe-area-inset-bottom, 0px) + 5.5rem)';
@@ -15563,19 +15577,22 @@ export default function MemberPortalPage({
           <div
             role="status"
             style={{ bottom: restBarBottom }}
-            className="fixed inset-x-0 z-40 pointer-events-none px-4 animate-bh-pop"
+            className="fixed left-4 right-4 max-w-md mx-auto z-40 animate-bh-pop"
           >
             <div
-              className={`max-w-md mx-auto pointer-events-auto bh-glass rounded-2xl px-4 py-2.5 space-y-2 ${
-                isOvertime ? 'border-amber-400/50 bg-[#141008]/95' : 'border-red-500/30 bg-[#0B0B0F]/95'
+              className={`rounded-2xl px-4 py-3 shadow-2xl space-y-2 ${
+                isOvertime
+                  ? 'bh-glass border border-amber-400/55 bg-[#141008]/95'
+                  : 'bh-glass-accent'
               }`}
             >
-              <div className="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+              <div className="h-1 w-full rounded-full bg-white/[0.1] overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    isOvertime ? 'bg-amber-400 w-full' : 'bg-[#EF4444]'
-                  }`}
-                  style={isOvertime ? undefined : { width: `${pctRemaining}%` }}
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: isOvertime ? '100%' : `${pctRemaining}%`,
+                    backgroundColor: isOvertime ? '#FBBF24' : 'var(--bh-accent)',
+                  }}
                 />
               </div>
 
@@ -15583,15 +15600,19 @@ export default function MemberPortalPage({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Timer
                     className={`h-4 w-4 shrink-0 ${
-                      isOvertime ? 'text-amber-400 animate-bounce' : 'text-[#EF4444] animate-pulse'
+                      isOvertime
+                        ? 'text-amber-400 animate-bounce'
+                        : 'text-[var(--bh-accent-bright)] animate-pulse'
                     }`}
                   />
-                  <span className="font-mono text-xl font-black text-white bh-tabular leading-none">
-                    {isOvertime ? `+${mm}:${ss}` : `${mm}:${ss}`}
-                  </span>
-                  <span className="text-[11px] font-semibold text-zinc-400 truncate">
-                    {isOvertime ? 'Descanso listo' : 'Descanso'}
-                  </span>
+                  <div className="min-w-0">
+                    <div className="bh-kicker text-zinc-400">
+                      {isOvertime ? 'LISTO' : 'DESCANSO'}
+                    </div>
+                    <span className="font-mono text-xl font-black text-white bh-tabular leading-none">
+                      {isOvertime ? `+${mm}:${ss}` : `${mm}:${ss}`}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -15599,7 +15620,7 @@ export default function MemberPortalPage({
                     type="button"
                     onClick={toggleRestSoundMuted}
                     aria-label={restSoundMuted ? 'Activar sonido del temporizador' : 'Silenciar sonido del temporizador'}
-                    className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.05] text-zinc-200 hover:border-white/35 flex items-center justify-center bh-press cursor-pointer"
+                    className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.06] text-zinc-200 hover:border-white/35 flex items-center justify-center bh-press cursor-pointer"
                   >
                     {restSoundMuted ? (
                       <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
@@ -15610,14 +15631,14 @@ export default function MemberPortalPage({
                   <button
                     type="button"
                     onClick={() => extendRestTimer(15)}
-                    className="rounded-full border border-white/15 bg-white/[0.07] hover:bg-white/[0.14] px-3 py-1.5 text-xs font-black text-white bh-press bh-tabular cursor-pointer"
+                    className="rounded-full border border-white/15 bg-white/[0.08] hover:bg-white/[0.16] px-3 py-1.5 text-xs font-black text-white bh-press bh-tabular cursor-pointer"
                   >
                     +15s
                   </button>
                   <button
                     type="button"
                     onClick={stopRestTimer}
-                    className="rounded-full bg-[#DC2626] hover:bg-red-700 px-3.5 py-1.5 text-xs font-black text-white bh-press cursor-pointer"
+                    className="bh-cta-skin bh-press rounded-full px-3.5 py-1.5 text-xs font-black text-white cursor-pointer"
                   >
                     {isOvertime ? 'Listo' : 'Saltar'}
                   </button>
