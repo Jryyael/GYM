@@ -5,7 +5,15 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      if (typeof caches !== 'undefined') {
+        const keys = await caches.keys().catch(() => []);
+        await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+      }
+      await self.clients.claim();
+    })()
+  );
 });
 
 self.addEventListener('push', (event) => {

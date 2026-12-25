@@ -11,11 +11,19 @@
   ],
   "headers": [
     {
-      "source": "/",
+      "source": "/((?!api/|assets/|_vercel/|.*\\.js$|.*\\.mjs$|.*\\.css$|.*\\.map$|.*\\.png$|.*\\.jpg$|.*\\.jpeg$|.*\\.gif$|.*\\.webp$|.*\\.svg$|.*\\.ico$|.*\\.json$|.*\\.txt$|.*\\.xml$|.*\\.webmanifest$|.*\\.woff2?$).*)",
       "headers": [
         {
           "key": "Cache-Control",
           "value": "no-cache, no-store, must-revalidate"
+        },
+        {
+          "key": "CDN-Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "Vercel-CDN-Cache-Control",
+          "value": "no-store"
         }
       ]
     },
@@ -25,15 +33,23 @@
         {
           "key": "Cache-Control",
           "value": "no-cache, no-store, must-revalidate"
+        },
+        {
+          "key": "CDN-Cache-Control",
+          "value": "no-store"
         }
       ]
     },
     {
-      "source": "/mi-gym",
+      "source": "/super-admin.html",
       "headers": [
         {
           "key": "Cache-Control",
           "value": "no-cache, no-store, must-revalidate"
+        },
+        {
+          "key": "CDN-Cache-Control",
+          "value": "no-store"
         }
       ]
     },
