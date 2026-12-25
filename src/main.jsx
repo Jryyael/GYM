@@ -48,9 +48,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       String(l.getAttribute('href') || '').includes('/assets/')
     );
     if (assetLinks.length === 0) return;
-    const anyMissingSheet = assetLinks.some((l) => !l.sheet);
-    if (anyMissingSheet) {
-      triggerStaleCssRecovery();
+    if (assetLinks.some((l) => !l.sheet)) {
+      window.setTimeout(() => {
+        if (assetLinks.some((l) => !l.sheet)) {
+          triggerStaleCssRecovery();
+        }
+      }, 150);
     } else {
       try {
         window.sessionStorage?.removeItem(CSS_RELOAD_KEY);
