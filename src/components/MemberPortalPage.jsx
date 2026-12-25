@@ -8162,6 +8162,39 @@ export default function MemberPortalPage({
       : occupancyPct >= 45
       ? { label: 'Moderado', dotClass: 'bg-amber-400', textClass: 'text-amber-300' }
       : { label: 'Tranquilo', dotClass: 'bg-emerald-400', textClass: 'text-emerald-300' };
+
+  const hasModalBlockingScroll = Boolean(
+    isSwapModalOpen ||
+      proTimerOpen ||
+      templateModalState ||
+      todaySwapModalOpen ||
+      postComposerOpen ||
+      shareRoutineModalState ||
+      selectedNoticeModal ||
+      selectedTechniqueExercise ||
+      athleticWizardOpen ||
+      isCoachRequestExpanded ||
+      osvaldoCoachModalOpen ||
+      coachTipsModalOpen ||
+      showWeekTemplatePicker ||
+      readOnlyDayModalOpen ||
+      readOnlyPreviewEx ||
+      reactionInspectPost ||
+      todaySummaryModalOpen
+  );
+
+  useEffect(() => {
+    if (hasModalBlockingScroll || typeof window === 'undefined') return;
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.scrollTop = 0;
+    }
+  }, [activeTab, routineSubTab, communityTabMode, workoutViewState, hasModalBlockingScroll]);
+
   const isPortalGymSuspended = Boolean(
     remoteGym?.status === 'suspended' ||
       remoteGym?.suspended === true ||
@@ -9973,38 +10006,6 @@ export default function MemberPortalPage({
       </section>
     );
   };
-
-  const hasModalBlockingScroll = Boolean(
-    isSwapModalOpen ||
-      proTimerOpen ||
-      templateModalState ||
-      todaySwapModalOpen ||
-      postComposerOpen ||
-      shareRoutineModalState ||
-      selectedNoticeModal ||
-      selectedTechniqueExercise ||
-      athleticWizardOpen ||
-      isCoachRequestExpanded ||
-      osvaldoCoachModalOpen ||
-      coachTipsModalOpen ||
-      showWeekTemplatePicker ||
-      readOnlyDayModalOpen ||
-      readOnlyPreviewEx ||
-      reactionInspectPost ||
-      todaySummaryModalOpen
-  );
-
-  useEffect(() => {
-    if (hasModalBlockingScroll || typeof window === 'undefined') return;
-    try {
-      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-    } catch {
-      window.scrollTo(0, 0);
-    }
-    if (typeof document !== 'undefined' && document.documentElement) {
-      document.documentElement.scrollTop = 0;
-    }
-  }, [activeTab, routineSubTab, communityTabMode, workoutViewState, hasModalBlockingScroll]);
 
   return (
     <div

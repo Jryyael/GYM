@@ -305,6 +305,191 @@ function resolveBinding(scope, name) {
   return null;
 }
 
+function isHookIdentifier(name) {
+  return typeof name === 'string' && /^use[A-Z0-9]/.test(name);
+}
+
+/**
+ * Pass 3: AST Rules-of-Hooks validator (prevents React error #310):
+ * Checks every PascalCase React component and `use[A-Z]*` custom hook with a block body for:
+ * 1) Hook calls after an early `return` statement in the component's own control flow
+ * 2) Hook calls inside conditional branches (`if`, `else`, `? :`, `&&`, `||`, `??`, `switch`)
+ *    or loops (`for`, `for..in`, `for..of`, `while`, `do..while`).
+ */
+function analyzeHooksRules(ast, filePath) {
+  const hookErrors = [];
+  const reported = new Set();
+
+  function addHookError(callNode, hookName, reason) {
+    const line = callNode.loc?.start?.line ?? 0;
+    const col = (callNode.loc?.start?.column ?? 0) + 1;
+    const key = `${line}:${col}:${hookName}:${reason}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    hookErrors.push({ filePath, line, col, hookName, reason });
+  }
+
+  function findFirstEarlyReturnLine(fnNode) {
+    let firstReturnLine = null;
+    function walkStmtForReturn(node) {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        for (const item of node) walkStmtForReturn(item);
+        return;
+      }
+      if (
+        node.type === 'FunctionDeclaration' ||
+        node.type === 'FunctionExpression' ||
+        node.type === 'ArrowFunctionExpression' ||
+        node.type === 'ObjectMethod' ||
+        node.type === 'ClassMethod'
+      ) {
+        return;
+      }
+      if (node.type === 'ReturnStatement') {
+        const line = node.loc?.start?.line ?? 0;
+        if (firstReturnLine === null || line < firstReturnLine) {
+          firstReturnLine = line;
+        }
+        return;
+      }
+      for (const k of Object.keys(node)) {
+        if (k === 'loc' || k === 'start' || k === 'end' || k === 'type') continue;
+        walkStmtForReturn(node[k]);
+      }
+    }
+    walkStmtForReturn(fnNode.body);
+    return firstReturnLine;
+  }
+
+  function inspectHookOwner(fnNode, ownerName) {
+    if (!fnNode.body || fnNode.body.type !== 'BlockStatement') return;
+    const firstReturnLine = findFirstEarlyReturnLine(fnNode);
+
+    function walkBody(node, branchContext) {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        for (const item of node) walkBody(item, branchContext);
+        return;
+      }
+      // Do not descend into nested callbacks/functions/inner components
+      if (
+        node !== fnNode.body &&
+        (node.type === 'FunctionDeclaration' ||
+          node.type === 'FunctionExpression' ||
+          node.type === 'ArrowFunctionExpression' ||
+          node.type === 'ObjectMethod' ||
+          node.type === 'ClassMethod')
+      ) {
+        return;
+      }
+
+      if (node.type === 'CallExpression' || node.type === 'OptionalCallExpression') {
+        const calleeName = getCalleeName(node.callee);
+        if (isHookIdentifier(calleeName)) {
+          const line = node.loc?.start?.line ?? 0;
+          if (branchContext) {
+            addHookError(
+              node,
+              calleeName,
+              `llamado condicionalmente o en bucle (${branchContext}) dentro de '${ownerName}'`
+            );
+          } else if (firstReturnLine !== null && line > firstReturnLine) {
+            addHookError(
+              node,
+              calleeName,
+              `llamado después de un 'return' temprano (línea ${firstReturnLine}) en '${ownerName}'`
+            );
+          }
+        }
+      }
+
+      if (node.type === 'IfStatement') {
+        walkBody(node.test, branchContext);
+        walkBody(node.consequent, branchContext || `if@${node.loc?.start?.line}`);
+        if (node.alternate) walkBody(node.alternate, branchContext || `else@${node.loc?.start?.line}`);
+        return;
+      }
+      if (node.type === 'ConditionalExpression') {
+        walkBody(node.test, branchContext);
+        walkBody(node.consequent, branchContext || `?:@${node.loc?.start?.line}`);
+        walkBody(node.alternate, branchContext || `?:@${node.loc?.start?.line}`);
+        return;
+      }
+      if (node.type === 'LogicalExpression') {
+        walkBody(node.left, branchContext);
+        walkBody(node.right, branchContext || `${node.operator}@${node.loc?.start?.line}`);
+        return;
+      }
+      if (
+        node.type === 'ForStatement' ||
+        node.type === 'ForInStatement' ||
+        node.type === 'ForOfStatement' ||
+        node.type === 'WhileStatement' ||
+        node.type === 'DoWhileStatement' ||
+        node.type === 'SwitchStatement'
+      ) {
+        const tag = `${node.type}@${node.loc?.start?.line}`;
+        for (const k of Object.keys(node)) {
+          if (k === 'loc' || k === 'start' || k === 'end' || k === 'type') continue;
+          if (node.type === 'SwitchStatement' && k === 'discriminant') {
+            walkBody(node[k], branchContext);
+          } else {
+            walkBody(node[k], branchContext || tag);
+          }
+        }
+        return;
+      }
+
+      for (const k of Object.keys(node)) {
+        if (k === 'loc' || k === 'start' || k === 'end' || k === 'type') continue;
+        walkBody(node[k], branchContext);
+      }
+    }
+
+    walkBody(fnNode.body, null);
+  }
+
+  function resolveFnOwnerName(node, parent) {
+    if (node.id?.type === 'Identifier' && node.id.name) return node.id.name;
+    if (parent?.type === 'VariableDeclarator' && parent.id?.type === 'Identifier') return parent.id.name;
+    if (parent?.type === 'ExportDefaultDeclaration') return 'DefaultExportComponent';
+    // React.memo((props) => ...) / React.forwardRef((props, ref) => ...)
+    if (parent?.type === 'CallExpression') {
+      const wrapperName = getCalleeName(parent.callee);
+      if (wrapperName === 'memo' || wrapperName === 'forwardRef') {
+        return `${wrapperName}Component`;
+      }
+    }
+    return '';
+  }
+
+  function visitAllFunctions(node, parent) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) visitAllFunctions(item, parent);
+      return;
+    }
+    if (
+      node.type === 'FunctionDeclaration' ||
+      node.type === 'FunctionExpression' ||
+      node.type === 'ArrowFunctionExpression'
+    ) {
+      const ownerName = resolveFnOwnerName(node, parent);
+      if (ownerName && (/^[A-Z]/.test(ownerName) || /^use[A-Z0-9]/.test(ownerName))) {
+        inspectHookOwner(node, ownerName);
+      }
+    }
+    for (const k of Object.keys(node)) {
+      if (k === 'loc' || k === 'start' || k === 'end' || k === 'type') continue;
+      visitAllFunctions(node[k], node);
+    }
+  }
+
+  visitAllFunctions(ast, null);
+  return hookErrors;
+}
+
 /**
  * Pass 2: Traverse in execution order, tracking which TDZ bindings have initialized
  * and reporting synchronous accesses before initialization.
@@ -317,6 +502,7 @@ function analyzeFile(filePath, code) {
     errorRecovery: false,
   });
 
+  const hookErrors = analyzeHooksRules(ast, filePath);
   const scopeByNode = buildScopes(ast);
   const errors = [];
   const reportedKeys = new Set();
@@ -754,7 +940,7 @@ function analyzeFile(filePath, code) {
   }
 
   walkNode(ast, null, 1);
-  return errors;
+  return { tdzErrors: errors, hookErrors };
 }
 
 const cliArgs = process.argv.slice(2);
@@ -762,28 +948,37 @@ const scanRoots = cliArgs.length > 0 ? cliArgs.map((a) => path.resolve(ROOT_DIR,
 const files = [];
 for (const r of scanRoots) collectFiles(r, files);
 
-let totalErrors = 0;
+let totalTdzErrors = 0;
+let totalHookErrors = 0;
 for (const f of files) {
   const code = fs.readFileSync(f, 'utf8');
-  let fileErrors = [];
+  let result = { tdzErrors: [], hookErrors: [] };
   try {
-    fileErrors = analyzeFile(f, code);
+    result = analyzeFile(f, code);
   } catch (err) {
     console.error(`[check-tdz] Error parseando ${path.relative(ROOT_DIR, f)}: ${err.message}`);
     process.exit(1);
   }
-  for (const err of fileErrors) {
-    totalErrors += 1;
-    const rel = path.relative(ROOT_DIR, err.filePath).replace(/\\/g, '/');
+  const rel = path.relative(ROOT_DIR, f).replace(/\\/g, '/');
+  for (const err of result.tdzErrors) {
+    totalTdzErrors += 1;
     console.error(
       `[TDZ ERROR] ${rel}:${err.line}:${err.col} — '${err.name}' (${err.kind}) leído síncronamente antes de su declaración en línea ${err.declLine}.`
     );
   }
+  for (const err of result.hookErrors) {
+    totalHookErrors += 1;
+    console.error(
+      `[HOOKS ERROR #310] ${rel}:${err.line}:${err.col} — Hook '${err.hookName}' ${err.reason}.`
+    );
+  }
 }
 
-if (totalErrors > 0) {
-  console.error(`\n[check-tdz] Falló: ${totalErrors} error(es) de Temporal Dead Zone detectado(s).`);
+if (totalTdzErrors > 0 || totalHookErrors > 0) {
+  console.error(
+    `\n[check-tdz] Falló: ${totalTdzErrors} error(es) TDZ y ${totalHookErrors} error(es) de Rules of Hooks detectado(s).`
+  );
   process.exit(1);
 }
 
-console.log(`[check-tdz] OK: ${files.length} archivo(s) analizados con 0 errores TDZ.`);
+console.log(`[check-tdz] OK: ${files.length} archivo(s) analizados con 0 errores TDZ y 0 errores de Hooks.`);
