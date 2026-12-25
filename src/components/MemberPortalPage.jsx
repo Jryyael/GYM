@@ -9156,6 +9156,7 @@ export default function MemberPortalPage({
                 Boolean(noticeMessage);
 
               const globalStrengthTier = muscleRankOverview?.globalTier || EXERCISE_RANK_TIERS[0];
+              const diasEntrenadosMes = Number(attendanceStats?.diasEntrenadosMes ?? 0);
               const totalTodayEx = Math.max(0, activeExercises.length);
               const heroFocusTitle =
                 String(
@@ -9219,10 +9220,10 @@ export default function MemberPortalPage({
 
                       <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3 min-h-[78px] flex flex-col items-center justify-center text-center">
                         <div className="text-lg font-black text-white tabular-nums leading-none">
-                          {diasEntrenados}
+                          {diasEntrenadosMes}
                         </div>
                         <div className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                          {diasEntrenados === 1 ? 'Entreno Mes' : 'Entrenos Mes'}
+                          {diasEntrenadosMes === 1 ? 'Entreno Mes' : 'Entrenos Mes'}
                         </div>
                       </div>
 
@@ -14751,7 +14752,7 @@ export default function MemberPortalPage({
                 Array.isArray(attendanceStats?.checkedInDates)
                   ? attendanceStats.checkedInDates.length
                   : 0,
-                Number(diasEntrenados || 0)
+                Number(attendanceStats?.diasEntrenadosMes ?? 0)
               );
 
               return (
