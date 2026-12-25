@@ -7044,16 +7044,21 @@ export default function MemberPortalPage({
             Math.min(300, Number(ex.restSeconds ?? ex.descansoSeg ?? ex.rest_seconds) || 90)
           ),
           ...(ex.supersetGroup ? { supersetGroup: String(ex.supersetGroup).trim() } : {}),
+          ...(ex.supersetId ? { supersetId: String(ex.supersetId).trim() } : {}),
+          ...(ex.techNote ? { techNote: String(ex.techNote).trim() } : {}),
+          ...(ex.notas || ex.techNote ? { notas: String(ex.notas || ex.techNote).trim() } : {}),
         }))
       );
       const tplId =
         templateModalState.mode === 'edit' && templateModalState.id
           ? templateModalState.id
           : `tpl-${Date.now()}`;
+      const cleanCoachNotes = String(templateModalState.notes || '').trim();
       const nextItem = {
         id: tplId,
         name: cleanName,
         includeWarmupStretch: templateModalState.includeWarmupStretch !== false,
+        ...(cleanCoachNotes ? { notes: cleanCoachNotes } : {}),
         updatedAt: new Date().toISOString(),
         exercises: normalizedExs,
       };
@@ -12754,23 +12759,70 @@ export default function MemberPortalPage({
                                 )}
 
                                 <div className="flex flex-col items-center gap-2">
-                                  {activeSupersetInfo && (
-                                    <div className="flex flex-wrap items-center justify-center gap-1.5">
-                                      <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.2)] border border-[rgba(var(--bh-accent-rgb),0.5)] px-3 py-0.5 text-[10px] font-black uppercase tracking-wider text-white bh-tabular">
-                                        {activeSupersetInfo.label} {activeSupersetInfo.group} ·{' '}
-                                        {activeSupersetInfo.position} de {activeSupersetInfo.total}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setSupersetNoticeMsg('');
-                                          setActiveExerciseIdx(activeSupersetInfo.companionIdx);
-                                          setActiveSupersetPartIdx(0);
-                                        }}
-                                        className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200 hover:text-white bh-press cursor-pointer"
+                                  {activeSupersetInfo && Array.isArray(activeSupersetInfo.indices) && (
+                                    <div className="w-full rounded-2xl border border-[rgba(var(--bh-accent-rgb),0.45)] bg-[rgba(var(--bh-accent-rgb),0.12)] p-2 space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2 px-1">
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-white bh-tabular">
+                                          <span>⚡ {activeSupersetInfo.label} {activeSupersetInfo.group}</span>
+                                        </span>
+                                        <span className="text-[10px] font-semibold text-zinc-300 bh-tabular">
+                                          {activeSupersetInfo.position} de {activeSupersetInfo.total} · toca para alternar
+                                        </span>
+                                      </div>
+                                      <div
+                                        className={`grid gap-1.5 ${
+                                          activeSupersetInfo.indices.length >= 3 ? 'grid-cols-3' : 'grid-cols-2'
+                                        }`}
                                       >
-                                        <span>Ir al compañero →</span>
-                                      </button>
+                                        {activeSupersetInfo.indices.map((ssExIdx, posIdx) => {
+                                          const ssEx = activeExercises[ssExIdx];
+                                          const ssName = ssEx
+                                            ? resolveExerciseDisplayName(ssEx)
+                                            : `Ejercicio ${posIdx + 1}`;
+                                          const ssDone =
+                                            getExerciseStatus(ssEx, activeDayPlan.dayKey, ssExIdx) ===
+                                            'hecho';
+                                          const isCurrentSs = ssExIdx === safeIdx;
+                                          const letter =
+                                            posIdx === 0 ? 'A' : posIdx === 1 ? 'B' : 'C';
+                                          return (
+                                            <button
+                                              key={`ss-switch-${ssExIdx}`}
+                                              type="button"
+                                              onClick={() => {
+                                                setSupersetNoticeMsg('');
+                                                setActiveExerciseIdx(ssExIdx);
+                                                setActiveSupersetPartIdx(0);
+                                              }}
+                                              className={`rounded-xl border px-2.5 py-2 text-left transition bh-press cursor-pointer flex items-center gap-1.5 min-w-0 ${
+                                                isCurrentSs
+                                                  ? 'border-white bg-white text-black shadow-sm'
+                                                  : 'border-white/15 bg-black/35 text-zinc-200 hover:bg-white/[0.1]'
+                                              }`}
+                                            >
+                                              <span
+                                                className={`h-5 w-5 rounded-md font-mono text-[11px] font-black flex items-center justify-center shrink-0 ${
+                                                  isCurrentSs
+                                                    ? 'bg-black text-white'
+                                                    : 'bg-white/10 text-white'
+                                                }`}
+                                              >
+                                                {letter}
+                                              </span>
+                                              <span className="text-[11px] font-extrabold truncate flex-1">
+                                                {ssName}
+                                              </span>
+                                              {ssDone && (
+                                                <Check
+                                                  className={`h-3 w-3 shrink-0 stroke-[3] ${
+                                                    isCurrentSs ? 'text-emerald-600' : 'text-emerald-400'
+                                                  }`}
+                                                />
+                                              )}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
                                     </div>
                                   )}
                                   {supersetNoticeMsg && (
@@ -13131,8 +13183,58 @@ export default function MemberPortalPage({
                                               );
                                               if (activeSupersetInfo && !activeSupersetInfo.isLastInGroup) {
                                                 stopRestTimer();
-                                                setSupersetNoticeMsg('Pasa al siguiente ejercicio de la biserie');
+                                                const nextCompIdx = activeSupersetInfo.companionIdx;
+                                                const nextCompEx = activeExercises[nextCompIdx];
+                                                const nextCompName = nextCompEx
+                                                  ? resolveExerciseDisplayName(nextCompEx)
+                                                  : 'siguiente ejercicio';
+                                                setActiveExerciseIdx(nextCompIdx);
+                                                setActiveSupersetPartIdx(0);
+                                                setSupersetNoticeMsg(`⚡ Biserie · Sigue con ${nextCompName}`);
                                                 setTimeout(() => setSupersetNoticeMsg(''), 4000);
+                                              } else if (
+                                                activeSupersetInfo &&
+                                                activeSupersetInfo.isLastInGroup
+                                              ) {
+                                                const firstInGroupIdx = activeSupersetInfo.indices[0];
+                                                const firstEx = activeExercises[firstInGroupIdx];
+                                                const firstUid =
+                                                  firstEx?.uid ||
+                                                  `${activeDayPlan.dayKey}-${firstInGroupIdx}`;
+                                                const firstRowKey = `${activeDayPlan.dayKey || ''}::${firstUid}`;
+                                                const firstRows = Array.isArray(workoutRowsByEx[firstRowKey])
+                                                  ? workoutRowsByEx[firstRowKey]
+                                                  : [];
+                                                const firstHasPending =
+                                                  firstRows.length > 0
+                                                    ? firstRows.some((r) => !Boolean(r.completed))
+                                                    : getExerciseStatus(
+                                                        firstEx,
+                                                        activeDayPlan.dayKey,
+                                                        firstInGroupIdx
+                                                      ) !== 'hecho';
+                                                if (hasPendingSets || firstHasPending) {
+                                                  startRestTimer(
+                                                    recommendedRestSecs,
+                                                    'rest',
+                                                    'Descanso biserie'
+                                                  );
+                                                  if (firstInGroupIdx !== safeIdx) {
+                                                    const firstName = firstEx
+                                                      ? resolveExerciseDisplayName(firstEx)
+                                                      : 'Ejercicio A';
+                                                    setActiveExerciseIdx(firstInGroupIdx);
+                                                    setActiveSupersetPartIdx(0);
+                                                    setSupersetNoticeMsg(
+                                                      `⏱️ Descanso · Siguiente ronda: ${firstName}`
+                                                    );
+                                                    setTimeout(() => setSupersetNoticeMsg(''), 4500);
+                                                  } else {
+                                                    setSupersetNoticeMsg('');
+                                                  }
+                                                } else {
+                                                  setSupersetNoticeMsg('');
+                                                }
                                               } else if (hasPendingSets) {
                                                 setSupersetNoticeMsg('');
                                                 startRestTimer(
@@ -13637,6 +13739,7 @@ export default function MemberPortalPage({
                     mode: 'edit',
                     id: matchedCustomOwner.id,
                     name: matchedCustomOwner.name || `Rutina ${summaryDayMeta.label}`,
+                    notes: matchedCustomOwner.notes || '',
                     searchQuery: '',
                     muscleFilter: 'Todos',
                     activeTab: assignedExercises.length > 0 ? 'selected' : 'catalog',
@@ -14173,6 +14276,7 @@ export default function MemberPortalPage({
                                               mode: 'edit',
                                               id: tpl.id,
                                               name: tpl.name || '',
+                                              notes: tpl.notes || '',
                                               searchQuery: '',
                                               muscleFilter: 'Todos',
                                               activeTab: 'selected',
@@ -23190,10 +23294,39 @@ export default function MemberPortalPage({
                   </>
                 ) : creatorTab === 'import' ? (
                   (() => {
-                    const parsedRows = Array.isArray(templateModalState.importParsedItems)
-                      ? templateModalState.importParsedItems
+                    const parsedBlocksRaw = Array.isArray(templateModalState.importBlocks)
+                      ? templateModalState.importBlocks
                       : null;
+                    const parsedNotesRaw = Array.isArray(templateModalState.importNotes)
+                      ? templateModalState.importNotes
+                      : [];
+                    const selectedBlockId = String(
+                      templateModalState.importSelectedBlockId || '__ALL__'
+                    );
                     const importErr = String(templateModalState.importError || '');
+
+                    const hydrateParsedItemForReview = (item) => ({
+                      ...item,
+                      included: true,
+                      showSwapExact: false,
+                      choiceMode:
+                        item.status === 'exact'
+                          ? 'catalog'
+                          : item.status === 'unknown'
+                          ? 'custom'
+                          : 'pending',
+                      selectedChoice:
+                        item.status === 'exact'
+                          ? item.matchedExercise
+                          : item.status === 'unknown'
+                          ? {
+                              name: item.rawName,
+                              muscle_group: 'General',
+                              equipment_type: 'Personalizado',
+                              animation_url: '',
+                            }
+                          : null,
+                    });
 
                     const handleAnalyzeRoutineText = () => {
                       const raw = String(templateModalState.importRawText || '').trim();
@@ -23204,46 +23337,50 @@ export default function MemberPortalPage({
                         return;
                       }
                       const parsed = parseRoutineText(raw, rawCatalog);
-                      if (!parsed.length) {
+                      const blocksList = Array.isArray(parsed?.blocks) ? parsed.blocks : [];
+                      const notesList = Array.isArray(parsed?.notes) ? parsed.notes : [];
+                      const allItemsList = Array.isArray(parsed?.allItems) ? parsed.allItems : [];
+
+                      if (allItemsList.length === 0) {
                         setTemplateModalState((prev) =>
                           prev
                             ? {
                                 ...prev,
                                 importError:
-                                  'No detectamos líneas de ejercicios válidas. Intenta poner 1 ejercicio por línea.',
+                                  'No detectamos ejercicios válidos. Asegúrate de incluir los nombres de tus ejercicios.',
                               }
                             : prev
                         );
                         return;
                       }
-                      const initialReview = parsed.map((item) => ({
-                        ...item,
-                        included: true,
-                        showSwapExact: false,
-                        choiceMode:
-                          item.status === 'exact'
-                            ? 'catalog'
-                            : item.status === 'unknown'
-                            ? 'custom'
-                            : 'pending',
-                        selectedChoice:
-                          item.status === 'exact'
-                            ? item.matchedExercise
-                            : item.status === 'unknown'
-                            ? {
-                                name: item.rawName,
-                                muscle_group: 'General',
-                                equipment_type: 'Personalizado',
-                                animation_url: '',
-                              }
-                            : null,
+
+                      const hydratedBlocks = blocksList.map((blk) => ({
+                        ...blk,
+                        items: (blk.items || []).map(hydrateParsedItemForReview),
                       }));
-                      setTemplateModalState((prev) =>
-                        prev ? { ...prev, importError: '', importParsedItems: initialReview } : prev
-                      );
+                      const defaultBlockId =
+                        hydratedBlocks.length >= 2 ? hydratedBlocks[0].id : '__ALL__';
+                      const firstTitle = String(hydratedBlocks[0]?.title || '').trim();
+
+                      setTemplateModalState((prev) => {
+                        if (!prev) return prev;
+                        const shouldAutofillName =
+                          hydratedBlocks.length >= 2 ||
+                          (!String(prev.name || '').trim() &&
+                            firstTitle &&
+                            firstTitle !== 'Rutina importada');
+                        return {
+                          ...prev,
+                          name: shouldAutofillName && firstTitle ? firstTitle : prev.name,
+                          importError: '',
+                          importNotes: notesList,
+                          importBlocks: hydratedBlocks,
+                          importSelectedBlockId: defaultBlockId,
+                        };
+                      });
                     };
 
-                    if (!parsedRows) {
+                    if (!parsedBlocksRaw) {
                       return (
                         <div className="space-y-3 animate-bh-pop">
                           <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-1">
@@ -23251,7 +23388,7 @@ export default function MemberPortalPage({
                               Importar rutina desde WhatsApp o Notas
                             </div>
                             <p className="text-[11px] text-zinc-400 leading-relaxed">
-                              Pega los ejercicios (1 por línea). Detectaremos series, repeticiones y te mostraremos una confirmación antes de agregarlos.
+                              Pega uno o varios días juntos, notas técnicas y biseries (vs / +). Detectamos automáticamente bloques, series, biseries y notas del coach.
                             </p>
                           </div>
 
@@ -23264,7 +23401,7 @@ export default function MemberPortalPage({
                                 prev ? { ...prev, importRawText: val, importError: '' } : prev
                               );
                             }}
-                            placeholder={`Ejemplo:\n- Press de banca plano 4x10\n- Press inclinado con mancuernas 3x12\n- Elevaciones laterales 4 series de 15\n- Fondos en paralelas 3 x al fallo`}
+                            placeholder={`Ejemplo:\nCuádriceps y Aductor\n- Sentadilla Smith 4x10\n- Extensión de pierna vs Aductor en máquina 4x12\nHombro y Brazos\n- Elevaciones laterales con mancuerna 4x15\n- Press militar con mancuerna 3x10`}
                             className="w-full rounded-2xl border border-white/12 bg-white/[0.04] px-3.5 py-3 text-xs text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none resize-none leading-relaxed"
                           />
 
@@ -23289,6 +23426,16 @@ export default function MemberPortalPage({
                       );
                     }
 
+                    const activeBlocks =
+                      selectedBlockId === '__ALL__'
+                        ? parsedBlocksRaw
+                        : parsedBlocksRaw.filter((b) => b.id === selectedBlockId);
+                    const parsedRows = activeBlocks.flatMap((b) => b.items || []);
+                    const totalAllItemsCount = parsedBlocksRaw.reduce(
+                      (acc, b) => acc + (b.items?.length || 0),
+                      0
+                    );
+
                     const approvedItems = parsedRows.filter(
                       (row) => row.included && row.selectedChoice && row.selectedChoice.name
                     );
@@ -23304,47 +23451,327 @@ export default function MemberPortalPage({
                         prev
                           ? {
                               ...prev,
-                              importParsedItems: (prev.importParsedItems || []).map((r) =>
-                                r.lineId === lineId ? { ...r, ...patch } : r
-                              ),
+                              importBlocks: (prev.importBlocks || []).map((blk) => ({
+                                ...blk,
+                                items: (blk.items || []).map((r) =>
+                                  r.lineId === lineId ? { ...r, ...patch } : r
+                                ),
+                              })),
                             }
                           : prev
                       );
                     };
 
+                    const mapRowToTemplateExercise = (row, idx, offsetSeed = 0) => {
+                      const ch =
+                        row.selectedChoice ||
+                        row.suggestions?.[0] || {
+                          name: row.rawName,
+                          muscle_group: 'General',
+                          equipment_type: 'Personalizado',
+                          animation_url: '',
+                        };
+                      const isCustomNew = row.choiceMode === 'custom' || !ch?.id;
+                      const matchedAnim = !isCustomNew
+                        ? resolveExerciseAnimationUrl(ch, remoteExercises, ch.name)
+                        : '';
+                      return {
+                        uid: `TPL-IMP-${Date.now()}-${offsetSeed}-${idx}`,
+                        id: isCustomNew ? undefined : ch.id,
+                        name: ch.name,
+                        ejercicio: ch.name,
+                        muscle_group: ch.muscle_group || 'General',
+                        equipment_type: ch.equipment_type || (isCustomNew ? 'Personalizado' : 'Máquina'),
+                        animation_url: matchedAnim || ch.animation_url || '',
+                        series: Math.max(1, Math.min(12, Number(row.series) || 3)),
+                        reps: String(row.reps || '10').trim() || '10',
+                        restSeconds: 90,
+                        descansoSeg: 90,
+                        ...(row.supersetId ? { supersetId: row.supersetId } : {}),
+                        ...(row.supersetGroup ? { supersetGroup: row.supersetGroup } : {}),
+                        ...(row.techNote ? { techNote: row.techNote, notas: row.techNote } : {}),
+                      };
+                    };
+
                     const handleConfirmImportedExercises = () => {
                       if (approvedItems.length === 0 || pendingAmbiguousCount > 0) return;
-                      const mappedToAdd = approvedItems.map((row, idx) => {
-                        const ch = row.selectedChoice;
-                        const isCustomNew = row.choiceMode === 'custom' || !ch?.id;
-                        const matchedAnim = !isCustomNew
-                          ? resolveExerciseAnimationUrl(ch, remoteExercises, ch.name)
-                          : '';
+                      const mappedToAdd = approvedItems.map((row, idx) =>
+                        mapRowToTemplateExercise(row, idx)
+                      );
+                      const notesText = parsedNotesRaw.join('\n').trim();
+
+                      setTemplateModalState((prev) => {
+                        if (!prev) return prev;
+                        const prevNotes = String(prev.notes || '').trim();
+                        const mergedNotes = notesText
+                          ? prevNotes && prevNotes !== notesText
+                            ? `${prevNotes}\n${notesText}`
+                            : notesText
+                          : prevNotes;
+                        const activeBlk = parsedBlocksRaw.find((b) => b.id === selectedBlockId);
+                        const nextName =
+                          !String(prev.name || '').trim() && activeBlk?.title
+                            ? activeBlk.title
+                            : prev.name;
                         return {
-                          uid: `TPL-IMP-${Date.now()}-${idx}`,
-                          id: isCustomNew ? undefined : ch.id,
-                          name: ch.name,
-                          ejercicio: ch.name,
-                          muscle_group: ch.muscle_group || 'General',
-                          equipment_type: ch.equipment_type || (isCustomNew ? 'Personalizado' : 'Máquina'),
-                          animation_url: matchedAnim || ch.animation_url || '',
-                          series: Math.max(1, Math.min(12, Number(row.series) || 3)),
-                          reps: String(row.reps || '10').trim() || '10',
-                          descansoSeg: 90,
+                          ...prev,
+                          name: nextName,
+                          notes: mergedNotes,
+                          activeTab: 'selected',
+                          importRawText: '',
+                          importBlocks: null,
+                          importNotes: [],
+                          importSelectedBlockId: '__ALL__',
+                          importError: '',
+                          exercises: normalizeSupersetGroups([
+                            ...(prev.exercises || []),
+                            ...mappedToAdd,
+                          ]),
                         };
                       });
+                    };
 
-                      setTemplateModalState((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              activeTab: 'selected',
-                              importRawText: '',
-                              importParsedItems: null,
-                              importError: '',
-                              exercises: [...(prev.exercises || []), ...mappedToAdd],
-                            }
-                          : prev
+                    const handleSaveAllImportedBlocksAsTemplates = async () => {
+                      if (isSavingTemplate || parsedBlocksRaw.length < 2) return;
+                      setIsSavingTemplate(true);
+                      try {
+                        const notesText = parsedNotesRaw.join('\n').trim();
+                        const createdTemplates = parsedBlocksRaw
+                          .map((blk, bIdx) => {
+                            const incRows = (blk.items || []).filter((r) => r.included);
+                            if (incRows.length === 0) return null;
+                            const exs = normalizeSupersetGroups(
+                              incRows.map((row, idx) => mapRowToTemplateExercise(row, idx, bIdx * 100))
+                            );
+                            return {
+                              id: `tpl-${Date.now()}-${bIdx}`,
+                              name: String(blk.title || `Día ${bIdx + 1}`).trim(),
+                              includeWarmupStretch: templateModalState.includeWarmupStretch !== false,
+                              ...(notesText ? { notes: notesText } : {}),
+                              updatedAt: new Date().toISOString(),
+                              exercises: exs,
+                            };
+                          })
+                          .filter(Boolean);
+
+                        if (createdTemplates.length === 0) return;
+                        const saveRes = await persistCustomTemplates([
+                          ...createdTemplates,
+                          ...customTemplates,
+                        ]);
+                        if (saveRes?.ok) {
+                          setPlantillasToastMsg(
+                            `✓ ${createdTemplates.length} plantillas guardadas en la nube`
+                          );
+                          setTimeout(() => setPlantillasToastMsg(''), 3800);
+                        }
+                        setTemplateModalState(null);
+                      } finally {
+                        setIsSavingTemplate(false);
+                      }
+                    };
+
+                    // Agrupar filas consecutivas que comparten supersetId para mostrarlas unidas
+                    const reviewGroups = [];
+                    parsedRows.forEach((row) => {
+                      const prevGrp = reviewGroups[reviewGroups.length - 1];
+                      if (
+                        row.supersetId &&
+                        prevGrp &&
+                        prevGrp.supersetId &&
+                        prevGrp.supersetId === row.supersetId
+                      ) {
+                        prevGrp.items.push(row);
+                      } else {
+                        reviewGroups.push({
+                          supersetId: row.supersetId || null,
+                          supersetGroup: row.supersetGroup || null,
+                          items: [row],
+                        });
+                      }
+                    });
+
+                    const renderReviewRowCard = (row) => {
+                      const isExact = row.status === 'exact';
+                      const isAmb = row.status === 'ambiguous';
+                      const needsPick =
+                        row.included &&
+                        isAmb &&
+                        (!row.selectedChoice || row.choiceMode === 'pending');
+
+                      return (
+                        <div
+                          key={row.lineId}
+                          className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
+                            !row.included
+                              ? 'border-white/[0.06] bg-white/[0.01] opacity-55'
+                              : isExact
+                              ? 'border-emerald-500/35 bg-emerald-500/[0.06]'
+                              : isAmb
+                              ? 'border-amber-500/40 bg-amber-500/[0.07]'
+                              : 'border-sky-400/30 bg-sky-500/[0.06]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <label className="flex items-start gap-2.5 min-w-0 cursor-pointer flex-1">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(row.included)}
+                                onChange={(e) =>
+                                  updateParsedRow(row.lineId, { included: e.target.checked })
+                                }
+                                className="mt-1 h-4 w-4 rounded accent-[var(--bh-accent)] cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {row.groupLabel && (
+                                    <span className="rounded-md bg-white text-black px-1.5 py-0.5 font-mono text-[9px] font-black">
+                                      {row.groupLabel}
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${
+                                      isExact
+                                        ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                                        : isAmb
+                                        ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                                        : 'border-sky-400/40 bg-sky-500/15 text-sky-200'
+                                    }`}
+                                  >
+                                    {isExact
+                                      ? '✓ Exacto'
+                                      : isAmb
+                                      ? '⚠ Varias opciones'
+                                      : '✨ Nuevo'}
+                                  </span>
+                                  {row.techNote && (
+                                    <span className="rounded-full border border-purple-400/35 bg-purple-500/15 px-2 py-0.5 text-[9px] font-bold text-purple-200">
+                                      📝 {row.techNote}
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] text-zinc-400 truncate">
+                                    Texto: &ldquo;{row.rawName}&rdquo;
+                                  </span>
+                                </div>
+
+                                <div className="text-xs font-black text-white leading-snug">
+                                  {row.choiceMode === 'custom'
+                                    ? `${row.rawName} (Personalizado)`
+                                    : row.selectedChoice?.name || 'Selecciona la opción correcta abajo'}
+                                </div>
+                              </div>
+                            </label>
+
+                            {isExact && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateParsedRow(row.lineId, {
+                                    showSwapExact: !row.showSwapExact,
+                                  })
+                                }
+                                className="shrink-0 rounded-lg border border-white/15 bg-white/[0.05] px-2 py-1 text-[10px] font-bold text-zinc-300 hover:text-white cursor-pointer"
+                              >
+                                {row.showSwapExact ? 'Ocultar' : 'Cambiar'}
+                              </button>
+                            )}
+                          </div>
+
+                          {row.included && (
+                            <div className="flex items-center gap-2 pl-6 flex-wrap">
+                              <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 px-2 py-1">
+                                <span className="text-[10px] text-zinc-400 font-bold">Series</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={12}
+                                  value={row.series}
+                                  onChange={(e) =>
+                                    updateParsedRow(row.lineId, {
+                                      series: Math.max(1, Math.min(12, Number(e.target.value) || 3)),
+                                    })
+                                  }
+                                  className="w-10 bg-transparent text-center font-mono text-xs font-black text-white focus:outline-none"
+                                />
+                              </div>
+                              <span className="text-zinc-500 text-xs font-bold">×</span>
+                              <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 px-2 py-1">
+                                <span className="text-[10px] text-zinc-400 font-bold">Reps</span>
+                                <input
+                                  type="text"
+                                  maxLength={16}
+                                  value={row.reps}
+                                  onChange={(e) =>
+                                    updateParsedRow(row.lineId, { reps: e.target.value })
+                                  }
+                                  className="w-16 bg-transparent text-center font-mono text-xs font-black text-white focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {row.included && (isAmb || row.showSwapExact || row.status === 'unknown') && (
+                            <div className="pl-6 space-y-1.5">
+                              {needsPick && (
+                                <div className="text-[10px] font-bold text-amber-200">
+                                  Elige a qué ejercicio del catálogo corresponde o créalo como nuevo:
+                                </div>
+                              )}
+                              <div className="flex flex-wrap gap-1.5">
+                                {(row.suggestions || []).map((sug, sIdx) => {
+                                  const isPicked =
+                                    row.choiceMode === 'catalog' &&
+                                    row.selectedChoice?.name === sug.name;
+                                  return (
+                                    <button
+                                      key={`${row.lineId}-sug-${sug.id || sIdx}`}
+                                      type="button"
+                                      onClick={() =>
+                                        updateParsedRow(row.lineId, {
+                                          choiceMode: 'catalog',
+                                          selectedChoice: sug,
+                                          showSwapExact: false,
+                                        })
+                                      }
+                                      className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold text-left transition bh-press cursor-pointer ${
+                                        isPicked
+                                          ? 'border-white bg-white text-black'
+                                          : 'border-white/15 bg-white/[0.06] text-zinc-200 hover:bg-white/[0.12]'
+                                      }`}
+                                    >
+                                      {sug.name}
+                                    </button>
+                                  );
+                                })}
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateParsedRow(row.lineId, {
+                                      choiceMode: 'custom',
+                                      showSwapExact: false,
+                                      selectedChoice: {
+                                        name: row.rawName,
+                                        muscle_group: 'General',
+                                        equipment_type: 'Personalizado',
+                                        animation_url: '',
+                                      },
+                                    })
+                                  }
+                                  className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition bh-press cursor-pointer ${
+                                    row.choiceMode === 'custom'
+                                      ? 'border-sky-300 bg-sky-500/25 text-white'
+                                      : 'border-dashed border-white/20 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
+                                  }`}
+                                >
+                                  {row.status === 'unknown'
+                                    ? 'Crear como ejercicio nuevo'
+                                    : 'Crear como nuevo'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       );
                     };
 
@@ -23355,7 +23782,14 @@ export default function MemberPortalPage({
                             type="button"
                             onClick={() =>
                               setTemplateModalState((prev) =>
-                                prev ? { ...prev, importParsedItems: null, importError: '' } : prev
+                                prev
+                                  ? {
+                                      ...prev,
+                                      importBlocks: null,
+                                      importNotes: [],
+                                      importError: '',
+                                    }
+                                  : prev
                               )
                             }
                             className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-bold text-zinc-200 hover:bg-white/[0.1] cursor-pointer"
@@ -23364,192 +23798,129 @@ export default function MemberPortalPage({
                             <span>Editar texto</span>
                           </button>
                           <span className="text-[11px] font-bold text-zinc-400 bh-tabular">
-                            {parsedRows.length} líneas detectadas
+                            {parsedRows.length} ejercicios
+                            {parsedBlocksRaw.length >= 2 ? ` · ${parsedBlocksRaw.length} días` : ''}
                           </span>
                         </div>
 
-                        <div className="space-y-2.5">
-                          {parsedRows.map((row) => {
-                            const isExact = row.status === 'exact';
-                            const isAmb = row.status === 'ambiguous';
-                            const needsPick =
-                              row.included &&
-                              isAmb &&
-                              (!row.selectedChoice || row.choiceMode === 'pending');
-
-                            return (
-                              <div
-                                key={row.lineId}
-                                className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
-                                  !row.included
-                                    ? 'border-white/[0.06] bg-white/[0.01] opacity-55'
-                                    : isExact
-                                    ? 'border-emerald-500/35 bg-emerald-500/[0.06]'
-                                    : isAmb
-                                    ? 'border-amber-500/40 bg-amber-500/[0.07]'
-                                    : 'border-sky-400/30 bg-sky-500/[0.06]'
+                        {/* Selector multi-día cuando se detectaron 2+ bloques */}
+                        {parsedBlocksRaw.length >= 2 && (
+                          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                                Días / Bloques detectados ({parsedBlocksRaw.length})
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {parsedBlocksRaw.map((blk) => {
+                                const isActiveBlk = selectedBlockId === blk.id;
+                                return (
+                                  <button
+                                    key={blk.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setTemplateModalState((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              importSelectedBlockId: blk.id,
+                                              name: blk.title || prev.name,
+                                            }
+                                          : prev
+                                      )
+                                    }
+                                    className={`rounded-xl border px-3 py-1.5 text-[11px] font-bold transition bh-press cursor-pointer bh-tabular ${
+                                      isActiveBlk
+                                        ? 'border-white bg-white text-black font-black'
+                                        : 'border-white/12 bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1]'
+                                    }`}
+                                  >
+                                    {blk.title} ({blk.items?.length || 0})
+                                  </button>
+                                );
+                              })}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTemplateModalState((prev) =>
+                                    prev ? { ...prev, importSelectedBlockId: '__ALL__' } : prev
+                                  )
+                                }
+                                className={`rounded-xl border px-3 py-1.5 text-[11px] font-bold transition bh-press cursor-pointer bh-tabular ${
+                                  selectedBlockId === '__ALL__'
+                                    ? 'border-white bg-white text-black font-black'
+                                    : 'border-white/12 bg-white/[0.04] text-zinc-400 hover:text-white'
                                 }`}
                               >
-                                <div className="flex items-start justify-between gap-2">
-                                  <label className="flex items-start gap-2.5 min-w-0 cursor-pointer flex-1">
-                                    <input
-                                      type="checkbox"
-                                      checked={Boolean(row.included)}
-                                      onChange={(e) =>
-                                        updateParsedRow(row.lineId, { included: e.target.checked })
-                                      }
-                                      className="mt-1 h-4 w-4 rounded accent-[var(--bh-accent)] cursor-pointer shrink-0"
-                                    />
-                                    <div className="min-w-0 space-y-0.5">
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        <span
-                                          className={`rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${
-                                            isExact
-                                              ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
-                                              : isAmb
-                                              ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
-                                              : 'border-sky-400/40 bg-sky-500/15 text-sky-200'
-                                          }`}
-                                        >
-                                          {isExact
-                                            ? '✓ Exacto'
-                                            : isAmb
-                                            ? '⚠ Varias opciones'
-                                            : '✨ Nuevo'}
-                                        </span>
-                                        <span className="text-[10px] text-zinc-400 truncate">
-                                          Texto: &ldquo;{row.rawName}&rdquo;
-                                        </span>
-                                      </div>
+                                Todos ({totalAllItemsCount})
+                              </button>
+                            </div>
 
-                                      <div className="text-xs font-black text-white leading-snug">
-                                        {row.choiceMode === 'custom'
-                                          ? `${row.rawName} (Personalizado)`
-                                          : row.selectedChoice?.name || 'Selecciona la opción correcta abajo'}
-                                      </div>
-                                    </div>
-                                  </label>
+                            <button
+                              type="button"
+                              disabled={isSavingTemplate}
+                              onClick={handleSaveAllImportedBlocksAsTemplates}
+                              className="w-full rounded-xl border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 py-2.5 px-3 text-xs font-black text-emerald-200 inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer disabled:opacity-50"
+                            >
+                              <Layers className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                {isSavingTemplate
+                                  ? 'Guardando plantillas...'
+                                  : `Guardar los ${parsedBlocksRaw.length} días como plantillas`}
+                              </span>
+                            </button>
+                          </div>
+                        )}
 
-                                  {isExact && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updateParsedRow(row.lineId, {
-                                          showSwapExact: !row.showSwapExact,
-                                        })
-                                      }
-                                      className="shrink-0 rounded-lg border border-white/15 bg-white/[0.05] px-2 py-1 text-[10px] font-bold text-zinc-300 hover:text-white cursor-pointer"
-                                    >
-                                      {row.showSwapExact ? 'Ocultar' : 'Cambiar'}
-                                    </button>
-                                  )}
+                        {/* Notas del coach filtradas automáticamente */}
+                        {parsedNotesRaw.length > 0 && (
+                          <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-3 space-y-1.5">
+                            <div className="text-[11px] font-black text-amber-200">
+                              📝 Notas del coach ({parsedNotesRaw.length} detectadas)
+                            </div>
+                            <ul className="space-y-1 text-[11px] text-zinc-200 leading-snug">
+                              {parsedNotesRaw.map((noteLine, nIdx) => (
+                                <li key={`imp-note-${nIdx}`}>• {noteLine}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {/* Ejercicios detectados (agrupados si comparten supersetId) */}
+                        <div className="space-y-2.5">
+                          {reviewGroups.map((grp, gIdx) => {
+                            if (grp.supersetId && grp.items.length >= 2) {
+                              const letters = grp.items
+                                .map((it, pI) => it.groupLabel || (pI === 0 ? 'A' : pI === 1 ? 'B' : 'C'))
+                                .join(' + ');
+                              return (
+                                <div
+                                  key={`imp-ss-${grp.supersetId}-${gIdx}`}
+                                  className="rounded-3xl border border-white/10 border-l-4 border-l-[var(--bh-accent)] bg-white/[0.02] p-2.5 space-y-2"
+                                >
+                                  <div className="flex items-center justify-between gap-2 px-1">
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.22)] border border-[rgba(var(--bh-accent-rgb),0.5)] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                                      ⚡ {grp.items.length >= 3 ? 'TRISERIE' : 'BISERIE'} · {letters}
+                                    </span>
+                                    <span className="text-[10px] font-semibold text-zinc-400">
+                                      Combinada sin descanso
+                                    </span>
+                                  </div>
+                                  {grp.items.map(renderReviewRowCard)}
                                 </div>
-
-                                {/* Series x Reps editables */}
-                                {row.included && (
-                                  <div className="flex items-center gap-2 pl-6">
-                                    <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 px-2 py-1">
-                                      <span className="text-[10px] text-zinc-400 font-bold">Series</span>
-                                      <input
-                                        type="number"
-                                        min={1}
-                                        max={12}
-                                        value={row.series}
-                                        onChange={(e) =>
-                                          updateParsedRow(row.lineId, {
-                                            series: Math.max(1, Math.min(12, Number(e.target.value) || 3)),
-                                          })
-                                        }
-                                        className="w-10 bg-transparent text-center font-mono text-xs font-black text-white focus:outline-none"
-                                      />
-                                    </div>
-                                    <span className="text-zinc-500 text-xs font-bold">×</span>
-                                    <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 px-2 py-1">
-                                      <span className="text-[10px] text-zinc-400 font-bold">Reps</span>
-                                      <input
-                                        type="text"
-                                        maxLength={16}
-                                        value={row.reps}
-                                        onChange={(e) =>
-                                          updateParsedRow(row.lineId, { reps: e.target.value })
-                                        }
-                                        className="w-16 bg-transparent text-center font-mono text-xs font-black text-white focus:outline-none"
-                                      />
-                                    </div>
-                                  </div>
-                                )}
-
-                                {/* Opciones para Ambiguous, Exact (al picar Cambiar) o Unknown */}
-                                {row.included && (isAmb || row.showSwapExact || row.status === 'unknown') && (
-                                  <div className="pl-6 space-y-1.5">
-                                    {needsPick && (
-                                      <div className="text-[10px] font-bold text-amber-200">
-                                        Elige a qué ejercicio del catálogo corresponde o créalo como nuevo:
-                                      </div>
-                                    )}
-                                    <div className="flex flex-wrap gap-1.5">
-                                      {(row.suggestions || []).map((sug, sIdx) => {
-                                        const isPicked =
-                                          row.choiceMode === 'catalog' &&
-                                          row.selectedChoice?.name === sug.name;
-                                        return (
-                                          <button
-                                            key={`${row.lineId}-sug-${sug.id || sIdx}`}
-                                            type="button"
-                                            onClick={() =>
-                                              updateParsedRow(row.lineId, {
-                                                choiceMode: 'catalog',
-                                                selectedChoice: sug,
-                                                showSwapExact: false,
-                                              })
-                                            }
-                                            className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold text-left transition bh-press cursor-pointer ${
-                                              isPicked
-                                                ? 'border-white bg-white text-black'
-                                                : 'border-white/15 bg-white/[0.06] text-zinc-200 hover:bg-white/[0.12]'
-                                            }`}
-                                          >
-                                            {sug.name}
-                                          </button>
-                                        );
-                                      })}
-
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          updateParsedRow(row.lineId, {
-                                            choiceMode: 'custom',
-                                            showSwapExact: false,
-                                            selectedChoice: {
-                                              name: row.rawName,
-                                              muscle_group: 'General',
-                                              equipment_type: 'Personalizado',
-                                              animation_url: '',
-                                            },
-                                          })
-                                        }
-                                        className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition bh-press cursor-pointer ${
-                                          row.choiceMode === 'custom'
-                                            ? 'border-sky-300 bg-sky-500/25 text-white'
-                                            : 'border-dashed border-white/20 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
-                                        }`}
-                                      >
-                                        {row.status === 'unknown'
-                                          ? 'Crear como ejercicio nuevo'
-                                          : 'Crear como nuevo'}
-                                      </button>
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            );
+                              );
+                            }
+                            return grp.items.map(renderReviewRowCard);
                           })}
                         </div>
 
                         {pendingAmbiguousCount > 0 && (
                           <div className="rounded-2xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-[11px] font-bold text-amber-200 text-center">
                             Falta elegir opción en {pendingAmbiguousCount}{' '}
-                            {pendingAmbiguousCount === 1 ? 'ejercicio marcado en ámbar' : 'ejercicios marcados en ámbar'}.
+                            {pendingAmbiguousCount === 1
+                              ? 'ejercicio marcado en ámbar'
+                              : 'ejercicios marcados en ámbar'}
+                            .
                           </div>
                         )}
 
@@ -23677,327 +24048,443 @@ export default function MemberPortalPage({
                       </button>
                     </div>
 
-                    <div className="space-y-2.5">
-                    {selectedExercisesList.map((selEx, idx) => {
-                      const numLabel = String(idx + 1).padStart(2, '0');
-                      const cleanRepsVal = String(selEx.reps || '10-12')
-                        .replace(/\s*reps?$/i, '')
-                        .replace(/–/g, '-')
-                        .trim();
-                      const ssInfo = creatorSupersetMeta[idx] || null;
-                      const nextEx = idx < selectedCount - 1 ? selectedExercisesList[idx + 1] : null;
-                      const isLinkedWithNext = Boolean(
-                        selEx?.supersetGroup &&
-                          nextEx?.supersetGroup &&
-                          String(selEx.supersetGroup) === String(nextEx.supersetGroup)
-                      );
-                      return (
-                        <div key={selEx.uid || `sel-${idx}`} className="space-y-1.5">
-                        <div
-                          className={`bh-glass rounded-2xl p-4 space-y-3 ${
-                            ssInfo ? 'border-l-4 border-l-[var(--bh-accent)]' : ''
-                          }`}
+                    {/* Cajita editable de Notas del Coach */}
+                    {(String(templateModalState.notes || '').trim().length > 0 ||
+                      templateModalState.showNotesBox) ? (
+                      <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-black text-amber-200">
+                            📝 Notas del coach
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTemplateModalState((prev) =>
+                                prev ? { ...prev, notes: '', showNotesBox: false } : prev
+                              )
+                            }
+                            className="text-[10px] font-bold text-zinc-400 hover:text-white cursor-pointer"
+                          >
+                            Quitar
+                          </button>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={String(templateModalState.notes || '')}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setTemplateModalState((prev) =>
+                              prev ? { ...prev, notes: val } : prev
+                            );
+                          }}
+                          placeholder="Indicaciones de cadencia, descanso o técnica..."
+                          className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-white/30 focus:outline-none resize-none"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTemplateModalState((prev) =>
+                              prev ? { ...prev, showNotesBox: true } : prev
+                            )
+                          }
+                          className="text-[11px] font-bold text-zinc-400 hover:text-white cursor-pointer"
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                              <span className="h-7 w-7 rounded-xl bg-white/[0.07] border border-white/10 font-mono text-[11px] font-black text-zinc-200 flex items-center justify-center shrink-0 bh-tabular">
-                                {numLabel}
-                              </span>
-                              <div className="min-w-0">
-                                {ssInfo && (
-                                  <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.2)] border border-[rgba(var(--bh-accent-rgb),0.45)] px-2 py-[1px] text-[9px] font-black uppercase tracking-wider text-white bh-tabular">
-                                    <span>
-                                      {ssInfo.label} {ssInfo.group} · {ssInfo.position}/{ssInfo.total}
-                                    </span>
+                          + Agregar notas del coach
+                        </button>
+                      </div>
+                    )}
+
+                    {(() => {
+                      const creatorRenderUnits = [];
+                      selectedExercisesList.forEach((selEx, idx) => {
+                        const ssInfo = creatorSupersetMeta[idx] || null;
+                        const prevUnit = creatorRenderUnits[creatorRenderUnits.length - 1];
+                        if (
+                          ssInfo &&
+                          prevUnit &&
+                          prevUnit.supersetGroup &&
+                          prevUnit.supersetGroup === ssInfo.group
+                        ) {
+                          prevUnit.items.push({ selEx, idx, ssInfo });
+                        } else {
+                          creatorRenderUnits.push({
+                            supersetGroup: ssInfo ? ssInfo.group : null,
+                            supersetLabel: ssInfo ? ssInfo.label : null,
+                            items: [{ selEx, idx, ssInfo }],
+                          });
+                        }
+                      });
+
+                      const renderCreatorExerciseCard = (selEx, idx, ssInfo) => {
+                        const numLabel = String(idx + 1).padStart(2, '0');
+                        const cleanRepsVal = String(selEx.reps || '10-12')
+                          .replace(/\s*reps?$/i, '')
+                          .replace(/–/g, '-')
+                          .trim();
+                        const nextEx = idx < selectedCount - 1 ? selectedExercisesList[idx + 1] : null;
+                        const isLinkedWithNext = Boolean(
+                          selEx?.supersetGroup &&
+                            nextEx?.supersetGroup &&
+                            String(selEx.supersetGroup) === String(nextEx.supersetGroup)
+                        );
+                        return (
+                          <div key={selEx.uid || `sel-${idx}`} className="space-y-1.5">
+                            <div
+                              className={`bh-glass rounded-2xl p-4 space-y-3 ${
+                                ssInfo ? 'border-l-2 border-l-[var(--bh-accent)]' : ''
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                  <span className="h-7 w-7 rounded-xl bg-white/[0.07] border border-white/10 font-mono text-[11px] font-black text-zinc-200 flex items-center justify-center shrink-0 bh-tabular">
+                                    {ssInfo
+                                      ? ssInfo.position === 1
+                                        ? 'A'
+                                        : ssInfo.position === 2
+                                        ? 'B'
+                                        : 'C'
+                                      : numLabel}
+                                  </span>
+                                  <div className="min-w-0">
+                                    {ssInfo && (
+                                      <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.2)] border border-[rgba(var(--bh-accent-rgb),0.45)] px-2 py-[1px] text-[9px] font-black uppercase tracking-wider text-white bh-tabular">
+                                        <span>
+                                          ⚡ {ssInfo.label} {ssInfo.group} · {ssInfo.position}/{ssInfo.total}
+                                        </span>
+                                      </div>
+                                    )}
+                                    <div className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-2">
+                                      {selEx.name || selEx.ejercicio}
+                                    </div>
+                                    <div className="text-[10px] font-medium text-zinc-400 mt-0.5 flex flex-wrap items-center gap-1.5">
+                                      <span>
+                                        {selEx.muscle_group || 'General'} ·{' '}
+                                        {selEx.equipment_type || 'Máquina'}
+                                      </span>
+                                      {(selEx.techNote || selEx.notas) && (
+                                        <span className="rounded-full border border-purple-400/35 bg-purple-500/15 px-1.5 py-[1px] text-[9px] font-bold text-purple-200">
+                                          📝 {selEx.techNote || selEx.notas}
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
-                                )}
-                                <div className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-2">
-                                  {selEx.name || selEx.ejercicio}
                                 </div>
-                                <div className="text-[10px] font-medium text-zinc-400 mt-0.5">
-                                  {selEx.muscle_group || 'General'} · {selEx.equipment_type || 'Máquina'}
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    aria-label="Subir ejercicio"
+                                    onClick={() =>
+                                      setTemplateModalState((prev) => {
+                                        if (!prev || idx === 0) return prev;
+                                        const copy = [...prev.exercises];
+                                        [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                                        return { ...prev, exercises: normalizeSupersetGroups(copy) };
+                                      })
+                                    }
+                                    className="h-8 w-8 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 bh-press cursor-pointer"
+                                  >
+                                    <ChevronUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === selectedCount - 1}
+                                    aria-label="Bajar ejercicio"
+                                    onClick={() =>
+                                      setTemplateModalState((prev) => {
+                                        if (!prev || idx >= prev.exercises.length - 1) return prev;
+                                        const copy = [...prev.exercises];
+                                        [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
+                                        return { ...prev, exercises: normalizeSupersetGroups(copy) };
+                                      })
+                                    }
+                                    className="h-8 w-8 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 bh-press cursor-pointer"
+                                  >
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Quitar ${selEx.name || selEx.ejercicio}`}
+                                    onClick={() =>
+                                      setTemplateModalState((prev) =>
+                                        prev
+                                          ? {
+                                              ...prev,
+                                              exercises: normalizeSupersetGroups(
+                                                prev.exercises.filter((_, i) => i !== idx)
+                                              ),
+                                            }
+                                          : prev
+                                      )
+                                    }
+                                    className="h-8 w-8 rounded-xl border border-red-500/25 bg-red-500/10 flex items-center justify-center text-red-300 hover:bg-red-500/20 bh-press cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
                                 </div>
                               </div>
-                            </div>
 
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                aria-label="Subir ejercicio"
-                                onClick={() =>
-                                  setTemplateModalState((prev) => {
-                                    if (!prev || idx === 0) return prev;
-                                    const copy = [...prev.exercises];
-                                    [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                                    return { ...prev, exercises: normalizeSupersetGroups(copy) };
-                                  })
-                                }
-                                className="h-8 w-8 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 bh-press cursor-pointer"
-                              >
-                                <ChevronUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === selectedCount - 1}
-                                aria-label="Bajar ejercicio"
-                                onClick={() =>
-                                  setTemplateModalState((prev) => {
-                                    if (!prev || idx >= prev.exercises.length - 1) return prev;
-                                    const copy = [...prev.exercises];
-                                    [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
-                                    return { ...prev, exercises: normalizeSupersetGroups(copy) };
-                                  })
-                                }
-                                className="h-8 w-8 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 bh-press cursor-pointer"
-                              >
-                                <ChevronDown className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Quitar ${selEx.name || selEx.ejercicio}`}
-                                onClick={() =>
-                                  setTemplateModalState((prev) =>
-                                    prev
-                                      ? {
-                                          ...prev,
-                                          exercises: normalizeSupersetGroups(
-                                            prev.exercises.filter((_, i) => i !== idx)
-                                          ),
-                                        }
-                                      : prev
-                                  )
-                                }
-                                className="h-8 w-8 rounded-xl border border-red-500/25 bg-red-500/10 flex items-center justify-center text-red-300 hover:bg-red-500/20 bh-press cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="space-y-2.5 pt-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                Series
-                              </span>
-                              <div className="inline-flex items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.03] p-1">
-                                <button
-                                  type="button"
-                                  aria-label="Restar serie"
-                                  onClick={() =>
-                                    setTemplateModalState((prev) =>
-                                      prev
-                                        ? {
-                                            ...prev,
-                                            exercises: prev.exercises.map((it, i) =>
-                                              i === idx
-                                                ? {
-                                                    ...it,
-                                                    series: Math.max(1, (Number(it.series) || 4) - 1),
-                                                  }
-                                                : it
-                                            ),
-                                          }
-                                        : prev
-                                    )
-                                  }
-                                  className="h-9 w-9 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] text-base font-black text-white flex items-center justify-center bh-press cursor-pointer"
-                                >
-                                  −
-                                </button>
-                                <span className="w-9 text-center font-mono text-sm font-black text-white bh-tabular">
-                                  {Number(selEx.series) || 4}
-                                </span>
-                                <button
-                                  type="button"
-                                  aria-label="Sumar serie"
-                                  onClick={() =>
-                                    setTemplateModalState((prev) =>
-                                      prev
-                                        ? {
-                                            ...prev,
-                                            exercises: prev.exercises.map((it, i) =>
-                                              i === idx
-                                                ? {
-                                                    ...it,
-                                                    series: Math.min(10, (Number(it.series) || 4) + 1),
-                                                  }
-                                                : it
-                                            ),
-                                          }
-                                        : prev
-                                    )
-                                  }
-                                  className="h-9 w-9 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] text-base font-black text-white flex items-center justify-center bh-press cursor-pointer"
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                Reps
-                              </span>
-                              <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                                {['6-8', '8-10', '10-12', '12-15'].map((preset) => {
-                                  const isActivePreset = cleanRepsVal === preset;
-                                  return (
+                              <div className="space-y-2.5 pt-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                    Series
+                                  </span>
+                                  <div className="inline-flex items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.03] p-1">
                                     <button
-                                      key={preset}
                                       type="button"
+                                      aria-label="Restar serie"
                                       onClick={() =>
                                         setTemplateModalState((prev) =>
                                           prev
                                             ? {
                                                 ...prev,
                                                 exercises: prev.exercises.map((it, i) =>
-                                                  i === idx ? { ...it, reps: preset } : it
+                                                  i === idx
+                                                    ? {
+                                                        ...it,
+                                                        series: Math.max(1, (Number(it.series) || 4) - 1),
+                                                      }
+                                                    : it
                                                 ),
                                               }
                                             : prev
                                         )
                                       }
-                                      className={`rounded-xl border px-3 py-2 text-[11px] font-bold bh-tabular bh-press cursor-pointer ${
-                                        isActivePreset
-                                          ? 'border-white bg-white text-black font-black'
-                                          : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
-                                      }`}
+                                      className="h-9 w-9 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] text-base font-black text-white flex items-center justify-center bh-press cursor-pointer"
                                     >
-                                      {preset}
+                                      −
                                     </button>
+                                    <span className="w-9 text-center font-mono text-sm font-black text-white bh-tabular">
+                                      {Number(selEx.series) || 4}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-label="Sumar serie"
+                                      onClick={() =>
+                                        setTemplateModalState((prev) =>
+                                          prev
+                                            ? {
+                                                ...prev,
+                                                exercises: prev.exercises.map((it, i) =>
+                                                  i === idx
+                                                    ? {
+                                                        ...it,
+                                                        series: Math.min(10, (Number(it.series) || 4) + 1),
+                                                      }
+                                                    : it
+                                                ),
+                                              }
+                                            : prev
+                                        )
+                                      }
+                                      className="h-9 w-9 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] text-base font-black text-white flex items-center justify-center bh-press cursor-pointer"
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                    Reps
+                                  </span>
+                                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                    {['6-8', '8-10', '10-12', '12-15'].map((preset) => {
+                                      const isActivePreset = cleanRepsVal === preset;
+                                      return (
+                                        <button
+                                          key={preset}
+                                          type="button"
+                                          onClick={() =>
+                                            setTemplateModalState((prev) =>
+                                              prev
+                                                ? {
+                                                    ...prev,
+                                                    exercises: prev.exercises.map((it, i) =>
+                                                      i === idx ? { ...it, reps: preset } : it
+                                                    ),
+                                                  }
+                                                : prev
+                                            )
+                                          }
+                                          className={`rounded-xl border px-3 py-2 text-[11px] font-bold bh-tabular bh-press cursor-pointer ${
+                                            isActivePreset
+                                              ? 'border-white bg-white text-black font-black'
+                                              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
+                                          }`}
+                                        >
+                                          {preset}
+                                        </button>
+                                      );
+                                    })}
+                                    <input
+                                      type="text"
+                                      value={selEx.reps}
+                                      placeholder="10-12"
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setTemplateModalState((prev) =>
+                                          prev
+                                            ? {
+                                                ...prev,
+                                                exercises: prev.exercises.map((it, i) =>
+                                                  i === idx ? { ...it, reps: val } : it
+                                                ),
+                                              }
+                                            : prev
+                                        );
+                                      }}
+                                      className="w-16 rounded-xl border border-white/10 bg-white/[0.04] px-2 py-2 text-center font-mono text-xs font-bold text-white bh-tabular focus:border-white/35 focus:outline-none"
+                                    />
+                                  </div>
+                                </div>
+
+                                {(() => {
+                                  const exRestSecs = Math.max(
+                                    15,
+                                    Math.min(
+                                      300,
+                                      Number(selEx.restSeconds ?? selEx.descansoSeg ?? selEx.rest_seconds) ||
+                                        90
+                                    )
                                   );
-                                })}
-                                <input
-                                  type="text"
-                                  value={selEx.reps}
-                                  placeholder="10-12"
-                                  onChange={(e) => {
-                                    const val = e.target.value;
+                                  const setExRestSecs = (nextVal) => {
+                                    const clamped = Math.max(15, Math.min(300, Math.round(nextVal)));
                                     setTemplateModalState((prev) =>
                                       prev
                                         ? {
                                             ...prev,
                                             exercises: prev.exercises.map((it, i) =>
-                                              i === idx ? { ...it, reps: val } : it
+                                              i === idx
+                                                ? { ...it, restSeconds: clamped, descansoSeg: clamped }
+                                                : it
                                             ),
                                           }
                                         : prev
                                     );
-                                  }}
-                                  className="w-16 rounded-xl border border-white/10 bg-white/[0.04] px-2 py-2 text-center font-mono text-xs font-bold text-white bh-tabular focus:border-white/35 focus:outline-none"
-                                />
+                                  };
+                                  return (
+                                    <div className="space-y-2 pt-0.5 border-t border-white/[0.06]">
+                                      <div className="flex items-center justify-between gap-2 pt-1.5">
+                                        <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                          ⏱ Descanso:{' '}
+                                          <strong className="font-mono text-white bh-tabular">
+                                            {formatCountdownMmSs(exRestSecs)}
+                                          </strong>
+                                        </span>
+                                        <div className="inline-flex items-center gap-1 rounded-2xl border border-white/10 bg-white/[0.03] p-1">
+                                          <button
+                                            type="button"
+                                            disabled={exRestSecs <= 15}
+                                            onClick={() => setExRestSecs(exRestSecs - 15)}
+                                            className="h-8 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-35 text-[11px] font-black text-white bh-tabular bh-press cursor-pointer"
+                                          >
+                                            -15s
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={exRestSecs >= 300}
+                                            onClick={() => setExRestSecs(exRestSecs + 15)}
+                                            className="h-8 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-35 text-[11px] font-black text-white bh-tabular bh-press cursor-pointer"
+                                          >
+                                            +15s
+                                          </button>
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        {[45, 60, 90, 120, 180].map((secPreset) => {
+                                          const isRestPreset = exRestSecs === secPreset;
+                                          return (
+                                            <button
+                                              key={`rest-${secPreset}`}
+                                              type="button"
+                                              onClick={() => setExRestSecs(secPreset)}
+                                              className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold bh-tabular bh-press cursor-pointer ${
+                                                isRestPreset
+                                                  ? 'border-white bg-white text-black font-black'
+                                                  : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
+                                              }`}
+                                            >
+                                              {secPreset}s
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             </div>
 
-                            {(() => {
-                              const exRestSecs = Math.max(
-                                15,
-                                Math.min(
-                                  300,
-                                  Number(selEx.restSeconds ?? selEx.descansoSeg ?? selEx.rest_seconds) || 90
-                                )
-                              );
-                              const setExRestSecs = (nextVal) => {
-                                const clamped = Math.max(15, Math.min(300, Math.round(nextVal)));
-                                setTemplateModalState((prev) =>
-                                  prev
-                                    ? {
-                                        ...prev,
-                                        exercises: prev.exercises.map((it, i) =>
-                                          i === idx
-                                            ? { ...it, restSeconds: clamped, descansoSeg: clamped }
-                                            : it
-                                        ),
-                                      }
-                                    : prev
-                                );
-                              };
+                            {idx < selectedCount - 1 && (
+                              <div className="flex justify-center">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setTemplateModalState((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            exercises: toggleLinkNextSuperset(prev.exercises, idx),
+                                          }
+                                        : prev
+                                    )
+                                  }
+                                  className={`rounded-full border px-3 py-1 text-[10px] font-bold transition bh-press cursor-pointer ${
+                                    isLinkedWithNext
+                                      ? 'bg-[rgba(var(--bh-accent-rgb),0.2)] border-[rgba(var(--bh-accent-rgb),0.55)] text-white'
+                                      : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                                  }`}
+                                >
+                                  {isLinkedWithNext
+                                    ? `Separar ${ssInfo?.label === 'TRISERIE' ? 'triserie' : 'biserie'} ${
+                                        ssInfo?.group || selEx.supersetGroup
+                                      }`
+                                    : '🔗 Biserie con el siguiente'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      };
+
+                      return (
+                        <div className="space-y-2.5">
+                          {creatorRenderUnits.map((unit, uIdx) => {
+                            if (unit.items.length >= 2 && unit.supersetGroup) {
+                              const lettersStr = unit.items
+                                .map((_, pI) => (pI === 0 ? 'A' : pI === 1 ? 'B' : 'C'))
+                                .join(' + ');
                               return (
-                                <div className="space-y-2 pt-0.5 border-t border-white/[0.06]">
-                                  <div className="flex items-center justify-between gap-2 pt-1.5">
-                                    <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                      ⏱ Descanso:{' '}
-                                      <strong className="font-mono text-white bh-tabular">
-                                        {formatCountdownMmSs(exRestSecs)}
-                                      </strong>
+                                <div
+                                  key={`creator-ss-unit-${unit.supersetGroup}-${uIdx}`}
+                                  className="rounded-3xl border border-white/10 border-l-4 border-l-[var(--bh-accent)] bg-white/[0.02] p-2.5 space-y-2"
+                                >
+                                  <div className="flex items-center justify-between gap-2 px-1">
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.22)] border border-[rgba(var(--bh-accent-rgb),0.5)] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                                      ⚡ {unit.supersetLabel || 'BISERIE'} · {lettersStr}
                                     </span>
-                                    <div className="inline-flex items-center gap-1 rounded-2xl border border-white/10 bg-white/[0.03] p-1">
-                                      <button
-                                        type="button"
-                                        disabled={exRestSecs <= 15}
-                                        onClick={() => setExRestSecs(exRestSecs - 15)}
-                                        className="h-8 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-35 text-[11px] font-black text-white bh-tabular bh-press cursor-pointer"
-                                      >
-                                        -15s
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={exRestSecs >= 300}
-                                        onClick={() => setExRestSecs(exRestSecs + 15)}
-                                        className="h-8 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-35 text-[11px] font-black text-white bh-tabular bh-press cursor-pointer"
-                                      >
-                                        +15s
-                                      </button>
-                                    </div>
+                                    <span className="text-[10px] font-semibold text-zinc-400">
+                                      Alterna sin descanso
+                                    </span>
                                   </div>
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    {[45, 60, 90, 120, 180].map((secPreset) => {
-                                      const isRestPreset = exRestSecs === secPreset;
-                                      return (
-                                        <button
-                                          key={`rest-${secPreset}`}
-                                          type="button"
-                                          onClick={() => setExRestSecs(secPreset)}
-                                          className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold bh-tabular bh-press cursor-pointer ${
-                                            isRestPreset
-                                              ? 'border-white bg-white text-black font-black'
-                                              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
-                                          }`}
-                                        >
-                                          {secPreset}s
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
+                                  {unit.items.map(({ selEx, idx, ssInfo }) =>
+                                    renderCreatorExerciseCard(selEx, idx, ssInfo)
+                                  )}
                                 </div>
                               );
-                            })()}
-                          </div>
-                        </div>
-
-                        {idx < selectedCount - 1 && (
-                          <div className="flex justify-center">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setTemplateModalState((prev) =>
-                                  prev
-                                    ? {
-                                        ...prev,
-                                        exercises: toggleLinkNextSuperset(prev.exercises, idx),
-                                      }
-                                    : prev
-                                )
-                              }
-                              className={`rounded-full border px-3 py-1 text-[10px] font-bold transition bh-press cursor-pointer ${
-                                isLinkedWithNext
-                                  ? 'bg-[rgba(var(--bh-accent-rgb),0.2)] border-[rgba(var(--bh-accent-rgb),0.55)] text-white'
-                                  : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
-                              }`}
-                            >
-                              {isLinkedWithNext
-                                ? `Unido · ${ssInfo?.label === 'TRISERIE' ? 'Triserie' : 'Biserie'} ${
-                                    ssInfo?.group || selEx.supersetGroup
-                                  } (toca para soltar)`
-                                : '🔗 Biserie con el siguiente'}
-                            </button>
-                          </div>
-                        )}
+                            }
+                            return unit.items.map(({ selEx, idx, ssInfo }) =>
+                              renderCreatorExerciseCard(selEx, idx, ssInfo)
+                            );
+                          })}
                         </div>
                       );
-                    })}
-                  </div>
+                    })()}
                   </div>
                   );
                 })()}
