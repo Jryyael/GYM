@@ -614,6 +614,39 @@ const VIP_SKINS_OPTIONS = [
   { id: 'black_horse_pro', label: 'Black Horse Pro', badge: '⚡' },
 ];
 
+const SKIN_THEME_VARS = {
+  default: {
+    '--bh-accent': '#DC2626',
+    '--bh-accent-rgb': '220, 38, 38',
+    '--bh-accent-bright': '#EF4444',
+    '--bh-accent-deep': '#991B1B',
+  },
+  gold_champion: {
+    '--bh-accent': '#F59E0B',
+    '--bh-accent-rgb': '245, 158, 11',
+    '--bh-accent-bright': '#FBBF24',
+    '--bh-accent-deep': '#92400E',
+  },
+  obsidian_vip: {
+    '--bh-accent': '#64748B',
+    '--bh-accent-rgb': '148, 163, 184',
+    '--bh-accent-bright': '#94A3B8',
+    '--bh-accent-deep': '#334155',
+  },
+  blood_crimson: {
+    '--bh-accent': '#E10600',
+    '--bh-accent-rgb': '225, 6, 0',
+    '--bh-accent-bright': '#FF3B30',
+    '--bh-accent-deep': '#7F1D1D',
+  },
+  black_horse_pro: {
+    '--bh-accent': '#3B82F6',
+    '--bh-accent-rgb': '59, 130, 246',
+    '--bh-accent-bright': '#60A5FA',
+    '--bh-accent-deep': '#1D4ED8',
+  },
+};
+
 const VIP_SKIN_THEME_MAP = {
   gold_champion: {
     id: 'gold_champion',
@@ -7929,6 +7962,12 @@ export default function MemberPortalPage({
     ? 'gold_champion'
     : '';
   const activeVipSkinTheme = resolvedSkinKey ? VIP_SKIN_THEME_MAP[resolvedSkinKey] : null;
+  const activeSkinVars = SKIN_THEME_VARS[resolvedSkinKey] || SKIN_THEME_VARS.default;
+  const activeSkinCssVars = {
+    ...(portalTheme?.cssVars || {}),
+    ...activeSkinVars,
+    '--bh-bg-base': '#050507',
+  };
   const isSeasonChampion = championSeasons.length > 0 || resolvedSkinKey === 'gold_champion';
   const pendingSeasonVouchers = (memberVouchers || []).filter((v) => v && v.status === 'pending');
 
@@ -8252,22 +8291,15 @@ export default function MemberPortalPage({
 
   return (
     <div
-      style={portalTheme.cssVars}
+      style={activeSkinCssVars}
       className="relative min-h-screen bg-[#050507] text-zinc-100 pb-32 overflow-x-clip"
     >
       <MobileOfflineBanner />
       <audio ref={restAudioRef} playsInline preload="auto" className="hidden" />
-      {/* Luz ambiental dinámica V3.0 por pestaña activa */}
+      {/* Grano cinematográfico + Luz ambiental dinámica por Skin activa (V3.5) */}
+      <div aria-hidden="true" className="bh-noise-overlay fixed inset-0 z-[1]" />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden z-0">
-        <div
-          className={`absolute -top-36 left-1/2 -translate-x-1/2 h-80 w-[34rem] max-w-[130vw] rounded-full blur-3xl opacity-25 transition-colors duration-500 ${
-            activeTab === 'comunidad'
-              ? 'bg-[#D97706]'
-              : activeTab === 'perfil' || activeTab === 'qr'
-              ? 'bg-[#94A3B8]'
-              : 'bg-[#DC2626]'
-          }`}
-        />
+        <div className="bh-ambient-skin absolute -top-28 left-1/2 -translate-x-1/2 h-96 w-[38rem] max-w-[140vw] rounded-full blur-3xl" />
       </div>
       {/* Escudo Safe-Area Superior iOS */}
       <div
