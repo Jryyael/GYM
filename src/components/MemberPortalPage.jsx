@@ -8618,20 +8618,20 @@ export default function MemberPortalPage({
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2 min-w-0">
             <span className="h-2 w-2 rounded-full bg-[#EF4444] animate-pulse shrink-0" />
-            <h2 className="text-xs font-black uppercase tracking-[0.16em] text-zinc-200 truncate">
+            <h2 className="text-[11px] font-black uppercase tracking-[0.18em] text-zinc-200 truncate">
               {compactForInicio ? 'MURO DEL DÍA' : 'Muro Social Post-Entreno'}
             </h2>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] font-bold text-zinc-300 tabular-nums">
+            <span className="rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-1 font-mono text-[10px] font-bold text-zinc-300 bh-tabular">
               {todayPosts.length} hoy
             </span>
             <button
               type="button"
               disabled={isUploadingWorkoutPhoto}
               onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
-              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.07] hover:bg-white/[0.14] px-3 py-1 text-[11px] font-bold text-white transition active:scale-95 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] hover:bg-white/[0.15] px-3 py-1 text-[11px] font-bold text-white bh-press cursor-pointer disabled:opacity-50"
             >
               <span>{isUploadingWorkoutPhoto ? 'Subiendo...' : '📸 Subir foto'}</span>
             </button>
@@ -8639,7 +8639,7 @@ export default function MemberPortalPage({
               type="button"
               onClick={loadWorkoutWall}
               disabled={isLoadingWorkoutWall}
-              className="h-7 w-7 rounded-full border border-white/12 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+              className="h-7 w-7 rounded-full border border-white/12 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white bh-press cursor-pointer"
               aria-label="Actualizar muro social"
             >
               <RefreshCw
@@ -8656,13 +8656,13 @@ export default function MemberPortalPage({
         )}
 
         {displayPosts.length === 0 ? (
-          <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-6 text-center space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+          <div className="relative overflow-hidden bh-glass rounded-[28px] p-6 text-center space-y-4">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full bg-[#EF4444]/15 blur-2xl"
+              className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full bg-[#EF4444]/20 blur-2xl bh-pulse-glow"
             />
-            <div className="relative h-12 w-12 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center">
-              <Camera className="h-6 w-6 text-zinc-300" />
+            <div className="relative h-12 w-12 rounded-2xl border border-white/10 bg-white/[0.05] mx-auto flex items-center justify-center">
+              <Camera className="h-6 w-6 text-zinc-200" />
             </div>
             <div className="relative space-y-1">
               <div className="text-sm font-black text-white">
@@ -8676,7 +8676,7 @@ export default function MemberPortalPage({
               type="button"
               disabled={isUploadingWorkoutPhoto}
               onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
-              className="relative inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-black text-zinc-950 hover:bg-zinc-200 active:scale-95 transition shadow-[0_0_20px_rgba(255,255,255,0.18)] cursor-pointer disabled:opacity-50"
+              className="relative inline-flex items-center justify-center gap-2 rounded-2xl bg-white px-5 py-3 text-xs font-bold text-black hover:bg-zinc-200 bh-press shadow-[0_0_25px_rgba(255,255,255,0.16)] cursor-pointer disabled:opacity-50"
             >
               <span>
                 {isUploadingWorkoutPhoto ? 'Subiendo foto...' : '📸 Subir mi foto post-entreno'}
@@ -8718,76 +8718,113 @@ export default function MemberPortalPage({
               return (
                 <article
                   key={post.id}
-                  className="rounded-3xl overflow-hidden bg-[#0B0B0F] border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                  className="rounded-[24px] overflow-hidden border border-white/[0.09] bg-[#0B0B0F]/95 shadow-[0_12px_36px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]"
                 >
-                  <div className="px-4 py-3.5 flex items-center justify-between gap-2.5">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {postAuthor?.fotoUrl || postAuthor?.photo_url ? (
-                        <SafeImage
-                          src={postAuthor.fotoUrl || postAuthor.photo_url}
-                          fallbackLabel={post.member_name}
-                          className="h-9 w-9 rounded-full border border-white/15 object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="h-9 w-9 rounded-full border border-white/15 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
-                          {String(post.member_name || 'AT').slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-xs font-black text-white truncate">
-                          {post.member_name || `Atleta ${tenantBrandName}`}
-                        </div>
-                        <div className="text-[11px] text-zinc-400 truncate">
-                          {isTodayPost
-                            ? `Hoy · ${timeLabel}`
-                            : `${formatReadableDateEs(postDate)} · ${timeLabel}`}
-                        </div>
-                      </div>
-                    </div>
-
-                    {displayPostStreak > 0 && (
-                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-[#EF4444]/40 bg-[#EF4444]/15 px-2.5 py-1 text-[11px] font-black text-red-200 tabular-nums">
-                        🔥 {displayPostStreak}d
-                      </span>
-                    )}
-                  </div>
-
-                  {post.photo_url && (
-                    <div className="bg-black border-y border-white/[0.07]">
+                  {post.photo_url ? (
+                    <div className="relative bg-black">
                       <img
                         src={post.photo_url}
                         alt={`Entreno de ${post.member_name || 'Atleta'}`}
                         loading="lazy"
-                        className="w-full aspect-[4/5] max-h-[420px] object-cover"
+                        className="w-full aspect-[4/5] max-h-[440px] object-cover"
                       />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/75 via-black/30 to-transparent"
+                      />
+                      <div className="absolute inset-x-0 top-0 px-4 py-3 flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {postAuthor?.fotoUrl || postAuthor?.photo_url ? (
+                            <SafeImage
+                              src={postAuthor.fotoUrl || postAuthor.photo_url}
+                              fallbackLabel={post.member_name}
+                              className="h-9 w-9 rounded-full ring-1 ring-white/30 object-cover shrink-0 shadow"
+                            />
+                          ) : (
+                            <div className="h-9 w-9 rounded-full ring-1 ring-white/30 bg-zinc-900/90 flex items-center justify-center text-xs font-black text-white shrink-0">
+                              {String(post.member_name || 'AT').slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0 drop-shadow">
+                            <div className="text-xs font-black text-white truncate">
+                              {post.member_name || `Atleta ${tenantBrandName}`}
+                            </div>
+                            <div className="text-[11px] text-zinc-200/90 truncate bh-tabular">
+                              {isTodayPost
+                                ? `Hoy · ${timeLabel}`
+                                : `${formatReadableDateEs(postDate)} · ${timeLabel}`}
+                            </div>
+                          </div>
+                        </div>
+
+                        {displayPostStreak > 0 && (
+                          <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/20 bg-black/60 backdrop-blur-md px-2.5 py-1 text-[11px] font-black text-white bh-tabular shadow">
+                            🔥 {displayPostStreak}d
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="px-4 pt-4 pb-1 flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {postAuthor?.fotoUrl || postAuthor?.photo_url ? (
+                          <SafeImage
+                            src={postAuthor.fotoUrl || postAuthor.photo_url}
+                            fallbackLabel={post.member_name}
+                            className="h-9 w-9 rounded-full ring-1 ring-white/20 object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="h-9 w-9 rounded-full ring-1 ring-white/20 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
+                            {String(post.member_name || 'AT').slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-white truncate">
+                            {post.member_name || `Atleta ${tenantBrandName}`}
+                          </div>
+                          <div className="text-[11px] text-zinc-400 truncate bh-tabular">
+                            {isTodayPost
+                              ? `Hoy · ${timeLabel}`
+                              : `${formatReadableDateEs(postDate)} · ${timeLabel}`}
+                          </div>
+                        </div>
+                      </div>
+
+                      {displayPostStreak > 0 && (
+                        <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[11px] font-black text-zinc-100 bh-tabular">
+                          🔥 {displayPostStreak}d
+                        </span>
+                      )}
                     </div>
                   )}
 
-                  <div className="px-4 py-3.5 space-y-2.5 text-center">
-                    <div className="text-xs font-semibold text-zinc-300">
-                      {post.day_label ? `${post.day_label} · ` : ''}
-                      <span className="text-zinc-400">
-                        {Number(post.exercises_completed) || 0} ejercicios completados
+                  <div className="px-4 py-3 flex items-center justify-between gap-3 border-t border-white/[0.06]">
+                    <div className="min-w-0 text-xs text-zinc-300 truncate">
+                      {post.day_label ? (
+                        <strong className="text-white font-bold">{post.day_label}</strong>
+                      ) : (
+                        <strong className="text-white font-bold">Sesión completada</strong>
+                      )}
+                      <span className="text-zinc-500"> · </span>
+                      <span className="text-zinc-400 bh-tabular">
+                        {Number(post.exercises_completed) || 0} ej.
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleWorkoutWallFire(post)}
-                        className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-black transition active:scale-95 cursor-pointer ${
-                          reactedByMe
-                            ? 'border-[#DC2626] bg-[#DC2626] text-white shadow-[0_0_16px_rgba(220,38,38,0.35)]'
-                            : 'border-white/15 bg-white/[0.05] text-zinc-200 hover:border-[#DC2626] hover:text-white'
-                        }`}
-                      >
-                        <Flame
-                          className={`h-3.5 w-3.5 ${reactedByMe ? 'text-amber-300' : 'text-orange-400'}`}
-                        />
-                        <span className="tabular-nums">{fireTotal}</span>
-                        <span>{reactedByMe ? 'Apoyado' : 'Dar fuego'}</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleWorkoutWallFire(post)}
+                      className={`shrink-0 inline-flex items-center justify-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold bh-press cursor-pointer ${
+                        reactedByMe
+                          ? 'border-[#DC2626] bg-[#DC2626] text-white shadow-[0_0_16px_rgba(220,38,38,0.35)]'
+                          : 'border-white/12 bg-white/[0.05] text-zinc-200 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <Flame
+                        className={`h-3.5 w-3.5 ${reactedByMe ? 'text-amber-300' : 'text-orange-400'}`}
+                      />
+                      <span className="bh-tabular">{fireTotal}</span>
+                    </button>
                   </div>
                 </article>
               );
@@ -8801,15 +8838,27 @@ export default function MemberPortalPage({
   return (
     <div
       style={portalTheme.cssVars}
-      className="min-h-screen bg-[#050507] text-zinc-100 pb-32 overflow-x-clip"
+      className="relative min-h-screen bg-[#050507] text-zinc-100 pb-32 overflow-x-clip"
     >
       <MobileOfflineBanner />
       <audio ref={restAudioRef} playsInline preload="auto" className="hidden" />
+      {/* Luz ambiental dinámica V3.0 por pestaña activa */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden z-0">
+        <div
+          className={`absolute -top-36 left-1/2 -translate-x-1/2 h-80 w-[34rem] max-w-[130vw] rounded-full blur-3xl opacity-25 transition-colors duration-500 ${
+            activeTab === 'comunidad'
+              ? 'bg-[#D97706]'
+              : activeTab === 'perfil' || activeTab === 'qr'
+              ? 'bg-[#94A3B8]'
+              : 'bg-[#DC2626]'
+          }`}
+        />
+      </div>
       {/* Escudo Safe-Area Superior iOS */}
       <div
         aria-hidden="true"
         style={{ height: 'env(safe-area-inset-top, 0px)' }}
-        className="fixed top-0 inset-x-0 z-50 pointer-events-none bg-[#050507]/90 backdrop-blur-xl"
+        className="fixed top-0 inset-x-0 z-50 pointer-events-none bg-[#050507]/85 backdrop-blur-2xl"
       />
       {/* Compact Sticky Top Bar / Focus Mode Control Bar */}
       <input
@@ -8871,43 +8920,36 @@ export default function MemberPortalPage({
         </header>
       ) : (
       <header
-        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
-        className={`sticky top-0 z-30 border-b backdrop-blur-xl ${
-          activeVipSkinTheme
-            ? activeVipSkinTheme.headerClass
-            : 'border-white/[0.07] bg-[#08080A]/85'
+        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
+        className={`sticky top-0 z-30 bg-[#050507]/75 backdrop-blur-2xl border-b border-white/[0.06] px-4 py-3 ${
+          activeVipSkinTheme ? activeVipSkinTheme.headerClass : ''
         }`}
       >
-        <div className="max-w-3xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="max-w-md mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => avatarFileInputRef.current?.click()}
               disabled={isUploadingAvatar}
               title="Cambiar foto de perfil"
-              className="relative shrink-0 group cursor-pointer focus:outline-none"
+              className="relative shrink-0 group cursor-pointer focus:outline-none bh-press"
             >
               {member?.fotoUrl ? (
                 <SafeImage
                   src={member.fotoUrl}
                   fallbackLabel={member?.nombre}
-                  className={`h-9 w-9 rounded-full shrink-0 object-cover ${
+                  className={`h-10 w-10 rounded-full shrink-0 object-cover ${
                     activeVipSkinTheme
                       ? activeVipSkinTheme.avatarRingClass
-                      : 'border border-zinc-700 group-hover:border-[#DC2626]'
+                      : 'ring-1 ring-white/25 group-hover:ring-white/60 shadow-[0_0_16px_rgba(255,255,255,0.12)]'
                   }`}
                 />
               ) : (
                 <div
-                  style={
-                    activeVipSkinTheme
-                      ? undefined
-                      : { borderColor: 'var(--brand-accent, #E10600)' }
-                  }
-                  className={`h-9 w-9 rounded-full flex items-center justify-center font-black text-xs text-white shrink-0 ${
+                  className={`h-10 w-10 rounded-full flex items-center justify-center font-black text-xs text-white shrink-0 ${
                     activeVipSkinTheme
                       ? `${activeVipSkinTheme.avatarBgClass} ${activeVipSkinTheme.avatarRingClass}`
-                      : 'bg-zinc-900 border'
+                      : 'bg-white/[0.06] ring-1 ring-white/25'
                   }`}
                 >
                   {firstName.slice(0, 2).toUpperCase()}
@@ -8916,32 +8958,34 @@ export default function MemberPortalPage({
               {isSeasonChampion ? (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute -top-1.5 -right-1 rounded-full bg-[#09090B] p-0.5 border border-amber-400/80 shadow"
+                  className="pointer-events-none absolute -top-1 -right-1 rounded-full bg-[#050507] p-0.5 border border-amber-400/70 shadow"
                 >
-                  <Crown className="h-3 w-3 text-amber-400 fill-amber-400" />
+                  <Crown className="h-2.5 w-2.5 text-amber-400 fill-amber-400" />
                 </span>
               ) : (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-1 -right-1 rounded-full bg-[#09090B] p-0.5 border border-zinc-700 text-zinc-200"
+                  className="pointer-events-none absolute -bottom-0.5 -right-0.5 rounded-full bg-[#050507] p-0.5 border border-white/15 text-zinc-300"
                 >
-                  <Camera className={`h-2.5 w-2.5 ${isUploadingAvatar ? 'animate-spin text-[#DC2626]' : ''}`} />
+                  <Camera className={`h-2.5 w-2.5 ${isUploadingAvatar ? 'animate-spin text-white' : ''}`} />
                 </span>
               )}
             </button>
             <div className="min-w-0">
               {avatarUploadMsg && (
-                <div className="text-[10px] font-bold text-red-200 truncate">{avatarUploadMsg}</div>
+                <div className="text-[10px] font-semibold text-zinc-300 truncate">{avatarUploadMsg}</div>
               )}
-              <div
-                className={`text-sm font-black truncate ${
-                  activeVipSkinTheme ? activeVipSkinTheme.nameClass : 'text-white'
-                }`}
-              >
-                Hola, {firstName}
-              </div>
-              <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-[#DC2626]/55 bg-[#DC2626]/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-red-200">
-                <span>SOCIO ACTIVO · {currentStreak}D RACHA 🔥</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`text-sm font-black tracking-tight truncate ${
+                    activeVipSkinTheme ? activeVipSkinTheme.nameClass : 'text-white'
+                  }`}
+                >
+                  Hola, {firstName}
+                </span>
+                <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white/[0.06] border border-white/[0.08] px-2 py-0.5 text-[10px] font-bold text-zinc-200 bh-tabular">
+                  🔥 {currentStreak}d
+                </span>
               </div>
             </div>
           </div>
@@ -8958,8 +9002,8 @@ export default function MemberPortalPage({
           />
         </div>
         {hasCoachRole && hasMemberRole && (
-          <div className="max-w-3xl mx-auto px-4 pb-2.5">
-            <div className="inline-flex w-full sm:w-auto rounded-xl border border-[#E10600]/60 bg-[#18181B] p-1 gap-1">
+          <div className="max-w-md mx-auto pt-2.5">
+            <div className="inline-flex w-full sm:w-auto rounded-2xl border border-white/10 bg-white/[0.04] p-1 gap-1">
               <button
                 type="button"
                 onClick={() => {
@@ -8967,19 +9011,19 @@ export default function MemberPortalPage({
                   setActiveCoachAccount(effectiveCoachSession);
                   setPortalViewMode('coach');
                 }}
-                className="flex-1 sm:flex-initial whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white transition cursor-pointer"
+                className="flex-1 sm:flex-initial whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-zinc-300 hover:bg-white/[0.08] hover:text-white transition cursor-pointer bh-press"
               >
-                <Dumbbell className="h-3.5 w-3.5 text-[#E10600]" />
+                <Dumbbell className="h-3.5 w-3.5 text-[#EF4444]" />
                 <span>Panel Coach</span>
                 {coachPendingRequestsCount > 0 && (
-                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#E10600] px-1 font-mono text-[10px] font-extrabold text-white">
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 font-mono text-[10px] font-extrabold text-white bh-tabular">
                     {coachPendingRequestsCount}
                   </span>
                 )}
               </button>
               <button
                 type="button"
-                className="flex-1 sm:flex-initial whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs cursor-default"
+                className="flex-1 sm:flex-initial whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-black text-zinc-950 shadow-xs cursor-default"
               >
                 <QrCode className="h-3.5 w-3.5" />
                 <span>Mi Entreno / QR</span>
@@ -8996,7 +9040,7 @@ export default function MemberPortalPage({
             ? 'calc(env(safe-area-inset-bottom, 0px) + 2rem)'
             : 'calc(env(safe-area-inset-bottom, 0px) + 6.5rem)',
         }}
-        className="max-w-md mx-auto px-4 pt-4 space-y-5"
+        className="relative z-10 max-w-md mx-auto px-4 pt-4 space-y-5"
       >
         {/* Selector rápido de Coach dentro de /mi-gym: Vista Socio vs Mis Alumnos */}
         {isCoachMember && !isFocusWorkoutMode && (
@@ -9117,7 +9161,7 @@ export default function MemberPortalPage({
           );
         })()}
 
-        <div key={activeTab} className="animate-bh-tab">
+        <div key={activeTab} className="animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]">
         {/* ==================== TAB 1: INICIO V2.0 ==================== */}
         {activeTab === 'inicio' && (
           <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
@@ -9140,12 +9184,12 @@ export default function MemberPortalPage({
 
               const membershipBadgeText =
                 resolvedDaysLeft < 0
-                  ? `MEMBRESÍA VENCIDA · HACE ${Math.abs(resolvedDaysLeft)}D`
+                  ? `VENCIDA · HACE ${Math.abs(resolvedDaysLeft)} DÍAS`
                   : resolvedDaysLeft === 0
-                  ? 'SOCIO ACTIVO · VENCE HOY'
+                  ? 'ACTIVO · VENCE HOY'
                   : resolvedDaysLeft === 1
-                  ? 'SOCIO ACTIVO · 1 DÍA RESTANTE'
-                  : `SOCIO ACTIVO · ${resolvedDaysLeft} DÍAS RESTANTES`;
+                  ? 'ACTIVO · 1 DÍA RESTANTE'
+                  : `ACTIVO · ${resolvedDaysLeft} DÍAS RESTANTES`;
 
               const shouldShowRenewCta =
                 isExpired ||
@@ -9169,75 +9213,74 @@ export default function MemberPortalPage({
               return (
                 <div className="space-y-4">
                   <section
-                    className={`relative overflow-hidden rounded-3xl border p-5 space-y-4 text-center ${
-                      activeVipSkinTheme
-                        ? activeVipSkinTheme.cardClass
-                        : 'bg-[#0B0B0F]/95 border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    className={`relative overflow-hidden rounded-[28px] p-5 space-y-5 text-center ${
+                      activeVipSkinTheme ? `border ${activeVipSkinTheme.cardClass}` : 'bh-glass'
                     }`}
                   >
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute -top-14 left-1/2 -translate-x-1/2 h-36 w-56 rounded-full opacity-25 blur-3xl"
-                      style={{
-                        background:
-                          'radial-gradient(circle at center, var(--brand-primary, #E10600) 0%, transparent 70%)',
-                      }}
+                      className="pointer-events-none absolute -top-12 -right-10 h-44 w-52 rounded-full bg-gradient-to-br from-[#DC2626]/25 via-[#DC2626]/10 to-transparent blur-2xl"
                     />
 
-                    {/* Arriba: Badge de estado centrado + subtítulo vivo */}
-                    <div className="relative flex flex-col items-center gap-1.5">
+                    {/* Arriba centrado: Pill de membresía con punto pulsante + aforo vivo */}
+                    <div className="relative flex flex-col items-center gap-2">
                       <span
-                        className={`inline-flex items-center justify-center rounded-full border px-3.5 py-1 text-[10px] font-black uppercase tracking-[0.14em] ${
+                        className={`inline-flex items-center justify-center gap-2 rounded-full border px-3.5 py-1 text-[10px] font-black uppercase tracking-[0.16em] bh-tabular ${
                           isExpired
-                            ? 'border-red-500/50 bg-red-500/15 text-red-200'
+                            ? 'border-red-500/45 bg-red-500/15 text-red-200'
                             : isExpiring
-                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                            ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
                             : 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
                         }`}
                       >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full animate-pulse ${
+                            isExpired ? 'bg-red-400' : isExpiring ? 'bg-amber-400' : 'bg-emerald-400'
+                          }`}
+                        />
                         {membershipBadgeText}
                       </span>
                       <div className="text-[11px] font-medium text-zinc-400 flex items-center justify-center gap-2">
                         <span>{activeMemberPlanName}</span>
                         <span className="text-zinc-600">·</span>
-                        <span className="inline-flex items-center gap-1 text-zinc-300 tabular-nums">
+                        <span className="inline-flex items-center gap-1 text-zinc-300 bh-tabular">
                           <span className="h-1.5 w-1.5 rounded-full bg-[#EF4444] animate-pulse" />
                           {currentOccupancyCount}/{maxGymCapacity} en gym
                         </span>
                       </div>
                     </div>
 
-                    {/* Centro: 3 KPIs simétricos grid-cols-3 */}
+                    {/* Centro: Bento de 3 métricas simétrico */}
                     <div className="relative grid grid-cols-3 gap-2.5">
-                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3 min-h-[78px] flex flex-col items-center justify-center text-center">
-                        <div className="text-lg font-black text-white tabular-nums leading-none">
-                          🔥 {currentStreak}D
+                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3.5 min-h-[82px] flex flex-col items-center justify-center text-center">
+                        <div className="text-2xl font-black text-white bh-tabular leading-none">
+                          🔥{currentStreak}d
                         </div>
-                        <div className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                          Racha
+                        <div className="mt-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400">
+                          RACHA
                         </div>
                       </div>
 
-                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3 min-h-[78px] flex flex-col items-center justify-center text-center">
-                        <div className="text-lg font-black text-white tabular-nums leading-none">
+                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3.5 min-h-[82px] flex flex-col items-center justify-center text-center">
+                        <div className="text-2xl font-black text-white bh-tabular leading-none">
                           {diasEntrenadosMes}
                         </div>
-                        <div className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                          {diasEntrenadosMes === 1 ? 'Entreno Mes' : 'Entrenos Mes'}
+                        <div className="mt-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400">
+                          MES
                         </div>
                       </div>
 
-                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3 min-h-[78px] flex flex-col items-center justify-center text-center">
-                        <div className="text-sm sm:text-base font-black text-amber-300 leading-tight truncate max-w-full">
+                      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3.5 min-h-[82px] flex flex-col items-center justify-center text-center">
+                        <div className="text-base sm:text-lg font-black text-amber-300 leading-tight truncate max-w-full">
                           {globalStrengthTier?.name || 'Novato'}
                         </div>
-                        <div className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                          Fuerza
+                        <div className="mt-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400">
+                          RANGO
                         </div>
                       </div>
                     </div>
 
-                    {/* Resumen de hoy + CTA principal ancho completo */}
+                    {/* Abajo: Botón principal blanco puro de alto contraste */}
                     <div className="relative space-y-2.5">
                       {isTodayRoutineHydrating ? (
                         <div
@@ -9246,14 +9289,16 @@ export default function MemberPortalPage({
                           className="space-y-2 animate-pulse"
                         >
                           <div className="h-3.5 w-44 rounded-full bg-white/10 mx-auto" />
-                          <div className="h-12 w-full rounded-full bg-white/10" />
+                          <div className="h-12 w-full rounded-2xl bg-white/10" />
                         </div>
                       ) : (
                         <>
-                          <div className="text-xs font-semibold text-zinc-300 truncate px-2">
-                            Hoy toca:{' '}
-                            <strong className="text-white font-black">{heroFocusTitle}</strong>
-                            {totalTodayEx > 0 ? ` · ${totalTodayEx} ejercicios` : ''}
+                          <div className="text-xs font-medium text-zinc-300 truncate px-2">
+                            Hoy:{' '}
+                            <strong className="text-white font-bold">{heroFocusTitle}</strong>
+                            {totalTodayEx > 0 ? (
+                              <span className="text-zinc-400 bh-tabular"> · {totalTodayEx} ejercicios</span>
+                            ) : null}
                           </div>
                           <button
                             type="button"
@@ -9261,19 +9306,19 @@ export default function MemberPortalPage({
                               setActiveTab('rutinas');
                               setRoutineSubTab('entrenar');
                             }}
-                            className="w-full rounded-full bg-white text-zinc-950 font-black py-3.5 px-4 text-sm tracking-tight active:scale-[0.98] transition-transform inline-flex items-center justify-center gap-2 hover:bg-zinc-200 shadow-[0_0_24px_rgba(255,255,255,0.16)] cursor-pointer"
+                            className="w-full rounded-2xl bg-white text-black font-bold py-3.5 px-4 text-sm tracking-tight bh-press inline-flex items-center justify-center gap-2 hover:bg-zinc-200 shadow-[0_0_25px_rgba(255,255,255,0.18)] cursor-pointer"
                           >
-                            <Play className="h-4 w-4 fill-zinc-950 shrink-0" />
-                            <span>Ir a mi entreno de hoy</span>
+                            <Play className="h-4 w-4 fill-black shrink-0" />
+                            <span>Entrenar hoy</span>
                           </button>
                         </>
                       )}
                     </div>
                   </section>
 
-                  {/* Aviso de renovación compacto (solo si vence pronto / vencido / aviso activo) */}
+                  {/* Aviso de renovación compacto */}
                   {shouldShowRenewCta && (
-                    <div className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-5 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                    <div className="bh-glass rounded-[28px] p-5 space-y-3">
                       <button
                         type="button"
                         disabled={hasPendingNotice}
@@ -9283,7 +9328,7 @@ export default function MemberPortalPage({
                           setNoticeMessage('');
                           setShowNoticeForm((prev) => !prev);
                         }}
-                        className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.09] text-white py-2 text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer"
+                        className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.05] hover:bg-white/[0.09] text-white py-2.5 text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed bh-press cursor-pointer"
                       >
                         <BellRing className="h-3.5 w-3.5 text-[#EF4444]" />
                         {hasPendingNotice
@@ -9597,11 +9642,11 @@ export default function MemberPortalPage({
               return (
                 <section className="space-y-3.5 pt-1">
                   <div className="flex items-center justify-between px-1">
-                    <h2 className="text-xs font-black uppercase tracking-[0.16em] text-zinc-200 flex items-center gap-1.5">
+                    <h2 className="text-[11px] font-black uppercase tracking-[0.18em] text-zinc-200 flex items-center gap-1.5">
                       <Calendar className="h-3.5 w-3.5 text-[#EF4444]" />
                       <span>AVISOS Y EVENTOS</span>
                     </h2>
-                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-300 tabular-nums">
+                    <span className="rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-300 bh-tabular">
                       {feedNotices.length}
                     </span>
                   </div>
@@ -9619,7 +9664,7 @@ export default function MemberPortalPage({
                       return (
                         <article
                           key={noticeItem?.id || `feed-notice-${nIdx}`}
-                          className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                          className="bh-glass rounded-[28px] overflow-hidden"
                         >
                           <button
                             type="button"
@@ -9628,31 +9673,31 @@ export default function MemberPortalPage({
                               setSelectedNoticeModal(noticeItem);
                               setSelectedNoticePhotoIdx(0);
                             }}
-                            className={`w-full block p-5 space-y-3.5 transition ${
+                            className={`w-full block p-5 space-y-4 text-left transition ${
                               noticeItem?.isFallback
                                 ? 'cursor-default'
-                                : 'hover:bg-white/[0.025] cursor-pointer'
+                                : 'hover:bg-white/[0.025] bh-press cursor-pointer'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span
-                                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                                   noticeItem?.day_status === 'closed'
                                     ? 'bg-red-500/15 border-red-500/40 text-red-200'
                                     : noticeItem?.day_status === 'special_hours'
                                     ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-                                    : 'bg-white/[0.05] border-white/10 text-zinc-300'
+                                    : 'bg-white/[0.06] border-white/10 text-zinc-200'
                                 }`}
                               >
                                 {noticeItem?.tipo || 'Aviso'}
                               </span>
-                              <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                              <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-mono text-zinc-300 bh-tabular">
                                 {noticeDateText}
                               </span>
                             </div>
 
-                            <div className="space-y-1.5 text-center">
-                              <h3 className="text-base font-black text-white leading-snug">
+                            <div className="space-y-1.5 text-center px-1">
+                              <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-snug">
                                 {noticeItem?.titulo}
                               </h3>
                               {noticeItem?.detalle && (
@@ -9663,12 +9708,12 @@ export default function MemberPortalPage({
                             </div>
 
                             {coverUrl && (
-                              <div className="relative rounded-2xl overflow-hidden bg-black/60 border border-white/[0.06]">
+                              <div className="relative rounded-2xl overflow-hidden bg-black/70 border border-white/[0.08]">
                                 <img
                                   src={coverUrl}
                                   alt={noticeItem.titulo}
                                   loading="lazy"
-                                  className="w-full max-h-[420px] object-contain bg-black/60 rounded-2xl"
+                                  className="w-full max-h-[420px] object-contain bg-black/70"
                                 />
                                 {extraCount > 0 && (
                                   <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/80 border border-white/15 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-md">
@@ -13906,21 +13951,21 @@ export default function MemberPortalPage({
           </div>
         )}
 
-        {/* ==================== TAB 3: ACCESO QR (DUAL: CÁMARA + PASE APPLE WALLET) ==================== */}
+        {/* ==================== TAB 3: ACCESO QR (BLACK CARD WALLET V3.0) ==================== */}
         {activeTab === 'qr' && (
           <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
             <div className="text-center space-y-1">
-              <h1 className="text-lg font-black tracking-tight text-white">Acceso QR del Gimnasio</h1>
+              <h1 className="text-xl font-black tracking-tight text-white">Acceso QR</h1>
               <p className="text-xs text-zinc-400">
-                Escanea el QR de recepción o muestra tu pase digital en torniquete.
+                Escanea en recepción o presenta tu Black Card en torniquete.
               </p>
             </div>
 
-            {/* Sub-pestañas QR: sliding pill monocromática */}
-            <div className="relative max-w-sm mx-auto grid grid-cols-2 rounded-full border border-white/10 bg-[#0B0B0F]/95 p-1 backdrop-blur-xl">
+            {/* Selector segmentado tipo Apple: Escanear QR | Mi Pase QR */}
+            <div className="relative max-w-sm mx-auto grid grid-cols-2 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1 backdrop-blur-xl">
               <div
                 aria-hidden="true"
-                className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
+                className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-xl bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
                   qrSubTab === 'pase' ? 'translate-x-full' : 'translate-x-0'
                 }`}
               />
@@ -13931,9 +13976,9 @@ export default function MemberPortalPage({
                   setScannerError('');
                   setQrSubTab('escanear');
                 }}
-                className={`relative z-10 rounded-full py-2 px-3 text-xs transition-all duration-200 active:scale-95 cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                className={`relative z-10 rounded-xl py-2 px-3 text-xs transition-colors bh-press cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                   qrSubTab === 'escanear'
-                    ? 'text-zinc-950 font-semibold'
+                    ? 'text-zinc-950 font-bold'
                     : 'text-zinc-400 font-medium hover:text-white'
                 }`}
               >
@@ -13946,9 +13991,9 @@ export default function MemberPortalPage({
                   stopQrCamera();
                   setQrSubTab('pase');
                 }}
-                className={`relative z-10 rounded-full py-2 px-3 text-xs transition-all duration-200 active:scale-95 cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                className={`relative z-10 rounded-xl py-2 px-3 text-xs transition-colors bh-press cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                   qrSubTab === 'pase'
-                    ? 'text-zinc-950 font-semibold'
+                    ? 'text-zinc-950 font-bold'
                     : 'text-zinc-400 font-medium hover:text-white'
                 }`}
               >
@@ -13960,7 +14005,7 @@ export default function MemberPortalPage({
             {qrSubTab === 'escanear' ? (
               <section
                 key="escanear"
-                className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-5 space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] max-w-sm mx-auto animate-bh-tab"
+                className="bh-glass rounded-[28px] p-5 space-y-4 max-w-sm mx-auto animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -14126,22 +14171,22 @@ export default function MemberPortalPage({
             ) : (
               <section
                 key="pase"
-                className="relative overflow-hidden rounded-3xl border border-white/15 bg-gradient-to-b from-[#14141A] via-[#0B0B0F] to-[#050507] p-5 space-y-5 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.14)] max-w-sm mx-auto animate-bh-tab"
+                className="relative overflow-hidden rounded-[32px] border border-white/15 bg-gradient-to-br from-[#18181F] via-[#0A0A0E] to-[#050507] p-6 space-y-5 shadow-[0_24px_60px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.14)] max-w-sm mx-auto animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]"
               >
-                {/* Destello holográfico diagonal sutil */}
+                {/* Destello metálico diagonal sutil */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-white/[0.06] to-transparent animate-sheen-sweep"
+                  className="pointer-events-none absolute inset-y-0 left-0 w-28 bg-gradient-to-r from-transparent via-white/[0.08] to-transparent bh-sheen"
                 />
 
-                {/* Cabecera estilo Apple Wallet */}
-                <div className="relative flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
-                  <span className="text-xs font-black uppercase tracking-[0.2em] text-white truncate">
+                {/* Header del pase: BLACK HORSE + Pill verde pulsante ACCESO ACTIVO */}
+                <div className="relative flex items-center justify-between gap-2 pb-3.5 border-b border-white/[0.08]">
+                  <span className="text-xs font-black uppercase tracking-[0.22em] text-white truncate">
                     {effectiveGymName || 'BLACK HORSE'}
                   </span>
 
                   <span
-                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wider border shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-wider border shrink-0 ${
                       isExpired
                         ? 'border-red-500/50 bg-red-500/15 text-red-200'
                         : isExpiring
@@ -14158,13 +14203,17 @@ export default function MemberPortalPage({
                           : 'bg-emerald-400'
                       }`}
                     />
-                    {isExpired ? 'PASE VENCIDO' : isExpiring ? 'POR VENCER' : 'PASE ACTIVO'}
+                    {isExpired ? 'PASE VENCIDO' : isExpiring ? 'POR VENCER' : 'ACCESO ACTIVO'}
                   </span>
                 </div>
 
-                {/* Centro: Marco blanco puro redondeado para escaneo instantáneo */}
-                <div className="relative flex justify-center">
-                  <div className="bg-white p-4 rounded-2xl shadow-[0_0_30px_rgba(255,255,255,0.08)] flex flex-col items-center justify-center">
+                {/* Centro: QR en blanco puro con luz ambiental detrás */}
+                <div className="relative flex justify-center py-1">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 m-auto h-52 w-52 rounded-full bg-white/15 blur-3xl bh-pulse-glow"
+                  />
+                  <div className="relative bg-white p-4 rounded-2xl shadow-[0_16px_44px_rgba(255,255,255,0.12)] flex flex-col items-center justify-center">
                     <svg
                       viewBox={`0 0 ${(qrMatrix.length || 25) + 4} ${(qrMatrix.length || 25) + 4}`}
                       className="w-56 h-56 sm:w-60 sm:h-60"
@@ -14194,50 +14243,53 @@ export default function MemberPortalPage({
                         )
                       )}
                     </svg>
-                    <div className="mt-2 text-[11px] font-mono font-bold text-zinc-900 tracking-wider">
+                    <div className="mt-2 text-[11px] font-mono font-bold text-zinc-900 tracking-wider bh-tabular">
                       {memberDisplayCodeLine}
                     </div>
                   </div>
                 </div>
 
-                {/* Pie del Pase: Mini foto + nombre, ID/folio y vigencia en 2 columnas */}
+                {/* Footer Black Card en 2 columnas limpias */}
                 <div className="relative space-y-3 pt-1">
                   <div className="flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5">
                     {member?.fotoUrl ? (
                       <SafeImage
                         src={member.fotoUrl}
                         fallbackLabel={member?.nombre}
-                        className="h-10 w-10 rounded-full border border-white/20 shrink-0 object-cover"
+                        className="h-10 w-10 rounded-full ring-1 ring-white/25 shrink-0 object-cover"
                       />
                     ) : (
-                      <div className="h-10 w-10 rounded-full bg-zinc-800 border border-white/20 flex items-center justify-center font-black text-xs text-white shrink-0">
+                      <div className="h-10 w-10 rounded-full bg-white/[0.08] ring-1 ring-white/25 flex items-center justify-center font-black text-xs text-white shrink-0">
                         {firstName.slice(0, 2).toUpperCase()}
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
+                      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
+                        TITULAR
+                      </div>
                       <div className="text-xs sm:text-sm font-black text-white truncate">
                         {member?.nombre}
                       </div>
-                      <div className="text-[11px] text-zinc-400 truncate">
-                        {activeMemberPlanName}
-                      </div>
                     </div>
+                    <span className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300 truncate max-w-[110px]">
+                      {activeMemberPlanName}
+                    </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 text-xs">
+                  <div className="grid grid-cols-2 gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-xs">
                     <div className="min-w-0">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                        ID / Folio
+                      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
+                        FOLIO
                       </div>
-                      <div className="font-mono font-bold text-white mt-0.5 truncate">
+                      <div className="font-mono font-bold text-white mt-0.5 truncate bh-tabular">
                         {memberCodeLabel || memberDisplayCodeLine}
                       </div>
                     </div>
                     <div className="text-right min-w-0">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                        Vigencia
+                      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
+                        VIGENCIA
                       </div>
-                      <div className="font-semibold text-white mt-0.5 truncate">
+                      <div className="font-semibold text-white mt-0.5 truncate bh-tabular">
                         {formatReadableDateEs(member?.fechaVencimiento)}
                       </div>
                     </div>
@@ -14253,22 +14305,22 @@ export default function MemberPortalPage({
           </div>
         )}
 
-        {/* ==================== TAB 4: COMUNIDAD (RANKING DE RACHAS + MURO SOCIAL) ==================== */}
+        {/* ==================== TAB 4: COMUNIDAD (ARENA COMPETITIVA V3.0) ==================== */}
         {activeTab === 'comunidad' && (
           <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
-            {/* Switch Comunidad Sliding Pill: Salón de la Fama | Muro del Día */}
+            {/* Selector segmentado tipo Apple: Salón de la Fama | Muro del Día */}
             <div className="flex justify-center">
-              <div className="relative grid grid-cols-2 w-full rounded-full border border-white/10 bg-[#0B0B0F]/95 p-1 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+              <div className="relative grid grid-cols-2 w-full rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1 text-xs backdrop-blur-xl">
                 <div
                   aria-hidden="true"
-                  className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
+                  className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-xl bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
                     communityTabMode === 'muro' ? 'translate-x-full' : 'translate-x-0'
                   }`}
                 />
                 <button
                   type="button"
                   onClick={() => setCommunityTabMode('ranking')}
-                  className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-2 transition-all duration-200 active:scale-95 cursor-pointer ${
+                  className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 transition-colors bh-press cursor-pointer ${
                     communityTabMode === 'ranking'
                       ? 'text-zinc-950 font-black'
                       : 'font-semibold text-zinc-400 hover:text-white'
@@ -14282,7 +14334,7 @@ export default function MemberPortalPage({
                     setCommunityTabMode('muro');
                     loadWorkoutWall();
                   }}
-                  className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-2 transition-all duration-200 active:scale-95 cursor-pointer ${
+                  className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 transition-colors bh-press cursor-pointer ${
                     communityTabMode === 'muro'
                       ? 'text-zinc-950 font-black'
                       : 'font-semibold text-zinc-400 hover:text-white'
@@ -14296,7 +14348,7 @@ export default function MemberPortalPage({
             {communityTabMode === 'muro' ? (
               renderWorkoutWallSection({ compactForInicio: false })
             ) : (
-              <div key="ranking" className="space-y-5 animate-bh-tab">
+              <div key="ranking" className="space-y-5 animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]">
                 {/* Título Centrado Dorado Metálico */}
                 <div className="flex justify-center pt-0.5">
                   <h1 className="text-center text-xl sm:text-2xl font-black tracking-tight flex items-center justify-center gap-2">
@@ -14311,7 +14363,7 @@ export default function MemberPortalPage({
                 <StreakRouletteWidget {...streakRouletteWidgetProps} />
 
                 {pendingSeasonVouchers.length > 0 && (
-                  <div className="rounded-3xl border border-amber-400/45 bg-gradient-to-r from-amber-950/55 via-[#16120A] to-[#0B0B0F] p-4 space-y-1.5">
+                  <div className="rounded-[28px] border border-amber-400/40 bg-gradient-to-r from-amber-950/55 via-[#16120A] to-[#0B0B0F] p-4 space-y-1.5 shadow-[inset_0_1px_0_rgba(251,191,36,0.2)]">
                     {pendingSeasonVouchers.map((v) => (
                       <div key={v.id} className="flex items-start gap-2.5 text-xs">
                         <Gift className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
@@ -14319,7 +14371,7 @@ export default function MemberPortalPage({
                           <div className="font-bold text-amber-200">
                             Vale de Proteína Top 10 pendiente — preséntalo en recepción
                           </div>
-                          <div className="text-[11px] text-amber-100/80">
+                          <div className="text-[11px] text-amber-100/80 bh-tabular">
                             Temporada {v.season_code || 'T01'} · Puesto #{v.rank_position || 1} ·{' '}
                             {v.reward_label || 'Vale de Proteína — Top 10 Temporada'}
                           </div>
@@ -14329,19 +14381,19 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                {/* Selector Este Mes | Histórico */}
+                {/* Selector segmentado tipo Apple: Este Mes | Histórico */}
                 <div className="flex justify-center">
-                  <div className="relative grid grid-cols-2 w-60 rounded-full border border-white/10 bg-[#0B0B0F]/95 p-1 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                  <div className="relative grid grid-cols-2 w-60 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1 text-xs backdrop-blur-xl">
                     <div
                       aria-hidden="true"
-                      className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
+                      className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-xl bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
                         communityScope === 'historico' ? 'translate-x-full' : 'translate-x-0'
                       }`}
                     />
                     <button
                       type="button"
                       onClick={() => setCommunityScope('mes')}
-                      className={`relative z-10 rounded-full px-3 py-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
+                      className={`relative z-10 rounded-xl px-3 py-1.5 transition-colors bh-press cursor-pointer ${
                         communityScope === 'mes'
                           ? 'text-zinc-950 font-black'
                           : 'font-semibold text-zinc-400 hover:text-white'
@@ -14352,7 +14404,7 @@ export default function MemberPortalPage({
                     <button
                       type="button"
                       onClick={() => setCommunityScope('historico')}
-                      className={`relative z-10 rounded-full px-3 py-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
+                      className={`relative z-10 rounded-xl px-3 py-1.5 transition-colors bh-press cursor-pointer ${
                         communityScope === 'historico'
                           ? 'text-zinc-950 font-black'
                           : 'font-semibold text-zinc-400 hover:text-white'
@@ -14373,48 +14425,52 @@ export default function MemberPortalPage({
 
                   return (
                     <div className="space-y-5">
-                      {/* Salón de Campeones (centrado arriba) */}
-                      <section className="rounded-3xl border border-amber-500/25 bg-gradient-to-b from-amber-500/[0.1] via-[#0B0B0F] to-[#0B0B0F] p-5 space-y-3.5 shadow-[inset_0_1px_0_rgba(251,191,36,0.25)]">
+                      {/* Salón de Campeones (Tarjetas doradas de colección) */}
+                      <section className="rounded-[28px] border border-amber-400/30 bg-gradient-to-b from-amber-500/[0.14] via-[#120E07]/95 to-[#0B0B0F] p-5 space-y-3.5 shadow-[0_12px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(253,224,71,0.22)]">
                         <div className="flex flex-col items-center text-center gap-1.5">
-                          <span className="text-xs font-black uppercase tracking-[0.16em] text-amber-300 inline-flex items-center gap-1.5">
+                          <span className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-300 inline-flex items-center gap-1.5">
                             <Crown className="h-4 w-4 text-amber-400" />
                             <span>Salón de Campeones</span>
                           </span>
-                          <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-3 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                          <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-0.5 font-mono text-[10px] font-bold text-amber-200 bh-tabular">
                             {finishedHistory.length}{' '}
                             {finishedHistory.length === 1 ? 'temporada cerrada' : 'temporadas cerradas'}
                           </span>
                         </div>
 
                         {finishedHistory.length === 0 ? (
-                          <div className="rounded-2xl border border-amber-500/20 bg-black/40 p-4 text-center text-xs text-amber-100/80 leading-relaxed">
+                          <div className="rounded-2xl border border-amber-500/25 bg-black/45 p-4 text-center text-xs text-amber-100/85 leading-relaxed">
                             Temporada 01 en curso · Los campeones quedarán inmortalizados aquí al cierre
                           </div>
                         ) : (
-                          <div className="space-y-2.5">
+                          <div className="space-y-3">
                             {finishedHistory.map((season, sIdx) => {
                               const sTag = normalizeSeasonLabel(season?.season_label, sIdx + 1);
                               return (
                                 <div
                                   key={season.id || `champ-${sIdx}`}
-                                  className="rounded-2xl border border-amber-400/30 bg-gradient-to-br from-amber-500/[0.09] via-[#0B0B0F] to-[#07070A] p-4 space-y-2 text-center"
+                                  className="relative overflow-hidden rounded-2xl border border-amber-400/40 bg-gradient-to-br from-amber-400/[0.16] via-[#1A1307] to-[#080706] p-4 space-y-2 text-center shadow-[0_10px_30px_rgba(251,191,36,0.12),inset_0_1px_0_rgba(253,224,71,0.25)]"
                                 >
-                                  <div className="flex items-center justify-center gap-2">
-                                    <span className="rounded-full border border-amber-400/45 bg-amber-400/15 px-2.5 py-0.5 font-mono text-[10px] font-black text-amber-200">
+                                  <div
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-amber-200/[0.09] to-transparent bh-sheen"
+                                  />
+                                  <div className="relative flex items-center justify-center gap-2">
+                                    <span className="rounded-full border border-amber-400/50 bg-amber-400/20 px-2.5 py-0.5 font-mono text-[10px] font-black text-amber-200 bh-tabular">
                                       {sTag}
                                     </span>
-                                    <span className="text-[11px] font-semibold text-zinc-400 truncate">
+                                    <span className="text-[11px] font-semibold text-amber-100/80 truncate">
                                       {season?.prize_name || `Premio ${sTag}`}
                                     </span>
                                   </div>
-                                  <div className="space-y-1 text-xs">
+                                  <div className="relative space-y-1 text-xs">
                                     <div className="font-bold text-amber-200">
                                       👑 Campeón #1:{' '}
                                       <strong className="text-white">
                                         {season?.rank1_winner_name || 'Por definir'}
                                       </strong>
                                     </div>
-                                    <div className="font-semibold text-zinc-300">
+                                    <div className="font-semibold text-zinc-200">
                                       🎟 Ganador Sorteo:{' '}
                                       <strong className="text-amber-300">
                                         {season?.winner_name || 'Sin ganador registrado'}
@@ -14429,13 +14485,13 @@ export default function MemberPortalPage({
                       </section>
 
                       {/* Récords Históricos de Racha (> 0d) */}
-                      <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                      <section className="bh-glass rounded-[28px] overflow-hidden">
                         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.06]">
-                          <span className="text-xs font-bold uppercase tracking-[0.14em] text-zinc-300 inline-flex items-center gap-1.5">
+                          <span className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-300 inline-flex items-center gap-1.5">
                             <Flame className="h-3.5 w-3.5 text-[#EF4444]" />
                             <span>Récords Históricos</span>
                           </span>
-                          <span className="text-[11px] text-zinc-400 tabular-nums">
+                          <span className="text-[11px] text-zinc-400 bh-tabular">
                             {historicActiveRecords.length} atletas
                           </span>
                         </div>
@@ -14445,28 +14501,26 @@ export default function MemberPortalPage({
                             Aún no hay récords históricos de racha registrados.
                           </div>
                         ) : (
-                          <div className="p-2 space-y-1.5">
+                          <div className="divide-y divide-white/[0.06]">
                             {historicActiveRecords.map((row, rIdx) => (
                               <div
                                 key={`hist-rec-${row.memberId}`}
-                                className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 border ${
-                                  row.isCurrentMember
-                                    ? 'border-[#EF4444]/45 bg-[#EF4444]/[0.1]'
-                                    : 'border-white/[0.05] bg-white/[0.02]'
+                                className={`py-3 px-4 flex items-center justify-between gap-2.5 ${
+                                  row.isCurrentMember ? 'bg-[#EF4444]/[0.1]' : ''
                                 }`}
                               >
                                 <div className="flex items-center gap-3 min-w-0">
-                                  <span className="font-mono text-xs font-bold text-zinc-400 w-7 text-center shrink-0 tabular-nums">
+                                  <span className="font-mono text-xs font-bold text-zinc-400 w-7 text-center shrink-0 bh-tabular">
                                     #{rIdx + 1}
                                   </span>
                                   {row.fotoUrl ? (
                                     <SafeImage
                                       src={row.fotoUrl}
                                       fallbackLabel={row.nombre}
-                                      className="h-9 w-9 rounded-full border border-white/15 shrink-0 object-cover"
+                                      className="h-9 w-9 rounded-full ring-1 ring-white/15 shrink-0 object-cover"
                                     />
                                   ) : (
-                                    <div className="h-9 w-9 rounded-full bg-zinc-800 border border-white/15 flex items-center justify-center font-bold text-xs text-white shrink-0">
+                                    <div className="h-9 w-9 rounded-full bg-zinc-800 ring-1 ring-white/15 flex items-center justify-center font-bold text-xs text-white shrink-0">
                                       {getFirstName(row.nombre).slice(0, 2).toUpperCase()}
                                     </div>
                                   )}
@@ -14479,13 +14533,13 @@ export default function MemberPortalPage({
                                         </span>
                                       )}
                                     </div>
-                                    <div className="text-[11px] text-zinc-500 tabular-nums">
+                                    <div className="text-[11px] text-zinc-400 bh-tabular">
                                       {row.totalVisitas} asistencias totales
                                     </div>
                                   </div>
                                 </div>
 
-                                <div className="rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-1 text-xs font-bold text-amber-200 shrink-0 tabular-nums">
+                                <div className="rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-1 text-xs font-bold text-amber-200 shrink-0 bh-tabular">
                                   🔥 {row.streakDays}d
                                 </div>
                               </div>
@@ -14499,12 +14553,12 @@ export default function MemberPortalPage({
                   const monthActiveTop3 = top3.filter((item) => Number(item?.streakDays || 0) > 0);
                   return (
                     <>
-                      {/* Podio Top 3 equilibrado (#2 izq, #1 centro alto, #3 der) */}
+                      {/* Podio Top 3 con pedestales de cristal */}
                       {monthActiveTop3.length > 0 && (
-                        <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                        <section className="relative overflow-hidden bh-glass rounded-[28px] p-5">
                           <div
                             aria-hidden="true"
-                            className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-28 w-52 rounded-full bg-amber-400/12 blur-3xl"
+                            className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-32 w-56 rounded-full bg-amber-400/15 blur-3xl bh-pulse-glow"
                           />
                           <div className="relative grid grid-cols-3 gap-2.5 items-end pt-3">
                             {[
@@ -14513,10 +14567,10 @@ export default function MemberPortalPage({
                                 rank: 2,
                                 medal: 'Plata',
                                 haloBg: 'bg-slate-300/20',
-                                ring: 'border-slate-300 shadow-[0_0_18px_rgba(226,232,240,0.35)]',
+                                ring: 'border-slate-300/80 shadow-[0_0_18px_rgba(226,232,240,0.3)]',
                                 badge: 'bg-slate-200 text-zinc-950',
-                                topAccent: 'border-t-2 border-t-slate-300/80',
-                                pedestalBg: 'from-slate-300/16 via-white/[0.04] to-transparent',
+                                pedestalCls:
+                                  'border-slate-300/25 border-t-2 border-t-slate-300/80 bg-gradient-to-b from-slate-300/18 via-white/[0.04] to-transparent',
                                 heightCls: 'h-24',
                                 delayMs: '90ms',
                               },
@@ -14524,11 +14578,11 @@ export default function MemberPortalPage({
                                 entry: monthActiveTop3[0],
                                 rank: 1,
                                 medal: 'Oro',
-                                haloBg: 'bg-amber-400/28',
+                                haloBg: 'bg-amber-400/30',
                                 ring: 'border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.48)]',
                                 badge: 'bg-amber-400 text-zinc-950',
-                                topAccent: 'border-t-2 border-t-amber-400',
-                                pedestalBg: 'from-amber-400/24 via-amber-500/[0.06] to-transparent',
+                                pedestalCls:
+                                  'border-amber-400/30 border-t-2 border-t-amber-400 bg-gradient-to-b from-amber-500/20 via-amber-500/[0.06] to-transparent',
                                 heightCls: 'h-32',
                                 delayMs: '0ms',
                               },
@@ -14537,10 +14591,10 @@ export default function MemberPortalPage({
                                 rank: 3,
                                 medal: 'Bronce',
                                 haloBg: 'bg-amber-600/22',
-                                ring: 'border-amber-600 shadow-[0_0_18px_rgba(217,119,6,0.34)]',
+                                ring: 'border-amber-600/80 shadow-[0_0_18px_rgba(217,119,6,0.32)]',
                                 badge: 'bg-amber-700 text-white',
-                                topAccent: 'border-t-2 border-t-amber-600/80',
-                                pedestalBg: 'from-amber-700/20 via-white/[0.04] to-transparent',
+                                pedestalCls:
+                                  'border-amber-600/25 border-t-2 border-t-amber-600/80 bg-gradient-to-b from-amber-700/20 via-white/[0.04] to-transparent',
                                 heightCls: 'h-20',
                                 delayMs: '170ms',
                               },
@@ -14587,7 +14641,7 @@ export default function MemberPortalPage({
                                       </div>
                                     )}
                                     <span
-                                      className={`absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full px-1.5 py-0.2 text-[10px] font-black shadow ${slot.badge}`}
+                                      className={`absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full px-1.5 py-0.2 text-[10px] font-black shadow bh-tabular ${slot.badge}`}
                                     >
                                       #{slot.rank}
                                     </span>
@@ -14599,17 +14653,17 @@ export default function MemberPortalPage({
                                   >
                                     {isSelf ? `${shortName} (Tú)` : shortName}
                                   </div>
-                                  <div className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-orange-400 mb-2 tabular-nums">
+                                  <div className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-orange-400 mb-2 bh-tabular">
                                     <span>🔥 {item.streakDays}d</span>
                                   </div>
                                   <div
-                                    className={`relative w-full overflow-hidden rounded-t-2xl border backdrop-blur-md ${
-                                      isSelf ? 'border-amber-400/50 ring-1 ring-[#EF4444]/50' : 'border-white/10'
-                                    } ${slot.topAccent} bg-gradient-to-b ${slot.pedestalBg} flex flex-col items-center justify-center gap-0.5 ${slot.heightCls}`}
+                                    className={`relative w-full overflow-hidden rounded-t-2xl border backdrop-blur-xl ${
+                                      isSelf ? 'ring-1 ring-[#EF4444]/50' : ''
+                                    } ${slot.pedestalCls} flex flex-col items-center justify-center gap-0.5 ${slot.heightCls}`}
                                   >
                                     <span
                                       aria-hidden="true"
-                                      className="text-4xl font-black text-white/[0.1] leading-none select-none"
+                                      className="text-4xl font-black text-white/[0.1] leading-none select-none bh-tabular"
                                     >
                                       {slot.rank}
                                     </span>
@@ -14624,14 +14678,14 @@ export default function MemberPortalPage({
                         </section>
                       )}
 
-                      {/* ÚNICA Lista Limpia: Clasificados Top 100 (> 0d) */}
-                      <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                      {/* Tabla Única de Clasificados Top 100 (> 0d) */}
+                      <section className="bh-glass rounded-[28px] overflow-hidden">
                         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.06]">
-                          <span className="text-xs font-bold uppercase tracking-[0.14em] text-zinc-300 inline-flex items-center gap-1.5">
+                          <span className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-300 inline-flex items-center gap-1.5">
                             <Users className="h-3.5 w-3.5 text-amber-400" />
                             <span>Clasificados Top 100</span>
                           </span>
-                          <span className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 tabular-nums">
+                          <span className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 bh-tabular">
                             {rouletteEligibleParticipants.length} / 100
                           </span>
                         </div>
@@ -14641,30 +14695,28 @@ export default function MemberPortalPage({
                             Aún no hay socios clasificados con racha activa este mes. Registra tu asistencia con huella para entrar al Top 100.
                           </div>
                         ) : (
-                          <div className="p-2 space-y-1.5">
+                          <div className="divide-y divide-white/[0.06]">
                             {rouletteEligibleParticipants.map((p, idx) => {
                               const isSelf = member?.id && String(p.id) === String(member.id);
                               return (
                                 <div
                                   key={`top100-row-${p.id || idx}`}
-                                  className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 border ${
-                                    isSelf
-                                      ? 'border-[#EF4444]/45 bg-[#EF4444]/[0.1]'
-                                      : 'border-white/[0.05] bg-white/[0.02]'
+                                  className={`py-3 px-4 flex items-center justify-between gap-2.5 ${
+                                    isSelf ? 'bg-[#EF4444]/[0.1]' : ''
                                   }`}
                                 >
                                   <div className="flex items-center gap-3 min-w-0">
-                                    <span className="font-mono text-xs font-bold text-zinc-400 w-7 text-center shrink-0 tabular-nums">
+                                    <span className="font-mono text-xs font-bold text-zinc-400 w-7 text-center shrink-0 bh-tabular">
                                       #{p.rank || idx + 1}
                                     </span>
                                     {p.fotoUrl ? (
                                       <SafeImage
                                         src={p.fotoUrl}
                                         fallbackLabel={p.nombre}
-                                        className="h-9 w-9 rounded-full border border-white/15 shrink-0 object-cover"
+                                        className="h-9 w-9 rounded-full ring-1 ring-white/15 shrink-0 object-cover"
                                       />
                                     ) : (
-                                      <div className="h-9 w-9 rounded-full bg-zinc-800 border border-white/15 flex items-center justify-center font-bold text-xs text-white shrink-0">
+                                      <div className="h-9 w-9 rounded-full bg-zinc-800 ring-1 ring-white/15 flex items-center justify-center font-bold text-xs text-white shrink-0">
                                         {getFirstName(p.nombre).slice(0, 2).toUpperCase()}
                                       </div>
                                     )}
@@ -14677,14 +14729,14 @@ export default function MemberPortalPage({
                                           </span>
                                         )}
                                       </div>
-                                      <div className="text-[11px] text-zinc-500 tabular-nums">
+                                      <div className="text-[11px] text-zinc-400 bh-tabular">
                                         {p.diasMes || 0}{' '}
                                         {Number(p.diasMes || 0) === 1 ? 'entreno' : 'entrenos'} este mes
                                       </div>
                                     </div>
                                   </div>
 
-                                  <div className="rounded-full border border-orange-500/35 bg-orange-500/15 px-2.5 py-1 text-xs font-bold text-orange-300 shrink-0 tabular-nums">
+                                  <div className="rounded-full border border-orange-500/35 bg-orange-500/15 px-2.5 py-1 text-xs font-bold text-orange-300 shrink-0 bh-tabular">
                                     🔥 {p.streak}d
                                   </div>
                                 </div>
@@ -14698,9 +14750,9 @@ export default function MemberPortalPage({
                 })()}
 
                 {/* Tarjeta fija de Tu Posición */}
-                <section className="rounded-3xl border border-[#EF4444]/40 bg-gradient-to-r from-[#EF4444]/15 via-[#0B0B0F] to-[#0B0B0F] p-5 flex items-center justify-between gap-3">
+                <section className="bh-glass rounded-[28px] border-[#EF4444]/35 bg-gradient-to-r from-[#EF4444]/15 via-[#0B0B0F] to-[#0B0B0F] p-5 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="h-11 w-11 rounded-2xl bg-[#DC2626] text-white font-mono font-black text-sm flex items-center justify-center shrink-0 tabular-nums">
+                    <div className="h-11 w-11 rounded-2xl bg-[#DC2626] text-white font-mono font-black text-sm flex items-center justify-center shrink-0 bh-tabular">
                       #{myPosition.rank}
                     </div>
                     <div className="min-w-0">
@@ -14717,10 +14769,10 @@ export default function MemberPortalPage({
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="font-mono text-base font-black text-[#EF4444] tabular-nums">
+                    <div className="font-mono text-base font-black text-[#EF4444] bh-tabular">
                       🔥 {myPosition.streakDays ?? currentStreak}d
                     </div>
-                    <div className="text-[10px] text-zinc-400 tabular-nums">de {myPosition.totalMembers}</div>
+                    <div className="text-[10px] text-zinc-400 bh-tabular">de {myPosition.totalMembers}</div>
                   </div>
                 </section>
               </div>
@@ -14757,15 +14809,23 @@ export default function MemberPortalPage({
 
               return (
                 <section
-                  className={`relative overflow-hidden rounded-3xl border p-5 text-center space-y-4 backdrop-blur-md ${
-                    activeVipSkinTheme
-                      ? activeVipSkinTheme.cardClass
-                      : 'border-white/10 bg-[#0B0B0F]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                  className={`relative overflow-hidden rounded-[28px] p-5 text-center space-y-4 ${
+                    activeVipSkinTheme ? `border ${activeVipSkinTheme.cardClass}` : 'bh-glass'
                   }`}
                 >
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-40 w-56 rounded-full bg-[#DC2626]/12 blur-3xl"
+                    className={`pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-44 w-60 rounded-full blur-3xl bh-pulse-glow ${
+                      resolvedSkinKey === 'gold_champion'
+                        ? 'bg-amber-400/25'
+                        : resolvedSkinKey === 'obsidian_vip'
+                        ? 'bg-slate-300/25'
+                        : resolvedSkinKey === 'blood_crimson'
+                        ? 'bg-[#E10600]/30'
+                        : resolvedSkinKey === 'black_horse_pro'
+                        ? 'bg-white/20'
+                        : 'bg-[#94A3B8]/20'
+                    }`}
                   />
                   <div className="relative flex flex-col items-center">
                     <button
@@ -14773,24 +14833,38 @@ export default function MemberPortalPage({
                       onClick={() => avatarFileInputRef.current?.click()}
                       disabled={isUploadingAvatar}
                       title="Cambiar foto de perfil"
-                      className="relative group cursor-pointer focus:outline-none"
+                      className="relative group cursor-pointer focus:outline-none bh-press"
                     >
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute -inset-2 rounded-full blur-xl opacity-50 ${
+                          resolvedSkinKey === 'gold_champion'
+                            ? 'bg-amber-400/40'
+                            : resolvedSkinKey === 'obsidian_vip'
+                            ? 'bg-slate-300/35'
+                            : resolvedSkinKey === 'blood_crimson'
+                            ? 'bg-red-500/45'
+                            : resolvedSkinKey === 'black_horse_pro'
+                            ? 'bg-white/30'
+                            : 'bg-slate-400/25'
+                        }`}
+                      />
                       {member?.fotoUrl ? (
                         <SafeImage
                           src={member.fotoUrl}
                           fallbackLabel={member?.nombre}
-                          className={`h-24 w-24 rounded-full object-cover ${
+                          className={`relative h-24 w-24 rounded-full object-cover ${
                             activeVipSkinTheme
                               ? activeVipSkinTheme.avatarRingClass
-                              : 'border-2 border-white/15 group-hover:border-white/40 shadow-[0_0_25px_rgba(220,38,38,0.18)]'
+                              : 'border-2 border-white/20 group-hover:border-white/50 shadow-[0_0_25px_rgba(255,255,255,0.14)]'
                           }`}
                         />
                       ) : (
                         <div
-                          className={`h-24 w-24 rounded-full flex items-center justify-center font-black text-2xl text-white ${
+                          className={`relative h-24 w-24 rounded-full flex items-center justify-center font-black text-2xl text-white ${
                             activeVipSkinTheme
                               ? `${activeVipSkinTheme.avatarBgClass} ${activeVipSkinTheme.avatarRingClass}`
-                              : 'bg-[#121218] border-2 border-white/15'
+                              : 'bg-[#121218] border-2 border-white/20'
                           }`}
                         >
                           {firstName.slice(0, 2).toUpperCase()}
@@ -14823,7 +14897,7 @@ export default function MemberPortalPage({
                     )}
 
                     <h1
-                      className={`mt-3.5 text-xl font-black tracking-tight leading-snug ${
+                      className={`mt-4 text-2xl font-black tracking-tight leading-tight ${
                         activeVipSkinTheme ? activeVipSkinTheme.nameClass : 'text-white'
                       }`}
                     >
@@ -14833,7 +14907,7 @@ export default function MemberPortalPage({
                     {/* Pill de estado centrado */}
                     <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10px] font-black uppercase tracking-wider ${
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10px] font-black uppercase tracking-wider bh-tabular ${
                           isExpired
                             ? 'border-red-500/45 bg-red-500/15 text-red-200'
                             : isExpiring
@@ -14874,29 +14948,29 @@ export default function MemberPortalPage({
                     </div>
                   </div>
 
-                  {/* 3 KPIs simétricos en grid-cols-3 */}
+                  {/* Bento de 3 stats perfectamente alineado */}
                   <div className="relative grid grid-cols-3 gap-2.5 pt-1">
-                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3 flex flex-col items-center justify-center text-center">
-                      <div className="text-base sm:text-lg font-black text-white tabular-nums leading-none">
-                        🔥 {currentStreak}D
+                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3.5 flex flex-col items-center justify-center text-center">
+                      <div className="text-xl font-black text-white bh-tabular leading-none">
+                        🔥{currentStreak}d
                       </div>
-                      <div className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      <div className="mt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
                         Racha Actual
                       </div>
                     </div>
-                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3 flex flex-col items-center justify-center text-center">
-                      <div className="text-base sm:text-lg font-black text-amber-300 tabular-nums leading-none">
-                        {bestPerfilStreak}D
+                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3.5 flex flex-col items-center justify-center text-center">
+                      <div className="text-xl font-black text-amber-300 bh-tabular leading-none">
+                        {bestPerfilStreak}d
                       </div>
-                      <div className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      <div className="mt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
                         Mejor Racha
                       </div>
                     </div>
-                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3 flex flex-col items-center justify-center text-center">
-                      <div className="text-base sm:text-lg font-black text-white tabular-nums leading-none">
+                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2 py-3.5 flex flex-col items-center justify-center text-center">
+                      <div className="text-xl font-black text-white bh-tabular leading-none">
                         {totalPerfilWorkouts}
                       </div>
-                      <div className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      <div className="mt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
                         Total Entrenos
                       </div>
                     </div>
@@ -14908,7 +14982,7 @@ export default function MemberPortalPage({
                       setAthleticStep(1);
                       setAthleticWizardOpen(true);
                     }}
-                    className="relative w-full rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] px-5 py-2.5 text-xs font-bold text-white transition active:scale-95 cursor-pointer"
+                    className="relative w-full rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.11] px-5 py-2.5 text-xs font-bold text-white bh-press cursor-pointer"
                   >
                     Editar perfil deportivo
                   </button>
@@ -15000,26 +15074,31 @@ export default function MemberPortalPage({
               const skinVisualMeta = {
                 default: {
                   swatch: 'from-zinc-700 via-zinc-900 to-black border-white/25',
+                  cardBg: 'from-zinc-800/45 via-zinc-900/80 to-black/95 border-white/15',
                   req: 'Estándar',
                   label: 'Clásico',
                 },
                 gold_champion: {
                   swatch: 'from-amber-300 via-amber-500 to-yellow-900 border-amber-300/80 shadow-[0_0_12px_rgba(251,191,36,0.45)]',
+                  cardBg: 'from-amber-500/25 via-amber-900/20 to-[#0B0B0F] border-amber-400/45 shadow-[0_0_24px_-8px_rgba(251,191,36,0.45)]',
                   req: 'Campeón Top 1',
                   label: 'Gold Champion',
                 },
                 obsidian_vip: {
                   swatch: 'from-slate-200 via-slate-500 to-zinc-950 border-slate-200/70 shadow-[0_0_12px_rgba(226,232,240,0.3)]',
+                  cardBg: 'from-slate-300/20 via-slate-700/15 to-[#090A0E] border-slate-300/40 shadow-[0_0_24px_-8px_rgba(226,232,240,0.35)]',
                   req: 'Top 100 VIP',
                   label: 'Obsidian VIP',
                 },
                 blood_crimson: {
                   swatch: 'from-red-400 via-[#E10600] to-red-950 border-red-400/80 shadow-[0_0_12px_rgba(225,6,0,0.5)]',
+                  cardBg: 'from-[#E10600]/30 via-red-950/30 to-[#0B090A] border-red-500/45 shadow-[0_0_24px_-8px_rgba(225,6,0,0.45)]',
                   req: 'Racha Elite',
                   label: 'Blood Crimson',
                 },
                 black_horse_pro: {
                   swatch: 'from-white via-zinc-600 to-[#E10600] border-white/60 shadow-[0_0_12px_rgba(255,255,255,0.28)]',
+                  cardBg: 'from-white/15 via-zinc-800/35 to-[#16080A] border-white/30 shadow-[0_0_24px_-8px_rgba(255,255,255,0.25)]',
                   req: 'Socio Pro',
                   label: 'Black Horse Pro',
                 },
@@ -15043,20 +15122,21 @@ export default function MemberPortalPage({
               });
 
               return (
-                <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 backdrop-blur-md p-5 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                <section className="bh-glass rounded-[28px] p-5 space-y-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-300 flex items-center gap-1.5">
+                    <span className="text-[11px] font-black uppercase tracking-[0.16em] text-amber-300 flex items-center gap-1.5">
                       <Sparkles className="h-3.5 w-3.5" /> Skins VIP
                     </span>
-                    <span className="text-[11px] text-zinc-400 tabular-nums">
+                    <span className="text-[11px] text-zinc-400 bh-tabular">
                       {unlockedSet.size} / {baseCatalog.length} desbloqueadas
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-2 gap-3">
                     {baseCatalog.map((opt) => {
                       const meta = skinVisualMeta[opt.id] || {
                         swatch: 'from-amber-400 via-red-600 to-zinc-900 border-white/30',
+                        cardBg: 'from-amber-500/20 via-zinc-900/60 to-black border-white/25',
                         req: 'Premio VIP',
                         label: opt.label,
                       };
@@ -15071,12 +15151,14 @@ export default function MemberPortalPage({
                             if (!isUnlocked) return;
                             handleSelectVipSkin(opt.id === 'default' ? '' : isSelected ? '' : opt.id);
                           }}
-                          className={`rounded-2xl border p-3 text-left transition flex flex-col justify-between gap-2 min-h-[78px] ${
+                          className={`relative overflow-hidden rounded-2xl border bg-gradient-to-br p-3.5 text-left flex flex-col justify-between gap-2.5 min-h-[86px] bh-press ${
+                            meta.cardBg
+                          } ${
                             isSelected
-                              ? 'border-amber-400/75 bg-amber-500/12 shadow-[0_0_20px_-6px_rgba(251,191,36,0.45)] cursor-pointer'
+                              ? 'ring-2 ring-amber-400/80 ring-offset-2 ring-offset-[#050507] cursor-pointer'
                               : isUnlocked
-                              ? 'border-white/10 bg-white/[0.03] hover:border-white/25 active:scale-[0.98] cursor-pointer'
-                              : 'border-white/[0.06] bg-white/[0.015] opacity-60 cursor-not-allowed'
+                              ? 'hover:brightness-110 cursor-pointer'
+                              : 'opacity-55 grayscale-[35%] cursor-not-allowed'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -15085,23 +15167,23 @@ export default function MemberPortalPage({
                               className={`h-6 w-6 rounded-lg border bg-gradient-to-br shrink-0 ${meta.swatch}`}
                             />
                             {isSelected ? (
-                              <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[9px] font-black uppercase text-zinc-950">
+                              <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[9px] font-black uppercase text-zinc-950 shadow">
                                 ✓ Activa
                               </span>
                             ) : !isUnlocked ? (
-                              <Lock className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+                              <Lock className="h-3.5 w-3.5 text-zinc-300 shrink-0" />
                             ) : null}
                           </div>
 
                           <div className="min-w-0">
                             <div
-                              className={`text-xs font-bold truncate ${
-                                isSelected ? 'text-amber-200' : isUnlocked ? 'text-white' : 'text-zinc-400'
+                              className={`text-xs font-black tracking-tight truncate ${
+                                isSelected ? 'text-amber-200' : 'text-white'
                               }`}
                             >
                               {meta.label}
                             </div>
-                            <div className="text-[10px] text-zinc-500 truncate mt-0.5">
+                            <div className="text-[10px] text-zinc-300/80 truncate mt-0.5">
                               {isUnlocked ? (isSelected ? 'Equipada ahora' : 'Tocar para usar') : meta.req}
                             </div>
                           </div>
@@ -15113,301 +15195,304 @@ export default function MemberPortalPage({
               );
             })()}
 
-            {/* Datos de Cuenta y Membresía en filas limpias */}
-            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 backdrop-blur-md overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-              <div className="px-5 py-3.5 border-b border-white/[0.08]">
-                <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">
-                  Cuenta y Membresía
-                </h2>
-              </div>
-              <div className="divide-y divide-white/[0.07] text-xs">
-                <div className="px-5 py-3.5 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-zinc-400 shrink-0">
-                    <Phone className="h-3.5 w-3.5 text-zinc-400" /> Teléfono
-                  </span>
-                  <span className="font-mono font-semibold text-white truncate">
-                    {member?.telefono || 'Sin registrar'}
-                  </span>
+            {/* Sección unificada de datos y ajustes estilo iOS (.bh-glass divide-y) */}
+            <section className="bh-glass rounded-[28px] overflow-hidden divide-y divide-white/[0.06]">
+              {/* Bloque 1: Cuenta y Membresía */}
+              <div>
+                <div className="px-5 py-3.5 flex items-center justify-between">
+                  <h2 className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-400">
+                    Cuenta y Membresía
+                  </h2>
                 </div>
-                <div className="px-5 py-3.5 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-zinc-400 shrink-0">
-                    <Calendar className="h-3.5 w-3.5 text-zinc-400" /> Inscripción
-                  </span>
-                  <span className="font-semibold text-white truncate">
-                    {formatReadableDateEs(member?.fechaInicioGym || member?.createdAt?.slice(0, 10))}
-                  </span>
-                </div>
-                <div className="px-5 py-3.5 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-zinc-400 shrink-0">
-                    <UserCheck className="h-3.5 w-3.5 text-zinc-400" /> Coach Asignado
-                  </span>
-                  <span className="font-semibold text-white truncate">{coachNombre}</span>
-                </div>
-                <div className="px-5 py-3.5 flex items-center justify-between gap-3">
-                  <span className="inline-flex items-center gap-2 text-zinc-400 shrink-0">
-                    <CreditCard className="h-3.5 w-3.5 text-zinc-400" /> Plan
-                  </span>
-                  <span className="font-semibold text-white text-right truncate">
-                    {activeMemberPlanName} · {formatReadableDateEs(member?.fechaVencimiento)}
-                  </span>
-                </div>
-              </div>
-            </section>
-
-            {/* Mi Perfil Deportivo y Semáforo de Lesiones */}
-            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 backdrop-blur-md p-5 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
-                  <HeartPulse className="h-3.5 w-3.5 text-[#DC2626]" /> Mi Perfil Deportivo
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAthleticStep(1);
-                    setAthleticWizardOpen(true);
-                  }}
-                  className="rounded-full bg-white px-3.5 py-1.5 text-[11px] font-bold text-zinc-950 hover:bg-zinc-200 transition active:scale-95 cursor-pointer"
-                >
-                  Editar
-                </button>
-              </div>
-              <div className="divide-y divide-white/[0.07] rounded-2xl border border-white/[0.08] bg-white/[0.02] text-xs">
-                <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                  <span className="text-zinc-400">Disciplina</span>
-                  <span className="font-semibold text-white text-right">
-                    {getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal)}
-                  </span>
-                </div>
-                <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                  <span className="text-zinc-400">Edad y Nivel</span>
-                  <span className="font-semibold text-white text-right">
-                    {athleticProfile.age} años ·{' '}
-                    {athleticProfile.experienceLevel === 'beginner'
-                      ? 'Principiante'
-                      : athleticProfile.experienceLevel === 'advanced'
-                      ? 'Avanzado'
-                      : 'Intermedio'}
-                  </span>
-                </div>
-              </div>
-              <div
-                className={`rounded-2xl border px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2 ${
-                  athleticProfile.injuryZone === 'none'
-                    ? 'border-white/[0.08] bg-white/[0.03] text-zinc-300'
-                    : athleticProfile.injurySeverity === 'acute'
-                    ? 'border-[#DC2626]/55 bg-[#DC2626]/15 text-red-100'
-                    : 'border-amber-500/35 bg-amber-950/30 text-amber-100'
-                }`}
-              >
-                <span>Semáforo de Lesiones</span>
-                <span className="font-semibold text-right">
-                  {athleticProfile.injuryZone === 'none'
-                    ? 'Sin lesiones'
-                    : `${
-                        athleticProfile.injurySeverity === 'acute'
-                          ? '🔴 Aguda'
-                          : athleticProfile.injurySeverity === 'recovery'
-                          ? '🟠 Recuperación'
-                          : '🟡 Leve'
-                      } · ${getInjuryZoneLabel(athleticProfile.injuryZone)}`}
-                </span>
-              </div>
-            </section>
-
-            {/* Resumen de Peso y Medidas */}
-            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 backdrop-blur-md p-5 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
-                  <Scale className="h-3.5 w-3.5 text-[#DC2626]" /> Peso y Medidas
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('rutinas');
-                    setRoutineSubTab('progreso');
-                  }}
-                  className="text-[11px] font-semibold text-zinc-300 hover:text-white transition cursor-pointer"
-                >
-                  Editar en Mi Progreso →
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-center">
-                {[
-                  {
-                    label: 'Peso',
-                    val:
-                      latestMeasurementEntry?.weight_kg ?? latestWeightKg
-                        ? `${latestMeasurementEntry?.weight_kg ?? latestWeightKg} kg`
-                        : '—',
-                  },
-                  {
-                    label: 'Estatura',
-                    val:
-                      latestMeasurementEntry?.height_cm ?? member?.estaturaCm
-                        ? `${latestMeasurementEntry?.height_cm ?? member?.estaturaCm} cm`
-                        : '—',
-                  },
-                  {
-                    label: 'Bíceps',
-                    val: latestMeasurementEntry?.biceps_cm
-                      ? `${latestMeasurementEntry.biceps_cm} cm`
-                      : '—',
-                  },
-                  {
-                    label: 'Pecho',
-                    val: latestMeasurementEntry?.chest_cm
-                      ? `${latestMeasurementEntry.chest_cm} cm`
-                      : '—',
-                  },
-                  {
-                    label: 'Cintura',
-                    val: latestMeasurementEntry?.waist_cm
-                      ? `${latestMeasurementEntry.waist_cm} cm`
-                      : '—',
-                  },
-                  {
-                    label: 'Muslo',
-                    val: latestMeasurementEntry?.thigh_cm
-                      ? `${latestMeasurementEntry.thigh_cm} cm`
-                      : '—',
-                  },
-                ].map((stat) => (
-                  <div
-                    key={stat.label}
-                    className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-2.5"
-                  >
-                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                      {stat.label}
-                    </div>
-                    <div className="mt-0.5 text-xs font-bold text-white tabular-nums">
-                      {stat.val}
-                    </div>
+                <div className="divide-y divide-white/[0.06] text-xs">
+                  <div className="px-5 py-3 flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-zinc-400 shrink-0">
+                      <Phone className="h-3.5 w-3.5 text-zinc-400" /> Teléfono
+                    </span>
+                    <span className="font-mono font-semibold text-white truncate bh-tabular">
+                      {member?.telefono || 'Sin registrar'}
+                    </span>
                   </div>
-                ))}
-              </div>
-            </section>
-
-            {/* Historial de últimas asistencias */}
-            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 backdrop-blur-md overflow-hidden shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-              <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">
-                <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
-                  <CalendarCheck className="h-3.5 w-3.5 text-[#DC2626]" /> Últimas asistencias
-                </h2>
-                <span className="text-[11px] text-zinc-500 tabular-nums">
-                  {memberRecentAttendances.length} registros
-                </span>
-              </div>
-
-              {memberRecentAttendances.length === 0 ? (
-                <div className="px-5 py-4 text-xs text-zinc-400">
-                  Todavía no tienes entradas registradas en este ciclo. Presenta tu huella o Acceso QR en recepción.
+                  <div className="px-5 py-3 flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-zinc-400 shrink-0">
+                      <Calendar className="h-3.5 w-3.5 text-zinc-400" /> Inscripción
+                    </span>
+                    <span className="font-semibold text-white truncate bh-tabular">
+                      {formatReadableDateEs(member?.fechaInicioGym || member?.createdAt?.slice(0, 10))}
+                    </span>
+                  </div>
+                  <div className="px-5 py-3 flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-zinc-400 shrink-0">
+                      <UserCheck className="h-3.5 w-3.5 text-zinc-400" /> Coach Asignado
+                    </span>
+                    <span className="font-semibold text-white truncate">{coachNombre}</span>
+                  </div>
+                  <div className="px-5 py-3 flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-2 text-zinc-400 shrink-0">
+                      <CreditCard className="h-3.5 w-3.5 text-zinc-400" /> Plan
+                    </span>
+                    <span className="font-semibold text-white text-right truncate bh-tabular">
+                      {activeMemberPlanName} · {formatReadableDateEs(member?.fechaVencimiento)}
+                    </span>
+                  </div>
                 </div>
-              ) : (
-                <div className="divide-y divide-white/[0.07]">
-                  {memberRecentAttendances.map((att) => (
+              </div>
+
+              {/* Bloque 2: Mi Perfil Deportivo y Semáforo de Lesiones */}
+              <div className="p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
+                    <HeartPulse className="h-3.5 w-3.5 text-[#DC2626]" /> Mi Perfil Deportivo
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAthleticStep(1);
+                      setAthleticWizardOpen(true);
+                    }}
+                    className="rounded-full bg-white px-3.5 py-1 text-[11px] font-bold text-black hover:bg-zinc-200 bh-press cursor-pointer"
+                  >
+                    Editar
+                  </button>
+                </div>
+                <div className="divide-y divide-white/[0.06] rounded-2xl border border-white/[0.08] bg-white/[0.02] text-xs">
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="text-zinc-400">Disciplina</span>
+                    <span className="font-semibold text-white text-right">
+                      {getDisciplineLabel(athleticProfile.discipline, athleticProfile.subGoal)}
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="text-zinc-400">Edad y Nivel</span>
+                    <span className="font-semibold text-white text-right bh-tabular">
+                      {athleticProfile.age} años ·{' '}
+                      {athleticProfile.experienceLevel === 'beginner'
+                        ? 'Principiante'
+                        : athleticProfile.experienceLevel === 'advanced'
+                        ? 'Avanzado'
+                        : 'Intermedio'}
+                    </span>
+                  </div>
+                </div>
+                <div
+                  className={`rounded-2xl border px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2 ${
+                    athleticProfile.injuryZone === 'none'
+                      ? 'border-white/[0.08] bg-white/[0.03] text-zinc-300'
+                      : athleticProfile.injurySeverity === 'acute'
+                      ? 'border-[#DC2626]/55 bg-[#DC2626]/15 text-red-100'
+                      : 'border-amber-500/35 bg-amber-950/30 text-amber-100'
+                  }`}
+                >
+                  <span>Semáforo de Lesiones</span>
+                  <span className="font-semibold text-right">
+                    {athleticProfile.injuryZone === 'none'
+                      ? 'Sin lesiones'
+                      : `${
+                          athleticProfile.injurySeverity === 'acute'
+                            ? '🔴 Aguda'
+                            : athleticProfile.injurySeverity === 'recovery'
+                            ? '🟠 Recuperación'
+                            : '🟡 Leve'
+                        } · ${getInjuryZoneLabel(athleticProfile.injuryZone)}`}
+                  </span>
+                </div>
+              </div>
+
+              {/* Bloque 3: Peso y Medidas */}
+              <div className="p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
+                    <Scale className="h-3.5 w-3.5 text-[#DC2626]" /> Peso y Medidas
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('rutinas');
+                      setRoutineSubTab('progreso');
+                    }}
+                    className="text-[11px] font-semibold text-zinc-300 hover:text-white bh-press cursor-pointer"
+                  >
+                    Editar en Mi Progreso →
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  {[
+                    {
+                      label: 'Peso',
+                      val:
+                        latestMeasurementEntry?.weight_kg ?? latestWeightKg
+                          ? `${latestMeasurementEntry?.weight_kg ?? latestWeightKg} kg`
+                          : '—',
+                    },
+                    {
+                      label: 'Estatura',
+                      val:
+                        latestMeasurementEntry?.height_cm ?? member?.estaturaCm
+                          ? `${latestMeasurementEntry?.height_cm ?? member?.estaturaCm} cm`
+                          : '—',
+                    },
+                    {
+                      label: 'Bíceps',
+                      val: latestMeasurementEntry?.biceps_cm
+                        ? `${latestMeasurementEntry.biceps_cm} cm`
+                        : '—',
+                    },
+                    {
+                      label: 'Pecho',
+                      val: latestMeasurementEntry?.chest_cm
+                        ? `${latestMeasurementEntry.chest_cm} cm`
+                        : '—',
+                    },
+                    {
+                      label: 'Cintura',
+                      val: latestMeasurementEntry?.waist_cm
+                        ? `${latestMeasurementEntry.waist_cm} cm`
+                        : '—',
+                    },
+                    {
+                      label: 'Muslo',
+                      val: latestMeasurementEntry?.thigh_cm
+                        ? `${latestMeasurementEntry.thigh_cm} cm`
+                        : '—',
+                    },
+                  ].map((stat) => (
                     <div
-                      key={att.id}
-                      className="px-5 py-3 flex items-center justify-between gap-2 text-xs"
+                      key={stat.label}
+                      className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-2.5"
                     >
-                      <div>
-                        <div className="font-semibold text-white tabular-nums">
-                          {formatReadableDateEs(att.fecha)} · {att.hora}
-                        </div>
-                        <div className="text-[11px] text-zinc-500">{att.metodo}</div>
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                        {stat.label}
                       </div>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase border ${
-                          att.permitido
-                            ? 'bg-white/[0.05] text-zinc-200 border-white/15'
-                            : 'bg-red-500/10 text-red-300 border-red-500/35'
-                        }`}
-                      >
-                        {att.permitido ? 'Acceso OK' : 'Denegado'}
-                      </span>
+                      <div className="mt-0.5 text-xs font-bold text-white bh-tabular">
+                        {stat.val}
+                      </div>
                     </div>
                   ))}
                 </div>
-              )}
-            </section>
-
-            {/* Quejas y Sugerencias */}
-            <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 backdrop-blur-md p-5 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-              <div>
-                <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
-                  <MessageSquare className="h-3.5 w-3.5 text-[#E10600]" /> Quejas y Sugerencias
-                </h2>
-                <p className="text-xs text-zinc-400 mt-1">
-                  Ayúdanos a mejorar el gimnasio. Tu mensaje llega directo a Administración.
-                </p>
               </div>
 
-              {feedbackStatusMsg && (
-                <div className="rounded-2xl border border-[#DC2626]/40 bg-[#DC2626]/10 px-3.5 py-2.5 text-xs font-semibold text-red-200">
-                  {feedbackStatusMsg}
-                </div>
-              )}
-              {feedbackErrorMsg && (
-                <div className="rounded-2xl border border-red-500/45 bg-red-950/50 px-3.5 py-2.5 text-xs font-semibold text-red-200">
-                  {feedbackErrorMsg}
-                </div>
-              )}
-
-              <form onSubmit={handleSubmitMemberFeedback} className="space-y-3">
-                <div className="grid grid-cols-2 gap-2">
-                  {['Sugerencia', 'Queja'].map((tipo) => {
-                    const selected = feedbackCategory === tipo;
-                    return (
-                      <button
-                        key={tipo}
-                        type="button"
-                        onClick={() => setFeedbackCategory(tipo)}
-                        className={`rounded-full border px-3 py-2 text-xs font-semibold transition active:scale-[0.98] cursor-pointer ${
-                          selected
-                            ? 'border-white bg-white text-zinc-950'
-                            : 'border-white/12 bg-white/[0.03] text-zinc-300 hover:text-white'
-                        }`}
-                      >
-                        {tipo}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 cursor-pointer">
-                  <span className="text-xs font-medium text-zinc-200">
-                    Enviar de forma anónima
+              {/* Bloque 4: Últimas asistencias */}
+              <div>
+                <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.06]">
+                  <h2 className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
+                    <CalendarCheck className="h-3.5 w-3.5 text-[#DC2626]" /> Últimas asistencias
+                  </h2>
+                  <span className="text-[11px] text-zinc-500 bh-tabular">
+                    {memberRecentAttendances.length} registros
                   </span>
-                  <input
-                    type="checkbox"
-                    checked={feedbackAnonymous}
-                    onChange={(e) => setFeedbackAnonymous(e.target.checked)}
-                    className="h-4 w-4 accent-[#E10600] cursor-pointer"
+                </div>
+
+                {memberRecentAttendances.length === 0 ? (
+                  <div className="px-5 py-4 text-xs text-zinc-400">
+                    Todavía no tienes entradas registradas en este ciclo. Presenta tu huella o Acceso QR en recepción.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-white/[0.06]">
+                    {memberRecentAttendances.map((att) => (
+                      <div
+                        key={att.id}
+                        className="px-5 py-3 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <div className="font-semibold text-white bh-tabular">
+                            {formatReadableDateEs(att.fecha)} · {att.hora}
+                          </div>
+                          <div className="text-[11px] text-zinc-500">{att.metodo}</div>
+                        </div>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase border ${
+                            att.permitido
+                              ? 'bg-white/[0.05] text-zinc-200 border-white/15'
+                              : 'bg-red-500/10 text-red-300 border-red-500/35'
+                          }`}
+                        >
+                          {att.permitido ? 'Acceso OK' : 'Denegado'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Bloque 5: Quejas y Sugerencias */}
+              <div className="p-5 space-y-3.5">
+                <div>
+                  <h2 className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-300 flex items-center gap-1.5">
+                    <MessageSquare className="h-3.5 w-3.5 text-[#E10600]" /> Quejas y Sugerencias
+                  </h2>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    Ayúdanos a mejorar el gimnasio. Tu mensaje llega directo a Administración.
+                  </p>
+                </div>
+
+                {feedbackStatusMsg && (
+                  <div className="rounded-2xl border border-[#DC2626]/40 bg-[#DC2626]/10 px-3.5 py-2.5 text-xs font-semibold text-red-200">
+                    {feedbackStatusMsg}
+                  </div>
+                )}
+                {feedbackErrorMsg && (
+                  <div className="rounded-2xl border border-red-500/45 bg-red-950/50 px-3.5 py-2.5 text-xs font-semibold text-red-200">
+                    {feedbackErrorMsg}
+                  </div>
+                )}
+
+                <form onSubmit={handleSubmitMemberFeedback} className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    {['Sugerencia', 'Queja'].map((tipo) => {
+                      const selected = feedbackCategory === tipo;
+                      return (
+                        <button
+                          key={tipo}
+                          type="button"
+                          onClick={() => setFeedbackCategory(tipo)}
+                          className={`rounded-2xl border px-3 py-2 text-xs font-semibold bh-press cursor-pointer ${
+                            selected
+                              ? 'border-white bg-white text-black font-bold'
+                              : 'border-white/12 bg-white/[0.03] text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          {tipo}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 cursor-pointer">
+                    <span className="text-xs font-medium text-zinc-200">
+                      Enviar de forma anónima
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={feedbackAnonymous}
+                      onChange={(e) => setFeedbackAnonymous(e.target.checked)}
+                      className="h-4 w-4 accent-[#E10600] cursor-pointer"
+                    />
+                  </label>
+
+                  <textarea
+                    rows={3}
+                    value={feedbackMessage}
+                    onChange={(e) => setFeedbackMessage(e.target.value)}
+                    placeholder={`Escribe tu ${feedbackCategory.toLowerCase()} para Administración...`}
+                    className="w-full rounded-2xl border border-white/12 bg-[#050507] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-white/35 focus:outline-none"
                   />
-                </label>
 
-                <textarea
-                  rows={3}
-                  value={feedbackMessage}
-                  onChange={(e) => setFeedbackMessage(e.target.value)}
-                  placeholder={`Escribe tu ${feedbackCategory.toLowerCase()} para Administración...`}
-                  className="w-full rounded-2xl border border-white/12 bg-[#050507] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-white/35 focus:outline-none"
-                />
-
-                <button
-                  type="submit"
-                  disabled={isSubmittingFeedback}
-                  className="w-full rounded-full bg-white py-3 px-4 text-xs sm:text-sm font-bold text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition active:scale-[0.99] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {isSubmittingFeedback ? 'Enviando...' : `Enviar ${feedbackCategory}`}
-                </button>
-              </form>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingFeedback}
+                    className="w-full rounded-2xl bg-white py-3 px-4 text-xs sm:text-sm font-bold text-black hover:bg-zinc-200 disabled:opacity-50 bh-press inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {isSubmittingFeedback ? 'Enviando...' : `Enviar ${feedbackCategory}`}
+                  </button>
+                </form>
+              </div>
             </section>
 
             <button
               type="button"
               onClick={handleLogout}
-              className="w-full rounded-full border border-red-500/35 bg-red-950/35 py-3.5 text-sm font-semibold text-red-200 hover:bg-red-900/50 transition active:scale-[0.99] inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full rounded-2xl border border-red-500/35 bg-red-950/35 py-3.5 text-sm font-semibold text-red-200 hover:bg-red-900/50 bh-press inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <LogOut className="h-4 w-4" /> Cerrar sesión
             </button>
@@ -16144,19 +16229,19 @@ export default function MemberPortalPage({
         );
       })()}
 
-      {/* Floating Liquid Glass Bottom Dock (oculto automáticamente en Modo Enfoque) */}
+      {/* Floating Liquid Glass Bottom Dock V3.0 (oculto automáticamente en Modo Enfoque) */}
       {!isFocusWorkoutMode && (
       <nav
         aria-label="Navegación Portal Móvil de Socios"
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}
-        className="fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pt-6 bg-gradient-to-t from-[#08080A] via-[#08080A]/80 to-transparent"
+        className="fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pt-6 bg-gradient-to-t from-[#050507] via-[#050507]/85 to-transparent"
       >
         <div className="max-w-md mx-auto flex items-center justify-center gap-2.5 pointer-events-auto">
           <div
-            className={`flex-1 rounded-full p-1.5 grid grid-cols-4 items-center gap-1 border ${
+            className={`flex-1 rounded-full p-1.5 grid grid-cols-4 items-center gap-1 ${
               activeVipSkinTheme
-                ? activeVipSkinTheme.dockGlassClass
-                : 'border-white/15 bg-zinc-900/75 backdrop-blur-2xl shadow-[0_14px_40px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)]'
+                ? `border ${activeVipSkinTheme.dockGlassClass}`
+                : 'bg-[#0C0C10]/85 backdrop-blur-2xl border border-white/[0.12] shadow-[0_16px_40px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.08)]'
             }`}
           >
             {[
@@ -16172,18 +16257,24 @@ export default function MemberPortalPage({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`rounded-full py-2 px-1 flex flex-col items-center justify-center gap-0.5 transition-all duration-200 active:scale-90 cursor-pointer ${
+                  className={`relative overflow-hidden rounded-full py-2 px-1 flex flex-col items-center justify-center gap-0.5 bh-press cursor-pointer ${
                     active
                       ? `${
                           activeVipSkinTheme
                             ? activeVipSkinTheme.dockActiveTabClass
-                            : 'bg-white/14 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+                            : 'bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
                         }`
                       : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className={`h-4 w-4 transition-transform duration-200 ${active ? 'scale-105' : ''}`} />
                   <span className="text-[10px] font-semibold tracking-tight">{tab.label}</span>
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute bottom-0.5 left-1/2 -translate-x-1/2 h-0.5 w-6 rounded-full bg-white/90 shadow-[0_0_10px_rgba(255,255,255,0.8)]"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -16193,18 +16284,24 @@ export default function MemberPortalPage({
             type="button"
             aria-label="Acceso QR"
             onClick={() => setActiveTab('qr')}
-            className={`h-[58px] w-[58px] shrink-0 rounded-full flex flex-col items-center justify-center gap-0.5 border backdrop-blur-2xl transition-all duration-200 active:scale-90 cursor-pointer shadow-[0_14px_36px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.16)] ${
+            className={`relative overflow-hidden h-[58px] w-[58px] shrink-0 rounded-full flex flex-col items-center justify-center gap-0.5 border backdrop-blur-2xl bh-press cursor-pointer ${
               activeTab === 'qr'
                 ? activeVipSkinTheme
                   ? activeVipSkinTheme.dockQrBtnActiveClass
-                  : 'bg-white text-zinc-950 border-white shadow-[0_0_24px_rgba(255,255,255,0.22)]'
+                  : 'bg-white text-zinc-950 border-white shadow-[0_0_26px_rgba(255,255,255,0.28)]'
                 : activeVipSkinTheme
                 ? `${activeVipSkinTheme.dockGlassClass} text-white hover:brightness-110`
-                : 'bg-zinc-900/80 border-white/18 text-white hover:bg-zinc-800/90'
+                : 'border-white/20 bg-gradient-to-b from-zinc-700/80 via-zinc-900/95 to-black text-white shadow-[0_14px_36px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.24)] hover:border-white/35'
             }`}
           >
-            <QrCode className="h-5 w-5" />
-            <span className="text-[9px] font-semibold tracking-wide">QR</span>
+            {activeTab !== 'qr' && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-transparent via-white/[0.14] to-transparent bh-sheen"
+              />
+            )}
+            <QrCode className="relative z-10 h-5 w-5" />
+            <span className="relative z-10 text-[9px] font-bold tracking-wider">QR</span>
           </button>
         </div>
       </nav>
