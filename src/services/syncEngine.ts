@@ -11912,15 +11912,26 @@ export async function incrementSharedRoutineCopyInCloud(
 
 export async function updateCommunityPostReactionsInCloud(
   postId: string,
-  nextReactions: Record<string, number>,
+  nextReactions: Record<string, any>,
   totalLikes: number
 ): Promise<{ ok: boolean; data?: Record<string, any>; message?: string }> {
   const client = getSupabaseClient();
   const cleanId = String(postId || '').trim();
   if (!client || !cleanId) return { ok: false, message: 'ID de publicación inválido.' };
   const safeLikes = Math.max(0, Math.round(Number(totalLikes) || 0));
-  const safeReactions =
-    nextReactions && typeof nextReactions === 'object' ? nextReactions : {};
+  const rawRx = nextReactions && typeof nextReactions === 'object' ? nextReactions : {};
+  const safeReactions: Record<string, any> = {
+    heart: Math.max(0, Math.round(Number(rawRx.heart) || 0)),
+    fire: Math.max(0, Math.round(Number(rawRx.fire) || 0)),
+    laugh: Math.max(0, Math.round(Number(rawRx.laugh) || 0)),
+    sad: Math.max(0, Math.round(Number(rawRx.sad) || 0)),
+    ...(Number(rawRx.muscle) > 0 ? { muscle: Math.round(Number(rawRx.muscle)) } : {}),
+    ...(Number(rawRx.clap) > 0 ? { clap: Math.round(Number(rawRx.clap)) } : {}),
+    ...(Number(rawRx.goat) > 0 ? { goat: Math.round(Number(rawRx.goat)) } : {}),
+    ...(rawRx._byUser && typeof rawRx._byUser === 'object' && !Array.isArray(rawRx._byUser)
+      ? { _byUser: rawRx._byUser }
+      : {}),
+  };
   try {
     const { data, error } = await client
       .from('community_posts')
@@ -11971,7 +11982,10 @@ export async function fetchCommunityCommentsFromCloud(
       const pid = String(row?.post_id || '').trim();
       if (!pid) return;
       if (!byPostId[pid]) byPostId[pid] = [];
-      byPostId[pid].push(row);
+      byPostId[pid].push({
+        ...row,
+        parent_id: row?.parent_id ? String(row.parent_id).trim() : null,
+      });
     });
     return { ok: true, byPostId };
   } catch (err: any) {
@@ -11990,6 +12004,7 @@ export async function createCommunityCommentInCloud({
   authorName,
   authorPhotoUrl,
   isAnonymous = false,
+  parentId = null,
   content,
 }: {
   postId: string;
@@ -11998,6 +12013,7 @@ export async function createCommunityCommentInCloud({
   authorName?: string | null;
   authorPhotoUrl?: string | null;
   isAnonymous?: boolean;
+  parentId?: string | null;
   content: string;
 }): Promise<{ ok: boolean; data?: Record<string, any>; message?: string }> {
   const client = getSupabaseClient();
@@ -12008,7 +12024,8 @@ export async function createCommunityCommentInCloud({
   }
   const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
   const anon = Boolean(isAnonymous);
-  const row = {
+  const cleanParentId = parentId ? String(parentId).trim() : null;
+  const baseRow = {
     id: ensureValidUuid(),
     post_id: cleanPostId,
     gym_id: effectiveGymId,
@@ -12020,20 +12037,160 @@ export async function createCommunityCommentInCloud({
     status: 'approved',
     created_at: new Date().toISOString(),
   };
+  const rowWithParent = cleanParentId ? { ...baseRow, parent_id: cleanParentId } : baseRow;
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('community_comments')
-      .insert(row)
+      .insert(rowWithParent)
       .select()
       .single();
+
+    if (
+      error &&
+      cleanParentId &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        /parent_id/i.test(String(error.message || '')))
+    ) {
+      const retry = await client
+        .from('community_comments')
+        .insert(baseRow)
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error) {
       return { ok: false, message: error.message || 'No se pudo publicar tu comentario.' };
     }
-    return { ok: true, data: data || row, message: 'Comentario publicado ✓' };
+    return {
+      ok: true,
+      data: {
+        ...(data || baseRow),
+        parent_id: (data?.parent_id ?? cleanParentId) || null,
+      },
+      message: 'Comentario publicado ✓',
+    };
   } catch (err: any) {
     return {
       ok: false,
       message: err instanceof Error ? err.message : 'Error publicando comentario.',
+    };
+  }
+}
+
+export async function updateCommunityPostContentInCloud({
+  postId,
+  memberId,
+  gymId,
+  content,
+}: {
+  postId: string;
+  memberId: string;
+  gymId?: string | null;
+  content: string;
+}): Promise<{ ok: boolean; data?: Record<string, any>; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(postId || '').trim();
+  const cleanMemberId = String(memberId || '').trim();
+  const cleanContent = String(content || '').trim();
+  if (!client || !cleanId || !cleanMemberId || !cleanContent) {
+    return { ok: false, message: 'Datos incompletos para editar la publicación.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  try {
+    const { data, error } = await client
+      .from('community_posts')
+      .update({ content: cleanContent })
+      .eq('id', cleanId)
+      .eq('member_id', cleanMemberId)
+      .eq('gym_id', effectiveGymId)
+      .select()
+      .single();
+    if (error) {
+      return { ok: false, message: error.message || 'No se pudo editar la publicación.' };
+    }
+    return { ok: true, data, message: 'Publicación actualizada ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error actualizando publicación.',
+    };
+  }
+}
+
+export async function deleteCommunityPostInCloud({
+  postId,
+  memberId,
+  gymId,
+}: {
+  postId: string;
+  memberId: string;
+  gymId?: string | null;
+}): Promise<{ ok: boolean; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(postId || '').trim();
+  const cleanMemberId = String(memberId || '').trim();
+  if (!client || !cleanId || !cleanMemberId) {
+    return { ok: false, message: 'Datos incompletos para eliminar la publicación.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  try {
+    const { error } = await client
+      .from('community_posts')
+      .delete()
+      .eq('id', cleanId)
+      .eq('member_id', cleanMemberId)
+      .eq('gym_id', effectiveGymId);
+    if (error) {
+      return { ok: false, message: error.message || 'No se pudo eliminar la publicación.' };
+    }
+    return { ok: true, message: 'Publicación eliminada ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error eliminando publicación.',
+    };
+  }
+}
+
+export async function fetchMemberOwnPostsFromCloud({
+  memberId,
+  gymId,
+  limit = 50,
+}: {
+  memberId: string;
+  gymId?: string | null;
+  limit?: number;
+}): Promise<{ ok: boolean; posts: Record<string, any>[]; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanMemberId = String(memberId || '').trim();
+  if (!client || !cleanMemberId) {
+    return { ok: false, posts: [], message: 'Socio o Supabase no válido.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  const safeLimit = Math.max(1, Math.min(100, Math.round(Number(limit) || 50)));
+  try {
+    const { data, error } = await client
+      .from('community_posts')
+      .select(
+        'id, gym_id, member_id, author_name, author_photo_url, is_anonymous, post_type, content, photo_url, likes_count, reactions, reports_count, status, created_at'
+      )
+      .eq('gym_id', effectiveGymId)
+      .eq('member_id', cleanMemberId)
+      .eq('status', 'approved')
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
+    if (error) {
+      return { ok: false, posts: [], message: error.message };
+    }
+    return { ok: true, posts: Array.isArray(data) ? data : [] };
+  } catch (err: any) {
+    return {
+      ok: false,
+      posts: [],
+      message: err instanceof Error ? err.message : 'Error cargando tus publicaciones.',
     };
   }
 }
