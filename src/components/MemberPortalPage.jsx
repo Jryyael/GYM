@@ -13720,65 +13720,86 @@ export default function MemberPortalPage({
           </div>
         )}
 
-        {/* ==================== TAB 4: COMUNIDAD (ARENA COMPETITIVA V3.0) ==================== */}
+        {/* ==================== TAB 4: COMUNIDAD (SALÓN DE LA FAMA V3.5) ==================== */}
         {activeTab === 'comunidad' && (
           <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
-            {/* Selector segmentado tipo Apple: Salón de la Fama | Muro del Día */}
-            <div className="flex justify-center">
-              <div className="relative grid grid-cols-2 w-full rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1 text-xs backdrop-blur-xl">
-                <div
-                  aria-hidden="true"
-                  className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-xl bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
-                    communityTabMode === 'muro' ? 'translate-x-full' : 'translate-x-0'
-                  }`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setCommunityTabMode('ranking')}
-                  className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 transition-colors bh-press cursor-pointer ${
-                    communityTabMode === 'ranking'
-                      ? 'text-zinc-950 font-black'
-                      : 'font-semibold text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  <Trophy className="h-3.5 w-3.5 shrink-0" /> Salón de la Fama
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCommunityTabMode('muro');
-                    loadWorkoutWall();
-                  }}
-                  className={`relative z-10 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 transition-colors bh-press cursor-pointer ${
-                    communityTabMode === 'muro'
-                      ? 'text-zinc-950 font-black'
-                      : 'font-semibold text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  <Flame className="h-3.5 w-3.5 shrink-0" /> Muro del Día ({workoutWallSessions.filter((s) => getMexicoDateString(s.completed_at) === todayISO).length})
-                </button>
-              </div>
+            {/* Nivel Superior: Switch segmentado limpio Salón de la Fama | Muro del Día */}
+            <div className="bh-glass rounded-2xl p-1 grid grid-cols-2 gap-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setCommunityTabMode('ranking')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 transition-all bh-press cursor-pointer ${
+                  communityTabMode === 'ranking'
+                    ? 'bh-glass-gold text-amber-200 font-bold'
+                    : 'font-semibold text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Trophy className="h-3.5 w-3.5 shrink-0" />
+                <span>Salón de la Fama</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCommunityTabMode('muro');
+                  loadWorkoutWall();
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 transition-all bh-press cursor-pointer ${
+                  communityTabMode === 'muro'
+                    ? 'bg-white/15 border border-white/20 text-white font-bold shadow-sm'
+                    : 'font-semibold text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5 shrink-0" />
+                <span className="bh-tabular">
+                  Muro del Día ({workoutWallSessions.filter((s) => getMexicoDateString(s.completed_at) === todayISO).length})
+                </span>
+              </button>
             </div>
 
             {communityTabMode === 'muro' ? (
               renderWorkoutWallSection({ compactForInicio: false })
             ) : (
               <div key="ranking" className="space-y-5 animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]">
-                {/* Título Centrado Dorado Metálico */}
-                <div className="flex justify-center pt-0.5">
+                {/* Título Centrado Dorado Metálico + Nivel Inferior: Este Mes | Histórico */}
+                <div className="flex flex-col items-center gap-3 pt-0.5">
                   <h1 className="text-center text-xl sm:text-2xl font-black tracking-tight flex items-center justify-center gap-2">
                     <Trophy className="h-5 w-5 text-amber-400 shrink-0 drop-shadow-[0_0_8px_rgba(251,191,36,0.45)]" />
                     <span className="bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 bg-clip-text text-transparent">
                       Salón de la Fama
                     </span>
                   </h1>
+
+                  <div className="bh-glass rounded-full p-1 grid grid-cols-2 gap-1 w-60 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setCommunityScope('mes')}
+                      className={`rounded-full px-3 py-1.5 transition-all bh-press cursor-pointer ${
+                        communityScope === 'mes'
+                          ? 'bh-glass-gold text-amber-200 font-bold'
+                          : 'font-semibold text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Este Mes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCommunityScope('historico')}
+                      className={`rounded-full px-3 py-1.5 transition-all bh-press cursor-pointer ${
+                        communityScope === 'historico'
+                          ? 'bh-glass-gold text-amber-200 font-bold'
+                          : 'font-semibold text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Histórico
+                    </button>
+                  </div>
                 </div>
 
-                {/* Tarjeta Compacta Pase de Temporada */}
+                {/* Banner del Gran Sorteo Top 100 */}
                 <StreakRouletteWidget {...streakRouletteWidgetProps} />
 
                 {pendingSeasonVouchers.length > 0 && (
-                  <div className="rounded-[28px] border border-amber-400/40 bg-gradient-to-r from-amber-950/55 via-[#16120A] to-[#0B0B0F] p-4 space-y-1.5 shadow-[inset_0_1px_0_rgba(251,191,36,0.2)]">
+                  <div className="bh-glass-gold rounded-[28px] p-4 space-y-1.5">
                     {pendingSeasonVouchers.map((v) => (
                       <div key={v.id} className="flex items-start gap-2.5 text-xs">
                         <Gift className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
@@ -13796,40 +13817,6 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                {/* Selector segmentado tipo Apple: Este Mes | Histórico */}
-                <div className="flex justify-center">
-                  <div className="relative grid grid-cols-2 w-60 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1 text-xs backdrop-blur-xl">
-                    <div
-                      aria-hidden="true"
-                      className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-xl bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
-                        communityScope === 'historico' ? 'translate-x-full' : 'translate-x-0'
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setCommunityScope('mes')}
-                      className={`relative z-10 rounded-xl px-3 py-1.5 transition-colors bh-press cursor-pointer ${
-                        communityScope === 'mes'
-                          ? 'text-zinc-950 font-black'
-                          : 'font-semibold text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Este Mes
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCommunityScope('historico')}
-                      className={`relative z-10 rounded-xl px-3 py-1.5 transition-colors bh-press cursor-pointer ${
-                        communityScope === 'historico'
-                          ? 'text-zinc-950 font-black'
-                          : 'font-semibold text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Histórico
-                    </button>
-                  </div>
-                </div>
-
                 {communityScope === 'historico' ? (() => {
                   const finishedHistory = Array.isArray(rouletteSelection?.finishedHistory)
                     ? rouletteSelection.finishedHistory
@@ -13841,9 +13828,9 @@ export default function MemberPortalPage({
                   return (
                     <div className="space-y-5">
                       {/* Salón de Campeones (Tarjetas doradas de colección) */}
-                      <section className="rounded-[28px] border border-amber-400/30 bg-gradient-to-b from-amber-500/[0.14] via-[#120E07]/95 to-[#0B0B0F] p-5 space-y-3.5 shadow-[0_12px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(253,224,71,0.22)]">
+                      <section className="bh-glass-gold rounded-[28px] p-5 space-y-3.5">
                         <div className="flex flex-col items-center text-center gap-1.5">
-                          <span className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-300 inline-flex items-center gap-1.5">
+                          <span className="bh-kicker text-amber-300 inline-flex items-center gap-1.5">
                             <Crown className="h-4 w-4 text-amber-400" />
                             <span>Salón de Campeones</span>
                           </span>
@@ -13864,7 +13851,7 @@ export default function MemberPortalPage({
                               return (
                                 <div
                                   key={season.id || `champ-${sIdx}`}
-                                  className="relative overflow-hidden rounded-2xl border border-amber-400/40 bg-gradient-to-br from-amber-400/[0.16] via-[#1A1307] to-[#080706] p-4 space-y-2 text-center shadow-[0_10px_30px_rgba(251,191,36,0.12),inset_0_1px_0_rgba(253,224,71,0.25)]"
+                                  className="relative overflow-hidden bh-glass-gold rounded-2xl p-4 space-y-2 text-center"
                                 >
                                   <div
                                     aria-hidden="true"
@@ -13900,10 +13887,10 @@ export default function MemberPortalPage({
                       </section>
 
                       {/* Récords Históricos de Racha (> 0d) */}
-                      <section className="bh-glass rounded-[28px] overflow-hidden">
-                        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.06]">
-                          <span className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-300 inline-flex items-center gap-1.5">
-                            <Flame className="h-3.5 w-3.5 text-[#EF4444]" />
+                      <section className="space-y-3">
+                        <div className="flex items-center justify-between px-1">
+                          <span className="bh-kicker text-zinc-300 inline-flex items-center gap-1.5">
+                            <Flame className="h-3.5 w-3.5 text-amber-400" />
                             <span>Récords Históricos</span>
                           </span>
                           <span className="text-[11px] text-zinc-400 bh-tabular">
@@ -13912,20 +13899,22 @@ export default function MemberPortalPage({
                         </div>
 
                         {historicActiveRecords.length === 0 ? (
-                          <div className="px-4 py-6 text-xs text-zinc-400 text-center">
+                          <div className="bh-glass rounded-2xl px-4 py-6 text-xs text-zinc-400 text-center">
                             Aún no hay récords históricos de racha registrados.
                           </div>
                         ) : (
-                          <div className="divide-y divide-white/[0.06]">
+                          <div className="space-y-2">
                             {historicActiveRecords.map((row, rIdx) => (
                               <div
                                 key={`hist-rec-${row.memberId}`}
-                                className={`py-3 px-4 flex items-center justify-between gap-2.5 ${
-                                  row.isCurrentMember ? 'bg-[#EF4444]/[0.1]' : ''
+                                className={`bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5 ${
+                                  row.isCurrentMember
+                                    ? 'border-amber-400/50 shadow-[0_0_20px_rgba(251,191,36,0.16)]'
+                                    : ''
                                 }`}
                               >
                                 <div className="flex items-center gap-3 min-w-0">
-                                  <span className="font-mono text-xs font-bold text-zinc-400 w-7 text-center shrink-0 bh-tabular">
+                                  <span className="font-mono text-xs font-bold text-zinc-500 w-7 text-center shrink-0 bh-tabular">
                                     #{rIdx + 1}
                                   </span>
                                   {row.fotoUrl ? (
@@ -13943,7 +13932,7 @@ export default function MemberPortalPage({
                                     <div className="text-xs sm:text-sm font-semibold text-white truncate">
                                       {row.nombre}
                                       {row.isCurrentMember && (
-                                        <span className="ml-1.5 text-[10px] font-bold text-red-400 uppercase">
+                                        <span className="ml-1.5 text-[10px] font-bold text-amber-300 uppercase">
                                           (Tú)
                                         </span>
                                       )}
@@ -13954,7 +13943,7 @@ export default function MemberPortalPage({
                                   </div>
                                 </div>
 
-                                <div className="rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-1 text-xs font-bold text-amber-200 shrink-0 bh-tabular">
+                                <div className="rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-1 text-xs font-black text-amber-200 shrink-0 bh-tabular">
                                   🔥 {row.streakDays}d
                                 </div>
                               </div>
@@ -13966,14 +13955,21 @@ export default function MemberPortalPage({
                   );
                 })() : (() => {
                   const monthActiveTop3 = top3.filter((item) => Number(item?.streakDays || 0) > 0);
+                  const activeTop100 = rouletteEligibleParticipants.filter(
+                    (p) => Number(p?.streak || 0) > 0
+                  );
+                  const restTop100Rows =
+                    monthActiveTop3.length > 0
+                      ? activeTop100.slice(monthActiveTop3.length)
+                      : activeTop100;
                   return (
                     <>
-                      {/* Podio Top 3 con pedestales de cristal */}
+                      {/* Podio Top 3 Arquitectónico (iluminación volumétrica) */}
                       {monthActiveTop3.length > 0 && (
                         <section className="relative overflow-hidden bh-glass rounded-[28px] p-5">
                           <div
                             aria-hidden="true"
-                            className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 h-32 w-56 rounded-full bg-amber-400/15 blur-3xl bh-pulse-glow"
+                            className="bh-volumetric-gold absolute -top-6 left-1/2 -translate-x-1/2 h-56 w-64"
                           />
                           <div className="relative grid grid-cols-3 gap-2.5 items-end pt-3">
                             {[
@@ -13985,7 +13981,8 @@ export default function MemberPortalPage({
                                 ring: 'border-slate-300/80 shadow-[0_0_18px_rgba(226,232,240,0.3)]',
                                 badge: 'bg-slate-200 text-zinc-950',
                                 pedestalCls:
-                                  'border-slate-300/25 border-t-2 border-t-slate-300/80 bg-gradient-to-b from-slate-300/18 via-white/[0.04] to-transparent',
+                                  'border border-slate-300/25 border-t-2 border-t-slate-300/80 bg-gradient-to-b from-slate-300/15 via-white/[0.03] to-transparent',
+                                streakCls: 'text-slate-200',
                                 heightCls: 'h-24',
                                 delayMs: '90ms',
                               },
@@ -13993,11 +13990,11 @@ export default function MemberPortalPage({
                                 entry: monthActiveTop3[0],
                                 rank: 1,
                                 medal: 'Oro',
-                                haloBg: 'bg-amber-400/30',
-                                ring: 'border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.48)]',
+                                haloBg: 'bg-amber-400/35',
+                                ring: 'border-amber-400 shadow-[0_0_28px_rgba(251,191,36,0.55)]',
                                 badge: 'bg-amber-400 text-zinc-950',
-                                pedestalCls:
-                                  'border-amber-400/30 border-t-2 border-t-amber-400 bg-gradient-to-b from-amber-500/20 via-amber-500/[0.06] to-transparent',
+                                pedestalCls: 'bh-glass-gold border-t-2 border-t-amber-300',
+                                streakCls: 'text-amber-300 font-black',
                                 heightCls: 'h-32',
                                 delayMs: '0ms',
                               },
@@ -14009,7 +14006,8 @@ export default function MemberPortalPage({
                                 ring: 'border-amber-600/80 shadow-[0_0_18px_rgba(217,119,6,0.32)]',
                                 badge: 'bg-amber-700 text-white',
                                 pedestalCls:
-                                  'border-amber-600/25 border-t-2 border-t-amber-600/80 bg-gradient-to-b from-amber-700/20 via-white/[0.04] to-transparent',
+                                  'border border-amber-600/30 border-t-2 border-t-amber-600/80 bg-gradient-to-b from-amber-700/20 via-white/[0.03] to-transparent',
+                                streakCls: 'text-amber-500',
                                 heightCls: 'h-20',
                                 delayMs: '170ms',
                               },
@@ -14031,25 +14029,25 @@ export default function MemberPortalPage({
                                   className="animate-bh-podium flex flex-col items-center text-center min-w-0"
                                 >
                                   {slot.rank === 1 && (
-                                    <Crown className="h-5 w-5 text-amber-400 mb-1 animate-float drop-shadow-[0_0_10px_rgba(251,191,36,0.65)]" />
+                                    <Crown className="h-5 w-5 text-amber-400 mb-1 animate-float drop-shadow-[0_0_10px_rgba(251,191,36,0.75)]" />
                                   )}
                                   <div className="relative mb-2">
                                     <span
                                       aria-hidden="true"
-                                      className={`pointer-events-none absolute -inset-1.5 rounded-full blur-md ${slot.haloBg}`}
+                                      className={`pointer-events-none absolute -inset-2 rounded-full blur-md ${slot.haloBg}`}
                                     />
                                     {item.fotoUrl ? (
                                       <SafeImage
                                         src={item.fotoUrl}
                                         fallbackLabel={item.nombre}
                                         className={`relative h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} object-cover ${
-                                          isSelf ? 'ring-2 ring-[#EF4444]/80 ring-offset-2 ring-offset-[#0B0B0F]' : ''
+                                          isSelf ? 'ring-2 ring-amber-300/80 ring-offset-2 ring-offset-[#0B0B0F]' : ''
                                         }`}
                                       />
                                     ) : (
                                       <div
                                         className={`relative h-12 w-12 sm:h-14 sm:w-14 rounded-full border-2 ${slot.ring} bg-zinc-900 flex items-center justify-center font-black text-sm text-white ${
-                                          isSelf ? 'ring-2 ring-[#EF4444]/80 ring-offset-2 ring-offset-[#0B0B0F]' : ''
+                                          isSelf ? 'ring-2 ring-amber-300/80 ring-offset-2 ring-offset-[#0B0B0F]' : ''
                                         }`}
                                       >
                                         {shortName.slice(0, 2).toUpperCase()}
@@ -14068,12 +14066,12 @@ export default function MemberPortalPage({
                                   >
                                     {isSelf ? `${shortName} (Tú)` : shortName}
                                   </div>
-                                  <div className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-orange-400 mb-2 bh-tabular">
+                                  <div className={`inline-flex items-center gap-0.5 text-[11px] font-bold mb-2 bh-tabular ${slot.streakCls}`}>
                                     <span>🔥 {item.streakDays}d</span>
                                   </div>
                                   <div
-                                    className={`relative w-full overflow-hidden rounded-t-2xl border backdrop-blur-xl ${
-                                      isSelf ? 'ring-1 ring-[#EF4444]/50' : ''
+                                    className={`relative w-full overflow-hidden rounded-t-2xl backdrop-blur-xl ${
+                                      isSelf ? 'ring-1 ring-amber-400/50' : ''
                                     } ${slot.pedestalCls} flex flex-col items-center justify-center gap-0.5 ${slot.heightCls}`}
                                   >
                                     <span
@@ -14082,7 +14080,7 @@ export default function MemberPortalPage({
                                     >
                                       {slot.rank}
                                     </span>
-                                    <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-300">
+                                    <span className="bh-kicker text-zinc-300">
                                       {slot.medal}
                                     </span>
                                   </div>
@@ -14093,36 +14091,43 @@ export default function MemberPortalPage({
                         </section>
                       )}
 
-                      {/* Tabla Única de Clasificados Top 100 (> 0d) */}
-                      <section className="bh-glass rounded-[28px] overflow-hidden">
-                        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.06]">
-                          <span className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-300 inline-flex items-center gap-1.5">
+                      {/* Ranking Top 100 (#4, #5, #6... filtrando > 0d) */}
+                      <section className="space-y-3">
+                        <div className="flex items-center justify-between px-1">
+                          <span className="bh-kicker text-zinc-300 inline-flex items-center gap-1.5">
                             <Users className="h-3.5 w-3.5 text-amber-400" />
-                            <span>Clasificados Top 100</span>
+                            <span>Ranking Top 100</span>
                           </span>
                           <span className="rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 bh-tabular">
-                            {rouletteEligibleParticipants.length} / 100
+                            {activeTop100.length} / 100
                           </span>
                         </div>
 
-                        {rouletteEligibleParticipants.length === 0 ? (
-                          <div className="px-4 py-6 text-xs text-zinc-400 text-center">
+                        {activeTop100.length === 0 ? (
+                          <div className="bh-glass rounded-2xl px-4 py-6 text-xs text-zinc-400 text-center">
                             Aún no hay socios clasificados con racha activa este mes. Registra tu asistencia con huella para entrar al Top 100.
                           </div>
+                        ) : restTop100Rows.length === 0 ? (
+                          <div className="bh-glass rounded-2xl px-4 py-4 text-xs text-zinc-400 text-center">
+                            Todos los atletas clasificados este mes están en el Podio superior.
+                          </div>
                         ) : (
-                          <div className="divide-y divide-white/[0.06]">
-                            {rouletteEligibleParticipants.map((p, idx) => {
+                          <div className="space-y-2">
+                            {restTop100Rows.map((p, idx) => {
                               const isSelf = member?.id && String(p.id) === String(member.id);
+                              const displayRank = p.rank || monthActiveTop3.length + idx + 1;
                               return (
                                 <div
                                   key={`top100-row-${p.id || idx}`}
-                                  className={`py-3 px-4 flex items-center justify-between gap-2.5 ${
-                                    isSelf ? 'bg-[#EF4444]/[0.1]' : ''
+                                  className={`bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5 ${
+                                    isSelf
+                                      ? 'border-amber-400/55 shadow-[0_0_22px_rgba(251,191,36,0.18)]'
+                                      : ''
                                   }`}
                                 >
                                   <div className="flex items-center gap-3 min-w-0">
-                                    <span className="font-mono text-xs font-bold text-zinc-400 w-7 text-center shrink-0 bh-tabular">
-                                      #{p.rank || idx + 1}
+                                    <span className="font-mono text-xs font-bold text-zinc-500 w-7 text-center shrink-0 bh-tabular">
+                                      #{displayRank}
                                     </span>
                                     {p.fotoUrl ? (
                                       <SafeImage
@@ -14139,7 +14144,7 @@ export default function MemberPortalPage({
                                       <div className="text-xs sm:text-sm font-semibold text-white truncate">
                                         {p.nombre}
                                         {isSelf && (
-                                          <span className="ml-1.5 text-[10px] font-bold text-red-400 uppercase">
+                                          <span className="ml-1.5 text-[10px] font-bold text-amber-300 uppercase">
                                             (Tú)
                                           </span>
                                         )}
@@ -14151,7 +14156,7 @@ export default function MemberPortalPage({
                                     </div>
                                   </div>
 
-                                  <div className="rounded-full border border-orange-500/35 bg-orange-500/15 px-2.5 py-1 text-xs font-bold text-orange-300 shrink-0 bh-tabular">
+                                  <div className="rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-1 text-xs font-black text-amber-200 shrink-0 bh-tabular">
                                     🔥 {p.streak}d
                                   </div>
                                 </div>
@@ -14165,16 +14170,16 @@ export default function MemberPortalPage({
                 })()}
 
                 {/* Tarjeta fija de Tu Posición */}
-                <section className="bh-glass rounded-[28px] border-[#EF4444]/35 bg-gradient-to-r from-[#EF4444]/15 via-[#0B0B0F] to-[#0B0B0F] p-5 flex items-center justify-between gap-3">
+                <section className="bh-glass-gold rounded-[28px] p-5 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="h-11 w-11 rounded-2xl bg-[#DC2626] text-white font-mono font-black text-sm flex items-center justify-center shrink-0 bh-tabular">
+                    <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-amber-300 to-amber-500 text-zinc-950 font-mono font-black text-sm flex items-center justify-center shrink-0 bh-tabular shadow">
                       #{myPosition.rank}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-red-400">
+                      <div className="bh-kicker text-amber-300">
                         Tu posición en {effectiveGymName}
                       </div>
-                      <div className="text-xs text-zinc-200 mt-0.5">
+                      <div className="text-xs text-zinc-200 mt-1">
                         {myPosition.rank === 1
                           ? '¡Lideras el Salón de la Fama! Mantén tu constancia.'
                           : !myPosition.inTop10 && myPosition.daysToTop10 > 0
@@ -14184,7 +14189,7 @@ export default function MemberPortalPage({
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="font-mono text-base font-black text-[#EF4444] bh-tabular">
+                    <div className="font-mono text-base font-black text-amber-300 bh-tabular">
                       🔥 {myPosition.streakDays ?? currentStreak}d
                     </div>
                     <div className="text-[10px] text-zinc-400 bh-tabular">de {myPosition.totalMembers}</div>
