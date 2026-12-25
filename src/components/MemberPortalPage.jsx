@@ -138,7 +138,6 @@ import {
   pickActiveNextAndLastRoulettes,
 } from '../utils/streakRoulette';
 import StreakRouletteWidget from './StreakRouletteWidget';
-import CoachWarmupBanner from './CoachWarmupBanner';
 import ExerciseAnimationStage from './ExerciseAnimationStage';
 import {
   WEEKLY_PLANS_CATALOG,
@@ -147,6 +146,13 @@ import {
   normalizeExerciseText,
   resolveExerciseWithAliases,
 } from '../data/weeklyPlansCatalog';
+import {
+  analyzeRoutineBalance,
+  buildSmartWarmupAndStretch,
+  normalizeSupersetGroups,
+  resolveSupersetSequenceMeta,
+  toggleLinkNextSuperset,
+} from '../utils/routineAnalyzer';
 import { MUSCLE_RANK_ZONES } from './MuscleRankBodyMap';
 import { EXERCISE_RANK_TIERS, computeExerciseRank } from '../utils/exerciseRanks';
 import {
@@ -2044,6 +2050,9 @@ export default function MemberPortalPage({
   const [ownRoutineMode, setOwnRoutineMode] = useState(false);
   const [workoutViewState, setWorkoutViewState] = useState('preview'); // 'preview' | 'active'
   const [warmupExpandedInFocus, setWarmupExpandedInFocus] = useState(false);
+  const [stretchExpandedInFocus, setStretchExpandedInFocus] = useState(false);
+  const [balanceExpandedInCreator, setBalanceExpandedInCreator] = useState(true);
+  const [supersetNoticeMsg, setSupersetNoticeMsg] = useState('');
   const [rankBodyView, setRankBodyView] = useState('frontal'); // 'frontal' | 'posterior'
   const [activeWorkoutContext, setActiveWorkoutContext] = useState(null);
   const [workoutConflictPrompt, setWorkoutConflictPrompt] = useState(null);
@@ -6018,18 +6027,21 @@ export default function MemberPortalPage({
 
     setIsSavingTemplate(true);
     try {
-      const normalizedExs = validExercises.map((ex, idx) => ({
-        uid: ex.uid || `TPL-EX-${Date.now()}-${idx}`,
-        id: ex.id || undefined,
-        name: ex.name || ex.ejercicio,
-        ejercicio: ex.name || ex.ejercicio,
-        muscle_group: ex.muscle_group || 'General',
-        equipment_type: ex.equipment_type || 'Máquina',
-        animation_url: ex.animation_url || '',
-        series: Math.max(1, Math.min(10, Number(ex.series) || 4)),
-        reps: String(ex.reps || '10–12 reps').trim() || '10–12 reps',
-        descansoSeg: Number(ex.descansoSeg) || 90,
-      }));
+      const normalizedExs = normalizeSupersetGroups(
+        validExercises.map((ex, idx) => ({
+          uid: ex.uid || `TPL-EX-${Date.now()}-${idx}`,
+          id: ex.id || undefined,
+          name: ex.name || ex.ejercicio,
+          ejercicio: ex.name || ex.ejercicio,
+          muscle_group: ex.muscle_group || 'General',
+          equipment_type: ex.equipment_type || 'Máquina',
+          animation_url: ex.animation_url || '',
+          series: Math.max(1, Math.min(10, Number(ex.series) || 4)),
+          reps: String(ex.reps || '10–12 reps').trim() || '10–12 reps',
+          descansoSeg: Number(ex.descansoSeg) || 90,
+          ...(ex.supersetGroup ? { supersetGroup: String(ex.supersetGroup).trim() } : {}),
+        }))
+      );
       const tplId =
         templateModalState.mode === 'edit' && templateModalState.id
           ? templateModalState.id
@@ -6037,6 +6049,7 @@ export default function MemberPortalPage({
       const nextItem = {
         id: tplId,
         name: cleanName,
+        includeWarmupStretch: templateModalState.includeWarmupStretch !== false,
         updatedAt: new Date().toISOString(),
         exercises: normalizedExs,
       };
@@ -6466,6 +6479,7 @@ export default function MemberPortalPage({
       templateId: matchedTemplate.id,
       fromCustomWeek: true,
       isCustomTemplate: true,
+      includeWarmupStretch: matchedTemplate.includeWarmupStretch !== false,
       exercises: Array.isArray(matchedTemplate.exercises) ? matchedTemplate.exercises : [],
     };
   })();
@@ -6511,6 +6525,7 @@ export default function MemberPortalPage({
         overrideLabel: titleName,
         isTodayOverride: true,
         isCustomTemplate: true,
+        includeWarmupStretch: tplMatch?.includeWarmupStretch !== false,
         exercises: resolvedExercises,
       };
     }
@@ -6545,6 +6560,7 @@ export default function MemberPortalPage({
         dayLabel: activeCustomTemplate.name,
         focusLabel: activeCustomTemplate.name,
         isCustomTemplate: true,
+        includeWarmupStretch: activeCustomTemplate.includeWarmupStretch !== false,
         exercises: Array.isArray(activeCustomTemplate.exercises)
           ? activeCustomTemplate.exercises
           : [],
@@ -9404,8 +9420,9 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                {/* Pill compacto colapsable de Calentamiento (1 sola línea arriba del ejercicio 1) */}
+                {/* Pill compacto colapsable de Calentamiento inteligente (1 sola línea arriba del ejercicio 1) */}
                 {workoutViewState === 'active' &&
+                  activeDayPlan?.includeWarmupStretch !== false &&
                   (activeExerciseIdx === 0 || activeTimerState?.mode === 'warmup') && (() => {
                     const warmupRunning =
                       activeTimerState?.mode === 'warmup' && restTimerEndTs !== null;
@@ -9418,6 +9435,7 @@ export default function MemberPortalPage({
                       : 180;
                     const wMm = String(Math.floor(wSecs / 60)).padStart(1, '0');
                     const wSs = String(wSecs % 60).padStart(2, '0');
+                    const smartWarmupData = buildSmartWarmupAndStretch(activeExercises);
 
                     return (
                       <div className="space-y-2">
@@ -9427,7 +9445,7 @@ export default function MemberPortalPage({
                             onClick={() => setWarmupExpandedInFocus((prev) => !prev)}
                             className="min-w-0 flex items-center gap-2 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer truncate"
                           >
-                            <span>🔥 Calentamiento</span>
+                            <span>🔥 Calentamiento (3–5 min)</span>
                             <ChevronDown
                               className={`h-3.5 w-3.5 text-zinc-400 shrink-0 transition-transform ${
                                 warmupExpandedInFocus ? 'rotate-180' : ''
@@ -9459,26 +9477,30 @@ export default function MemberPortalPage({
                         </div>
 
                         {warmupExpandedInFocus && (
-                          <div className="animate-bh-pop">
-                            <CoachWarmupBanner
-                              dark
-                              focusLabel={activeDayPlan?.focusLabel}
-                              grupos={activeDayPlan?.grupos}
-                              age={athleticProfile.age}
-                              injuryZone={athleticProfile.injuryZone}
-                              injurySeverity={athleticProfile.injurySeverity}
-                              onStartWarmupTimer={(secs) =>
-                                startRestTimer(secs, 'warmup', 'Calentamiento')
-                              }
-                              onStopWarmupTimer={stopRestTimer}
-                              timerMode={activeTimerState?.mode || null}
-                              timerRemainingDiffMs={
-                                activeTimerState?.mode === 'warmup' && restTimerEndTs !== null
-                                  ? restTimerEndTs - restNowTs
-                                  : null
-                              }
-                              warmupTimerActive={activeTimerState?.mode === 'warmup'}
-                            />
+                          <div className="bh-glass rounded-2xl p-3.5 space-y-2.5 animate-bh-pop">
+                            <div className="space-y-1.5">
+                              {smartWarmupData.warmup.map((wStep, wIdx) => (
+                                <div
+                                  key={`wu-step-${wIdx}`}
+                                  className="rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2 flex items-start gap-2.5"
+                                >
+                                  <span className="h-5 w-5 rounded-full bg-[rgba(var(--bh-accent-rgb),0.22)] text-[var(--bh-accent-bright)] font-mono text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5 bh-tabular">
+                                    {wIdx + 1}
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-xs font-bold text-white">{wStep.title}</span>
+                                      <span className="text-[10px] font-mono text-zinc-400 shrink-0 bh-tabular">
+                                        {wStep.duration}
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-zinc-400 leading-snug mt-0.5">
+                                      {wStep.detail}
+                                    </p>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -10144,7 +10166,9 @@ export default function MemberPortalPage({
                           <div className="space-y-2">
                             {/* Lista completa en tarjetas compactas .bh-glass rounded-2xl */}
                             <div className="space-y-2">
-                              {visiblePreviewExercises.map((ex, idx) => {
+                              {(() => {
+                                const previewSupersetMeta = resolveSupersetSequenceMeta(visiblePreviewExercises);
+                                return visiblePreviewExercises.map((ex, idx) => {
                                 const exName =
                                   resolveExerciseDisplayName(ex) || `Ejercicio ${idx + 1}`;
                                 const sets = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
@@ -10152,10 +10176,13 @@ export default function MemberPortalPage({
                                 const done =
                                   getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho';
                                 const numBadge = String(idx + 1).padStart(2, '0');
+                                const ssInfo = previewSupersetMeta[idx] || null;
                                 return (
                                   <div
                                     key={ex?.uid || `prev-ex-${idx}`}
-                                    className="bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5"
+                                    className={`bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5 ${
+                                      ssInfo ? 'border-l-4 border-l-[var(--bh-accent)]' : ''
+                                    }`}
                                   >
                                     <button
                                       type="button"
@@ -10173,6 +10200,13 @@ export default function MemberPortalPage({
                                         {done ? '✓' : numBadge}
                                       </span>
                                       <div className="min-w-0 flex-1">
+                                        {ssInfo && (
+                                          <div className="mb-0.5 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-[1px] text-[9px] font-black uppercase tracking-wider text-white">
+                                            <span>
+                                              {ssInfo.label} {ssInfo.group}
+                                            </span>
+                                          </div>
+                                        )}
                                         <div className="text-xs sm:text-sm font-bold text-white truncate">
                                           {exName}
                                         </div>
@@ -10198,7 +10232,8 @@ export default function MemberPortalPage({
                                     </div>
                                   </div>
                                 );
-                              })}
+                              });
+                              })()}
                             </div>
                           </div>
                         )}
@@ -10274,6 +10309,8 @@ export default function MemberPortalPage({
                         </div>
                       ) : (() => {
                         const safeIdx = Math.max(0, Math.min(activeExerciseIdx, activeExercises.length - 1));
+                        const focusSupersetMeta = resolveSupersetSequenceMeta(activeExercises);
+                        const activeSupersetInfo = focusSupersetMeta[safeIdx] || null;
                         const ex = activeExercises[safeIdx];
                         const hasExplicitName = Boolean(
                           ex?.ejercicio || ex?.exercise_name || ex?.name || ex?.machine?.nombre
@@ -10569,6 +10606,33 @@ export default function MemberPortalPage({
                                 )}
 
                                 <div className="flex flex-col items-center gap-2">
+                                  {activeSupersetInfo && (
+                                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.2)] border border-[rgba(var(--bh-accent-rgb),0.5)] px-3 py-0.5 text-[10px] font-black uppercase tracking-wider text-white bh-tabular">
+                                        {activeSupersetInfo.label} {activeSupersetInfo.group} ·{' '}
+                                        {activeSupersetInfo.position} de {activeSupersetInfo.total}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSupersetNoticeMsg('');
+                                          setActiveExerciseIdx(activeSupersetInfo.companionIdx);
+                                          setActiveSupersetPartIdx(0);
+                                        }}
+                                        className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200 hover:text-white bh-press cursor-pointer"
+                                      >
+                                        <span>Ir al compañero →</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                  {supersetNoticeMsg && (
+                                    <div
+                                      role="status"
+                                      className="rounded-xl border border-sky-400/35 bg-sky-500/15 px-3 py-1.5 text-[11px] font-bold text-sky-200 animate-bh-pop"
+                                    >
+                                      {supersetNoticeMsg}
+                                    </div>
+                                  )}
                                   <h3 className="text-lg font-black tracking-tight text-white leading-snug px-2">
                                     {isMultiPartSuperset
                                       ? `A${safePartIdx + 1}: ${activeTargetName}`
@@ -10904,7 +10968,12 @@ export default function MemberPortalPage({
                                               const hasPendingSets = nextRows.some(
                                                 (r) => !Boolean(r.completed)
                                               );
-                                              if (hasPendingSets) {
+                                              if (activeSupersetInfo && !activeSupersetInfo.isLastInGroup) {
+                                                stopRestTimer();
+                                                setSupersetNoticeMsg('Pasa al siguiente ejercicio de la biserie');
+                                                setTimeout(() => setSupersetNoticeMsg(''), 4000);
+                                              } else if (hasPendingSets) {
+                                                setSupersetNoticeMsg('');
                                                 startRestTimer(
                                                   recommendedRestSecs,
                                                   'rest',
@@ -11229,6 +11298,55 @@ export default function MemberPortalPage({
                                 {workoutPhotoStatusMsg || routineCompleteMessage}
                               </p>
                             )}
+
+                            {activeDayPlan?.includeWarmupStretch !== false &&
+                              activeExercises.length > 0 &&
+                              (() => {
+                                const smartStretchData = buildSmartWarmupAndStretch(activeExercises);
+                                return (
+                                  <div className="pt-1 space-y-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setStretchExpandedInFocus((prev) => !prev)}
+                                      className="w-full bh-glass rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
+                                    >
+                                      <span>🧘 Estiramiento post-entreno (3 min)</span>
+                                      <ChevronDown
+                                        className={`h-3.5 w-3.5 text-zinc-400 shrink-0 transition-transform ${
+                                          stretchExpandedInFocus ? 'rotate-180' : ''
+                                        }`}
+                                      />
+                                    </button>
+                                    {stretchExpandedInFocus && (
+                                      <div className="bh-glass rounded-2xl p-3.5 space-y-1.5 animate-bh-pop">
+                                        {smartStretchData.stretch.map((stStep, stIdx) => (
+                                          <div
+                                            key={`st-step-${stIdx}`}
+                                            className="rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2 flex items-start gap-2.5"
+                                          >
+                                            <span className="h-5 w-5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5 bh-tabular">
+                                              {stIdx + 1}
+                                            </span>
+                                            <div className="min-w-0 flex-1">
+                                              <div className="flex items-center justify-between gap-2">
+                                                <span className="text-xs font-bold text-white">
+                                                  {stStep.title}
+                                                </span>
+                                                <span className="text-[10px] font-mono text-zinc-400 shrink-0 bh-tabular">
+                                                  {stStep.duration}
+                                                </span>
+                                              </div>
+                                              <p className="text-[11px] text-zinc-400 leading-snug mt-0.5">
+                                                {stStep.detail}
+                                              </p>
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                           </div>
                         );
                       })()}
@@ -11370,6 +11488,7 @@ export default function MemberPortalPage({
                         muscleFilter: 'Todos',
                         activeTab: assignedExercises.length > 0 ? 'selected' : 'catalog',
                         assignToWeekDayKey: summaryDayMeta.key,
+                        includeWarmupStretch: matchedCustomOwner.includeWarmupStretch !== false,
                         exercises: assignedExercises.map((e, idx) => ({
                           ...e,
                           uid: e?.uid || `TPL-EX-${Date.now()}-${idx}`,
@@ -11386,6 +11505,7 @@ export default function MemberPortalPage({
                         muscleFilter: 'Todos',
                         activeTab: assignedExercises.length > 0 ? 'selected' : 'catalog',
                         assignToWeekDayKey: summaryDayMeta.key,
+                        includeWarmupStretch: summaryAssignedTpl?.includeWarmupStretch !== false,
                         exercises: assignedExercises.map((e, idx) => ({
                           ...e,
                           uid: `TPL-EX-${Date.now()}-${idx}`,
@@ -11737,6 +11857,7 @@ export default function MemberPortalPage({
                           name: '',
                           searchQuery: '',
                           muscleFilter: 'Todos',
+                          includeWarmupStretch: true,
                           exercises: [],
                         })
                       }
@@ -12151,6 +12272,7 @@ export default function MemberPortalPage({
                                       searchQuery: '',
                                       muscleFilter: 'Todos',
                                       activeTab: 'selected',
+                                      includeWarmupStretch: tpl.includeWarmupStretch !== false,
                                       exercises: exList.map((e) => ({ ...e })),
                                     });
                                   }}
@@ -18733,18 +18855,118 @@ export default function MemberPortalPage({
                       Ir al Catálogo
                     </button>
                   </div>
-                ) : (
-                  <div className="space-y-2.5">
+                ) : (() => {
+                  const balanceReport = analyzeRoutineBalance(selectedExercisesList);
+                  const creatorSupersetMeta = resolveSupersetSequenceMeta(selectedExercisesList);
+                  const includeWS = templateModalState.includeWarmupStretch !== false;
+                  return (
+                  <div className="space-y-3">
+                    {/* Validador determinístico de balance muscular y ángulos (colapsable) */}
+                    <div
+                      className={`rounded-2xl border p-3 space-y-2 ${
+                        balanceReport.status === 'ok'
+                          ? 'border-emerald-500/35 bg-emerald-500/10'
+                          : 'border-amber-500/35 bg-amber-500/10'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setBalanceExpandedInCreator((prev) => !prev)}
+                        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span
+                            className={`text-xs font-black ${
+                              balanceReport.status === 'ok' ? 'text-emerald-200' : 'text-amber-200'
+                            }`}
+                          >
+                            {balanceReport.status === 'ok'
+                              ? '✓ Balance muscular óptimo'
+                              : `⚠ Revisar balance (${balanceReport.alerts.length})`}
+                          </span>
+                          <span className="rounded-full border border-white/15 bg-black/25 px-2 py-0.5 font-mono text-[10px] font-bold text-zinc-200 bh-tabular shrink-0">
+                            {balanceReport.totalSets} series
+                          </span>
+                        </div>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 shrink-0 text-zinc-300 transition-transform ${
+                            balanceExpandedInCreator ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {balanceExpandedInCreator && (
+                        <ul className="space-y-1 text-[11px] leading-snug pt-0.5">
+                          {(balanceReport.status === 'ok'
+                            ? balanceReport.tips
+                            : balanceReport.alerts
+                          ).map((msg, mIdx) => (
+                            <li
+                              key={`bal-${mIdx}`}
+                              className={
+                                balanceReport.status === 'ok'
+                                  ? 'text-emerald-100 font-semibold'
+                                  : 'text-amber-100'
+                              }
+                            >
+                              • {msg}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    {/* Toggle opcional: Incluir calentamiento y estiramiento */}
+                    <div className="bh-glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-zinc-200">
+                        Incluir calentamiento y estiramiento
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={includeWS}
+                        onClick={() =>
+                          setTemplateModalState((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  includeWarmupStretch: !(prev.includeWarmupStretch !== false),
+                                }
+                              : prev
+                          )
+                        }
+                        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
+                          includeWS ? 'bg-emerald-500' : 'bg-zinc-700'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                            includeWS ? 'translate-x-4.5' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5">
                     {selectedExercisesList.map((selEx, idx) => {
                       const numLabel = String(idx + 1).padStart(2, '0');
                       const cleanRepsVal = String(selEx.reps || '10-12')
                         .replace(/\s*reps?$/i, '')
                         .replace(/–/g, '-')
                         .trim();
+                      const ssInfo = creatorSupersetMeta[idx] || null;
+                      const nextEx = idx < selectedCount - 1 ? selectedExercisesList[idx + 1] : null;
+                      const isLinkedWithNext = Boolean(
+                        selEx?.supersetGroup &&
+                          nextEx?.supersetGroup &&
+                          String(selEx.supersetGroup) === String(nextEx.supersetGroup)
+                      );
                       return (
+                        <div key={selEx.uid || `sel-${idx}`} className="space-y-1.5">
                         <div
-                          key={selEx.uid || `sel-${idx}`}
-                          className="bh-glass rounded-2xl p-4 space-y-3"
+                          className={`bh-glass rounded-2xl p-4 space-y-3 ${
+                            ssInfo ? 'border-l-4 border-l-[var(--bh-accent)]' : ''
+                          }`}
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -18752,6 +18974,13 @@ export default function MemberPortalPage({
                                 {numLabel}
                               </span>
                               <div className="min-w-0">
+                                {ssInfo && (
+                                  <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.2)] border border-[rgba(var(--bh-accent-rgb),0.45)] px-2 py-[1px] text-[9px] font-black uppercase tracking-wider text-white bh-tabular">
+                                    <span>
+                                      {ssInfo.label} {ssInfo.group} · {ssInfo.position}/{ssInfo.total}
+                                    </span>
+                                  </div>
+                                )}
                                 <div className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-2">
                                   {selEx.name || selEx.ejercicio}
                                 </div>
@@ -18771,7 +19000,7 @@ export default function MemberPortalPage({
                                     if (!prev || idx === 0) return prev;
                                     const copy = [...prev.exercises];
                                     [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                                    return { ...prev, exercises: copy };
+                                    return { ...prev, exercises: normalizeSupersetGroups(copy) };
                                   })
                                 }
                                 className="h-8 w-8 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 bh-press cursor-pointer"
@@ -18787,7 +19016,7 @@ export default function MemberPortalPage({
                                     if (!prev || idx >= prev.exercises.length - 1) return prev;
                                     const copy = [...prev.exercises];
                                     [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
-                                    return { ...prev, exercises: copy };
+                                    return { ...prev, exercises: normalizeSupersetGroups(copy) };
                                   })
                                 }
                                 className="h-8 w-8 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 bh-press cursor-pointer"
@@ -18802,7 +19031,9 @@ export default function MemberPortalPage({
                                     prev
                                       ? {
                                           ...prev,
-                                          exercises: prev.exercises.filter((_, i) => i !== idx),
+                                          exercises: normalizeSupersetGroups(
+                                            prev.exercises.filter((_, i) => i !== idx)
+                                          ),
                                         }
                                       : prev
                                   )
@@ -18930,10 +19161,42 @@ export default function MemberPortalPage({
                             </div>
                           </div>
                         </div>
+
+                        {idx < selectedCount - 1 && (
+                          <div className="flex justify-center">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setTemplateModalState((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        exercises: toggleLinkNextSuperset(prev.exercises, idx),
+                                      }
+                                    : prev
+                                )
+                              }
+                              className={`rounded-full border px-3 py-1 text-[10px] font-bold transition bh-press cursor-pointer ${
+                                isLinkedWithNext
+                                  ? 'bg-[rgba(var(--bh-accent-rgb),0.2)] border-[rgba(var(--bh-accent-rgb),0.55)] text-white'
+                                  : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                              }`}
+                            >
+                              {isLinkedWithNext
+                                ? `Unido · ${ssInfo?.label === 'TRISERIE' ? 'Triserie' : 'Biserie'} ${
+                                    ssInfo?.group || selEx.supersetGroup
+                                  } (toca para soltar)`
+                                : '🔗 Biserie con el siguiente'}
+                            </button>
+                          </div>
+                        )}
+                        </div>
                       );
                     })}
                   </div>
-                )}
+                  </div>
+                  );
+                })()}
               </div>
 
               {/* Zona 3 — Footer fijo inferior (.bh-glass) */}
