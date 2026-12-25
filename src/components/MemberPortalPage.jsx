@@ -181,7 +181,18 @@ import {
   toggleLinkNextSuperset,
 } from '../utils/routineAnalyzer';
 import { MUSCLE_RANK_ZONES } from './MuscleRankBodyMap';
+import MuscleRankMapSVG from './MuscleRankMapSVG';
 import { EXERCISE_RANK_TIERS, computeExerciseRank } from '../utils/exerciseRanks';
+import {
+  DEFAULT_SAVED_TIMERS,
+  TIMER_TONES,
+  isLikelyIosDevice,
+  playCountdownBeep,
+  playTimerTone,
+  supportsVibration,
+  triggerTimerVibration as triggerEngineVibration,
+  unlockTimerAudio,
+} from '../utils/timerAudioEngine';
 import {
   enrichMember,
   getMexicoDateString,
@@ -2344,6 +2355,7 @@ export default function MemberPortalPage({
   const [sessionStartedAt, setSessionStartedAt] = useState(null);
   const [sessionElapsedSecs, setSessionElapsedSecs] = useState(0);
   const [rankSheetInfo, setRankSheetInfo] = useState(null);
+  const [rankLadderModalOpen, setRankLadderModalOpen] = useState(false);
   const [savingLoadUid, setSavingLoadUid] = useState('');
   const [sessionPrBadges, setSessionPrBadges] = useState({});
   const [prCelebrationMsg, setPrCelebrationMsg] = useState('');
@@ -2447,13 +2459,14 @@ export default function MemberPortalPage({
     [activeTimerState, startRestTimer]
   );
 
-  // Temporizador Pro independiente (cuenta regresiva circular + cronómetro libre)
+  // Temporizador Pro independiente (cuenta regresiva circular + intervalos/rondas + cronómetro + presets)
   const [proTimerOpen, setProTimerOpen] = useState(false);
   const [proTimerMode, setProTimerMode] = useState('timer'); // 'timer' | 'stopwatch'
   const [proTimerTotalSecs, setProTimerTotalSecs] = useState(90);
   const [proTimerEndTs, setProTimerEndTs] = useState(null);
   const [proTimerPausedMs, setProTimerPausedMs] = useState(90 * 1000);
   const [proTimerDoneAlert, setProTimerDoneAlert] = useState(false);
+  const [proTimerFlashAlert, setProTimerFlashAlert] = useState(false);
   const [proTimerCustomEditOpen, setProTimerCustomEditOpen] = useState(false);
   const [proTimerEditMin, setProTimerEditMin] = useState('1');
   const [proTimerEditSec, setProTimerEditSec] = useState('30');
@@ -2461,6 +2474,67 @@ export default function MemberPortalPage({
   const [proStopwatchAccumMs, setProStopwatchAccumMs] = useState(0);
   const [proClockNowTs, setProClockNowTs] = useState(() => Date.now());
   const proTimerAlertedEndRef = useRef(null);
+  const proTimerLastBeepKeyRef = useRef(null);
+
+  const [proTimerSelectedTone, setProTimerSelectedTone] = useState('pitido_pro');
+  const [proTimerVibrateEnabled, setProTimerVibrateEnabled] = useState(true);
+  const [proTimerToneSheetOpen, setProTimerToneSheetOpen] = useState(false);
+  const [proTimerRoundsTotal, setProTimerRoundsTotal] = useState(1);
+  const [proTimerCurrentRound, setProTimerCurrentRound] = useState(1);
+  const [proTimerWorkSecs, setProTimerWorkSecs] = useState(90);
+  const [proTimerRestSecs, setProTimerRestSecs] = useState(0);
+  const [proTimerPhase, setProTimerPhase] = useState('work'); // 'work' | 'rest'
+  const [proTimerActivePresetLabel, setProTimerActivePresetLabel] = useState('');
+  const [proTimerEditingList, setProTimerEditingList] = useState(false);
+  const [proTimerPresetDraft, setProTimerPresetDraft] = useState(null);
+
+  const savedTimersStorageKey = `bh_saved_timers_${
+    String(remoteGym?.id || gymId || 'default').trim() || 'default'
+  }_${String(sessionMemberId || 'guest').trim() || 'guest'}`;
+
+  const [savedTimersList, setSavedTimersList] = useState(() => [...DEFAULT_SAVED_TIMERS]);
+
+  useEffect(() => {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) {
+        setSavedTimersList([...DEFAULT_SAVED_TIMERS]);
+        return;
+      }
+      const raw = window.localStorage.getItem(savedTimersStorageKey);
+      if (!raw) {
+        setSavedTimersList([...DEFAULT_SAVED_TIMERS]);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        setSavedTimersList(parsed);
+      } else {
+        setSavedTimersList([...DEFAULT_SAVED_TIMERS]);
+      }
+    } catch {
+      setSavedTimersList([...DEFAULT_SAVED_TIMERS]);
+    }
+  }, [savedTimersStorageKey]);
+
+  const persistSavedTimers = useCallback(
+    (nextList) => {
+      setSavedTimersList(nextList);
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(savedTimersStorageKey, JSON.stringify(nextList));
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [savedTimersStorageKey]
+  );
+
+  useEffect(() => {
+    if (!proTimerFlashAlert) return undefined;
+    const t = setTimeout(() => setProTimerFlashAlert(false), 2600);
+    return () => clearTimeout(t);
+  }, [proTimerFlashAlert]);
 
   useEffect(() => {
     if (proTimerEndTs === null && proStopwatchStartTs === null) return undefined;
@@ -2482,32 +2556,105 @@ export default function MemberPortalPage({
   }, [proTimerEndTs, proStopwatchStartTs]);
 
   useEffect(() => {
-    if (
-      proTimerEndTs !== null &&
-      proClockNowTs >= proTimerEndTs &&
-      proTimerAlertedEndRef.current !== proTimerEndTs
-    ) {
-      proTimerAlertedEndRef.current = proTimerEndTs;
-      setProTimerEndTs(null);
-      setProTimerPausedMs(0);
-      setProTimerDoneAlert(true);
-      triggerTimerVibration();
-      if (!restSoundMuted) {
-        playWebAudioFallbackCue(audioCtxRef, false);
+    if (proTimerEndTs === null) return;
+    const remMs = proTimerEndTs - proClockNowTs;
+    if (remMs > 0) {
+      const remSec = Math.ceil(remMs / 1000);
+      if (remSec >= 1 && remSec <= 3) {
+        const beepKey = `${proTimerEndTs}-${proTimerPhase}-${proTimerCurrentRound}-${remSec}`;
+        if (proTimerLastBeepKeyRef.current !== beepKey) {
+          proTimerLastBeepKeyRef.current = beepKey;
+          if (!restSoundMuted && proTimerSelectedTone !== 'silencio') {
+            playCountdownBeep(false);
+          }
+          if (proTimerVibrateEnabled) {
+            triggerEngineVibration('tick');
+          }
+        }
+      }
+      return;
+    }
+
+    if (proTimerAlertedEndRef.current === proTimerEndTs) return;
+    proTimerAlertedEndRef.current = proTimerEndTs;
+
+    const hasIntervals = proTimerRoundsTotal > 1 || proTimerRestSecs > 0;
+    if (hasIntervals) {
+      if (proTimerPhase === 'work' && proTimerRestSecs > 0) {
+        const nextMs = proTimerRestSecs * 1000;
+        proTimerLastBeepKeyRef.current = null;
+        setProTimerPhase('rest');
+        setProTimerTotalSecs(proTimerRestSecs);
+        setProTimerPausedMs(nextMs);
+        setProTimerEndTs(Date.now() + nextMs);
+        if (!restSoundMuted && proTimerSelectedTone !== 'silencio') {
+          playTimerTone(proTimerSelectedTone);
+        }
+        if (proTimerVibrateEnabled) {
+          triggerEngineVibration('round');
+        }
+        return;
+      }
+      if (proTimerCurrentRound < proTimerRoundsTotal) {
+        const nextWork = Math.max(5, proTimerWorkSecs);
+        const nextMs = nextWork * 1000;
+        proTimerLastBeepKeyRef.current = null;
+        setProTimerCurrentRound((r) => r + 1);
+        setProTimerPhase('work');
+        setProTimerTotalSecs(nextWork);
+        setProTimerPausedMs(nextMs);
+        setProTimerEndTs(Date.now() + nextMs);
+        if (!restSoundMuted && proTimerSelectedTone !== 'silencio') {
+          playCountdownBeep(true);
+        }
+        if (proTimerVibrateEnabled) {
+          triggerEngineVibration('round');
+        }
+        return;
       }
     }
-  }, [proTimerEndTs, proClockNowTs, restSoundMuted]);
+
+    // Bloque o todas las rondas completadas
+    setProTimerEndTs(null);
+    setProTimerPausedMs(0);
+    setProTimerDoneAlert(true);
+    setProTimerFlashAlert(true);
+    if (proTimerVibrateEnabled) {
+      triggerEngineVibration('finish');
+    }
+    if (!restSoundMuted && proTimerSelectedTone !== 'silencio') {
+      playTimerTone(proTimerSelectedTone);
+    }
+  }, [
+    proTimerEndTs,
+    proClockNowTs,
+    restSoundMuted,
+    proTimerSelectedTone,
+    proTimerVibrateEnabled,
+    proTimerRoundsTotal,
+    proTimerRestSecs,
+    proTimerPhase,
+    proTimerCurrentRound,
+    proTimerWorkSecs,
+  ]);
 
   const openProTimerModal = useCallback(
     (seedFromRest = false) => {
       setRestBarPresetMenuOpen(false);
       setProTimerCustomEditOpen(false);
+      setProTimerToneSheetOpen(false);
       if (seedFromRest && activeTimerState && activeTimerState.mode !== 'warmup') {
         const now = Date.now();
         const remMs = Math.max(0, Number(activeTimerState.endTs || 0) - now);
         const totSecs = Math.max(15, Number(activeTimerState.totalSecs || 90));
         setProTimerMode('timer');
         setProTimerTotalSecs(totSecs);
+        setProTimerWorkSecs(totSecs);
+        setProTimerRestSecs(0);
+        setProTimerRoundsTotal(1);
+        setProTimerCurrentRound(1);
+        setProTimerPhase('work');
+        setProTimerActivePresetLabel(activeTimerState.label || 'Descanso');
         if (remMs > 0) {
           proTimerAlertedEndRef.current = null;
           setProTimerEndTs(activeTimerState.endTs);
@@ -2526,41 +2673,131 @@ export default function MemberPortalPage({
   );
 
   const handleProTimerSetDuration = useCallback((secs) => {
-    const cleanSecs = Math.max(15, Math.min(3600, Math.round(Number(secs) || 90)));
+    const cleanSecs = Math.max(10, Math.min(3600, Math.round(Number(secs) || 90)));
     setProTimerTotalSecs(cleanSecs);
+    setProTimerWorkSecs(cleanSecs);
+    setProTimerRestSecs(0);
+    setProTimerRoundsTotal(1);
+    setProTimerCurrentRound(1);
+    setProTimerPhase('work');
+    setProTimerActivePresetLabel('');
     setProTimerEndTs(null);
     setProTimerPausedMs(cleanSecs * 1000);
     setProTimerDoneAlert(false);
+    setProTimerFlashAlert(false);
     setProTimerCustomEditOpen(false);
     proTimerAlertedEndRef.current = null;
+    proTimerLastBeepKeyRef.current = null;
   }, []);
+
+  const handleStartSavedTimerPreset = useCallback((preset) => {
+    if (!preset) return;
+    unlockTimerAudio();
+    const workSec = Math.max(5, Math.min(3600, Math.round(Number(preset.workSec) || 60)));
+    const restSec = Math.max(0, Math.min(1800, Math.round(Number(preset.restSec) || 0)));
+    const rounds = Math.max(1, Math.min(30, Math.round(Number(preset.rounds) || 1)));
+    const toneId = preset.tone || 'pitido_pro';
+    const vib = preset.vibrate !== false;
+    const now = Date.now();
+    setProTimerMode('timer');
+    setProTimerCustomEditOpen(false);
+    setProTimerToneSheetOpen(false);
+    setProTimerWorkSecs(workSec);
+    setProTimerRestSecs(restSec);
+    setProTimerRoundsTotal(rounds);
+    setProTimerCurrentRound(1);
+    setProTimerPhase('work');
+    setProTimerTotalSecs(workSec);
+    setProTimerPausedMs(workSec * 1000);
+    setProTimerSelectedTone(toneId);
+    setProTimerVibrateEnabled(vib);
+    setProTimerActivePresetLabel(String(preset.label || '').trim());
+    setProTimerDoneAlert(false);
+    setProTimerFlashAlert(false);
+    proTimerAlertedEndRef.current = null;
+    proTimerLastBeepKeyRef.current = null;
+    setProTimerEndTs(now + workSec * 1000);
+    setProClockNowTs(now);
+  }, []);
+
+  const handleSaveTimerPresetDraft = useCallback(
+    (e) => {
+      if (e?.preventDefault) e.preventDefault();
+      if (!proTimerPresetDraft) return;
+      const cleanLabel = String(proTimerPresetDraft.label || '').trim() || 'Mi temporizador';
+      const wMin = Math.max(0, Math.min(60, parseInt(proTimerPresetDraft.workMin || '0', 10) || 0));
+      const wSec = Math.max(0, Math.min(59, parseInt(proTimerPresetDraft.workSec || '0', 10) || 0));
+      const workSec = Math.max(5, Math.min(3600, wMin * 60 + wSec));
+      const hasInt = Boolean(proTimerPresetDraft.hasIntervals);
+      const rMin = Math.max(0, Math.min(30, parseInt(proTimerPresetDraft.restMin || '0', 10) || 0));
+      const rSec = Math.max(0, Math.min(59, parseInt(proTimerPresetDraft.restSec || '0', 10) || 0));
+      const restSec = hasInt ? Math.max(0, Math.min(1800, rMin * 60 + rSec)) : 0;
+      const rounds = hasInt
+        ? Math.max(1, Math.min(30, parseInt(proTimerPresetDraft.rounds || '1', 10) || 1))
+        : 1;
+      const entry = {
+        id: proTimerPresetDraft.id || `custom-timer-${Date.now()}`,
+        label: cleanLabel,
+        workSec,
+        restSec,
+        rounds,
+        tone: proTimerPresetDraft.tone || 'pitido_pro',
+        vibrate: proTimerPresetDraft.vibrate !== false,
+      };
+      const existsIdx = savedTimersList.findIndex((t) => String(t.id) === String(entry.id));
+      const nextList =
+        existsIdx >= 0
+          ? savedTimersList.map((t, i) => (i === existsIdx ? entry : t))
+          : [...savedTimersList, entry];
+      persistSavedTimers(nextList);
+      setProTimerPresetDraft(null);
+    },
+    [proTimerPresetDraft, savedTimersList, persistSavedTimers]
+  );
+
+  const handleDeleteSavedTimerPreset = useCallback(
+    (presetId) => {
+      const nextList = savedTimersList.filter((t) => String(t.id) !== String(presetId));
+      persistSavedTimers(nextList);
+      if (proTimerPresetDraft?.id === presetId) {
+        setProTimerPresetDraft(null);
+      }
+    },
+    [savedTimersList, persistSavedTimers, proTimerPresetDraft]
+  );
 
   const handleProTimerAdjustSecs = useCallback(
     (deltaSecs) => {
       const deltaMs = (Number(deltaSecs) || 0) * 1000;
       const now = Date.now();
       setProTimerDoneAlert(false);
+      setProTimerFlashAlert(false);
       setProTimerCustomEditOpen(false);
       if (proTimerEndTs !== null) {
         const remMs = Math.max(0, proTimerEndTs - now);
         const nextRemMs = Math.max(1000, Math.min(3600 * 1000, remMs + deltaMs));
         proTimerAlertedEndRef.current = null;
+        proTimerLastBeepKeyRef.current = null;
         setProTimerEndTs(now + nextRemMs);
         setProTimerTotalSecs((prev) =>
-          Math.max(Math.ceil(nextRemMs / 1000), Math.min(3600, Math.max(15, prev + deltaSecs)))
+          Math.max(Math.ceil(nextRemMs / 1000), Math.min(3600, Math.max(10, prev + deltaSecs)))
         );
         setProClockNowTs(now);
       } else {
         const baseMs = proTimerPausedMs > 0 ? proTimerPausedMs : proTimerTotalSecs * 1000;
-        const nextMs = Math.max(15 * 1000, Math.min(3600 * 1000, baseMs + deltaMs));
+        const nextMs = Math.max(10 * 1000, Math.min(3600 * 1000, baseMs + deltaMs));
         setProTimerPausedMs(nextMs);
         setProTimerTotalSecs(Math.round(nextMs / 1000));
+        if (proTimerRoundsTotal === 1 && proTimerRestSecs === 0) {
+          setProTimerWorkSecs(Math.round(nextMs / 1000));
+        }
       }
     },
-    [proTimerEndTs, proTimerPausedMs, proTimerTotalSecs]
+    [proTimerEndTs, proTimerPausedMs, proTimerTotalSecs, proTimerRoundsTotal, proTimerRestSecs]
   );
 
   const handleProTimerStartPause = useCallback(() => {
+    unlockTimerAudio();
     const now = Date.now();
     if (proTimerMode === 'stopwatch') {
       if (proStopwatchStartTs !== null) {
@@ -2578,10 +2815,18 @@ export default function MemberPortalPage({
       setProTimerPausedMs(rem);
       setProTimerEndTs(null);
     } else {
-      const startMs =
-        proTimerDoneAlert || proTimerPausedMs <= 0 ? proTimerTotalSecs * 1000 : proTimerPausedMs;
+      const restarting = proTimerDoneAlert || proTimerPausedMs <= 0;
+      const startSecs = restarting ? Math.max(5, proTimerWorkSecs) : Math.ceil(proTimerPausedMs / 1000);
+      const startMs = restarting ? startSecs * 1000 : proTimerPausedMs;
+      if (restarting) {
+        setProTimerCurrentRound(1);
+        setProTimerPhase('work');
+        setProTimerTotalSecs(startSecs);
+      }
       proTimerAlertedEndRef.current = null;
+      proTimerLastBeepKeyRef.current = null;
       setProTimerDoneAlert(false);
+      setProTimerFlashAlert(false);
       setProTimerPausedMs(startMs);
       setProTimerEndTs(now + startMs);
       setProClockNowTs(now);
@@ -2592,7 +2837,7 @@ export default function MemberPortalPage({
     proTimerEndTs,
     proTimerDoneAlert,
     proTimerPausedMs,
-    proTimerTotalSecs,
+    proTimerWorkSecs,
   ]);
 
   const handleProTimerReset = useCallback(() => {
@@ -2602,18 +2847,24 @@ export default function MemberPortalPage({
       setProStopwatchAccumMs(0);
       return;
     }
+    const baseWork = Math.max(10, proTimerWorkSecs || proTimerTotalSecs);
     proTimerAlertedEndRef.current = null;
+    proTimerLastBeepKeyRef.current = null;
     setProTimerEndTs(null);
-    setProTimerPausedMs(proTimerTotalSecs * 1000);
+    setProTimerCurrentRound(1);
+    setProTimerPhase('work');
+    setProTimerTotalSecs(baseWork);
+    setProTimerPausedMs(baseWork * 1000);
     setProTimerDoneAlert(false);
-  }, [proTimerMode, proTimerTotalSecs]);
+    setProTimerFlashAlert(false);
+  }, [proTimerMode, proTimerWorkSecs, proTimerTotalSecs]);
 
   const handleProTimerApplyManualEdit = useCallback(
     (e) => {
       if (e) e.preventDefault();
       const mins = Math.max(0, Math.min(99, parseInt(proTimerEditMin || '0', 10) || 0));
       const secs = Math.max(0, Math.min(59, parseInt(proTimerEditSec || '0', 10) || 0));
-      const total = Math.max(15, Math.min(3600, mins * 60 + secs));
+      const total = Math.max(10, Math.min(3600, mins * 60 + secs));
       handleProTimerSetDuration(total);
     },
     [proTimerEditMin, proTimerEditSec, handleProTimerSetDuration]
@@ -8390,6 +8641,36 @@ export default function MemberPortalPage({
     return () => document.removeEventListener('click', handleDismissPopovers);
   }, [activeReactionTrayPostId, postMenuOpenId]);
 
+  const [composerViewportStyle, setComposerViewportStyle] = useState({
+    height: '100dvh',
+    top: '0px',
+  });
+
+  useEffect(() => {
+    if (!postComposerOpen || typeof window === 'undefined') {
+      setComposerViewportStyle({ height: '100dvh', top: '0px' });
+      return undefined;
+    }
+    const vv = window.visualViewport;
+    if (!vv) {
+      setComposerViewportStyle({ height: '100dvh', top: '0px' });
+      return undefined;
+    }
+    const syncViewport = () => {
+      setComposerViewportStyle({
+        height: `${Math.max(300, Math.round(vv.height))}px`,
+        top: `${Math.max(0, Math.round(vv.offsetTop || 0))}px`,
+      });
+    };
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+    };
+  }, [postComposerOpen]);
+
   const hasModalBlockingScroll = Boolean(
     isSwapModalOpen ||
       proTimerOpen ||
@@ -8408,7 +8689,8 @@ export default function MemberPortalPage({
       readOnlyPreviewEx ||
       reactionInspectPost ||
       todaySummaryModalOpen ||
-      detailPostId
+      detailPostId ||
+      rankLadderModalOpen
   );
 
   useEffect(() => {
@@ -9272,6 +9554,24 @@ export default function MemberPortalPage({
     } finally {
       setIsUploadingWorkoutPhoto(false);
     }
+  };
+
+  const openShareWorkoutComposer = () => {
+    const focusName = String(
+      activeDayPlan?.focusLabel || activeDayPlan?.dayLabel || 'Sesión de hoy'
+    ).trim();
+    const totalExCount = Array.isArray(activeExercises) ? activeExercises.length : 0;
+    const summaryText = ownRoutineMode
+      ? 'Hoy completé mi rutina de entrenamiento 💪'
+      : totalExCount > 0
+      ? `Hoy completé ${focusName} (${totalExCount} ejercicios) 💪`
+      : `Hoy completé ${focusName} 💪`;
+    setPostComposerError('');
+    setPostComposerTag('Entreno');
+    setPostComposerShowTags(true);
+    setPostComposerAttachWorkout(Boolean(isTodayWorkoutDoneGlobal || isTodayRoutineCompleted));
+    setPostComposerText(summaryText);
+    setPostComposerOpen(true);
   };
 
   const firstName = getFirstName(member?.nombre);
@@ -11695,8 +11995,17 @@ export default function MemberPortalPage({
                                 <div className="space-y-2">
                                   <div className="w-full rounded-2xl border border-emerald-500/35 bg-emerald-500/15 py-3 px-4 text-sm font-black text-emerald-200 inline-flex items-center justify-center gap-2">
                                     <Check className="h-4 w-4 shrink-0" />
-                                    <span>✓ Entreno de hoy completado</span>
+                                    <span>Entreno de hoy completado</span>
                                   </div>
+                                  {!hasPostedToday && (
+                                    <button
+                                      type="button"
+                                      onClick={openShareWorkoutComposer}
+                                      className="w-full rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] py-2.5 px-4 text-xs font-bold text-white bh-press inline-flex items-center justify-center gap-2 cursor-pointer"
+                                    >
+                                      <span>📸 Compartir entreno en el Muro</span>
+                                    </button>
+                                  )}
                                   {activeExercises.length > 0 && (
                                     <button
                                       type="button"
@@ -11769,7 +12078,7 @@ export default function MemberPortalPage({
                               </>
                             )}
 
-                            {isViewingActualTodayDay && (
+                            {isViewingActualTodayDay && !isStrictTodayFinished && (
                               <button
                                 type="button"
                                 onClick={() => setTodaySwapModalOpen(true)}
@@ -11781,45 +12090,9 @@ export default function MemberPortalPage({
                           </div>
                         </section>
 
-                        {/* Botón Verde Futurista "Ya entrené con mi propia rutina" (solo en el día de HOY) */}
-                        {isViewingActualTodayDay && (
+                        {/* Botón Verde Futurista "Ya entrené con mi propia rutina" (solo en el día de HOY si aún no finaliza) */}
+                        {isViewingActualTodayDay && !isStrictTodayFinished && (
                         <div className="space-y-2">
-                          <input
-                            id="bh-preview-wall-photo-input"
-                            type="file"
-                            accept="image/*"
-                            capture="environment"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = '';
-                              if (file) handleDirectWorkoutPhotoSelect(file);
-                            }}
-                          />
-                          {isStrictTodayFinished ? (
-                            <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
-                              <span className="font-bold text-emerald-300 truncate">
-                                ✓ Entreno de hoy listo
-                              </span>
-                              {hasPostedToday ? (
-                                <span className="shrink-0 text-[11px] font-semibold text-emerald-200/80">
-                                  · 📸 Muro
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={isCompletingRoutine || isUploadingWorkoutPhoto}
-                                  onClick={() =>
-                                    document.getElementById('bh-preview-wall-photo-input')?.click()
-                                  }
-                                  className="shrink-0 rounded-lg border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200 transition cursor-pointer disabled:opacity-50"
-                                >
-                                  {isUploadingWorkoutPhoto ? 'Subiendo...' : '+ Subir foto'}
-                                </button>
-                              )}
-                            </div>
-                          ) : (
-                            <>
                               <button
                                 type="button"
                                 disabled={isCompletingRoutine || isUploadingWorkoutPhoto}
@@ -11868,32 +12141,18 @@ export default function MemberPortalPage({
                                     </span>
                                   </button>
 
-                                  {hasPostedToday ? (
-                                    <div className="w-full rounded-2xl border border-[#DC2626]/45 bg-[#DC2626]/15 py-2.5 px-4 text-center text-xs sm:text-sm font-semibold text-red-100 inline-flex items-center justify-center gap-2">
-                                      <Camera className="h-4 w-4 shrink-0" />
-                                      <span>¡Foto publicada en el Muro!</span>
-                                    </div>
-                                  ) : (
+                                  {!hasPostedToday && (
                                     <button
                                       type="button"
-                                      disabled={isCompletingRoutine || isUploadingWorkoutPhoto}
-                                      onClick={() =>
-                                        document.getElementById('bh-preview-wall-photo-input')?.click()
-                                      }
+                                      disabled={isCompletingRoutine}
+                                      onClick={openShareWorkoutComposer}
                                       className="w-full rounded-2xl border border-white/15 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.08] py-3 px-4 text-xs sm:text-sm font-semibold transition inline-flex items-center justify-center gap-2 cursor-pointer"
                                     >
-                                      <Camera className="h-4 w-4 shrink-0" />
-                                      <span>
-                                        {isUploadingWorkoutPhoto
-                                          ? 'Subiendo foto...'
-                                          : 'Subir foto al Muro (Opcional)'}
-                                      </span>
+                                      <span>📸 Compartir entreno en el Muro</span>
                                     </button>
                                   )}
                                 </div>
                               )}
-                            </>
-                          )}
                         </div>
                         )}
 
@@ -13202,7 +13461,7 @@ export default function MemberPortalPage({
                                       disabled={!canSubmitWorkoutPhoto}
                                       onClick={() => {
                                         if (!canSubmitWorkoutPhoto) return;
-                                        directWorkoutPhotoInputRef.current?.click();
+                                        openShareWorkoutComposer();
                                       }}
                                       className={`w-full rounded-full border py-3 px-4 text-xs sm:text-sm font-semibold transition inline-flex items-center justify-center gap-2 ${
                                         isLastExerciseReadyToFinish ? 'sm:col-span-2 ' : ''
@@ -13212,10 +13471,7 @@ export default function MemberPortalPage({
                                           : 'border-white/[0.07] bg-white/[0.03] text-zinc-500 cursor-not-allowed opacity-70'
                                       }`}
                                     >
-                                      <Camera className="h-4 w-4 shrink-0" />
-                                      <span>
-                                        {isUploadingWorkoutPhoto ? 'Subiendo foto...' : 'Subir foto al Muro'}
-                                      </span>
+                                      <span>📸 Compartir entreno en el Muro</span>
                                     </button>
                                   )}
                                 </div>
@@ -14643,6 +14899,7 @@ export default function MemberPortalPage({
             })()}
 
             {/* Sub-tab 3: Rangos (Silueta Anatómica Estilizada + Progreso al Siguiente Rango) */}
+            {/* Sub-tab 3: Rangos (Silueta Anatómica Estilizada + Escalera Completa) */}
             {routineSubTab === 'rangos' && (() => {
               const selectedZoneData =
                 muscleRankOverview.zoneRanks?.[selectedRankZone] ||
@@ -14655,50 +14912,31 @@ export default function MemberPortalPage({
                   exercises: [],
                 };
               const gTier = muscleRankOverview.globalTier || EXERCISE_RANK_TIERS[0];
-
-              const resolveZoneVisual = (zoneId) => {
-                const info = muscleRankOverview.zoneRanks?.[zoneId];
-                const tId = String(info?.tierId || 'unranked').toLowerCase();
-                let fill = '#1E202B';
-                let glow = 'rgba(255,255,255,0.08)';
-                let stroke = '#333748';
-                if (tId.startsWith('diamond')) {
-                  fill = '#A855F7';
-                  glow = 'rgba(168,85,247,0.65)';
-                  stroke = '#E9D5FF';
-                } else if (tId.startsWith('platinum')) {
-                  fill = '#38BDF8';
-                  glow = 'rgba(56,189,248,0.65)';
-                  stroke = '#BAE6FD';
-                } else if (tId.startsWith('gold')) {
-                  fill = '#FACC15';
-                  glow = 'rgba(250,204,21,0.6)';
-                  stroke = '#FEF08A';
-                } else if (tId.startsWith('silver')) {
-                  fill = '#CBD5E1';
-                  glow = 'rgba(203,213,225,0.5)';
-                  stroke = '#F8FAFC';
-                } else if (tId.startsWith('bronze')) {
-                  fill = '#F97316';
-                  glow = 'rgba(249,115,22,0.55)';
-                  stroke = '#FED7AA';
-                }
-                const isSel = selectedRankZone === zoneId;
-                return {
-                  fill,
-                  fillOpacity: tId === 'unranked' ? 0.72 : 0.88,
-                  stroke: isSel ? '#FFFFFF' : stroke,
-                  strokeWidth: isSel ? 2 : 0.9,
-                  style: {
-                    filter:
-                      tId !== 'unranked' || isSel
-                        ? `drop-shadow(0 0 ${isSel ? '8px' : '5px'} ${isSel && tId === 'unranked' ? 'rgba(255,255,255,0.45)' : glow})`
-                        : undefined,
-                  },
-                  className: 'cursor-pointer transition-all duration-200 hover:brightness-125',
-                  onClick: () => setSelectedRankZone(zoneId),
-                };
-              };
+              const globalAvg1RM = Number(muscleRankOverview.avg1RM || 0);
+              let globalTierIdx = EXERCISE_RANK_TIERS.findIndex((t) => t.id === gTier.id);
+              if (globalTierIdx < 0) globalTierIdx = 0;
+              const nextGlobalTier =
+                globalTierIdx < EXERCISE_RANK_TIERS.length - 1
+                  ? EXERCISE_RANK_TIERS[globalTierIdx + 1]
+                  : null;
+              const globalMissingKg = nextGlobalTier
+                ? Math.max(0.5, Number((nextGlobalTier.min1RM - globalAvg1RM).toFixed(1)))
+                : 0;
+              const globalRankPct = !nextGlobalTier
+                ? 100
+                : globalAvg1RM <= 0
+                ? 0
+                : Math.min(
+                    99,
+                    Math.max(
+                      6,
+                      Math.round(
+                        ((globalAvg1RM - gTier.min1RM) /
+                          Math.max(1, nextGlobalTier.min1RM - gTier.min1RM)) *
+                          100
+                      )
+                    )
+                  );
 
               const zone1RM = Number(selectedZoneData?.estimated1RM || 0);
               let currentTierIdx = EXERCISE_RANK_TIERS.findIndex(
@@ -14729,6 +14967,18 @@ export default function MemberPortalPage({
                     )
                   );
 
+              const resolveTierDotColor = (tierId = '') => {
+                const key = String(tierId || 'unranked').toLowerCase();
+                if (key.startsWith('diamond')) return '#C084FC';
+                if (key.startsWith('platinum')) return '#38BDF8';
+                if (key.startsWith('gold')) return '#FACC15';
+                if (key.startsWith('silver')) return '#CBD5E1';
+                if (key.startsWith('bronze')) return '#F97316';
+                return '#52525B';
+              };
+
+              const globalGlowColor = resolveTierDotColor(gTier.id);
+
               return (
                 <div
                   key="rangos"
@@ -14736,35 +14986,73 @@ export default function MemberPortalPage({
                     isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'
                   } animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
                 >
-                  {/* Tarjeta Rango Global (.bh-glass rounded-[28px] p-5) */}
-                  <section className="relative overflow-hidden bh-glass rounded-[28px] p-5 flex items-center justify-between gap-3">
+                  {/* Hero Rango Global Atlético */}
+                  <section className="relative overflow-hidden bh-glass rounded-[28px] p-5 space-y-4">
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute -top-12 right-4 h-32 w-48 rounded-full bg-amber-500/15 blur-3xl bh-pulse-glow"
+                      className="pointer-events-none absolute -top-14 -right-8 h-40 w-56 rounded-full blur-3xl opacity-25 bh-pulse-glow"
+                      style={{ backgroundColor: globalGlowColor }}
                     />
-                    <div className="relative space-y-1.5">
-                      <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400">
-                        RANGO GLOBAL DE FUERZA
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-black ${gTier.colorClasses.badge}`}
-                        >
-                          ◆ {gTier.name}
+                    <div className="relative flex items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1.5">
+                        <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-400">
+                          RANGO GLOBAL DE FUERZA
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-2xl font-black tracking-tight text-white leading-none">
+                            {gTier.name}
+                          </h2>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-black ${gTier.colorClasses.badge}`}
+                          >
+                            ◆ {muscleRankOverview.rankedExerciseCount} ej. · {globalAvg1RM} kg 1RM
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        className="relative h-14 w-14 rounded-2xl border flex items-center justify-center shrink-0"
+                        style={{
+                          borderColor: `${globalGlowColor}55`,
+                          backgroundColor: `${globalGlowColor}18`,
+                          boxShadow: `0 0 26px ${globalGlowColor}33`,
+                        }}
+                      >
+                        <Trophy className="h-7 w-7" style={{ color: globalGlowColor }} />
+                      </div>
+                    </div>
+
+                    <div className="relative rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold bh-tabular">
+                        <span className="text-zinc-200 truncate">
+                          {nextGlobalTier
+                            ? `Meta: ${nextGlobalTier.name}`
+                            : '◆ Máximo rango global'}
+                        </span>
+                        <span className="text-zinc-400 shrink-0">
+                          {nextGlobalTier ? `+${globalMissingKg} kg 1RM` : `${globalAvg1RM} kg`}
                         </span>
                       </div>
-                      <p className="text-[11px] text-zinc-400 bh-tabular">
-                        {muscleRankOverview.rankedExerciseCount > 0
-                          ? `${muscleRankOverview.rankedExerciseCount} ejercicios evaluados · 1RM promedio ${muscleRankOverview.avg1RM} kg`
-                          : 'Registra tus kg × reps en tus series para desbloquear tu rango muscular.'}
-                      </p>
+                      <div className="h-2.5 w-full rounded-full bg-white/[0.08] overflow-hidden p-[1px]">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${gTier.colorClasses.bar}`}
+                          style={{ width: `${globalRankPct}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="relative h-14 w-14 rounded-2xl border border-amber-400/30 bg-amber-500/12 flex items-center justify-center shrink-0 shadow-[0_0_24px_rgba(251,191,36,0.2)]">
-                      <Trophy className="h-6 w-6 text-amber-400" />
+
+                    <div className="relative flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setRankLadderModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3.5 py-1.5 text-xs font-black text-white bh-press cursor-pointer"
+                      >
+                        <span>Ver todos los rangos</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </section>
 
-                  {/* Escenario Silueta Anatómica SVG (.bh-glass rounded-[28px] p-5 + glow radial) */}
+                  {/* Escenario Silueta Anatómica SVG */}
                   <section className="relative overflow-hidden bh-glass rounded-[28px] p-5 space-y-4">
                     <div className="relative grid grid-cols-2 max-w-[230px] mx-auto rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1">
                       <div
@@ -14802,144 +15090,22 @@ export default function MemberPortalPage({
                     <div className="relative flex justify-center py-1">
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 m-auto h-52 w-48 rounded-full bg-[#DC2626]/18 blur-3xl bh-pulse-glow"
+                        className="pointer-events-none absolute inset-x-10 top-6 bottom-6 rounded-full bg-radial from-white/[0.06] to-transparent blur-2xl"
                       />
-                      <svg
-                        viewBox="0 0 200 330"
-                        className="relative z-10 w-full max-w-[225px] h-auto select-none"
-                        role="img"
-                        aria-label={`Silueta anatómica ${rankBodyView}`}
-                      >
-                        {/* Silueta atlética externa esculpida */}
-                        <path
-                          d="M100 12 C90 12 84 20 84 31 C84 40 89 47 93 50 L91 58 C78 62 56 67 48 79 C41 90 36 116 32 136 L26 168 C25 174 30 177 35 174 L47 140 L55 112 L59 138 C60 151 64 163 63 175 L57 224 C55 245 58 264 60 284 L62 316 L77 316 L80 264 L88 214 C92 198 96 192 100 192 C104 192 108 198 112 214 L120 264 L123 316 L138 316 L140 284 C142 264 145 245 143 224 L137 175 C136 163 140 151 141 138 L145 112 L153 140 L165 174 C170 177 175 174 174 168 L168 136 C164 116 159 90 152 79 C144 67 122 62 109 58 L107 50 C111 47 116 40 116 31 C116 20 110 12 100 12 Z"
-                          fill="#101117"
-                          stroke="#2A2D3B"
-                          strokeWidth="1.5"
-                          strokeLinejoin="round"
-                        />
-
-                        {rankBodyView === 'frontal' ? (
-                          <g>
-                            {/* Deltoides frontales */}
-                            <path
-                              d="M66 66 C56 68 48 76 47 89 C52 93 60 91 65 82 C67 77 68 71 66 66 Z"
-                              {...resolveZoneVisual('Hombros')}
-                            />
-                            <path
-                              d="M134 66 C144 68 152 76 153 89 C148 93 140 91 135 82 C133 77 132 71 134 66 Z"
-                              {...resolveZoneVisual('Hombros')}
-                            />
-
-                            {/* Pectorales esculpidos */}
-                            <path
-                              d="M68 71 C78 68 92 71 98 78 L98 103 C84 107 70 102 65 92 C63 85 65 77 68 71 Z"
-                              {...resolveZoneVisual('Pecho')}
-                            />
-                            <path
-                              d="M132 71 C122 68 108 71 102 78 L102 103 C116 107 130 102 135 92 C137 85 135 77 132 71 Z"
-                              {...resolveZoneVisual('Pecho')}
-                            />
-
-                            {/* Bíceps y antebrazos */}
-                            <path
-                              d="M47 93 C42 102 39 116 42 128 C47 130 53 122 55 110 C56 102 52 96 47 93 Z"
-                              {...resolveZoneVisual('Brazos')}
-                            />
-                            <path
-                              d="M153 93 C158 102 161 116 158 128 C153 130 147 122 145 110 C144 102 148 96 153 93 Z"
-                              {...resolveZoneVisual('Brazos')}
-                            />
-
-                            {/* Abdomen / Core esculpido */}
-                            <path
-                              d="M84 108 C92 106 108 106 116 108 L113 160 C106 165 94 165 87 160 Z"
-                              {...resolveZoneVisual('Core')}
-                            />
-
-                            {/* Cuádriceps atléticos */}
-                            <path
-                              d="M64 176 C74 174 88 180 94 192 L85 246 C75 249 65 244 61 232 C58 214 59 194 64 176 Z"
-                              {...resolveZoneVisual('Piernas')}
-                            />
-                            <path
-                              d="M136 176 C126 174 112 180 106 192 L115 246 C125 249 135 244 139 232 C142 214 141 194 136 176 Z"
-                              {...resolveZoneVisual('Piernas')}
-                            />
-                          </g>
-                        ) : (
-                          <g>
-                            {/* Deltoides posteriores + trapecio superior */}
-                            <path
-                              d="M88 57 C95 54 105 54 112 57 L124 71 C111 76 89 76 76 71 Z"
-                              {...resolveZoneVisual('Hombros')}
-                            />
-                            <path
-                              d="M66 68 C56 70 48 78 47 90 C53 93 61 90 65 82 Z"
-                              {...resolveZoneVisual('Hombros')}
-                            />
-                            <path
-                              d="M134 68 C144 70 152 78 153 90 C147 93 139 90 135 82 Z"
-                              {...resolveZoneVisual('Hombros')}
-                            />
-
-                            {/* Dorsales & Espalda media en V */}
-                            <path
-                              d="M67 77 C79 75 93 78 99 84 L99 138 C86 135 76 125 69 109 C64 97 64 85 67 77 Z"
-                              {...resolveZoneVisual('Espalda')}
-                            />
-                            <path
-                              d="M133 77 C121 75 107 78 101 84 L101 138 C114 135 124 125 131 109 C136 97 136 85 133 77 Z"
-                              {...resolveZoneVisual('Espalda')}
-                            />
-
-                            {/* Tríceps */}
-                            <path
-                              d="M47 93 C42 103 40 116 42 128 C48 128 53 120 55 109 C56 101 52 95 47 93 Z"
-                              {...resolveZoneVisual('Brazos')}
-                            />
-                            <path
-                              d="M153 93 C158 103 160 116 158 128 C152 128 147 120 145 109 C144 101 148 95 153 93 Z"
-                              {...resolveZoneVisual('Brazos')}
-                            />
-
-                            {/* Glúteos */}
-                            <path
-                              d="M66 158 C76 153 90 156 97 167 C95 184 82 192 67 187 C61 180 61 167 66 158 Z"
-                              {...resolveZoneVisual('Piernas')}
-                            />
-                            <path
-                              d="M134 158 C124 153 110 156 103 167 C105 184 118 192 133 187 C139 180 139 167 134 158 Z"
-                              {...resolveZoneVisual('Piernas')}
-                            />
-
-                            {/* Isquios + Gemelos */}
-                            <path
-                              d="M65 193 C75 195 88 195 93 200 L86 244 C76 246 66 242 62 231 Z"
-                              {...resolveZoneVisual('Piernas')}
-                            />
-                            <path
-                              d="M135 193 C125 195 112 195 107 200 L114 244 C124 246 134 242 138 231 Z"
-                              {...resolveZoneVisual('Piernas')}
-                            />
-                            <path
-                              d="M63 257 C71 255 80 258 81 268 C80 282 75 294 67 294 C62 283 61 269 63 257 Z"
-                              {...resolveZoneVisual('Piernas')}
-                            />
-                            <path
-                              d="M137 257 C129 255 120 258 119 268 C120 282 125 294 133 294 C138 283 139 269 137 257 Z"
-                              {...resolveZoneVisual('Piernas')}
-                            />
-                          </g>
-                        )}
-                      </svg>
+                      <MuscleRankMapSVG
+                        view={rankBodyView}
+                        zoneRanks={muscleRankOverview.zoneRanks}
+                        selectedZone={selectedRankZone}
+                        onSelectMuscle={(zoneId) => setSelectedRankZone(zoneId)}
+                      />
                     </div>
 
-                    {/* Pills rápidos de selección muscular */}
+                    {/* Grid compacto de 6 músculos */}
                     <div className="grid grid-cols-3 gap-2">
                       {MUSCLE_RANK_ZONES.map((mz) => {
                         const isSel = selectedRankZone === mz.id;
                         const zInfo = muscleRankOverview.zoneRanks?.[mz.id];
+                        const dotHex = resolveTierDotColor(zInfo?.tierId);
                         return (
                           <button
                             key={mz.id}
@@ -14949,13 +15115,20 @@ export default function MemberPortalPage({
                               if (mz.id === 'Espalda') setRankBodyView('posterior');
                               else if (['Pecho', 'Core'].includes(mz.id)) setRankBodyView('frontal');
                             }}
-                            className={`rounded-2xl border py-2.5 px-2 text-center bh-press cursor-pointer ${
+                            className={`rounded-2xl border py-2 px-2 text-left bh-press cursor-pointer ${
                               isSel
                                 ? 'border-white bg-white text-black font-bold shadow-[0_0_18px_rgba(255,255,255,0.22)]'
                                 : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
                             }`}
                           >
-                            <div className="text-[11px] leading-tight truncate">{mz.label}</div>
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[11px] leading-tight truncate">{mz.label}</span>
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 rounded-full shrink-0"
+                                style={{ backgroundColor: dotHex }}
+                              />
+                            </div>
                             <div
                               className={`text-[9px] font-bold truncate mt-0.5 ${
                                 isSel ? 'text-zinc-700' : zInfo?.colorClasses?.accentText || 'text-zinc-500'
@@ -14969,44 +15142,47 @@ export default function MemberPortalPage({
                     </div>
                   </section>
 
-                  {/* Tarjeta de desglose del músculo seleccionado + Barra de progreso luminosa */}
-                  <section className="bh-glass rounded-[28px] p-5 space-y-4">
-                    <div className="text-center space-y-1.5">
-                      <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400">
-                        Desglose muscular
-                      </div>
-                      <h3 className="text-lg font-black tracking-tight text-white">{selectedRankZone}</h3>
-                      <div className="flex flex-wrap items-center justify-center gap-2">
+                  {/* Desglose muscular compacto y directo */}
+                  <section className="bh-glass rounded-[28px] p-5 space-y-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="text-lg font-black tracking-tight text-white">
+                        {selectedRankZone}
+                      </h3>
+                      <div className="flex items-center gap-1.5">
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-black ${selectedZoneData.colorClasses.badge}`}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-black ${selectedZoneData.colorClasses.badge}`}
                         >
                           ◆ {selectedZoneData.rankName}
                         </span>
-                        <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 font-mono text-xs font-bold text-white bh-tabular">
-                          {zone1RM > 0 ? `${zone1RM} kg 1RM` : 'Sin 1RM aún'}
+                        <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white bh-tabular">
+                          {zone1RM > 0 ? `${zone1RM} kg 1RM` : '0 kg'}
                         </span>
                       </div>
                     </div>
 
-                    {/* Barra de progreso luminosa hacia el siguiente rango */}
-                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5 space-y-2 text-center">
-                      <div className="text-xs font-bold text-zinc-200 bh-tabular">
-                        {nextZoneTier
-                          ? `${currentZoneTier.name} → ${nextZoneTier.name} · Te faltan +${missing1RMKg} kg en 1RM`
-                          : `◆ Rango Máximo Alcanzado (${zone1RM} kg 1RM)`}
+                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold bh-tabular">
+                        <span className="text-zinc-200 truncate">
+                          {nextZoneTier
+                            ? `${currentZoneTier.name} → ${nextZoneTier.name}`
+                            : '◆ Rango Máximo Alcanzado'}
+                        </span>
+                        <span className="text-zinc-400 shrink-0">
+                          {nextZoneTier ? `+${missing1RMKg} kg 1RM` : `${zone1RM} kg`}
+                        </span>
                       </div>
                       <div className="h-2.5 w-full rounded-full bg-white/[0.08] overflow-hidden p-[1px]">
                         <div
-                          className={`h-full rounded-full transition-all duration-500 shadow-[0_0_12px_rgba(255,255,255,0.35)] ${currentZoneTier.colorClasses.bar}`}
+                          className={`h-full rounded-full transition-all duration-500 ${currentZoneTier.colorClasses.bar}`}
                           style={{ width: `${zoneRankPct}%` }}
                         />
                       </div>
                     </div>
 
                     {selectedZoneData.exercises.length === 0 ? (
-                      <p className="text-xs text-zinc-400 text-center py-1">
-                        Aún no registras marcas de peso en ejercicios de {selectedRankZone}. Completa series con kg × reps en Entrenar para calcular tu rango aquí.
-                      </p>
+                      <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-3.5 py-3 text-center text-xs font-semibold text-zinc-400">
+                        Registra kg × reps en <span className="text-white font-bold">Entrenar</span>
+                      </div>
                     ) : (
                       <div className="space-y-2">
                         {selectedZoneData.exercises.map((item) => (
@@ -15028,7 +15204,7 @@ export default function MemberPortalPage({
                                 {item.name}
                               </div>
                               <div className="text-[11px] font-mono text-zinc-400 mt-0.5 bh-tabular">
-                                PR: {item.entry.pr_weight_kg ?? item.entry.last_weight_kg ?? 0} kg ×{' '}
+                                PR {item.entry.pr_weight_kg ?? item.entry.last_weight_kg ?? 0} kg ×{' '}
                                 {item.entry.pr_reps ?? item.entry.last_reps ?? 0} · 1RM{' '}
                                 {item.rankInfo.estimated1RM} kg
                               </div>
@@ -18411,30 +18587,47 @@ export default function MemberPortalPage({
           : Math.floor(stopwatchMs / 1000);
         const displayClock = formatCountdownMmSs(displaySecs);
 
-        const totalTargetMs = Math.max(15000, proTimerTotalSecs * 1000);
+        const totalTargetMs = Math.max(5000, proTimerTotalSecs * 1000);
         const progressRatio = isTimerMode
           ? proTimerDoneAlert
             ? 1
             : Math.max(0, Math.min(1, remainingMs / totalTargetMs))
-          : ((stopwatchMs % 60000) / 60000);
+          : (stopwatchMs % 60000) / 60000;
 
-        const svgSize = 250;
+        const svgSize = 236;
         const strokeWidth = 10;
         const radius = (svgSize - strokeWidth * 2) / 2;
         const circumference = 2 * Math.PI * radius;
         const dashOffset = circumference * (1 - progressRatio);
 
+        const hasIntervalConfig = proTimerRoundsTotal > 1 || proTimerRestSecs > 0;
+        const activeToneMeta =
+          TIMER_TONES.find((t) => t.id === proTimerSelectedTone) || TIMER_TONES[0];
+        const isMutedTone = restSoundMuted || proTimerSelectedTone === 'silencio';
+        const iosDevice = isLikelyIosDevice();
+        const vibSupported = supportsVibration();
+
         const statusLabel = isTimerMode
           ? proTimerDoneAlert
             ? '¡Tiempo listo!'
             : isRunning
-            ? 'Corriendo'
+            ? hasIntervalConfig
+              ? proTimerPhase === 'rest'
+                ? 'Descanso activo'
+                : 'Trabajo activo'
+              : 'Corriendo'
             : 'En pausa'
           : isRunning
           ? 'Corriendo'
           : stopwatchMs > 0
           ? 'En pausa'
           : 'Listo';
+
+        const ringStroke = proTimerDoneAlert
+          ? '#10B981'
+          : isTimerMode && hasIntervalConfig && proTimerPhase === 'rest'
+          ? '#10B981'
+          : 'var(--bh-accent)';
 
         const proTimerModalNode = (
           <div
@@ -18444,47 +18637,56 @@ export default function MemberPortalPage({
             className="fixed inset-0 z-[120] bg-[#09090b]/98 backdrop-blur-2xl flex flex-col text-white animate-bh-pop"
             style={{
               paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
-              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',
+              paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
             }}
           >
-            <div className="max-w-md w-full mx-auto flex-1 flex flex-col justify-between px-5 py-3 overflow-y-auto">
+            <div className="max-w-md w-full mx-auto flex-1 overflow-y-auto px-5 py-3 space-y-5">
               {/* Top header + Switch Temporizador / Cronómetro */}
-              <div className="space-y-4">
+              <div className="space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="h-8 w-8 rounded-xl bg-[rgba(var(--bh-accent-rgb),0.2)] border border-[rgba(var(--bh-accent-rgb),0.45)] flex items-center justify-center">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="h-8 w-8 rounded-xl bg-[rgba(var(--bh-accent-rgb),0.2)] border border-[rgba(var(--bh-accent-rgb),0.45)] flex items-center justify-center shrink-0">
                       <Timer className="h-4 w-4 text-[var(--bh-accent-bright)]" />
                     </span>
-                    <span className="text-base font-black tracking-tight text-white">
+                    <span className="text-base font-black tracking-tight text-white truncate">
                       Temporizador Pro
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={toggleRestSoundMuted}
-                      aria-label={restSoundMuted ? 'Activar sonido' : 'Silenciar sonido'}
+                      onClick={() => {
+                        unlockTimerAudio();
+                        setProTimerToneSheetOpen((v) => !v);
+                      }}
+                      aria-label="Configurar tono y vibración"
                       className={`h-9 px-3 rounded-full border inline-flex items-center gap-1.5 text-xs font-bold bh-press cursor-pointer ${
-                        restSoundMuted
-                          ? 'border-white/15 bg-white/[0.05] text-zinc-400'
+                        isMutedTone
+                          ? 'border-white/15 bg-white/[0.05] text-zinc-300'
                           : 'border-amber-400/50 bg-amber-500/15 text-amber-200'
                       }`}
                     >
-                      {restSoundMuted ? (
-                        <>
-                          <VolumeX className="h-3.5 w-3.5" />
-                          <span>Silencio</span>
-                        </>
+                      {isMutedTone ? (
+                        <VolumeX className="h-3.5 w-3.5 shrink-0" />
                       ) : (
-                        <>
-                          <Volume2 className="h-3.5 w-3.5" />
-                          <span>Sonido</span>
-                        </>
+                        <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span className="max-w-[92px] truncate">
+                        {isMutedTone ? 'Silencio' : activeToneMeta.label}
+                      </span>
+                      {proTimerVibrateEnabled && vibSupported && (
+                        <span
+                          aria-hidden="true"
+                          className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                        />
                       )}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setProTimerOpen(false)}
+                      onClick={() => {
+                        setProTimerToneSheetOpen(false);
+                        setProTimerOpen(false);
+                      }}
                       aria-label="Cerrar Temporizador Pro"
                       className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] flex items-center justify-center text-zinc-200 bh-press cursor-pointer"
                     >
@@ -18492,6 +18694,88 @@ export default function MemberPortalPage({
                     </button>
                   </div>
                 </div>
+
+                {/* Panel rápido de Tonos y Vibración */}
+                {proTimerToneSheetOpen && (
+                  <div className="rounded-2xl border border-white/15 bg-[#131318] p-3.5 space-y-3 animate-bh-pop">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black uppercase tracking-wider text-zinc-300">
+                        Tono de aviso
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setProTimerToneSheetOpen(false)}
+                        className="text-[11px] font-bold text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        Listo
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {TIMER_TONES.map((tone) => {
+                        const selected =
+                          (isMutedTone && tone.id === 'silencio') ||
+                          (!isMutedTone && proTimerSelectedTone === tone.id);
+                        return (
+                          <button
+                            key={tone.id}
+                            type="button"
+                            onClick={() => {
+                              unlockTimerAudio();
+                              setProTimerSelectedTone(tone.id);
+                              if (tone.id === 'silencio') {
+                                setRestSoundMuted(true);
+                              } else {
+                                if (restSoundMuted) setRestSoundMuted(false);
+                                playTimerTone(tone.id);
+                              }
+                            }}
+                            className={`rounded-xl border px-3 py-2 text-left text-xs font-bold flex items-center justify-between gap-1.5 bh-press cursor-pointer ${
+                              selected
+                                ? 'border-amber-400/60 bg-amber-500/15 text-amber-100'
+                                : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            <span className="truncate">{tone.label}</span>
+                            {selected && <Check className="h-3.5 w-3.5 shrink-0 text-amber-300" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 pt-1 border-t border-white/10">
+                      <div className="flex items-center gap-2 text-xs font-bold text-zinc-200">
+                        <Smartphone className="h-3.5 w-3.5 text-zinc-400" />
+                        <span>Vibrar al terminar</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={proTimerVibrateEnabled}
+                        onClick={() => {
+                          setProTimerVibrateEnabled((prev) => {
+                            const next = !prev;
+                            if (next && vibSupported) triggerTimerVibration('tick');
+                            return next;
+                          });
+                        }}
+                        className={`relative h-6 w-11 rounded-full transition-colors cursor-pointer ${
+                          proTimerVibrateEnabled ? 'bg-emerald-500' : 'bg-white/15'
+                        }`}
+                      >
+                        <span
+                          className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                            proTimerVibrateEnabled ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    {(iosDevice || !vibSupported) && (
+                      <p className="text-[11px] leading-snug text-zinc-400">
+                        En Safari/iOS web no hay vibración por hardware; elige un tono audible arriba.
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <div className="bh-glass rounded-2xl p-1 grid grid-cols-2 gap-1">
                   {[
@@ -18518,23 +18802,54 @@ export default function MemberPortalPage({
                 </div>
               </div>
 
-              {/* Centro: Anillo SVG animado + Lectura gigante */}
-              <div className="py-4 flex flex-col items-center justify-center space-y-4">
-                {isTimerMode && proTimerDoneAlert && (
-                  <div
-                    role="status"
-                    className="rounded-full border border-emerald-400/60 bg-emerald-500/20 px-4 py-1.5 text-xs font-black uppercase tracking-wider text-emerald-200 shadow-[0_0_24px_rgba(16,185,129,0.35)] animate-bounce"
-                  >
-                    ¡Descanso terminado!
+              {/* Centro: Anillo SVG animado + Rondas + Alerta visual */}
+              <div className="flex flex-col items-center justify-center space-y-3.5">
+                {isTimerMode && (proTimerActivePresetLabel || hasIntervalConfig) && (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {proTimerActivePresetLabel && (
+                      <span className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-[11px] font-bold text-zinc-200">
+                        {proTimerActivePresetLabel}
+                      </span>
+                    )}
+                    {hasIntervalConfig && (
+                      <span
+                        className={`rounded-full border px-3 py-1 text-[11px] font-black uppercase tracking-wider bh-tabular ${
+                          proTimerPhase === 'rest'
+                            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                            : 'border-[rgba(var(--bh-accent-rgb),0.5)] bg-[rgba(var(--bh-accent-rgb),0.15)] text-[var(--bh-accent-bright)]'
+                        }`}
+                      >
+                        RONDA {proTimerCurrentRound} DE {proTimerRoundsTotal} ·{' '}
+                        {proTimerPhase === 'rest' ? 'DESCANSO' : 'TRABAJO'}
+                      </span>
+                    )}
                   </div>
                 )}
 
-                <div className="relative flex items-center justify-center w-[250px] h-[250px]">
+                {isTimerMode && (proTimerFlashAlert || proTimerDoneAlert) && (
+                  <div
+                    role="status"
+                    className="rounded-full border border-emerald-400/70 bg-emerald-500/25 px-4 py-1.5 text-xs font-black uppercase tracking-wider text-emerald-100 shadow-[0_0_26px_rgba(16,185,129,0.45)] animate-bounce"
+                  >
+                    ¡Tiempo!
+                  </div>
+                )}
+
+                <div
+                  className={`relative flex items-center justify-center w-[236px] h-[236px] rounded-full transition-shadow ${
+                    proTimerFlashAlert ? 'ring-2 ring-emerald-400/60 shadow-[0_0_32px_rgba(16,185,129,0.4)]' : ''
+                  }`}
+                >
                   {isRunning && (
                     <div
                       aria-hidden="true"
                       className="absolute inset-4 rounded-full blur-2xl opacity-35 animate-pulse pointer-events-none"
-                      style={{ background: 'var(--bh-accent)' }}
+                      style={{
+                        background:
+                          isTimerMode && hasIntervalConfig && proTimerPhase === 'rest'
+                            ? '#10B981'
+                            : 'var(--bh-accent)',
+                      }}
                     />
                   )}
                   <svg
@@ -18556,7 +18871,7 @@ export default function MemberPortalPage({
                       cy={svgSize / 2}
                       r={radius}
                       fill="none"
-                      stroke={proTimerDoneAlert ? '#10B981' : 'var(--bh-accent)'}
+                      stroke={ringStroke}
                       strokeWidth={strokeWidth}
                       strokeLinecap="round"
                       strokeDasharray={circumference}
@@ -18605,7 +18920,10 @@ export default function MemberPortalPage({
                         disabled={!isTimerMode || isRunning}
                         onClick={() => {
                           if (!isTimerMode || isRunning) return;
-                          const curSecs = Math.max(15, Math.ceil(proTimerPausedMs / 1000) || proTimerTotalSecs);
+                          const curSecs = Math.max(
+                            15,
+                            Math.ceil(proTimerPausedMs / 1000) || proTimerTotalSecs
+                          );
                           setProTimerEditMin(String(Math.floor(curSecs / 60)));
                           setProTimerEditSec(String(curSecs % 60).padStart(2, '0'));
                           setProTimerCustomEditOpen(true);
@@ -18622,7 +18940,9 @@ export default function MemberPortalPage({
                             proTimerDoneAlert
                               ? 'text-emerald-300'
                               : isRunning
-                              ? 'text-[var(--bh-accent-bright)]'
+                              ? hasIntervalConfig && proTimerPhase === 'rest'
+                                ? 'text-emerald-300'
+                                : 'text-[var(--bh-accent-bright)]'
                               : 'text-zinc-400'
                           }`}
                         >
@@ -18643,7 +18963,7 @@ export default function MemberPortalPage({
                   <div className="w-full space-y-2.5">
                     <div className="grid grid-cols-6 gap-1.5">
                       {[30, 45, 60, 90, 120, 180].map((secPreset) => {
-                        const isSel = proTimerTotalSecs === secPreset;
+                        const isSel = !hasIntervalConfig && proTimerTotalSecs === secPreset;
                         return (
                           <button
                             key={`pro-chip-${secPreset}`}
@@ -18681,8 +19001,8 @@ export default function MemberPortalPage({
                 )}
               </div>
 
-              {/* Controles grandes abajo */}
-              <div className="grid grid-cols-[1fr_auto] gap-2.5 pt-2">
+              {/* Controles principales */}
+              <div className="grid grid-cols-[1fr_auto] gap-2.5">
                 <button
                   type="button"
                   onClick={handleProTimerStartPause}
@@ -18710,6 +19030,315 @@ export default function MemberPortalPage({
                   <span>Reiniciar</span>
                 </button>
               </div>
+
+              {/* Mis temporizadores (presets locales guardables + intervalos) */}
+              {isTimerMode && (
+                <section className="space-y-2.5 pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-black uppercase tracking-[0.16em] text-zinc-400">
+                      Mis temporizadores
+                    </h3>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setProTimerEditingList((v) => !v)}
+                        className={`rounded-full border px-3 py-1 text-[11px] font-bold bh-press cursor-pointer ${
+                          proTimerEditingList
+                            ? 'border-white/40 bg-white/15 text-white'
+                            : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {proTimerEditingList ? 'Listo' : 'Editar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setProTimerPresetDraft({
+                            id: '',
+                            label: '',
+                            workMin: '1',
+                            workSec: '00',
+                            hasIntervals: false,
+                            restMin: '0',
+                            restSec: '15',
+                            rounds: '4',
+                            tone: proTimerSelectedTone || 'pitido_pro',
+                            vibrate: proTimerVibrateEnabled,
+                          })
+                        }
+                        className="rounded-full border border-white/15 bg-white text-black px-3 py-1 text-[11px] font-black inline-flex items-center gap-1 bh-press cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>Nuevo</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Formulario compacto crear / editar preset */}
+                  {proTimerPresetDraft && (
+                    <form
+                      onSubmit={handleSaveTimerPresetDraft}
+                      className="rounded-2xl border border-white/15 bg-[#141419] p-3.5 space-y-3 animate-bh-pop"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-black text-white">
+                          {proTimerPresetDraft.id ? 'Editar temporizador' : 'Nuevo temporizador'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setProTimerPresetDraft(null)}
+                          className="text-xs font-bold text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+
+                      <input
+                        type="text"
+                        maxLength={36}
+                        placeholder="Nombre (ej. Remo pesado, Tabata)"
+                        value={proTimerPresetDraft.label}
+                        onChange={(e) =>
+                          setProTimerPresetDraft((d) => ({ ...d, label: e.target.value }))
+                        }
+                        className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-xs font-semibold text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40"
+                      />
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-zinc-400">
+                            Trabajo (min)
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={60}
+                            value={proTimerPresetDraft.workMin}
+                            onChange={(e) =>
+                              setProTimerPresetDraft((d) => ({ ...d, workMin: e.target.value }))
+                            }
+                            className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2 font-mono text-sm font-black text-white bh-tabular focus:outline-none"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-zinc-400">
+                            Trabajo (seg)
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={59}
+                            value={proTimerPresetDraft.workSec}
+                            onChange={(e) =>
+                              setProTimerPresetDraft((d) => ({ ...d, workSec: e.target.value }))
+                            }
+                            className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2 font-mono text-sm font-black text-white bh-tabular focus:outline-none"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-xs font-bold text-zinc-200">
+                          Intervalos (trabajo / descanso)
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(proTimerPresetDraft.hasIntervals)}
+                          onClick={() =>
+                            setProTimerPresetDraft((d) => ({
+                              ...d,
+                              hasIntervals: !d.hasIntervals,
+                            }))
+                          }
+                          className={`relative h-6 w-11 rounded-full transition-colors cursor-pointer ${
+                            proTimerPresetDraft.hasIntervals ? 'bg-emerald-500' : 'bg-white/15'
+                          }`}
+                        >
+                          <span
+                            className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                              proTimerPresetDraft.hasIntervals
+                                ? 'translate-x-[22px]'
+                                : 'translate-x-[2px]'
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      {proTimerPresetDraft.hasIntervals && (
+                        <div className="grid grid-cols-3 gap-2">
+                          <label className="space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-zinc-400">
+                              Desc. min
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={30}
+                              value={proTimerPresetDraft.restMin}
+                              onChange={(e) =>
+                                setProTimerPresetDraft((d) => ({ ...d, restMin: e.target.value }))
+                              }
+                              className="w-full rounded-xl border border-white/15 bg-black/50 px-2.5 py-2 font-mono text-sm font-black text-white bh-tabular focus:outline-none"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-zinc-400">
+                              Desc. seg
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={59}
+                              value={proTimerPresetDraft.restSec}
+                              onChange={(e) =>
+                                setProTimerPresetDraft((d) => ({ ...d, restSec: e.target.value }))
+                              }
+                              className="w-full rounded-xl border border-white/15 bg-black/50 px-2.5 py-2 font-mono text-sm font-black text-white bh-tabular focus:outline-none"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="text-[10px] font-bold uppercase text-zinc-400">
+                              Rondas
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={30}
+                              value={proTimerPresetDraft.rounds}
+                              onChange={(e) =>
+                                setProTimerPresetDraft((d) => ({ ...d, rounds: e.target.value }))
+                              }
+                              className="w-full rounded-xl border border-white/15 bg-black/50 px-2.5 py-2 font-mono text-sm font-black text-white bh-tabular focus:outline-none"
+                            />
+                          </label>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2 items-center">
+                        <select
+                          value={proTimerPresetDraft.tone}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setProTimerPresetDraft((d) => ({ ...d, tone: val }));
+                            unlockTimerAudio();
+                            if (val !== 'silencio') playTimerTone(val);
+                          }}
+                          className="rounded-xl border border-white/15 bg-black/60 px-2.5 py-2 text-xs font-bold text-white focus:outline-none"
+                        >
+                          {TIMER_TONES.map((t) => (
+                            <option key={`draft-tone-${t.id}`} value={t.id}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setProTimerPresetDraft((d) => ({ ...d, vibrate: !d.vibrate }))
+                          }
+                          className={`rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer ${
+                            proTimerPresetDraft.vibrate
+                              ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                              : 'border-white/15 bg-white/[0.04] text-zinc-400'
+                          }`}
+                        >
+                          {proTimerPresetDraft.vibrate ? 'Vibración: Sí' : 'Vibración: No'}
+                        </button>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="w-full bh-cta-skin rounded-xl py-2.5 text-xs font-black text-white bh-press cursor-pointer"
+                      >
+                        Guardar temporizador
+                      </button>
+                    </form>
+                  )}
+
+                  {/* Lista limpia de presets */}
+                  <div className="space-y-2">
+                    {savedTimersList.map((preset) => {
+                      const hasInt = Number(preset.rounds || 1) > 1 || Number(preset.restSec || 0) > 0;
+                      const isActivePreset =
+                        proTimerActivePresetLabel &&
+                        proTimerActivePresetLabel === String(preset.label || '').trim();
+                      return (
+                        <div
+                          key={preset.id}
+                          className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-3 ${
+                            isActivePreset
+                              ? 'border-white/30 bg-white/[0.08]'
+                              : 'border-white/[0.08] bg-white/[0.03]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex items-center gap-3">
+                            <span className="font-mono text-lg font-black text-white bh-tabular shrink-0">
+                              {formatCountdownMmSs(preset.workSec)}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-white truncate">
+                                {preset.label}
+                              </div>
+                              {hasInt && (
+                                <div className="text-[10px] font-bold text-emerald-300 bh-tabular">
+                                  {preset.rounds}× · {formatCountdownMmSs(preset.restSec)} desc.
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {proTimerEditingList ? (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                aria-label={`Editar ${preset.label}`}
+                                onClick={() => {
+                                  const wSecs = Math.max(5, Number(preset.workSec) || 60);
+                                  const rSecs = Math.max(0, Number(preset.restSec) || 0);
+                                  const rnds = Math.max(1, Number(preset.rounds) || 1);
+                                  setProTimerPresetDraft({
+                                    id: preset.id,
+                                    label: preset.label,
+                                    workMin: String(Math.floor(wSecs / 60)),
+                                    workSec: String(wSecs % 60).padStart(2, '0'),
+                                    hasIntervals: rnds > 1 || rSecs > 0,
+                                    restMin: String(Math.floor(rSecs / 60)),
+                                    restSec: String(rSecs % 60).padStart(2, '0'),
+                                    rounds: String(rnds),
+                                    tone: preset.tone || 'pitido_pro',
+                                    vibrate: preset.vibrate !== false,
+                                  });
+                                }}
+                                className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.15] flex items-center justify-center text-zinc-200 cursor-pointer"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Eliminar ${preset.label}`}
+                                onClick={() => handleDeleteSavedTimerPreset(preset.id)}
+                                className="h-8 w-8 rounded-full border border-red-500/35 bg-red-500/15 hover:bg-red-500/25 flex items-center justify-center text-red-200 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Iniciar ${preset.label}`}
+                              onClick={() => handleStartSavedTimerPreset(preset)}
+                              className="h-9 w-9 rounded-full bh-cta-skin text-white flex items-center justify-center shrink-0 bh-press cursor-pointer shadow-md"
+                            >
+                              <Play className="h-4 w-4 fill-white ml-0.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
             </div>
           </div>
         );
@@ -21632,6 +22261,134 @@ export default function MemberPortalPage({
         return typeof document !== 'undefined' ? createPortal(sheetNode, document.body) : sheetNode;
       })()}
 
+      {/* Modal Portal: Escalera Completa de Rangos */}
+      {rankLadderModalOpen && (() => {
+        const gTier = muscleRankOverview.globalTier || EXERCISE_RANK_TIERS[0];
+        const globalAvg1RM = Number(muscleRankOverview.avg1RM || 0);
+        let currentGlobalIdx = EXERCISE_RANK_TIERS.findIndex((t) => t.id === gTier.id);
+        if (currentGlobalIdx < 0) currentGlobalIdx = 0;
+
+        const ladderNode = (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Escalera de Rangos"
+            onClick={() => setRankLadderModalOpen(false)}
+            className="fixed inset-0 z-[115] flex items-end sm:items-center justify-center bg-black/85 backdrop-blur-md p-2.5 sm:p-4 animate-bh-pop"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md max-h-[88dvh] flex flex-col rounded-3xl border border-white/15 bg-[#0f0f13] text-white shadow-2xl overflow-hidden"
+            >
+              <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-4 border-b border-white/10 bg-[#0f0f13]">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-400">
+                    ESCALERA COMPLETA DE FUERZA
+                  </div>
+                  <h2 className="text-lg font-black text-white leading-tight">
+                    Todos los Rangos · {globalAvg1RM} kg 1RM
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRankLadderModalOpen(false)}
+                  aria-label="Cerrar escalera de rangos"
+                  className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] flex items-center justify-center text-zinc-200 bh-press cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto px-4 py-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] space-y-2.5">
+                {EXERCISE_RANK_TIERS.map((tier, idx) => {
+                  const isCurrent = idx === currentGlobalIdx;
+                  const isUnlocked = idx < currentGlobalIdx;
+                  const isLocked = idx > currentGlobalIdx;
+                  const missingKg = Math.max(0.5, Number((tier.min1RM - globalAvg1RM).toFixed(1)));
+                  const tKey = String(tier.id || '').toLowerCase();
+                  const tierAccentHex = tKey.startsWith('diamond')
+                    ? '#C084FC'
+                    : tKey.startsWith('platinum')
+                    ? '#38BDF8'
+                    : tKey.startsWith('gold')
+                    ? '#FACC15'
+                    : tKey.startsWith('silver')
+                    ? '#CBD5E1'
+                    : tKey.startsWith('bronze')
+                    ? '#F97316'
+                    : '#71717A';
+
+                  return (
+                    <div
+                      key={tier.id}
+                      className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 transition ${
+                        isCurrent
+                          ? 'border-white/45 bg-white/[0.08] shadow-[0_0_24px_rgba(255,255,255,0.12)]'
+                          : isUnlocked
+                          ? 'border-emerald-500/25 bg-emerald-500/[0.05]'
+                          : 'border-white/[0.08] bg-white/[0.02] opacity-80'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className="h-10 w-10 rounded-xl border flex items-center justify-center shrink-0 font-black text-sm"
+                          style={{
+                            borderColor: `${tierAccentHex}55`,
+                            backgroundColor: `${tierAccentHex}18`,
+                            color: tierAccentHex,
+                          }}
+                        >
+                          ◆
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-black text-white truncate">
+                              {tier.name}
+                            </span>
+                            {isCurrent && (
+                              <span className="rounded-full bg-white text-black px-2 py-0.5 text-[9px] font-black uppercase tracking-wider">
+                                TÚ ESTÁS AQUÍ
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] font-mono text-zinc-400 bh-tabular mt-0.5">
+                            {tier.min1RM > 0 ? `Desde ${tier.min1RM} kg 1RM` : 'Punto de partida'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0">
+                        {isUnlocked ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-black text-emerald-300">
+                            <Check className="h-3 w-3" />
+                            <span>Logrado</span>
+                          </span>
+                        ) : isCurrent ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-black ${tier.colorClasses.pill}`}
+                          >
+                            Actual
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-bold text-zinc-400 bh-tabular">
+                            <Lock className="h-3 w-3" />
+                            <span>+{missingKg} kg</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+
+        return typeof document !== 'undefined'
+          ? createPortal(ladderNode, document.body)
+          : ladderNode;
+      })()}
+
       {/* Modal de Conflicto: ¡Tienes un entrenamiento en progreso! */}
       {workoutConflictPrompt && (() => {
         const conflictNode = (
@@ -23292,7 +24049,7 @@ export default function MemberPortalPage({
         return typeof document !== 'undefined' ? createPortal(tplModalNode, document.body) : tplModalNode;
       })()}
 
-      {/* Vista a Pantalla Completa: Compositor Unificado "Nueva publicación" (Estilo Facebook Oscuro) */}
+      {/* Vista a Pantalla Completa: Compositor Compacto iOS "Nueva publicación" */}
       {postComposerOpen &&
         (() => {
           const canAttachTodayWorkout = Boolean(isTodayWorkoutDoneGlobal || isTodayRoutineCompleted);
@@ -23305,7 +24062,12 @@ export default function MemberPortalPage({
           const authorAvatar = postComposerIsAnonymous
             ? ''
             : String(member?.fotoUrl || member?.photo_url || '').trim();
-          const composerTagOptions = ['Entreno', 'PR / Logro', 'Pregunta', 'Motivación'];
+          const composerTagOptions = [
+            { value: 'Entreno', icon: '💪' },
+            { value: 'PR / Logro', icon: '🏆' },
+            { value: 'Pregunta', icon: '❓' },
+            { value: 'Motivación', icon: '🔥' },
+          ];
 
           const composerModalNode = (
             <form
@@ -23313,7 +24075,8 @@ export default function MemberPortalPage({
               role="dialog"
               aria-modal="true"
               aria-label="Nueva publicación"
-              className="fixed inset-0 z-[120] bg-[#09090b] flex flex-col animate-bh-pop"
+              style={composerViewportStyle}
+              className="fixed inset-x-0 z-[120] bg-[#09090b] flex flex-col animate-bh-pop"
             >
               <input
                 id="bh-composer-photo-input"
@@ -23342,7 +24105,7 @@ export default function MemberPortalPage({
               {/* Header fijo arriba */}
               <header
                 style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 12px)' }}
-                className="shrink-0 border-b border-white/10 bg-[#09090b] px-3 pb-3 flex items-center justify-between gap-2"
+                className="shrink-0 border-b border-white/10 bg-[#09090b] px-3 pb-2.5 flex items-center justify-between gap-2"
               >
                 <button
                   type="button"
@@ -23372,100 +24135,76 @@ export default function MemberPortalPage({
                 </button>
               </header>
 
-              {/* Cuerpo central amplio scrolleable */}
-              <div className="flex-1 overflow-y-auto px-4 py-3.5">
-                <div className="max-w-md mx-auto space-y-4">
-                  {/* Cabecera de autor + pills horizontales */}
-                  <div className="space-y-3">
+              {/* Cuerpo central adaptable al teclado iOS */}
+              <div className="flex-1 overflow-y-auto px-4 py-3">
+                <div className="max-w-md mx-auto space-y-3">
+                  {/* Autor + único pill de privacidad + tags visibles en flex-wrap */}
+                  <div className="space-y-2.5">
                     <div className="flex items-center gap-3">
                       {postComposerIsAnonymous ? (
-                        <div className="h-11 w-11 rounded-full bg-zinc-900 ring-1 ring-white/20 flex items-center justify-center text-xl shrink-0">
+                        <div className="h-10 w-10 rounded-full bg-zinc-900 ring-1 ring-white/20 flex items-center justify-center text-lg shrink-0">
                           🥷
                         </div>
                       ) : authorAvatar ? (
                         <SafeImage
                           src={authorAvatar}
                           fallbackLabel={authorDisplay}
-                          className="h-11 w-11 rounded-full object-cover ring-1 ring-white/20 shrink-0"
+                          className="h-10 w-10 rounded-full object-cover ring-1 ring-white/20 shrink-0"
                         />
                       ) : (
-                        <div className="h-11 w-11 rounded-full bg-zinc-900 ring-1 ring-white/20 flex items-center justify-center text-sm font-black text-white shrink-0">
+                        <div className="h-10 w-10 rounded-full bg-zinc-900 ring-1 ring-white/20 flex items-center justify-center text-xs font-black text-white shrink-0">
                           {authorDisplay.slice(0, 2).toUpperCase()}
                         </div>
                       )}
-                      <div className="min-w-0">
+                      <div className="min-w-0 space-y-1">
                         <div className="text-sm font-black text-white truncate">
                           {authorDisplay}
                         </div>
-                        <div className="text-[11px] text-zinc-400">
-                          {effectiveGymName || tenantBrandName}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Pills horizontales scrolleables */}
-                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                      <button
-                        type="button"
-                        onClick={() => setPostComposerIsAnonymous((v) => !v)}
-                        className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
-                          postComposerIsAnonymous
-                            ? 'border-white/35 bg-white/15 text-white'
-                            : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
-                        }`}
-                      >
-                        <span>{postComposerIsAnonymous ? '🥷 Anónimo' : '🌐 Público'}</span>
-                      </button>
-
-                      {canAttachTodayWorkout && (
                         <button
                           type="button"
-                          onClick={() => setPostComposerAttachWorkout((v) => !v)}
-                          className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
-                            postComposerAttachWorkout
-                              ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                          onClick={() => setPostComposerIsAnonymous((v) => !v)}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+                            postComposerIsAnonymous
+                              ? 'border-white/35 bg-white/15 text-white'
                               : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
                           }`}
                         >
-                          <span>✓ Adjuntar entreno de hoy</span>
+                          <span>
+                            {postComposerIsAnonymous ? '🥷 Anónimo · Cambiar' : '🌐 Público · Cambiar'}
+                          </span>
                         </button>
-                      )}
+                      </div>
+                    </div>
 
-                      {(postComposerShowTags || postComposerTag) ? (
-                        composerTagOptions.map((tagName) => {
-                          const selected = postComposerTag === tagName;
-                          return (
-                            <button
-                              key={`tag-${tagName}`}
-                              type="button"
-                              onClick={() =>
-                                setPostComposerTag((prev) => (prev === tagName ? '' : tagName))
-                              }
-                              className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
-                                selected
-                                  ? 'border-[var(--bh-accent,#ef4444)] bg-[rgba(var(--bh-accent-rgb,220,38,38),0.18)] text-white'
-                                  : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
-                              }`}
-                            >
-                              <span>🏷️ {tagName}</span>
-                            </button>
-                          );
-                        })
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setPostComposerShowTags(true)}
-                          className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-[11px] font-bold text-zinc-300 hover:text-white transition cursor-pointer"
-                        >
-                          <span>🏷️ Tipo / Estado</span>
-                        </button>
-                      )}
+                    <div className="flex flex-wrap gap-1.5">
+                      {composerTagOptions.map((tagOpt) => {
+                        const selected = postComposerTag === tagOpt.value;
+                        return (
+                          <button
+                            key={`tag-${tagOpt.value}`}
+                            type="button"
+                            onClick={() =>
+                              setPostComposerTag((prev) =>
+                                prev === tagOpt.value ? '' : tagOpt.value
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                              selected
+                                ? 'border-[var(--bh-accent,#ef4444)] bg-[rgba(var(--bh-accent-rgb,220,38,38),0.2)] text-white'
+                                : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            <span>{tagOpt.icon}</span>
+                            <span>{tagOpt.value}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  {/* Textarea amplio sin bordes recargados */}
+                  {/* Textarea compacto con buena altura útil */}
                   <textarea
-                    rows={5}
+                    rows={4}
                     maxLength={500}
                     autoFocus
                     value={postComposerText}
@@ -23473,17 +24212,17 @@ export default function MemberPortalPage({
                       setPostComposerText(e.target.value);
                       if (postComposerError) setPostComposerError('');
                     }}
-                    placeholder="¿Qué estás pensando?"
-                    className="w-full bg-transparent border-0 p-0 text-lg leading-relaxed text-white placeholder:text-zinc-500 focus:outline-none resize-none"
+                    placeholder="¿Qué entrenaste hoy o cómo te sentiste?"
+                    className="w-full bg-transparent border-0 p-0 text-base leading-relaxed text-white placeholder:text-zinc-500 focus:outline-none resize-none"
                   />
 
-                  {/* Vista previa real de la foto seleccionada */}
+                  {/* Vista previa de foto */}
                   {postComposerPhotoPreview && (
                     <div className="relative rounded-2xl overflow-hidden border border-white/12 bg-zinc-900">
                       <img
                         src={postComposerPhotoPreview}
                         alt="Vista previa de publicación"
-                        className="aspect-auto max-h-80 w-full object-cover rounded-2xl"
+                        className="aspect-auto max-h-64 w-full object-cover rounded-2xl"
                       />
                       <button
                         type="button"
@@ -23519,55 +24258,48 @@ export default function MemberPortalPage({
                 </div>
               </div>
 
-              {/* Bandeja inferior fija estilo Facebook */}
+              {/* Bandeja inferior compacta pegada sobre teclado */}
               <div
-                style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 14px)' }}
-                className="shrink-0 border-t border-white/10 bg-[#09090b] px-4 pt-3"
+                style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 10px)' }}
+                className="shrink-0 border-t border-white/10 bg-[#09090b] px-4 pt-2.5"
               >
-                <div className="max-w-md mx-auto grid grid-cols-4 gap-2">
+                <div
+                  className={`max-w-md mx-auto grid gap-2 ${
+                    canAttachTodayWorkout ? 'grid-cols-3' : 'grid-cols-2'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => document.getElementById('bh-composer-photo-input')?.click()}
-                    className="rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] py-2.5 px-1.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold text-zinc-200 bh-press cursor-pointer"
+                    className="rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] py-2 px-2 flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-200 bh-press cursor-pointer"
                   >
-                    <span className="text-base leading-none">🖼️</span>
+                    <span>🖼️</span>
                     <span>Galería</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => document.getElementById('bh-composer-camera-input')?.click()}
-                    className="rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] py-2.5 px-1.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold text-zinc-200 bh-press cursor-pointer"
+                    className="rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] py-2 px-2 flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-200 bh-press cursor-pointer"
                   >
-                    <span className="text-base leading-none">📸</span>
+                    <span>📸</span>
                     <span>Cámara</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setPostComposerShowTags((v) => !v)}
-                    className={`rounded-2xl border py-2.5 px-1.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold bh-press cursor-pointer ${
-                      postComposerShowTags || postComposerTag
-                        ? 'border-white/30 bg-white/12 text-white'
-                        : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200'
-                    }`}
-                  >
-                    <span className="text-base leading-none">🏷️</span>
-                    <span>Estado</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setPostComposerIsAnonymous((v) => !v)}
-                    className={`rounded-2xl border py-2.5 px-1.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold bh-press cursor-pointer ${
-                      postComposerIsAnonymous
-                        ? 'border-white/30 bg-white/12 text-white'
-                        : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200'
-                    }`}
-                  >
-                    <span className="text-base leading-none">🥷</span>
-                    <span>Anónimo</span>
-                  </button>
+                  {canAttachTodayWorkout && (
+                    <button
+                      type="button"
+                      onClick={() => setPostComposerAttachWorkout((v) => !v)}
+                      className={`rounded-2xl border py-2 px-2 flex items-center justify-center gap-1 text-xs font-bold bh-press cursor-pointer ${
+                        postComposerAttachWorkout
+                          ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                          : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      <span>✓</span>
+                      <span>Entreno</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </form>
