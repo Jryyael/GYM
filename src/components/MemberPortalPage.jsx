@@ -2061,6 +2061,7 @@ export default function MemberPortalPage({
       lastAlertedTimerEndTsRef.current = null;
       const nextTimer = {
         endTs,
+        totalSecs: secs,
         mode: mode === 'warmup' ? 'warmup' : 'rest',
         label: label || (mode === 'warmup' ? 'Calentamiento' : 'Descanso'),
       };
@@ -2077,6 +2078,29 @@ export default function MemberPortalPage({
     },
     [unlockIosRestAudio]
   );
+
+  const extendRestTimer = useCallback((addSecs = 15) => {
+    const delta = Math.max(5, Number(addSecs) || 15);
+    setActiveTimerState((prev) => {
+      if (!prev) return prev;
+      const baseEnd = Math.max(Date.now(), Number(prev.endTs) || Date.now());
+      const nextTimer = {
+        ...prev,
+        endTs: baseEnd + delta * 1000,
+        totalSecs: (Number(prev.totalSecs) || 90) + delta,
+      };
+      lastAlertedTimerEndTsRef.current = null;
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(BH_ACTIVE_TIMER_KEY, JSON.stringify(nextTimer));
+        }
+      } catch {
+        // ignore
+      }
+      return nextTimer;
+    });
+    setRestNowTs(Date.now());
+  }, []);
 
   const stopRestTimer = useCallback(() => {
     lastAlertedTimerEndTsRef.current = null;
@@ -2271,6 +2295,8 @@ export default function MemberPortalPage({
   const [externalWorkoutMsg, setExternalWorkoutMsg] = useState('');
   const [ownRoutineMode, setOwnRoutineMode] = useState(false);
   const [workoutViewState, setWorkoutViewState] = useState('preview'); // 'preview' | 'active'
+  const [warmupExpandedInFocus, setWarmupExpandedInFocus] = useState(false);
+  const [rankBodyView, setRankBodyView] = useState('frontal'); // 'frontal' | 'posterior'
   const [activeWorkoutContext, setActiveWorkoutContext] = useState(null);
   const [workoutConflictPrompt, setWorkoutConflictPrompt] = useState(null);
   const [customTemplates, setCustomTemplates] = useState([]);
@@ -6726,18 +6752,24 @@ export default function MemberPortalPage({
       exercises: Array.isArray(matchedTemplate.exercises) ? matchedTemplate.exercises : [],
     };
   })();
-  const isFloatingWorkoutBarVisible = Boolean(
-    activeWorkoutContext &&
-      !(
-        activeTab === 'rutinas' &&
-        routineSubTab !== 'plantillas' &&
-        routineSubTab !== 'rangos' &&
-        routineSubTab !== 'progreso' &&
-        routineSubTab !== 'peso' &&
-        workoutViewState === 'active'
-      )
+  const isFocusWorkoutMode = Boolean(
+    activeTab === 'rutinas' &&
+      routineSubTab !== 'plantillas' &&
+      routineSubTab !== 'rangos' &&
+      routineSubTab !== 'progreso' &&
+      routineSubTab !== 'peso' &&
+      workoutViewState === 'active'
   );
-  const routineBottomPadClass = isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-28';
+  const isFloatingWorkoutBarVisible = Boolean(
+    activeWorkoutContext && !isFocusWorkoutMode
+  );
+  const routineBottomPadClass = isFocusWorkoutMode
+    ? restTimerEndTs !== null && activeTimerState?.mode !== 'warmup'
+      ? 'pb-36'
+      : 'pb-16'
+    : isFloatingWorkoutBarVisible
+    ? 'pb-48'
+    : 'pb-28';
   const todayOverrideResolvedDay = (() => {
     if (!todayOverrideWorkout || todayOverrideWorkout.dateISO !== todayISO) return null;
     if (todayOverrideWorkout.kind === 'template') {
@@ -8779,7 +8811,65 @@ export default function MemberPortalPage({
         style={{ height: 'env(safe-area-inset-top, 0px)' }}
         className="fixed top-0 inset-x-0 z-50 pointer-events-none bg-[#050507]/90 backdrop-blur-xl"
       />
-      {/* Compact Sticky Top Bar */}
+      {/* Compact Sticky Top Bar / Focus Mode Control Bar */}
+      <input
+        ref={avatarFileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) handleSelectAvatarFile(file);
+          e.target.value = '';
+        }}
+      />
+      {isFocusWorkoutMode ? (
+        <header
+          style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
+          className="sticky top-0 z-30 bg-[#050507]/90 backdrop-blur-xl border-b border-white/10"
+        >
+          <div className="max-w-md mx-auto px-4 pb-3 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setWorkoutViewState('preview')}
+              className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-bold text-zinc-100 hover:bg-white/[0.12] active:scale-95 transition cursor-pointer"
+            >
+              <ChevronLeft className="h-3.5 w-3.5 shrink-0" />
+              <span>Salir</span>
+            </button>
+
+            <div className="min-w-0 flex-1 text-center px-1">
+              <div className="text-xs font-black text-white truncate">
+                {String(
+                  activeDayPlan?.focusLabel ||
+                    activeWorkoutContext?.title ||
+                    activeDayPlan?.dayLabel ||
+                    'Entreno'
+                ).trim()}
+              </div>
+              <div className="mt-0.5 inline-flex items-center justify-center gap-1 font-mono text-[11px] font-black text-[#EF4444] tabular-nums">
+                <span>
+                  ⏱ {String(Math.floor(sessionElapsedSecs / 60)).padStart(2, '0')}:
+                  {String(sessionElapsedSecs % 60).padStart(2, '0')}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowAllExercisesList((prev) => !prev)}
+              className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold transition active:scale-95 cursor-pointer ${
+                showAllExercisesList
+                  ? 'border-white bg-white text-zinc-950 font-black'
+                  : 'border-white/15 bg-white/[0.06] text-zinc-100 hover:bg-white/[0.12]'
+              }`}
+            >
+              <List className="h-3.5 w-3.5 shrink-0" />
+              <span>Ver lista</span>
+            </button>
+          </div>
+        </header>
+      ) : (
       <header
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
         className={`sticky top-0 z-30 border-b backdrop-blur-xl ${
@@ -8790,17 +8880,6 @@ export default function MemberPortalPage({
       >
         <div className="max-w-3xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <input
-              ref={avatarFileInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) handleSelectAvatarFile(file);
-                e.target.value = '';
-              }}
-            />
             <button
               type="button"
               onClick={() => avatarFileInputRef.current?.click()}
@@ -8909,13 +8988,18 @@ export default function MemberPortalPage({
           </div>
         )}
       </header>
+      )}
 
       <main
-        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 6.5rem)' }}
+        style={{
+          paddingBottom: isFocusWorkoutMode
+            ? 'calc(env(safe-area-inset-bottom, 0px) + 2rem)'
+            : 'calc(env(safe-area-inset-bottom, 0px) + 6.5rem)',
+        }}
         className="max-w-md mx-auto px-4 pt-4 space-y-5"
       >
         {/* Selector rápido de Coach dentro de /mi-gym: Vista Socio vs Mis Alumnos */}
-        {isCoachMember && (
+        {isCoachMember && !isFocusWorkoutMode && (
           <div className="rounded-2xl border border-[#DC2626]/50 bg-[#141417] p-2 flex items-center justify-between gap-2">
             <button
               type="button"
@@ -9607,7 +9691,7 @@ export default function MemberPortalPage({
         {activeTab === 'rutinas' && (
           <div className="space-y-4">
             {/* Navegación Segmentada Cristal Oscuro: Entrenar | Plantillas | Rangos | Progreso */}
-            {(() => {
+            {!isFocusWorkoutMode && (() => {
               const routineTabKey =
                 routineSubTab === 'plantillas'
                   ? 'plantillas'
@@ -9657,84 +9741,86 @@ export default function MemberPortalPage({
               );
             })()}
 
-            {/* Sub-tab 1: Entrenar (Diseño Futurista Centrado + Vista Previa + Modo Activo) */}
+            {/* Sub-tab 1: Entrenar (Diseño Futurista Centrado + Vista Previa + Modo Enfoque) */}
             {(routineSubTab !== 'plantillas' &&
               routineSubTab !== 'rangos' &&
               routineSubTab !== 'progreso' &&
               routineSubTab !== 'peso') && (
               <div key="entrenar" className={`space-y-4 ${routineBottomPadClass} animate-bh-tab`}>
                 {/* Selector minimalista centrado de días Lun Mar Mié Jue Vie Sáb Dom */}
-                <div className="flex items-center justify-center gap-1 px-0.5">
-                  {useCustomWeek
-                    ? CUSTOM_WEEK_DAYS.map((wd) => {
-                        const active =
-                          !activeCustomTemplate &&
-                          !activeDayPlan?.isTodayOverride &&
-                          activeCustomWeekShortKey === wd.key;
-                        const hasAssigned =
-                          Boolean(customWeekSchedule?.[wd.key]) &&
-                          customWeekSchedule[wd.key] !== 'rest';
-                        return (
-                          <button
-                            key={wd.key}
-                            type="button"
-                            onClick={() => {
-                              setActiveCustomTemplateId('');
-                              applyTodayOverrideWorkout(null);
-                              userPickedDayRef.current = true;
-                              setSelectedDayKey(wd.key);
-                            }}
-                            className={`relative min-w-0 flex-1 rounded-full py-1.5 px-1 text-center text-[11px] transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
-                              active
-                                ? 'bg-white text-black font-bold shadow-[0_0_20px_rgba(255,255,255,0.35)]'
-                                : 'bg-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06] font-semibold'
-                            }`}
-                          >
-                            {wd.pill}
-                            {hasAssigned && !active && (
-                              <span
-                                aria-hidden="true"
-                                className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-red-500 shadow-[0_0_6px_#ef4444]"
-                              />
-                            )}
-                          </button>
-                        );
-                      })
-                    : monthlyDays.map((d) => {
-                        const active =
-                          !activeCustomTemplate &&
-                          !activeDayPlan?.isTodayOverride &&
-                          d.dayKey === activeDayPlan?.dayKey;
-                        const { shortLabel } = formatRoutineDayPillLabels(d);
-                        const dayWeekKey = normalizeWeekDayKey(d.dayKey, d.dayLabel);
-                        const matchedWd = CUSTOM_WEEK_DAYS.find((w) => w.key === dayWeekKey);
-                        const displayPill =
-                          /^(Lun|Mar|Mié|Jue|Vie|Sáb|Dom)$/i.test(shortLabel)
-                            ? shortLabel
-                            : matchedWd?.pill || shortLabel;
-                        return (
-                          <button
-                            key={d.dayKey}
-                            type="button"
-                            onClick={() => {
-                              setActiveCustomTemplateId('');
-                              applyTodayOverrideWorkout(null);
-                              userPickedDayRef.current = true;
-                              setSelectedDayKey(d.dayKey);
-                            }}
-                            className={`min-w-0 flex-1 max-w-[54px] rounded-full py-1.5 px-1 text-center text-[11px] transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
-                              active
-                                ? 'bg-white text-black font-bold shadow-[0_0_20px_rgba(255,255,255,0.35)]'
-                                : 'bg-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06] font-semibold'
-                            }`}
-                          >
-                            {displayPill}
-                          </button>
-                        );
-                      })}
-                </div>
+                {!isFocusWorkoutMode && (
+                  <div className="flex items-center justify-center gap-1 px-0.5">
+                    {useCustomWeek
+                      ? CUSTOM_WEEK_DAYS.map((wd) => {
+                          const active =
+                            !activeCustomTemplate &&
+                            !activeDayPlan?.isTodayOverride &&
+                            activeCustomWeekShortKey === wd.key;
+                          const hasAssigned =
+                            Boolean(customWeekSchedule?.[wd.key]) &&
+                            customWeekSchedule[wd.key] !== 'rest';
+                          return (
+                            <button
+                              key={wd.key}
+                              type="button"
+                              onClick={() => {
+                                setActiveCustomTemplateId('');
+                                applyTodayOverrideWorkout(null);
+                                userPickedDayRef.current = true;
+                                setSelectedDayKey(wd.key);
+                              }}
+                              className={`relative min-w-0 flex-1 rounded-full py-1.5 px-1 text-center text-[11px] transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? 'bg-white text-black font-bold shadow-[0_0_20px_rgba(255,255,255,0.35)]'
+                                  : 'bg-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06] font-semibold'
+                              }`}
+                            >
+                              {wd.pill}
+                              {hasAssigned && !active && (
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full bg-red-500 shadow-[0_0_6px_#ef4444]"
+                                />
+                              )}
+                            </button>
+                          );
+                        })
+                      : monthlyDays.map((d) => {
+                          const active =
+                            !activeCustomTemplate &&
+                            !activeDayPlan?.isTodayOverride &&
+                            d.dayKey === activeDayPlan?.dayKey;
+                          const { shortLabel } = formatRoutineDayPillLabels(d);
+                          const dayWeekKey = normalizeWeekDayKey(d.dayKey, d.dayLabel);
+                          const matchedWd = CUSTOM_WEEK_DAYS.find((w) => w.key === dayWeekKey);
+                          const displayPill =
+                            /^(Lun|Mar|Mié|Jue|Vie|Sáb|Dom)$/i.test(shortLabel)
+                              ? shortLabel
+                              : matchedWd?.pill || shortLabel;
+                          return (
+                            <button
+                              key={d.dayKey}
+                              type="button"
+                              onClick={() => {
+                                setActiveCustomTemplateId('');
+                                applyTodayOverrideWorkout(null);
+                                userPickedDayRef.current = true;
+                                setSelectedDayKey(d.dayKey);
+                              }}
+                              className={`min-w-0 flex-1 max-w-[54px] rounded-full py-1.5 px-1 text-center text-[11px] transition-all duration-200 active:scale-95 cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? 'bg-white text-black font-bold shadow-[0_0_20px_rgba(255,255,255,0.35)]'
+                                  : 'bg-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06] font-semibold'
+                              }`}
+                            >
+                              {displayPill}
+                            </button>
+                          );
+                        })}
+                  </div>
+                )}
 
-                {activeCustomTemplate && (
+                {!isFocusWorkoutMode && activeCustomTemplate && (
                   <div className="rounded-2xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-sky-200 truncate">
                       Usando plantilla propia: <strong className="text-white">{activeCustomTemplate.name}</strong>
@@ -9749,25 +9835,86 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                {workoutViewState === 'active' && (
-                  <CoachWarmupBanner
-                    dark
-                    focusLabel={activeDayPlan?.focusLabel}
-                    grupos={activeDayPlan?.grupos}
-                    age={athleticProfile.age}
-                    injuryZone={athleticProfile.injuryZone}
-                    injurySeverity={athleticProfile.injurySeverity}
-                    onStartWarmupTimer={(secs) => startRestTimer(secs, 'warmup', 'Calentamiento')}
-                    onStopWarmupTimer={stopRestTimer}
-                    timerMode={activeTimerState?.mode || null}
-                    timerRemainingDiffMs={
-                      activeTimerState?.mode === 'warmup' && restTimerEndTs !== null
-                        ? restTimerEndTs - restNowTs
-                        : null
-                    }
-                    warmupTimerActive={activeTimerState?.mode === 'warmup'}
-                  />
-                )}
+                {/* Pill compacto colapsable de Calentamiento (1 sola línea arriba del ejercicio 1) */}
+                {workoutViewState === 'active' &&
+                  (activeExerciseIdx === 0 || activeTimerState?.mode === 'warmup') && (() => {
+                    const warmupRunning =
+                      activeTimerState?.mode === 'warmup' && restTimerEndTs !== null;
+                    const wDiffMs = warmupRunning ? restTimerEndTs - restNowTs : 0;
+                    const wOvertime = warmupRunning && wDiffMs <= 0;
+                    const wSecs = warmupRunning
+                      ? wOvertime
+                        ? Math.floor(Math.abs(wDiffMs) / 1000)
+                        : Math.ceil(wDiffMs / 1000)
+                      : 180;
+                    const wMm = String(Math.floor(wSecs / 60)).padStart(1, '0');
+                    const wSs = String(wSecs % 60).padStart(2, '0');
+
+                    return (
+                      <div className="space-y-2">
+                        <div className="rounded-full border border-white/10 bg-[#0B0B0F]/95 px-3.5 py-2 flex items-center justify-between gap-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                          <button
+                            type="button"
+                            onClick={() => setWarmupExpandedInFocus((prev) => !prev)}
+                            className="min-w-0 flex items-center gap-2 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer truncate"
+                          >
+                            <span>🔥 Calentamiento</span>
+                            <ChevronDown
+                              className={`h-3.5 w-3.5 text-zinc-400 shrink-0 transition-transform ${
+                                warmupExpandedInFocus ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+
+                          {warmupRunning ? (
+                            <button
+                              type="button"
+                              onClick={stopRestTimer}
+                              className={`shrink-0 rounded-full border px-3 py-1 font-mono text-[11px] font-black transition cursor-pointer ${
+                                wOvertime
+                                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                                  : 'border-red-500/50 bg-[#DC2626]/20 text-red-200'
+                              }`}
+                            >
+                              {wOvertime ? `✓ +${wMm}:${wSs} · Parar` : `⏱ ${wMm}:${wSs} · Parar`}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => startRestTimer(180, 'warmup', 'Calentamiento')}
+                              className="shrink-0 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] px-3 py-1 text-[11px] font-bold text-white transition active:scale-95 cursor-pointer"
+                            >
+                              Iniciar 3:00
+                            </button>
+                          )}
+                        </div>
+
+                        {warmupExpandedInFocus && (
+                          <div className="animate-bh-pop">
+                            <CoachWarmupBanner
+                              dark
+                              focusLabel={activeDayPlan?.focusLabel}
+                              grupos={activeDayPlan?.grupos}
+                              age={athleticProfile.age}
+                              injuryZone={athleticProfile.injuryZone}
+                              injurySeverity={athleticProfile.injurySeverity}
+                              onStartWarmupTimer={(secs) =>
+                                startRestTimer(secs, 'warmup', 'Calentamiento')
+                              }
+                              onStopWarmupTimer={stopRestTimer}
+                              timerMode={activeTimerState?.mode || null}
+                              timerRemainingDiffMs={
+                                activeTimerState?.mode === 'warmup' && restTimerEndTs !== null
+                                  ? restTimerEndTs - restNowTs
+                                  : null
+                              }
+                              warmupTimerActive={activeTimerState?.mode === 'warmup'}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                 {athleticProfile.needsOnboarding && !onboardingDismissed && (
                   <div className="rounded-2xl border border-[#DC2626]/50 bg-[#141417] px-3.5 py-3 flex items-center justify-between gap-2.5">
@@ -10503,24 +10650,6 @@ export default function MemberPortalPage({
                     );
                   })() : (
                   <>
-                  {/* Modo Entrenamiento Activo: barra superior para minimizar + barra de progreso */}
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setWorkoutViewState('preview')}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:text-white cursor-pointer"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                      <span>Vista previa</span>
-                    </button>
-                    {activeWorkoutContext && (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-400">
-                        <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
-                        <span>Entrenamiento en curso</span>
-                      </span>
-                    )}
-                  </div>
-
                   {/* Progreso de la sesión */}
                   {activeExercises.length > 0 && (
                     <div className="space-y-2">
@@ -10550,90 +10679,10 @@ export default function MemberPortalPage({
                       key={activeDayPlan?.dayKey || selectedDayKey}
                       className="space-y-3 animate-bh-tab"
                     >
-                      {/* Título del día + banner de descanso activo / editor custom */}
-                      <div className="text-center space-y-2 pt-0.5">
-                        <div className="flex flex-wrap items-center justify-center gap-2">
-                          <h2 className="text-xs sm:text-sm font-black uppercase tracking-[0.12em] text-zinc-200 whitespace-normal break-words">
-                            {(() => {
-                              const dl = String(activeDayPlan.dayLabel || '').trim();
-                              const fl = String(activeDayPlan.focusLabel || '').trim();
-                              const showFocus =
-                                Boolean(fl) && !dl.toLowerCase().includes(fl.toLowerCase());
-                              return showFocus ? `${dl} · ${fl}` : dl;
-                            })()}
-                            {activeDayPlan.adjustedFrom ? ` (Recuperado: ${activeDayPlan.adjustedFrom})` : ''}
-                          </h2>
-                          {activeDayPlan.rotationLabel && (
-                            <span className="inline-block rounded-full border border-amber-500/40 bg-amber-950/40 px-2.5 py-0.5 text-[10px] font-black uppercase text-amber-200">
-                              {activeDayPlan.rotationLabel}
-                            </span>
-                          )}
-                        </div>
-
-                        {(() => {
-                          const isRestRunning =
-                            restTimerEndTs !== null && activeTimerState?.mode !== 'warmup';
-                          return (
-                            <>
-                              {isRestRunning && (() => {
-                                const diffMs = restTimerEndTs - restNowTs;
-                                const isOvertime = diffMs <= 0;
-                                const absSecs = isOvertime
-                                  ? Math.floor(Math.abs(diffMs) / 1000)
-                                  : Math.ceil(diffMs / 1000);
-                                const mm = String(Math.floor(absSecs / 60)).padStart(2, '0');
-                                const ss = String(absSecs % 60).padStart(2, '0');
-                                const activeLabel = activeTimerState?.label || 'Descanso';
-                                return (
-                                  <div
-                                    role="status"
-                                    className={`relative w-full rounded-2xl border px-4 py-2.5 flex items-center justify-between gap-3 animate-bh-pop ${
-                                      isOvertime
-                                        ? 'border-amber-500/60 bg-amber-950/60'
-                                        : 'border-red-500/30 bg-[#181214]'
-                                    }`}
-                                  >
-                                    <div className="flex items-center gap-2.5 text-left min-w-0">
-                                      <Timer
-                                        className={`h-4 w-4 shrink-0 ${
-                                          isOvertime
-                                            ? 'text-amber-400 animate-bounce'
-                                            : 'text-[#DC2626] animate-pulse'
-                                        }`}
-                                      />
-                                      <span className="font-mono text-sm font-black text-white tabular-nums truncate">
-                                        {isOvertime
-                                          ? `¡${activeLabel} cumplido! +${mm}:${ss}`
-                                          : `${activeLabel}: ${mm}:${ss}`}
-                                      </span>
-                                    </div>
-                                    <div className="flex items-center gap-1.5 shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={toggleRestSoundMuted}
-                                        aria-label={restSoundMuted ? 'Activar sonido del temporizador' : 'Silenciar sonido del temporizador'}
-                                        className="rounded-lg border border-white/15 bg-black/30 px-2.5 py-1.5 text-zinc-200 hover:border-white cursor-pointer inline-flex items-center justify-center"
-                                      >
-                                        {restSoundMuted ? (
-                                          <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
-                                        ) : (
-                                          <Volume2 className="h-3.5 w-3.5 text-amber-300" />
-                                        )}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={stopRestTimer}
-                                        className="rounded-lg border border-white/15 bg-black/30 px-3 py-1.5 text-xs font-bold text-white hover:border-white cursor-pointer shrink-0"
-                                      >
-                                        {isOvertime ? 'Listo' : 'Omitir'}
-                                      </button>
-                                    </div>
-                                  </div>
-                                );
-                              })()}
-
-                              {customTimerOpen && (
-                                <div className="max-w-sm mx-auto rounded-2xl border border-white/10 bg-[#141416] p-4 space-y-3 animate-bh-pop">
+                      {/* Editor custom de descanso (si se abrió manualmente) */}
+                      {customTimerOpen && (
+                        <div className="text-center space-y-2 pt-0.5">
+                          <div className="max-w-sm mx-auto rounded-2xl border border-white/10 bg-[#141416] p-4 space-y-3 animate-bh-pop">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-xs font-black uppercase tracking-wider text-white">
                                       Ajustar descanso
@@ -10717,11 +10766,8 @@ export default function MemberPortalPage({
                                     Guardar e iniciar ({Math.max(15, customRestMin * 60 + customRestSec)}s)
                                   </button>
                                 </div>
-                              )}
-                            </>
-                          );
-                        })()}
-                      </div>
+                        </div>
+                      )}
 
                       {activeDayPlan.cardioPostNote && (
                         <div className="rounded-2xl border border-white/[0.07] bg-[#141416] px-3.5 py-2.5 text-[11px] font-semibold text-zinc-300 text-center whitespace-normal">
@@ -10872,16 +10918,17 @@ export default function MemberPortalPage({
                           ? workoutRowsByEx[rowStorageKey]
                           : buildInitialRows();
 
-                        const prevLabel =
+                        const prevWeightRaw = loadSummaryEntry?.last_weight_kg;
+                        const prevRepsRaw = loadSummaryEntry?.last_reps;
+                        const hasPrevLoad = Boolean(
                           loadSummaryEntry &&
-                          (Number(loadSummaryEntry.last_weight_kg) > 0 ||
-                            Number(loadSummaryEntry.last_reps) > 0)
-                            ? `${
-                                Number(loadSummaryEntry.last_weight_kg) === 0
-                                  ? 'PC'
-                                  : loadSummaryEntry.last_weight_kg
-                              } × ${loadSummaryEntry.last_reps || '—'}`
-                            : '—';
+                            (Number(prevWeightRaw) > 0 || Number(prevRepsRaw) > 0)
+                        );
+                        const prevLabel = hasPrevLoad
+                          ? `${Number(prevWeightRaw) === 0 ? 'PC' : prevWeightRaw}×${
+                              prevRepsRaw || '—'
+                            }`
+                          : '—';
 
                         const parsedExVs = parseExerciseBiserieParts(exName, ex?.reps || '8–12 reps');
                         const supersetFrameColors = [
@@ -11172,12 +11219,13 @@ export default function MemberPortalPage({
                                   {activeRows.map((row, rowIdx) => {
                                     const rowChecked = Boolean(row.completed);
                                     const rowSaving = savingLoadUid === `${rowStorageKey}__r${rowIdx}`;
+                                    const rowPrBadge = Boolean(sessionPrBadges?.[`${rowStorageKey}__r${rowIdx}`]);
                                     return (
                                       <div
                                         key={row.id || `${rowStorageKey}-${rowIdx}`}
-                                        className={`grid grid-cols-[44px_1fr_72px_14px_66px_40px] items-center gap-1.5 rounded-2xl border px-2 py-1.5 transition ${
+                                        className={`grid grid-cols-[44px_1fr_72px_14px_66px_40px] items-center gap-1.5 rounded-2xl border px-2 py-1.5 transition-all duration-200 ${
                                           rowChecked
-                                            ? 'border-sky-500/40 bg-sky-500/12'
+                                            ? 'border-emerald-500/30 bg-emerald-500/10'
                                             : 'border-white/[0.07] bg-white/[0.025]'
                                         }`}
                                       >
@@ -11209,9 +11257,40 @@ export default function MemberPortalPage({
                                           {row.isDropSet ? 'D' : rowIdx + 1}
                                         </button>
 
-                                        <div className="text-center font-mono text-[11px] font-semibold text-zinc-400 truncate">
-                                          {prevLabel}
-                                        </div>
+                                        {hasPrevLoad ? (
+                                          <button
+                                            type="button"
+                                            disabled={exerciseButtonsDisabled}
+                                            onClick={() => {
+                                              if (exerciseButtonsDisabled) return;
+                                              setWorkoutRowsByEx((prev) => {
+                                                const base = Array.isArray(prev[rowStorageKey])
+                                                  ? prev[rowStorageKey]
+                                                  : buildInitialRows();
+                                                return {
+                                                  ...prev,
+                                                  [rowStorageKey]: base.map((it, i) =>
+                                                    i === rowIdx
+                                                      ? {
+                                                          ...it,
+                                                          kg: String(prevWeightRaw ?? ''),
+                                                          reps: String(prevRepsRaw ?? ''),
+                                                        }
+                                                      : it
+                                                  ),
+                                                };
+                                              });
+                                            }}
+                                            title="Toca para autocompletar carga previa"
+                                            className="text-center font-mono text-[11px] font-semibold text-zinc-300 hover:text-white underline decoration-white/25 underline-offset-2 truncate cursor-pointer disabled:no-underline disabled:opacity-50"
+                                          >
+                                            {prevLabel}
+                                          </button>
+                                        ) : (
+                                          <div className="text-center font-mono text-[11px] font-semibold text-zinc-500 truncate">
+                                            —
+                                          </div>
+                                        )}
 
                                         <input
                                           type="text"
@@ -11236,7 +11315,7 @@ export default function MemberPortalPage({
                                               };
                                             });
                                           }}
-                                          className="w-full min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-1.5 py-1.5 text-center font-mono text-base font-bold text-white placeholder:text-zinc-600 focus:border-sky-400 focus:outline-none disabled:opacity-45"
+                                          className="w-full min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-1.5 py-1.5 text-center font-mono text-base font-bold text-white placeholder:text-zinc-600 focus:border-emerald-400 focus:outline-none disabled:opacity-45"
                                         />
 
                                         <span className="text-center text-xs font-bold text-zinc-500">
@@ -11266,7 +11345,7 @@ export default function MemberPortalPage({
                                               };
                                             });
                                           }}
-                                          className="w-full min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-1.5 py-1.5 text-center font-mono text-base font-bold text-white placeholder:text-zinc-600 focus:border-sky-400 focus:outline-none disabled:opacity-45"
+                                          className="w-full min-w-0 rounded-xl border border-white/12 bg-zinc-950 px-1.5 py-1.5 text-center font-mono text-base font-bold text-white placeholder:text-zinc-600 focus:border-emerald-400 focus:outline-none disabled:opacity-45"
                                         />
 
                                         <button
@@ -11298,6 +11377,51 @@ export default function MemberPortalPage({
                                                 String(row.reps ?? '').trim(),
                                                 10
                                               );
+
+                                              // Check rápido de 1RM Epley contra mejor PR previo
+                                              if (kgNum > 0 && repsNum > 0) {
+                                                const est1RM = kgNum * (1 + repsNum / 30);
+                                                const prevPrKg = Math.max(
+                                                  0,
+                                                  Number(
+                                                    loadSummaryEntry?.pr_weight_kg ??
+                                                      loadSummaryEntry?.last_weight_kg ??
+                                                      0
+                                                  ) || 0
+                                                );
+                                                const prevPrReps = Math.max(
+                                                  0,
+                                                  Number(
+                                                    loadSummaryEntry?.pr_reps ??
+                                                      loadSummaryEntry?.last_reps ??
+                                                      0
+                                                  ) || 0
+                                                );
+                                                const prevBest1RM =
+                                                  prevPrKg > 0 && prevPrReps > 0
+                                                    ? prevPrKg * (1 + prevPrReps / 30)
+                                                    : prevPrKg;
+                                                if (prevBest1RM > 0 && est1RM > prevBest1RM) {
+                                                  setSessionPrBadges((prev) => ({
+                                                    ...(prev || {}),
+                                                    [`${rowStorageKey}__r${rowIdx}`]: {
+                                                      weightKg: kgNum,
+                                                      reps: repsNum,
+                                                    },
+                                                  }));
+                                                  setPrCelebrationMsg(
+                                                    `🏆 ¡Nuevo Récord Personal! ${kgNum} kg × ${repsNum} (${est1RM.toFixed(1)} kg 1RM)`
+                                                  );
+                                                  if (prToastTimerRef.current) {
+                                                    clearTimeout(prToastTimerRef.current);
+                                                  }
+                                                  prToastTimerRef.current = setTimeout(
+                                                    () => setPrCelebrationMsg(''),
+                                                    4500
+                                                  );
+                                                }
+                                              }
+
                                               if (
                                                 Number.isFinite(kgNum) &&
                                                 (isTargetBodyweight ? kgNum >= 0 : kgNum > 0) &&
@@ -11312,16 +11436,18 @@ export default function MemberPortalPage({
                                                   activeTargetName
                                                 );
                                               }
-                                              if (
-                                                restTimerEndTs === null ||
-                                                activeTimerState?.mode !== 'rest'
-                                              ) {
+
+                                              const hasPendingSets = nextRows.some(
+                                                (r) => !Boolean(r.completed)
+                                              );
+                                              if (hasPendingSets) {
                                                 startRestTimer(
                                                   recommendedRestSecs,
                                                   'rest',
                                                   'Descanso'
                                                 );
                                               }
+
                                               const allCheckedNow =
                                                 nextRows.length > 0 &&
                                                 nextRows.every((r) => Boolean(r.completed));
@@ -11339,13 +11465,21 @@ export default function MemberPortalPage({
                                               }
                                             }
                                           }}
-                                          className={`h-9 w-9 mx-auto rounded-full flex items-center justify-center border transition active:scale-90 cursor-pointer ${
+                                          className={`h-9 w-9 mx-auto rounded-full flex items-center justify-center border transition-all active:scale-90 cursor-pointer relative ${
                                             rowChecked
-                                              ? 'border-sky-400 bg-sky-500 text-zinc-950 shadow-sm'
+                                              ? 'border-emerald-400 bg-emerald-500 text-zinc-950 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
                                               : 'border-white/15 bg-white/[0.06] text-zinc-400 hover:border-white/40 hover:text-white'
                                           }`}
                                         >
                                           <Check className="h-4 w-4 stroke-[2.75]" />
+                                          {rowPrBadge && (
+                                            <span
+                                              aria-label="Nuevo PR"
+                                              className="absolute -top-1.5 -right-1.5 rounded-full bg-amber-400 px-1 text-[8px] font-black text-zinc-950 shadow"
+                                            >
+                                              PR
+                                            </span>
+                                          )}
                                         </button>
                                       </div>
                                     );
@@ -11384,6 +11518,49 @@ export default function MemberPortalPage({
                                   <Plus className="h-3.5 w-3.5" />
                                   <span>Añadir serie</span>
                                 </button>
+
+                                {(() => {
+                                  const allExerciseSetsCompleted =
+                                    isDone ||
+                                    (activeRows.length > 0 &&
+                                      activeRows.every((r) => Boolean(r.completed)));
+                                  if (!allExerciseSetsCompleted) return null;
+                                  const hasNextExercise = safeIdx < activeExercises.length - 1;
+                                  if (hasNextExercise) {
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          stopRestTimer();
+                                          setActiveExerciseIdx(safeIdx + 1);
+                                          setActiveSupersetPartIdx(0);
+                                        }}
+                                        className="w-full rounded-full bg-white text-zinc-950 hover:bg-zinc-200 py-3.5 px-4 text-sm font-black shadow-[0_0_24px_rgba(255,255,255,0.28)] active:scale-[0.98] transition cursor-pointer inline-flex items-center justify-center gap-2 animate-bh-pop"
+                                      >
+                                        <span>Siguiente ejercicio</span>
+                                        <ArrowRight className="h-4 w-4 shrink-0" />
+                                      </button>
+                                    );
+                                  }
+                                  if (isViewingToday && !isTodayRoutineCompleted) {
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled={isCompletingRoutine}
+                                        onClick={() => handleFinishDailyRoutine(activeDayPlan)}
+                                        className="w-full rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 py-3.5 px-4 text-sm font-black shadow-[0_0_24px_rgba(255,255,255,0.28)] active:scale-[0.98] transition cursor-pointer inline-flex items-center justify-center gap-2 animate-bh-pop"
+                                      >
+                                        <Check className="h-4 w-4 stroke-[2.75] shrink-0" />
+                                        <span>
+                                          {isCompletingRoutine
+                                            ? 'Finalizando...'
+                                            : 'Finalizar rutina'}
+                                        </span>
+                                      </button>
+                                    );
+                                  }
+                                  return null;
+                                })()}
 
                                 {isViewingToday && !isTodayRoutineCompleted && (
                                   <div className="flex items-center justify-center gap-4 pt-1">
@@ -12348,20 +12525,100 @@ export default function MemberPortalPage({
               </div>
             )}
 
-            {/* Sub-tab 3: Rangos (Mapa corporal de fuerza por músculo) */}
+            {/* Sub-tab 3: Rangos (Silueta Anatómica Estilizada + Progreso al Siguiente Rango) */}
             {routineSubTab === 'rangos' && (() => {
               const selectedZoneData =
                 muscleRankOverview.zoneRanks?.[selectedRankZone] ||
                 muscleRankOverview.zoneRanks?.Pecho ||
-                { rankName: 'Sin rango', colorClasses: EXERCISE_RANK_TIERS[0].colorClasses, exercises: [] };
+                {
+                  tierId: 'unranked',
+                  rankName: 'Sin rango',
+                  colorClasses: EXERCISE_RANK_TIERS[0].colorClasses,
+                  estimated1RM: 0,
+                  exercises: [],
+                };
               const gTier = muscleRankOverview.globalTier || EXERCISE_RANK_TIERS[0];
+
+              const resolveZoneVisual = (zoneId) => {
+                const info = muscleRankOverview.zoneRanks?.[zoneId];
+                const tId = String(info?.tierId || 'unranked').toLowerCase();
+                let fill = '#1E202B';
+                let glow = 'rgba(255,255,255,0.08)';
+                let stroke = '#333748';
+                if (tId.startsWith('diamond')) {
+                  fill = '#A855F7';
+                  glow = 'rgba(168,85,247,0.65)';
+                  stroke = '#E9D5FF';
+                } else if (tId.startsWith('platinum')) {
+                  fill = '#38BDF8';
+                  glow = 'rgba(56,189,248,0.65)';
+                  stroke = '#BAE6FD';
+                } else if (tId.startsWith('gold')) {
+                  fill = '#FACC15';
+                  glow = 'rgba(250,204,21,0.6)';
+                  stroke = '#FEF08A';
+                } else if (tId.startsWith('silver')) {
+                  fill = '#CBD5E1';
+                  glow = 'rgba(203,213,225,0.5)';
+                  stroke = '#F8FAFC';
+                } else if (tId.startsWith('bronze')) {
+                  fill = '#F97316';
+                  glow = 'rgba(249,115,22,0.55)';
+                  stroke = '#FED7AA';
+                }
+                const isSel = selectedRankZone === zoneId;
+                return {
+                  fill,
+                  fillOpacity: tId === 'unranked' ? 0.72 : 0.88,
+                  stroke: isSel ? '#FFFFFF' : stroke,
+                  strokeWidth: isSel ? 2 : 0.9,
+                  style: {
+                    filter:
+                      tId !== 'unranked' || isSel
+                        ? `drop-shadow(0 0 ${isSel ? '8px' : '5px'} ${isSel && tId === 'unranked' ? 'rgba(255,255,255,0.45)' : glow})`
+                        : undefined,
+                  },
+                  className: 'cursor-pointer transition-all duration-200 hover:brightness-125',
+                  onClick: () => setSelectedRankZone(zoneId),
+                };
+              };
+
+              const zone1RM = Number(selectedZoneData?.estimated1RM || 0);
+              let currentTierIdx = EXERCISE_RANK_TIERS.findIndex(
+                (t) => t.id === selectedZoneData?.tierId
+              );
+              if (currentTierIdx < 0) currentTierIdx = 0;
+              const currentZoneTier = EXERCISE_RANK_TIERS[currentTierIdx] || EXERCISE_RANK_TIERS[0];
+              const nextZoneTier =
+                currentTierIdx < EXERCISE_RANK_TIERS.length - 1
+                  ? EXERCISE_RANK_TIERS[currentTierIdx + 1]
+                  : null;
+              const missing1RMKg = nextZoneTier
+                ? Math.max(0.5, Number((nextZoneTier.min1RM - zone1RM).toFixed(1)))
+                : 0;
+              const zoneRankPct = !nextZoneTier
+                ? 100
+                : zone1RM <= 0
+                ? 0
+                : Math.min(
+                    99,
+                    Math.max(
+                      6,
+                      Math.round(
+                        ((zone1RM - currentZoneTier.min1RM) /
+                          Math.max(1, nextZoneTier.min1RM - currentZoneTier.min1RM)) *
+                          100
+                      )
+                    )
+                  );
+
               return (
                 <div
                   key="rangos"
-                  className={`space-y-4 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-28'} animate-bh-tab`}
+                  className={`space-y-4 ${isFloatingWorkoutBarVisible ? 'pb-56' : 'pb-32'} animate-bh-tab`}
                 >
                   {/* Tarjeta Rango Global */}
-                  <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-5 flex items-center justify-between gap-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+                  <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-5 flex items-center justify-between gap-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute -top-12 right-4 h-28 w-44 rounded-full bg-amber-500/10 blur-2xl"
@@ -12388,31 +12645,243 @@ export default function MemberPortalPage({
                     </div>
                   </section>
 
-                  {/* Mapa corporal completo */}
-                  <MuscleRankBodyMap
-                    zoneRanks={muscleRankOverview.zoneRanks}
-                    selectedZone={selectedRankZone}
-                    onSelectZone={setSelectedRankZone}
-                  />
+                  {/* Silueta Anatómica Atlética Estilizada (Frontal | Posterior) */}
+                  <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-5 space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                    <div className="relative grid grid-cols-2 max-w-[230px] mx-auto rounded-full bg-white/[0.06] border border-white/10 p-1">
+                      <div
+                        aria-hidden="true"
+                        className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
+                          rankBodyView === 'posterior' ? 'translate-x-full' : 'translate-x-0'
+                        }`}
+                      />
+                      {[
+                        { id: 'frontal', label: 'Frontal' },
+                        { id: 'posterior', label: 'Posterior' },
+                      ].map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => {
+                            setRankBodyView(v.id);
+                            if (v.id === 'posterior' && selectedRankZone === 'Pecho') {
+                              setSelectedRankZone('Espalda');
+                            } else if (v.id === 'frontal' && selectedRankZone === 'Espalda') {
+                              setSelectedRankZone('Pecho');
+                            }
+                          }}
+                          className={`relative z-10 rounded-full py-1.5 text-xs transition-colors cursor-pointer ${
+                            rankBodyView === v.id
+                              ? 'text-zinc-950 font-black'
+                              : 'text-zinc-400 hover:text-white font-semibold'
+                          }`}
+                        >
+                          {v.label}
+                        </button>
+                      ))}
+                    </div>
 
-                  {/* Desglose del músculo seleccionado */}
-                  <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/90 p-4 space-y-3 shadow-[inset_0_1px_0_rgba(239,68,68,0.16)]">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
-                          Desglose muscular
-                        </div>
-                        <h3 className="text-base font-black text-white">{selectedRankZone}</h3>
-                      </div>
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-black ${selectedZoneData.colorClasses.badge}`}
+                    <div className="flex justify-center">
+                      <svg
+                        viewBox="0 0 200 330"
+                        className="w-full max-w-[225px] h-auto select-none"
+                        role="img"
+                        aria-label={`Silueta anatómica ${rankBodyView}`}
                       >
-                        ◆ {selectedZoneData.rankName}
-                      </span>
+                        {/* Silueta atlética externa esculpida */}
+                        <path
+                          d="M100 12 C90 12 84 20 84 31 C84 40 89 47 93 50 L91 58 C78 62 56 67 48 79 C41 90 36 116 32 136 L26 168 C25 174 30 177 35 174 L47 140 L55 112 L59 138 C60 151 64 163 63 175 L57 224 C55 245 58 264 60 284 L62 316 L77 316 L80 264 L88 214 C92 198 96 192 100 192 C104 192 108 198 112 214 L120 264 L123 316 L138 316 L140 284 C142 264 145 245 143 224 L137 175 C136 163 140 151 141 138 L145 112 L153 140 L165 174 C170 177 175 174 174 168 L168 136 C164 116 159 90 152 79 C144 67 122 62 109 58 L107 50 C111 47 116 40 116 31 C116 20 110 12 100 12 Z"
+                          fill="#101117"
+                          stroke="#2A2D3B"
+                          strokeWidth="1.5"
+                          strokeLinejoin="round"
+                        />
+
+                        {rankBodyView === 'frontal' ? (
+                          <g>
+                            {/* Deltoides frontales */}
+                            <path
+                              d="M66 66 C56 68 48 76 47 89 C52 93 60 91 65 82 C67 77 68 71 66 66 Z"
+                              {...resolveZoneVisual('Hombros')}
+                            />
+                            <path
+                              d="M134 66 C144 68 152 76 153 89 C148 93 140 91 135 82 C133 77 132 71 134 66 Z"
+                              {...resolveZoneVisual('Hombros')}
+                            />
+
+                            {/* Pectorales esculpidos */}
+                            <path
+                              d="M68 71 C78 68 92 71 98 78 L98 103 C84 107 70 102 65 92 C63 85 65 77 68 71 Z"
+                              {...resolveZoneVisual('Pecho')}
+                            />
+                            <path
+                              d="M132 71 C122 68 108 71 102 78 L102 103 C116 107 130 102 135 92 C137 85 135 77 132 71 Z"
+                              {...resolveZoneVisual('Pecho')}
+                            />
+
+                            {/* Bíceps y antebrazos */}
+                            <path
+                              d="M47 93 C42 102 39 116 42 128 C47 130 53 122 55 110 C56 102 52 96 47 93 Z"
+                              {...resolveZoneVisual('Brazos')}
+                            />
+                            <path
+                              d="M153 93 C158 102 161 116 158 128 C153 130 147 122 145 110 C144 102 148 96 153 93 Z"
+                              {...resolveZoneVisual('Brazos')}
+                            />
+
+                            {/* Abdomen / Core esculpido */}
+                            <path
+                              d="M84 108 C92 106 108 106 116 108 L113 160 C106 165 94 165 87 160 Z"
+                              {...resolveZoneVisual('Core')}
+                            />
+
+                            {/* Cuádriceps atléticos */}
+                            <path
+                              d="M64 176 C74 174 88 180 94 192 L85 246 C75 249 65 244 61 232 C58 214 59 194 64 176 Z"
+                              {...resolveZoneVisual('Piernas')}
+                            />
+                            <path
+                              d="M136 176 C126 174 112 180 106 192 L115 246 C125 249 135 244 139 232 C142 214 141 194 136 176 Z"
+                              {...resolveZoneVisual('Piernas')}
+                            />
+                          </g>
+                        ) : (
+                          <g>
+                            {/* Deltoides posteriores + trapecio superior */}
+                            <path
+                              d="M88 57 C95 54 105 54 112 57 L124 71 C111 76 89 76 76 71 Z"
+                              {...resolveZoneVisual('Hombros')}
+                            />
+                            <path
+                              d="M66 68 C56 70 48 78 47 90 C53 93 61 90 65 82 Z"
+                              {...resolveZoneVisual('Hombros')}
+                            />
+                            <path
+                              d="M134 68 C144 70 152 78 153 90 C147 93 139 90 135 82 Z"
+                              {...resolveZoneVisual('Hombros')}
+                            />
+
+                            {/* Dorsales & Espalda media en V */}
+                            <path
+                              d="M67 77 C79 75 93 78 99 84 L99 138 C86 135 76 125 69 109 C64 97 64 85 67 77 Z"
+                              {...resolveZoneVisual('Espalda')}
+                            />
+                            <path
+                              d="M133 77 C121 75 107 78 101 84 L101 138 C114 135 124 125 131 109 C136 97 136 85 133 77 Z"
+                              {...resolveZoneVisual('Espalda')}
+                            />
+
+                            {/* Tríceps */}
+                            <path
+                              d="M47 93 C42 103 40 116 42 128 C48 128 53 120 55 109 C56 101 52 95 47 93 Z"
+                              {...resolveZoneVisual('Brazos')}
+                            />
+                            <path
+                              d="M153 93 C158 103 160 116 158 128 C152 128 147 120 145 109 C144 101 148 95 153 93 Z"
+                              {...resolveZoneVisual('Brazos')}
+                            />
+
+                            {/* Glúteos */}
+                            <path
+                              d="M66 158 C76 153 90 156 97 167 C95 184 82 192 67 187 C61 180 61 167 66 158 Z"
+                              {...resolveZoneVisual('Piernas')}
+                            />
+                            <path
+                              d="M134 158 C124 153 110 156 103 167 C105 184 118 192 133 187 C139 180 139 167 134 158 Z"
+                              {...resolveZoneVisual('Piernas')}
+                            />
+
+                            {/* Isquios + Gemelos */}
+                            <path
+                              d="M65 193 C75 195 88 195 93 200 L86 244 C76 246 66 242 62 231 Z"
+                              {...resolveZoneVisual('Piernas')}
+                            />
+                            <path
+                              d="M135 193 C125 195 112 195 107 200 L114 244 C124 246 134 242 138 231 Z"
+                              {...resolveZoneVisual('Piernas')}
+                            />
+                            <path
+                              d="M63 257 C71 255 80 258 81 268 C80 282 75 294 67 294 C62 283 61 269 63 257 Z"
+                              {...resolveZoneVisual('Piernas')}
+                            />
+                            <path
+                              d="M137 257 C129 255 120 258 119 268 C120 282 125 294 133 294 C138 283 139 269 137 257 Z"
+                              {...resolveZoneVisual('Piernas')}
+                            />
+                          </g>
+                        )}
+                      </svg>
+                    </div>
+
+                    {/* Pills rápidos de selección muscular */}
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {MUSCLE_RANK_ZONES.map((mz) => {
+                        const isSel = selectedRankZone === mz.id;
+                        const zInfo = muscleRankOverview.zoneRanks?.[mz.id];
+                        return (
+                          <button
+                            key={mz.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedRankZone(mz.id);
+                              if (mz.id === 'Espalda') setRankBodyView('posterior');
+                              else if (['Pecho', 'Core'].includes(mz.id)) setRankBodyView('frontal');
+                            }}
+                            className={`rounded-2xl border py-2 px-2 text-center transition active:scale-95 cursor-pointer ${
+                              isSel
+                                ? 'border-white bg-white text-zinc-950 font-black'
+                                : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            <div className="text-[11px] leading-tight truncate">{mz.label}</div>
+                            <div
+                              className={`text-[9px] font-bold truncate mt-0.5 ${
+                                isSel ? 'text-zinc-700' : zInfo?.colorClasses?.accentText || 'text-zinc-500'
+                              }`}
+                            >
+                              {zInfo?.rankName || 'Sin rango'}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  {/* Tarjeta de desglose del músculo seleccionado + Barra de progreso al siguiente rango */}
+                  <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-5 space-y-4 shadow-[inset_0_1px_0_rgba(239,68,68,0.16)]">
+                    <div className="text-center space-y-1.5">
+                      <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">
+                        Desglose muscular
+                      </div>
+                      <h3 className="text-lg font-black text-white">{selectedRankZone}</h3>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-black ${selectedZoneData.colorClasses.badge}`}
+                        >
+                          ◆ {selectedZoneData.rankName}
+                        </span>
+                        <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 font-mono text-xs font-bold text-white tabular-nums">
+                          {zone1RM > 0 ? `${zone1RM} kg 1RM` : 'Sin 1RM aún'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Barra de progreso hacia el siguiente rango */}
+                    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5 space-y-2 text-center">
+                      <div className="text-xs font-bold text-zinc-200">
+                        {nextZoneTier
+                          ? `${currentZoneTier.name} → ${nextZoneTier.name} · Te faltan +${missing1RMKg} kg en 1RM`
+                          : `◆ Rango Máximo Alcanzado (${zone1RM} kg 1RM)`}
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${currentZoneTier.colorClasses.bar}`}
+                          style={{ width: `${zoneRankPct}%` }}
+                        />
+                      </div>
                     </div>
 
                     {selectedZoneData.exercises.length === 0 ? (
-                      <p className="text-xs text-zinc-400 py-2">
+                      <p className="text-xs text-zinc-400 text-center py-1">
                         Aún no registras marcas de peso en ejercicios de {selectedRankZone}. Completa series con kg × reps en Entrenar para calcular tu rango aquí.
                       </p>
                     ) : (
@@ -15415,7 +15884,98 @@ export default function MemberPortalPage({
           );
         })()}
 
-      {/* Floating Liquid Glass Bottom Dock */}
+      {/* Barra flotante compacta de descanso automático fija abajo */}
+      {restTimerEndTs !== null && activeTimerState?.mode !== 'warmup' && (() => {
+        const diffMs = restTimerEndTs - restNowTs;
+        const isOvertime = diffMs <= 0;
+        const absSecs = isOvertime
+          ? Math.floor(Math.abs(diffMs) / 1000)
+          : Math.ceil(diffMs / 1000);
+        const mm = String(Math.floor(absSecs / 60)).padStart(1, '0');
+        const ss = String(absSecs % 60).padStart(2, '0');
+        const totalSecs = Math.max(15, Number(activeTimerState?.totalSecs || restDurationSecs || 90));
+        const pctRemaining = isOvertime
+          ? 0
+          : Math.max(0, Math.min(100, (diffMs / (totalSecs * 1000)) * 100));
+        const restBarBottom = isFocusWorkoutMode
+          ? 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)'
+          : isFloatingWorkoutBarVisible
+          ? 'calc(env(safe-area-inset-bottom, 0px) + 9.25rem)'
+          : 'calc(env(safe-area-inset-bottom, 0px) + 5.5rem)';
+
+        return (
+          <div
+            role="status"
+            style={{ bottom: restBarBottom }}
+            className="fixed inset-x-0 z-40 pointer-events-none px-4 animate-bh-pop"
+          >
+            <div
+              className={`max-w-md mx-auto pointer-events-auto rounded-2xl border backdrop-blur-xl px-4 py-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.85)] space-y-2 ${
+                isOvertime
+                  ? 'border-amber-500/50 bg-[#141008]/95'
+                  : 'border-red-500/30 bg-[#0B0B0F]/95'
+              }`}
+            >
+              <div className="h-1 w-full rounded-full bg-white/[0.08] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    isOvertime ? 'bg-amber-400 w-full' : 'bg-[#EF4444]'
+                  }`}
+                  style={isOvertime ? undefined : { width: `${pctRemaining}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Timer
+                    className={`h-4 w-4 shrink-0 ${
+                      isOvertime ? 'text-amber-400 animate-bounce' : 'text-[#EF4444] animate-pulse'
+                    }`}
+                  />
+                  <span className="font-mono text-xl font-black text-white tabular-nums leading-none">
+                    {isOvertime ? `+${mm}:${ss}` : `${mm}:${ss}`}
+                  </span>
+                  <span className="text-[11px] font-semibold text-zinc-400 truncate">
+                    {isOvertime ? 'Descanso listo' : 'Descanso'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={toggleRestSoundMuted}
+                    aria-label={restSoundMuted ? 'Activar sonido del temporizador' : 'Silenciar sonido del temporizador'}
+                    className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.05] text-zinc-200 hover:border-white/35 flex items-center justify-center cursor-pointer"
+                  >
+                    {restSoundMuted ? (
+                      <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5 text-amber-300" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => extendRestTimer(15)}
+                    className="rounded-full border border-white/15 bg-white/[0.07] hover:bg-white/[0.14] px-3 py-1.5 text-xs font-black text-white active:scale-95 transition cursor-pointer"
+                  >
+                    +15s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stopRestTimer}
+                    className="rounded-full bg-[#DC2626] hover:bg-red-700 px-3.5 py-1.5 text-xs font-black text-white active:scale-95 transition cursor-pointer"
+                  >
+                    {isOvertime ? 'Listo' : 'Saltar'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Floating Liquid Glass Bottom Dock (oculto automáticamente en Modo Enfoque) */}
+      {!isFocusWorkoutMode && (
       <nav
         aria-label="Navegación Portal Móvil de Socios"
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}
@@ -15478,6 +16038,7 @@ export default function MemberPortalPage({
           </button>
         </div>
       </nav>
+      )}
 
       {/* Modal Detalle y Carrusel de Fotos de Aviso / Evento */}
       {selectedNoticeModal && (() => {
