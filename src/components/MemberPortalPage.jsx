@@ -36,12 +36,14 @@ import {
   LogOut,
   MessageSquare,
   MoreVertical,
+  Pause,
   Pencil,
   Phone,
   Play,
   Plus,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Scale,
   Search,
   Send,
@@ -847,83 +849,33 @@ async function compressWorkoutPhotoJpeg(file) {
   }
 }
 
-function buildBeepWavDataUri(tones = []) {
-  const sampleRate = 22050;
-  const list = Array.isArray(tones) && tones.length > 0 ? tones : [{ freq: 0, durationMs: 50, amplitude: 0 }];
-  const segments = list.map((t) => {
-    const durSamples = Math.max(1, Math.round(((Number(t?.durationMs) || 50) / 1000) * sampleRate));
-    const pauseSamples = Math.max(0, Math.round(((Number(t?.pauseMs) || 0) / 1000) * sampleRate));
-    return {
-      freq: Number(t?.freq) || 0,
-      amplitude: Number(t?.amplitude ?? 0.4),
-      durSamples,
-      pauseSamples,
-    };
-  });
-  const totalSamples = segments.reduce((acc, s) => acc + s.durSamples + s.pauseSamples, 0);
-  const dataSize = totalSamples * 2;
-  const bytes = new Uint8Array(44 + dataSize);
-  const view = new DataView(bytes.buffer);
-  const writeStr = (offset, str) => {
-    for (let i = 0; i < str.length; i += 1) {
-      bytes[offset + i] = str.charCodeAt(i);
-    }
-  };
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + dataSize, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, dataSize, true);
-
-  let cursor = 0;
-  const fadeInSamples = Math.round(0.006 * sampleRate);
-  const fadeOutSamples = Math.round(0.025 * sampleRate);
-  for (let sIdx = 0; sIdx < segments.length; sIdx += 1) {
-    const seg = segments[sIdx];
-    for (let i = 0; i < seg.durSamples; i += 1) {
-      let sample = 0;
-      if (seg.freq > 0 && seg.amplitude > 0) {
-        let env = 1;
-        if (i < fadeInSamples) env = i / Math.max(1, fadeInSamples);
-        const rem = seg.durSamples - 1 - i;
-        if (rem < fadeOutSamples) env = Math.min(env, rem / Math.max(1, fadeOutSamples));
-        sample = Math.sin((2 * Math.PI * seg.freq * i) / sampleRate) * seg.amplitude * env;
-      }
-      const clamped = Math.max(-1, Math.min(1, sample));
-      view.setInt16(44 + (cursor + i) * 2, Math.round(clamped * 32767), true);
-    }
-    cursor += seg.durSamples + seg.pauseSamples;
-  }
-
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
-  }
-  const encoded = typeof btoa === 'function' ? btoa(binary) : '';
-  return encoded ? `data:audio/wav;base64,${encoded}` : '';
+function formatCountdownMmSs(totalSeconds = 90) {
+  const secs = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  const mm = Math.floor(secs / 60);
+  const ss = String(secs % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
 }
 
-const SILENT_WAV_DATA_URI = buildBeepWavDataUri([{ freq: 0, durationMs: 50, amplitude: 0 }]);
-const REST_DONE_WAV_DATA_URI = buildBeepWavDataUri([
-  { freq: 880, durationMs: 140, pauseMs: 80, amplitude: 0.42 },
-  { freq: 1174, durationMs: 220, amplitude: 0.45 },
-]);
-const TEST_PING_WAV_DATA_URI = buildBeepWavDataUri([
-  { freq: 1046, durationMs: 90, amplitude: 0.35 },
-]);
+function triggerTimerVibration() {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([180, 90, 180]);
+    }
+  } catch {
+    // ignore vibration failure
+  }
+}
 
-function playWebAudioFallbackCue(audioCtxRef) {
+function playWebAudioFallbackCue(audioCtxRef, isPing = false) {
   try {
     if (typeof window !== 'undefined') {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.audioSession) {
+          navigator.audioSession.type = 'ambient';
+        }
+      } catch {
+        // ignore unsupported audioSession
+      }
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
         let ctx = audioCtxRef?.current;
@@ -948,45 +900,16 @@ function playWebAudioFallbackCue(audioCtxRef) {
           osc.start(tStart);
           osc.stop(tStart + durationSec + 0.01);
         };
-        scheduleTone(880, 0.01, 0.14);
-        scheduleTone(1174, 0.23, 0.22);
+        if (isPing) {
+          scheduleTone(1046, 0.01, 0.09);
+        } else {
+          scheduleTone(880, 0.01, 0.14);
+          scheduleTone(1174, 0.23, 0.22);
+        }
       }
     }
   } catch {
     // ignore Web Audio failure
-  }
-}
-
-function playRestFinishedCue(audioCtxRef, restAudioRef) {
-  let playedHtmlAudio = false;
-  try {
-    const audioEl = restAudioRef?.current;
-    if (audioEl && REST_DONE_WAV_DATA_URI) {
-      if (audioEl.src !== REST_DONE_WAV_DATA_URI) {
-        audioEl.src = REST_DONE_WAV_DATA_URI;
-      }
-      audioEl.volume = 1;
-      audioEl.currentTime = 0;
-      const playPromise = audioEl.play();
-      playedHtmlAudio = true;
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          playWebAudioFallbackCue(audioCtxRef);
-        });
-      }
-    }
-  } catch {
-    playedHtmlAudio = false;
-  }
-  if (!playedHtmlAudio) {
-    playWebAudioFallbackCue(audioCtxRef);
-  }
-  try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([180, 90, 180]);
-    }
-  } catch {
-    // ignore vibration failure
   }
 }
 
@@ -2086,20 +2009,24 @@ export default function MemberPortalPage({
   });
   const restTimerEndTs = activeTimerState?.endTs ?? null;
   const [restNowTs, setRestNowTs] = useState(() => Date.now());
+  const [restBarPresetMenuOpen, setRestBarPresetMenuOpen] = useState(false);
   const audioCtxRef = useRef(null);
-  const restAudioRef = useRef(null);
   const lastAlertedTimerEndTsRef = useRef(null);
+  // Silenciado por defecto en móvil/iOS para no interrumpir Spotify/Apple Music al iniciar o tocar la app.
   const [restSoundMuted, setRestSoundMuted] = useState(() => {
     try {
-      return typeof window !== 'undefined' && window.localStorage?.getItem('bh_rest_sound_muted') === '1';
+      return !(
+        typeof window !== 'undefined' &&
+        window.localStorage?.getItem('bh_rest_sound_enabled') === '1'
+      );
     } catch {
-      return false;
+      return true;
     }
   });
-  const unlockIosRestAudio = useCallback((playPing = false) => {
+  const unlockExplicitTimerAudio = useCallback(() => {
     try {
       if (typeof navigator !== 'undefined' && navigator.audioSession) {
-        navigator.audioSession.type = 'playback';
+        navigator.audioSession.type = 'ambient';
       }
     } catch {
       // ignore unsupported audioSession
@@ -2119,54 +2046,22 @@ export default function MemberPortalPage({
     } catch {
       // ignore Web Audio unlock failure
     }
-    try {
-      const audioEl = restAudioRef.current;
-      const targetUri = playPing ? TEST_PING_WAV_DATA_URI : SILENT_WAV_DATA_URI;
-      if (audioEl && targetUri) {
-        audioEl.src = targetUri;
-        audioEl.volume = 1;
-        audioEl.currentTime = 0;
-        const preloadDoneAudio = () => {
-          try {
-            if (restAudioRef.current && REST_DONE_WAV_DATA_URI) {
-              restAudioRef.current.src = REST_DONE_WAV_DATA_URI;
-              restAudioRef.current.load();
-            }
-          } catch {
-            // ignore preload failure
-          }
-        };
-        const p = audioEl.play();
-        if (p && typeof p.then === 'function') {
-          p.then(() => {
-            if (playPing) {
-              setTimeout(preloadDoneAudio, 130);
-            } else {
-              preloadDoneAudio();
-            }
-          }).catch(() => {});
-        } else if (!playPing) {
-          preloadDoneAudio();
-        }
-      }
-    } catch {
-      // ignore HTMLAudio unlock failure
-    }
+    playWebAudioFallbackCue(audioCtxRef, true);
   }, []);
   const toggleRestSoundMuted = useCallback(() => {
     const nextMuted = !restSoundMuted;
     setRestSoundMuted(nextMuted);
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem('bh_rest_sound_muted', nextMuted ? '1' : '0');
+        window.localStorage.setItem('bh_rest_sound_enabled', nextMuted ? '0' : '1');
       }
     } catch {
       // ignore
     }
     if (!nextMuted) {
-      unlockIosRestAudio(true);
+      unlockExplicitTimerAudio();
     }
-  }, [restSoundMuted, unlockIosRestAudio]);
+  }, [restSoundMuted, unlockExplicitTimerAudio]);
   const [exerciseLoadSummary, setExerciseLoadSummary] = useState({});
   const [loadDrafts, setLoadDrafts] = useState({});
   const [activeExerciseIdx, setActiveExerciseIdx] = useState(0);
@@ -2197,7 +2092,6 @@ export default function MemberPortalPage({
 
   const startRestTimer = useCallback(
     (seconds, mode = 'rest', label = 'Descanso') => {
-      unlockIosRestAudio(false);
       const secs = Math.max(15, Number(seconds) || 90);
       const endTs = Date.now() + secs * 1000;
       lastAlertedTimerEndTsRef.current = null;
@@ -2207,6 +2101,7 @@ export default function MemberPortalPage({
         mode: mode === 'warmup' ? 'warmup' : 'rest',
         label: label || (mode === 'warmup' ? 'Calentamiento' : 'Descanso'),
       };
+      setRestBarPresetMenuOpen(false);
       setActiveTimerState(nextTimer);
       setRestNowTs(Date.now());
       try {
@@ -2218,18 +2113,22 @@ export default function MemberPortalPage({
         // ignore
       }
     },
-    [unlockIosRestAudio]
+    []
   );
 
   const extendRestTimer = useCallback((addSecs = 15) => {
-    const delta = Math.max(5, Number(addSecs) || 15);
+    const delta = Number(addSecs) || 15;
     setActiveTimerState((prev) => {
       if (!prev) return prev;
-      const baseEnd = Math.max(Date.now(), Number(prev.endTs) || Date.now());
+      const now = Date.now();
+      const baseEnd = Math.max(now, Number(prev.endTs) || now);
+      const rawNextEnd = baseEnd + delta * 1000;
+      const nextEnd = delta < 0 ? Math.max(now + 1000, rawNextEnd) : rawNextEnd;
+      const nextTotal = Math.max(15, Math.min(600, (Number(prev.totalSecs) || 90) + delta));
       const nextTimer = {
         ...prev,
-        endTs: baseEnd + delta * 1000,
-        totalSecs: (Number(prev.totalSecs) || 90) + delta,
+        endTs: nextEnd,
+        totalSecs: nextTotal,
       };
       lastAlertedTimerEndTsRef.current = null;
       try {
@@ -2246,6 +2145,7 @@ export default function MemberPortalPage({
 
   const stopRestTimer = useCallback(() => {
     lastAlertedTimerEndTsRef.current = null;
+    setRestBarPresetMenuOpen(false);
     setActiveTimerState(null);
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
@@ -2259,7 +2159,6 @@ export default function MemberPortalPage({
 
   const handleSelectRestDuration = useCallback(
     (secs) => {
-      unlockIosRestAudio(false);
       setRestDurationSecs(secs);
       try {
         if (typeof window !== 'undefined' && window.localStorage) {
@@ -2272,7 +2171,179 @@ export default function MemberPortalPage({
         startRestTimer(secs, 'rest', 'Descanso');
       }
     },
-    [activeTimerState, startRestTimer, unlockIosRestAudio]
+    [activeTimerState, startRestTimer]
+  );
+
+  // Temporizador Pro independiente (cuenta regresiva circular + cronómetro libre)
+  const [proTimerOpen, setProTimerOpen] = useState(false);
+  const [proTimerMode, setProTimerMode] = useState('timer'); // 'timer' | 'stopwatch'
+  const [proTimerTotalSecs, setProTimerTotalSecs] = useState(90);
+  const [proTimerEndTs, setProTimerEndTs] = useState(null);
+  const [proTimerPausedMs, setProTimerPausedMs] = useState(90 * 1000);
+  const [proTimerDoneAlert, setProTimerDoneAlert] = useState(false);
+  const [proTimerCustomEditOpen, setProTimerCustomEditOpen] = useState(false);
+  const [proTimerEditMin, setProTimerEditMin] = useState('1');
+  const [proTimerEditSec, setProTimerEditSec] = useState('30');
+  const [proStopwatchStartTs, setProStopwatchStartTs] = useState(null);
+  const [proStopwatchAccumMs, setProStopwatchAccumMs] = useState(0);
+  const [proClockNowTs, setProClockNowTs] = useState(() => Date.now());
+  const proTimerAlertedEndRef = useRef(null);
+
+  useEffect(() => {
+    if (proTimerEndTs === null && proStopwatchStartTs === null) return undefined;
+    const syncPro = () => setProClockNowTs(Date.now());
+    syncPro();
+    const interval = setInterval(syncPro, 200);
+    const onVis = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        syncPro();
+      }
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
+    if (typeof window !== 'undefined') window.addEventListener('focus', syncPro);
+    return () => {
+      clearInterval(interval);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
+      if (typeof window !== 'undefined') window.removeEventListener('focus', syncPro);
+    };
+  }, [proTimerEndTs, proStopwatchStartTs]);
+
+  useEffect(() => {
+    if (
+      proTimerEndTs !== null &&
+      proClockNowTs >= proTimerEndTs &&
+      proTimerAlertedEndRef.current !== proTimerEndTs
+    ) {
+      proTimerAlertedEndRef.current = proTimerEndTs;
+      setProTimerEndTs(null);
+      setProTimerPausedMs(0);
+      setProTimerDoneAlert(true);
+      triggerTimerVibration();
+      if (!restSoundMuted) {
+        playWebAudioFallbackCue(audioCtxRef, false);
+      }
+    }
+  }, [proTimerEndTs, proClockNowTs, restSoundMuted]);
+
+  const openProTimerModal = useCallback(
+    (seedFromRest = false) => {
+      setRestBarPresetMenuOpen(false);
+      setProTimerCustomEditOpen(false);
+      if (seedFromRest && activeTimerState && activeTimerState.mode !== 'warmup') {
+        const now = Date.now();
+        const remMs = Math.max(0, Number(activeTimerState.endTs || 0) - now);
+        const totSecs = Math.max(15, Number(activeTimerState.totalSecs || 90));
+        setProTimerMode('timer');
+        setProTimerTotalSecs(totSecs);
+        if (remMs > 0) {
+          proTimerAlertedEndRef.current = null;
+          setProTimerEndTs(activeTimerState.endTs);
+          setProTimerPausedMs(remMs);
+          setProTimerDoneAlert(false);
+        } else {
+          setProTimerEndTs(null);
+          setProTimerPausedMs(0);
+          setProTimerDoneAlert(true);
+        }
+        setProClockNowTs(now);
+      }
+      setProTimerOpen(true);
+    },
+    [activeTimerState]
+  );
+
+  const handleProTimerSetDuration = useCallback((secs) => {
+    const cleanSecs = Math.max(15, Math.min(3600, Math.round(Number(secs) || 90)));
+    setProTimerTotalSecs(cleanSecs);
+    setProTimerEndTs(null);
+    setProTimerPausedMs(cleanSecs * 1000);
+    setProTimerDoneAlert(false);
+    setProTimerCustomEditOpen(false);
+    proTimerAlertedEndRef.current = null;
+  }, []);
+
+  const handleProTimerAdjustSecs = useCallback(
+    (deltaSecs) => {
+      const deltaMs = (Number(deltaSecs) || 0) * 1000;
+      const now = Date.now();
+      setProTimerDoneAlert(false);
+      setProTimerCustomEditOpen(false);
+      if (proTimerEndTs !== null) {
+        const remMs = Math.max(0, proTimerEndTs - now);
+        const nextRemMs = Math.max(1000, Math.min(3600 * 1000, remMs + deltaMs));
+        proTimerAlertedEndRef.current = null;
+        setProTimerEndTs(now + nextRemMs);
+        setProTimerTotalSecs((prev) =>
+          Math.max(Math.ceil(nextRemMs / 1000), Math.min(3600, Math.max(15, prev + deltaSecs)))
+        );
+        setProClockNowTs(now);
+      } else {
+        const baseMs = proTimerPausedMs > 0 ? proTimerPausedMs : proTimerTotalSecs * 1000;
+        const nextMs = Math.max(15 * 1000, Math.min(3600 * 1000, baseMs + deltaMs));
+        setProTimerPausedMs(nextMs);
+        setProTimerTotalSecs(Math.round(nextMs / 1000));
+      }
+    },
+    [proTimerEndTs, proTimerPausedMs, proTimerTotalSecs]
+  );
+
+  const handleProTimerStartPause = useCallback(() => {
+    const now = Date.now();
+    if (proTimerMode === 'stopwatch') {
+      if (proStopwatchStartTs !== null) {
+        setProStopwatchAccumMs((prev) => prev + Math.max(0, now - proStopwatchStartTs));
+        setProStopwatchStartTs(null);
+      } else {
+        setProStopwatchStartTs(now);
+        setProClockNowTs(now);
+      }
+      return;
+    }
+    setProTimerCustomEditOpen(false);
+    if (proTimerEndTs !== null) {
+      const rem = Math.max(0, proTimerEndTs - now);
+      setProTimerPausedMs(rem);
+      setProTimerEndTs(null);
+    } else {
+      const startMs =
+        proTimerDoneAlert || proTimerPausedMs <= 0 ? proTimerTotalSecs * 1000 : proTimerPausedMs;
+      proTimerAlertedEndRef.current = null;
+      setProTimerDoneAlert(false);
+      setProTimerPausedMs(startMs);
+      setProTimerEndTs(now + startMs);
+      setProClockNowTs(now);
+    }
+  }, [
+    proTimerMode,
+    proStopwatchStartTs,
+    proTimerEndTs,
+    proTimerDoneAlert,
+    proTimerPausedMs,
+    proTimerTotalSecs,
+  ]);
+
+  const handleProTimerReset = useCallback(() => {
+    setProTimerCustomEditOpen(false);
+    if (proTimerMode === 'stopwatch') {
+      setProStopwatchStartTs(null);
+      setProStopwatchAccumMs(0);
+      return;
+    }
+    proTimerAlertedEndRef.current = null;
+    setProTimerEndTs(null);
+    setProTimerPausedMs(proTimerTotalSecs * 1000);
+    setProTimerDoneAlert(false);
+  }, [proTimerMode, proTimerTotalSecs]);
+
+  const handleProTimerApplyManualEdit = useCallback(
+    (e) => {
+      if (e) e.preventDefault();
+      const mins = Math.max(0, Math.min(99, parseInt(proTimerEditMin || '0', 10) || 0));
+      const secs = Math.max(0, Math.min(59, parseInt(proTimerEditSec || '0', 10) || 0));
+      const total = Math.max(15, Math.min(3600, mins * 60 + secs));
+      handleProTimerSetDuration(total);
+    },
+    [proTimerEditMin, proTimerEditSec, handleProTimerSetDuration]
   );
 
   useEffect(() => {
@@ -2316,8 +2387,9 @@ export default function MemberPortalPage({
       lastAlertedTimerEndTsRef.current !== restTimerEndTs
     ) {
       lastAlertedTimerEndTsRef.current = restTimerEndTs;
+      triggerTimerVibration();
       if (!restSoundMuted) {
-        playRestFinishedCue(audioCtxRef, restAudioRef);
+        playWebAudioFallbackCue(audioCtxRef, false);
       }
     }
   }, [restTimerEndTs, restNowTs, restSoundMuted]);
@@ -2460,6 +2532,7 @@ export default function MemberPortalPage({
   const [plantillasErrorMsg, setPlantillasErrorMsg] = useState('');
   const [todayOverrideWorkout, setTodayOverrideWorkout] = useState(null);
   const [todaySwapModalOpen, setTodaySwapModalOpen] = useState(false);
+  const [todaySwapTab, setTodaySwapTab] = useState('week'); // 'week' | 'templates'
   const [pushUiState, setPushUiState] = useState({
     supported: false,
     isIosSafariPrompt: false,
@@ -3700,8 +3773,7 @@ export default function MemberPortalPage({
     const currentStatus = getExerciseStatus(ex, dayKey, exIdx);
     const nextStatus = currentStatus === desiredStatus ? 'pendiente' : desiredStatus;
     if (nextStatus === 'hecho') {
-      unlockIosRestAudio(false);
-      const exRecommended = Number(ex?.rest_seconds ?? ex?.descansoSeg);
+      const exRecommended = Number(ex?.restSeconds ?? ex?.rest_seconds ?? ex?.descansoSeg);
       startRestTimer(
         Number.isFinite(exRecommended) && exRecommended > 0 ? exRecommended : restDurationSecs,
         'rest',
@@ -6421,7 +6493,14 @@ export default function MemberPortalPage({
           animation_url: ex.animation_url || '',
           series: Math.max(1, Math.min(10, Number(ex.series) || 4)),
           reps: String(ex.reps || '10–12 reps').trim() || '10–12 reps',
-          descansoSeg: Number(ex.descansoSeg) || 90,
+          restSeconds: Math.max(
+            15,
+            Math.min(300, Number(ex.restSeconds ?? ex.descansoSeg ?? ex.rest_seconds) || 90)
+          ),
+          descansoSeg: Math.max(
+            15,
+            Math.min(300, Number(ex.restSeconds ?? ex.descansoSeg ?? ex.rest_seconds) || 90)
+          ),
           ...(ex.supersetGroup ? { supersetGroup: String(ex.supersetGroup).trim() } : {}),
         }))
       );
@@ -6858,7 +6937,7 @@ export default function MemberPortalPage({
     await persistCustomTemplates(nextList);
   };
 
-  const startWorkoutSessionDirect = (target) => {
+  const startWorkoutSessionDirect = (target, initialExIdx = 0) => {
     if (!target) return;
     setOwnRoutineMode(false);
     setActiveCustomTemplateId(target.source === 'template' ? String(target.templateId || '') : '');
@@ -6870,7 +6949,8 @@ export default function MemberPortalPage({
       ...target,
       startedAt: Date.now(),
     });
-    setActiveExerciseIdx(0);
+    const maxIdx = Math.max(0, (Array.isArray(target.exercises) ? target.exercises.length : 1) - 1);
+    setActiveExerciseIdx(Math.max(0, Math.min(Number(initialExIdx) || 0, maxIdx)));
     setActiveSupersetPartIdx(0);
     setSessionStartedAt(Date.now());
     setActiveTab('rutinas');
@@ -6878,7 +6958,7 @@ export default function MemberPortalPage({
     setWorkoutViewState('active');
   };
 
-  const handleRequestStartWorkout = (target) => {
+  const handleRequestStartWorkout = (target, initialExIdx = 0) => {
     if (!target) return;
     if (activeWorkoutContext && activeWorkoutContext.key !== target.key) {
       setWorkoutConflictPrompt({ target });
@@ -6891,12 +6971,19 @@ export default function MemberPortalPage({
       if (activeWorkoutContext.dayKey) {
         setSelectedDayKey(activeWorkoutContext.dayKey);
       }
+      if (Number.isFinite(Number(initialExIdx)) && Number(initialExIdx) >= 0) {
+        const ctxLen = Array.isArray(activeWorkoutContext.exercises)
+          ? activeWorkoutContext.exercises.length
+          : 1;
+        setActiveExerciseIdx(Math.max(0, Math.min(Number(initialExIdx), Math.max(0, ctxLen - 1))));
+        setActiveSupersetPartIdx(0);
+      }
       setActiveTab('rutinas');
       setRoutineSubTab('entrenar');
       setWorkoutViewState('active');
       return;
     }
-    startWorkoutSessionDirect(target);
+    startWorkoutSessionDirect(target, initialExIdx);
   };
 
   const handleResumeActiveWorkout = () => {
@@ -7266,8 +7353,8 @@ export default function MemberPortalPage({
   );
   const routineBottomPadClass = isFocusWorkoutMode
     ? isRestBarVisible
-      ? 'pb-44'
-      : 'pb-36'
+      ? 'pb-40'
+      : 'pb-32'
     : isFloatingWorkoutBarVisible
     ? 'pb-48'
     : 'pb-32';
@@ -7276,6 +7363,10 @@ export default function MemberPortalPage({
     activeDayPlan?.dayKey && Array.isArray(swappedDayExercises[activeDayPlan.dayKey])
       ? swappedDayExercises[activeDayPlan.dayKey]
       : baseActiveExercises;
+  const safeFocusExerciseIdx =
+    activeExercises.length > 0
+      ? Math.max(0, Math.min(activeExerciseIdx, activeExercises.length - 1))
+      : 0;
   const doneCount = activeExercises.filter(
     (ex, idx) => getExerciseStatus(ex, activeDayPlan?.dayKey, idx) === 'hecho'
   ).length;
@@ -9407,7 +9498,6 @@ export default function MemberPortalPage({
       className="relative min-h-screen bg-[#050507] text-zinc-100 pb-32 overflow-x-clip"
     >
       <MobileOfflineBanner />
-      <audio ref={restAudioRef} playsInline preload="auto" className="hidden" />
       {/* Grano cinematográfico + Luz ambiental dinámica por Skin activa (V3.5) */}
       <div aria-hidden="true" className="bh-noise-overlay fixed inset-0 z-[1]" />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden z-0">
@@ -9417,7 +9507,9 @@ export default function MemberPortalPage({
       <div
         aria-hidden="true"
         style={{ height: 'env(safe-area-inset-top, 0px)' }}
-        className="fixed top-0 inset-x-0 z-50 pointer-events-none bg-[#050507]/85 backdrop-blur-2xl"
+        className={`fixed top-0 inset-x-0 z-50 pointer-events-none ${
+          isFocusWorkoutMode ? 'bg-[#09090b]' : 'bg-[#050507]/85 backdrop-blur-2xl'
+        }`}
       />
       {/* Compact Sticky Top Bar / Focus Mode Control Bar */}
       <input
@@ -9434,7 +9526,7 @@ export default function MemberPortalPage({
       {isFocusWorkoutMode ? (
         <header
           style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
-          className="sticky top-0 z-30 bg-[#050507]/85 backdrop-blur-2xl border-b border-white/[0.08] px-4 py-3"
+          className="sticky top-0 z-30 bg-[#09090b] border-b border-white/[0.08] px-4 py-3"
         >
           <div className="max-w-md mx-auto flex items-center justify-between gap-2">
             <button
@@ -9770,7 +9862,7 @@ export default function MemberPortalPage({
                 ).trim() || 'Tu entreno de hoy';
 
               return (
-                <div className="space-y-4">
+                <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
                   {/* Pill de Membresía Inteligente (centrada) */}
                   <div className="flex flex-col items-center gap-1.5 text-center">
                     <span
@@ -10200,7 +10292,7 @@ export default function MemberPortalPage({
                     </span>
                   </div>
 
-                  <div className="space-y-4">
+                  <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
                     {feedNotices.map((noticeItem, nIdx) => {
                       const coverUrl = noticeItem?.images?.[0] || '';
                       const extraCount = Math.max(0, (noticeItem?.images?.length || 0) - 1);
@@ -10284,8 +10376,8 @@ export default function MemberPortalPage({
 
         {/* ==================== TAB 2: RUTINAS (TU RUTINA DE HOY) ==================== */}
         {activeTab === 'rutinas' && (
-          <div className="space-y-4">
-            {/* Sub-tabs minimalistas V3.0: Entrenar | Plantillas | Rangos | Progreso */}
+          <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
+            {/* Sub-tabs minimalistas V3.0: Entrenar | Plantillas | Rangos | Progreso + Temporizador Pro */}
             {!isFocusWorkoutMode && (() => {
               const routineTabKey =
                 routineSubTab === 'plantillas'
@@ -10295,30 +10387,64 @@ export default function MemberPortalPage({
                   : routineSubTab === 'progreso'
                   ? 'progreso'
                   : 'entrenar';
+              const isProCountdownRunning = proTimerEndTs !== null && proTimerEndTs > proClockNowTs;
+              const isProStopwatchRunning = proStopwatchStartTs !== null;
+              const proBadgeText = isProCountdownRunning
+                ? formatCountdownMmSs(Math.ceil((proTimerEndTs - proClockNowTs) / 1000))
+                : isProStopwatchRunning
+                ? formatCountdownMmSs(
+                    Math.floor((proStopwatchAccumMs + Math.max(0, proClockNowTs - proStopwatchStartTs)) / 1000)
+                  )
+                : '';
               return (
-                <div className="bh-glass rounded-2xl p-1 grid grid-cols-4 gap-1">
-                  {[
-                    { id: 'entrenar', label: 'Entrenar' },
-                    { id: 'plantillas', label: 'Plantillas' },
-                    { id: 'rangos', label: 'Rangos' },
-                    { id: 'progreso', label: 'Progreso' },
-                  ].map((st) => {
-                    const active = routineTabKey === st.id;
-                    return (
-                      <button
-                        key={st.id}
-                        type="button"
-                        onClick={() => setRoutineSubTab(st.id)}
-                        className={`rounded-xl py-2 px-1 text-xs transition-all duration-200 bh-press cursor-pointer truncate ${
-                          active
-                            ? 'bh-cta-skin text-white font-bold shadow-md'
-                            : 'text-zinc-400 hover:text-white font-semibold'
-                        }`}
-                      >
-                        {st.label}
-                      </button>
-                    );
-                  })}
+                <div className="space-y-2">
+                  <div className="bh-glass rounded-2xl p-1 grid grid-cols-4 gap-1">
+                    {[
+                      { id: 'entrenar', label: 'Entrenar' },
+                      { id: 'plantillas', label: 'Plantillas' },
+                      { id: 'rangos', label: 'Rangos' },
+                      { id: 'progreso', label: 'Progreso' },
+                    ].map((st) => {
+                      const active = routineTabKey === st.id;
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setRoutineSubTab(st.id)}
+                          className={`rounded-xl py-2 px-1 text-xs transition-all duration-200 bh-press cursor-pointer truncate ${
+                            active
+                              ? 'bh-cta-skin text-white font-bold shadow-md'
+                              : 'text-zinc-400 hover:text-white font-semibold'
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openProTimerModal(false)}
+                    className="w-full bh-glass hover:border-white/25 rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2 bh-press cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="h-7 w-7 rounded-xl bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.45)] flex items-center justify-center shrink-0">
+                        <Timer className="h-3.5 w-3.5 text-[var(--bh-accent-bright)]" />
+                      </span>
+                      <div className="min-w-0 text-left">
+                        <div className="text-xs font-extrabold text-white leading-tight truncate">
+                          ⏱ Temporizador
+                        </div>
+                        <div className="text-[10px] text-zinc-400 truncate">
+                          Descanso y cronómetro libre para cualquier rutina
+                        </div>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-bold text-white bh-tabular">
+                      {proBadgeText ? `En vivo ${proBadgeText}` : 'Abrir →'}
+                    </span>
+                  </button>
                 </div>
               );
             })()}
@@ -10329,7 +10455,9 @@ export default function MemberPortalPage({
               routineSubTab !== 'progreso') && (
               <div
                 key="entrenar"
-                className={`space-y-4 ${routineBottomPadClass} animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
+                className={`${
+                  isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'
+                } ${routineBottomPadClass} animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
               >
                 {/* Tira limpia de 7 días Lun–Dom en grid-cols-7 */}
                 {!isFocusWorkoutMode && (
@@ -10429,7 +10557,7 @@ export default function MemberPortalPage({
                 {/* Pill compacto colapsable de Calentamiento inteligente (1 sola línea arriba del ejercicio 1) */}
                 {workoutViewState === 'active' &&
                   activeDayPlan?.includeWarmupStretch !== false &&
-                  (activeExerciseIdx === 0 || activeTimerState?.mode === 'warmup') && (() => {
+                  (safeFocusExerciseIdx === 0 || activeTimerState?.mode === 'warmup') && (() => {
                     const warmupRunning =
                       activeTimerState?.mode === 'warmup' && restTimerEndTs !== null;
                     const wDiffMs = warmupRunning ? restTimerEndTs - restNowTs : 0;
@@ -10652,7 +10780,7 @@ export default function MemberPortalPage({
                   </div>
                 )}
 
-                <div className="space-y-4">
+                <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
                   {personalMemberRoutines.length > 1 && !activeCustomTemplate && (
                     <div className="flex flex-wrap items-center justify-center gap-1.5 pb-1">
                       <span className="text-[11px] font-black uppercase tracking-wider text-amber-300 mr-1">
@@ -10802,7 +10930,7 @@ export default function MemberPortalPage({
                     const visiblePreviewExercises = activeExercises;
 
                     return (
-                      <div className="space-y-4">
+                      <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
                         {/* Tarjeta Hero del día V3.5 (.bh-glass rounded-[28px] p-5 space-y-4) */}
                         <section className="relative overflow-hidden bh-glass rounded-[28px] p-5 text-center space-y-4">
                           <div
@@ -11190,8 +11318,7 @@ export default function MemberPortalPage({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        handleRequestStartWorkout(currentStartTarget);
-                                        setActiveExerciseIdx(idx);
+                                        handleRequestStartWorkout(currentStartTarget, idx);
                                       }}
                                       className="min-w-0 flex-1 flex items-center gap-3 text-left bh-press cursor-pointer"
                                     >
@@ -11311,7 +11438,7 @@ export default function MemberPortalPage({
                           )}
                         </div>
                       ) : (() => {
-                        const safeIdx = Math.max(0, Math.min(activeExerciseIdx, activeExercises.length - 1));
+                        const safeIdx = safeFocusExerciseIdx;
                         const focusSupersetMeta = resolveSupersetSequenceMeta(activeExercises);
                         const activeSupersetInfo = focusSupersetMeta[safeIdx] || null;
                         const ex = activeExercises[safeIdx];
@@ -11331,6 +11458,25 @@ export default function MemberPortalPage({
                           ex?.equipment_type || ex?.machine?.zona || ex?.patronMovimiento,
                           exName
                         );
+                        const rawEquipStr = String(ex?.equipment_type || '').trim();
+                        const rawMachineStr = String(ex?.machine_name || '').trim();
+                        const hasSpecificEquip = Boolean(
+                          shortEquipment && !/^gimnasio$/i.test(shortEquipment)
+                        );
+                        const stageExerciseProp = {
+                          ...ex,
+                          equipment_type:
+                            /^gimnasio$/i.test(rawEquipStr) || (hasSpecificEquip && !rawEquipStr)
+                              ? hasSpecificEquip
+                                ? shortEquipment
+                                : ''
+                              : rawEquipStr,
+                          machine_name: /^gimnasio$/i.test(rawMachineStr)
+                            ? hasSpecificEquip
+                              ? shortEquipment
+                              : ''
+                            : rawMachineStr,
+                        };
                         const machineDetailLabel = String(
                           ex?.machine_name || ex?.machineName || ex?.machine?.equipoDetalle || ''
                         ).trim();
@@ -11379,7 +11525,9 @@ export default function MemberPortalPage({
                         const showCoachNote =
                           Boolean(rawNote) &&
                           !/^flujo [óo]ptimo|^complemento de volumen|^ejercicio base/i.test(rawNote);
-                        const restSeconds = Number(ex?.descansoSeg ?? ex?.rest_seconds);
+                        const restSeconds = Number(
+                          ex?.restSeconds ?? ex?.descansoSeg ?? ex?.rest_seconds
+                        );
                         const recommendedRestSecs =
                           Number.isFinite(restSeconds) && restSeconds > 0
                             ? restSeconds
@@ -11444,10 +11592,10 @@ export default function MemberPortalPage({
                         ];
 
                         return (
-                          <div className="space-y-3.5">
+                          <div className="space-y-3">
                             {/* B. Selector superior de ejercicios en pills numerados compactos */}
                             <div className="space-y-2">
-                              <div className="flex items-center justify-between px-1">
+                              <div className="w-full text-center px-1">
                                 <span className="text-xs sm:text-sm font-extrabold uppercase tracking-[0.12em] text-zinc-200 bh-tabular">
                                   EJERCICIOS DE HOY ({safeIdx + 1} de {activeExercises.length})
                                 </span>
@@ -11501,10 +11649,7 @@ export default function MemberPortalPage({
                                   })}
                                 </div>
                               ) : (
-                                <div
-                                  style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-                                  className="flex items-center gap-1.5 overflow-x-auto pb-1 px-0.5 [&::-webkit-scrollbar]:hidden"
-                                >
+                                <div className="flex items-center justify-center flex-wrap gap-2 px-0.5">
                                   {activeExercises.map((itemEx, cIdx) => {
                                     const cName = resolveExerciseDisplayName(itemEx) || `Ejercicio ${cIdx + 1}`;
                                     const cDone = getExerciseStatus(itemEx, activeDayPlan.dayKey, cIdx) === 'hecho';
@@ -11578,9 +11723,9 @@ export default function MemberPortalPage({
 
                             {/* C. Contenedor del ejercicio (.bh-glass rounded-[28px] p-4 space-y-4) */}
                             <div className="bh-glass rounded-[28px] p-4 space-y-4">
-                              <div className="rounded-2xl overflow-hidden">
+                              <div className="rounded-2xl overflow-hidden flex items-center justify-center">
                                 <ExerciseAnimationStage
-                                  exercise={ex}
+                                  exercise={stageExerciseProp}
                                   animationUrl={stageAnimationUrl}
                                   muscleGroup={canonicalMuscle}
                                   accentColor={portalTheme?.brandPrimary || '#38BDF8'}
@@ -11670,9 +11815,11 @@ export default function MemberPortalPage({
                                           : `Meta: ${totalSetsCount} ${seriesWord} × ${cleanedReps || '10'} repeticiones`;
                                       })()}
                                     </span>
-                                    <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-200">
-                                      {shortEquipment}
-                                    </span>
+                                    {shortEquipment && !/^gimnasio$/i.test(shortEquipment) && (
+                                      <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-200">
+                                        {shortEquipment}
+                                      </span>
+                                    )}
                                     {isDone && (
                                       <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-black text-emerald-200">
                                         ✓ Completado
@@ -11737,14 +11884,14 @@ export default function MemberPortalPage({
                               </div>
 
                               {/* D. Tabla de series de alto contraste (.bh-tabular) */}
-                              <div className={`space-y-2 pt-1 ${isRestBarVisible ? 'pb-44' : ''}`}>
-                                <div className="grid grid-cols-[40px_1fr_68px_10px_72px_42px] items-center gap-1 px-1.5 text-[11px] font-bold text-zinc-200 text-center leading-tight">
-                                  <span>Serie</span>
-                                  <span>Anterior</span>
-                                  <span>Peso (kg)</span>
-                                  <span />
-                                  <span>Repeticiones</span>
-                                  <span>Hecha</span>
+                              <div className={`space-y-2 pt-1 ${isRestBarVisible ? 'pb-40' : ''}`}>
+                                <div className="grid grid-cols-[40px_48px_minmax(0,1fr)_14px_minmax(0,1fr)_44px] items-center gap-1.5 px-1.5 text-[11px] font-bold text-zinc-200 text-center leading-tight">
+                                  <span className="text-center">Serie</span>
+                                  <span className="text-center">Anterior</span>
+                                  <span className="text-center">Peso (kg)</span>
+                                  <span aria-hidden="true" />
+                                  <span className="text-center">Repeticiones</span>
+                                  <span className="text-center">Hecha</span>
                                 </div>
 
                                 <div className="space-y-1.5">
@@ -11763,7 +11910,7 @@ export default function MemberPortalPage({
                                     return (
                                       <div
                                         key={row.id || `${rowStorageKey}-${rowIdx}`}
-                                        className={`grid grid-cols-[40px_1fr_68px_10px_72px_42px] items-center gap-1 rounded-2xl border px-1.5 py-1.5 transition-all duration-200 bh-tabular ${
+                                        className={`grid grid-cols-[40px_48px_minmax(0,1fr)_14px_minmax(0,1fr)_44px] items-center gap-1.5 rounded-2xl border px-1.5 py-1.5 transition-all duration-200 bh-tabular ${
                                           rowChecked
                                             ? 'bg-emerald-500/15 border-emerald-400/40'
                                             : isNextPendingRow
@@ -11790,7 +11937,7 @@ export default function MemberPortalPage({
                                             });
                                           }}
                                           title="Toca para alternar serie normal o Drop Set (D)"
-                                          className={`h-8 w-full rounded-xl font-mono text-xs font-black flex items-center justify-center border bh-press cursor-pointer bh-tabular ${
+                                          className={`h-8 w-full rounded-xl font-mono text-xs font-black flex items-center justify-center text-center border bh-press cursor-pointer bh-tabular ${
                                             row.isDropSet
                                               ? 'border-amber-400/60 bg-amber-500/20 text-amber-300'
                                               : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:border-white/30'
@@ -11824,12 +11971,12 @@ export default function MemberPortalPage({
                                               });
                                             }}
                                             title="Toca para autocompletar carga anterior"
-                                            className="text-center font-mono text-xs font-bold text-zinc-200 hover:text-white underline decoration-white/30 underline-offset-2 truncate bh-tabular cursor-pointer disabled:no-underline disabled:opacity-60"
+                                            className="w-full text-center font-mono text-xs font-bold text-zinc-200 hover:text-white underline decoration-white/30 underline-offset-2 truncate bh-tabular cursor-pointer disabled:no-underline disabled:opacity-60"
                                           >
                                             {prevLabel}
                                           </button>
                                         ) : (
-                                          <div className="text-center font-mono text-xs font-bold text-zinc-400 truncate bh-tabular">
+                                          <div className="w-full text-center font-mono text-xs font-bold text-zinc-400 truncate bh-tabular">
                                             —
                                           </div>
                                         )}
@@ -11857,10 +12004,10 @@ export default function MemberPortalPage({
                                               };
                                             });
                                           }}
-                                          className="w-full min-w-0 rounded-xl bg-black/50 border border-white/20 focus:border-[var(--bh-accent)] focus:outline-none px-1.5 py-2 text-center font-mono text-base font-bold text-white placeholder:text-zinc-400 disabled:opacity-45 bh-tabular"
+                                          className="w-full min-w-0 rounded-xl bg-black/50 border border-white/20 focus:border-[var(--bh-accent)] focus:outline-none px-1 py-2 text-center font-mono text-base font-bold text-white placeholder:text-center placeholder:text-zinc-400 disabled:opacity-45 bh-tabular"
                                         />
 
-                                        <span className="text-center text-sm font-bold text-zinc-300">
+                                        <span className="w-full text-center text-sm font-bold text-zinc-300">
                                           ×
                                         </span>
 
@@ -11887,7 +12034,7 @@ export default function MemberPortalPage({
                                               };
                                             });
                                           }}
-                                          className="w-full min-w-0 rounded-xl bg-black/50 border border-white/20 focus:border-[var(--bh-accent)] focus:outline-none px-1.5 py-2 text-center font-mono text-base font-bold text-white placeholder:text-zinc-400 disabled:opacity-45 bh-tabular"
+                                          className="w-full min-w-0 rounded-xl bg-black/50 border border-white/20 focus:border-[var(--bh-accent)] focus:outline-none px-1 py-2 text-center font-mono text-base font-bold text-white placeholder:text-center placeholder:text-zinc-400 disabled:opacity-45 bh-tabular"
                                         />
 
                                         <button
@@ -12608,17 +12755,73 @@ export default function MemberPortalPage({
                 dom: 'D',
               };
 
-              const seenTemplateNames = new Set();
-              const deduplicatedWeekOptions = [];
-              [
-                ...customTemplates.map((t) => ({ ...t, _source: 'custom' })),
-                ...readyGymTemplates.map((t) => ({ ...t, _source: 'gym' })),
-              ].forEach((tpl) => {
-                const normKey = normalizeText(tpl?.name || '');
-                if (!normKey || seenTemplateNames.has(normKey)) return;
-                seenTemplateNames.add(normKey);
-                deduplicatedWeekOptions.push(tpl);
+              const seenCustomKeys = new Set();
+              const deduplicatedCustomWeekOptions = [];
+              customTemplates.forEach((tpl) => {
+                const idKey = String(tpl?.id || '').trim();
+                const nameKey = normalizeText(tpl?.name || '');
+                if (!nameKey || seenCustomKeys.has(`n:${nameKey}`) || (idKey && seenCustomKeys.has(`i:${idKey}`))) {
+                  return;
+                }
+                seenCustomKeys.add(`n:${nameKey}`);
+                if (idKey) seenCustomKeys.add(`i:${idKey}`);
+                deduplicatedCustomWeekOptions.push(tpl);
               });
+
+              const deduplicatedGymWeekOptions = [];
+              readyGymTemplates.forEach((tpl) => {
+                const idKey = String(tpl?.id || '').trim();
+                const nameKey = normalizeText(tpl?.name || '');
+                if (!nameKey || seenCustomKeys.has(`n:${nameKey}`) || (idKey && seenCustomKeys.has(`i:${idKey}`))) {
+                  return;
+                }
+                seenCustomKeys.add(`n:${nameKey}`);
+                if (idKey) seenCustomKeys.add(`i:${idKey}`);
+                deduplicatedGymWeekOptions.push(tpl);
+              });
+
+              const renderWeekOptionRow = (tpl, badgeText) => {
+                const isSel = String(summaryAssignedId) === String(tpl.id);
+                const exCount = Array.isArray(tpl.exercises) ? tpl.exercises.length : 0;
+                return (
+                  <button
+                    key={`wpick-${tpl.id}`}
+                    type="button"
+                    onClick={() => {
+                      selectWeekOption(tpl.id);
+                      setShowWeekTemplatePicker(false);
+                    }}
+                    className={`w-full rounded-2xl border px-3.5 py-3 text-left transition active:scale-[0.99] cursor-pointer flex items-center justify-between gap-3 ${
+                      isSel
+                        ? 'border-white bg-white text-zinc-950 shadow-[0_0_20px_rgba(255,255,255,0.2)]'
+                        : 'border-white/10 bg-[#101016] text-white hover:border-white/25 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-sm font-black leading-snug whitespace-normal break-words">
+                        {tpl.name}
+                      </div>
+                      <div
+                        className={`text-[11px] font-semibold bh-tabular ${
+                          isSel ? 'text-zinc-700' : 'text-zinc-400'
+                        }`}
+                      >
+                        {exCount} {exCount === 1 ? 'ejercicio' : 'ejercicios'}
+                        {badgeText ? ` · ${badgeText}` : ''}
+                      </div>
+                    </div>
+                    <div
+                      className={`h-6 w-6 rounded-full flex items-center justify-center shrink-0 border ${
+                        isSel
+                          ? 'border-zinc-950 bg-zinc-950 text-white'
+                          : 'border-white/15 bg-white/[0.04] text-transparent'
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5 stroke-[2.75]" />
+                    </div>
+                  </button>
+                );
+              };
 
               const weekPickerModalNode = showWeekTemplatePicker ? (
                 <div
@@ -12626,11 +12829,11 @@ export default function MemberPortalPage({
                   aria-modal="true"
                   aria-label={`Elegir rutina para ${summaryDayMeta.label}`}
                   onClick={() => setShowWeekTemplatePicker(false)}
-                  className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm"
+                  className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm"
                 >
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-md max-h-[82dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/15 bg-[#07070A] text-white shadow-2xl overflow-hidden animate-bh-pop"
+                    className="w-full max-w-md max-h-[82vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/15 bg-[#07070A] text-white shadow-2xl animate-bh-pop"
                   >
                     <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
                       <div>
@@ -12649,55 +12852,51 @@ export default function MemberPortalPage({
                       </button>
                     </div>
 
-                    <div className="p-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] overflow-y-auto grid grid-cols-2 gap-2">
-                      {deduplicatedWeekOptions.map((tpl) => {
-                        const isSel = String(summaryAssignedId) === String(tpl.id);
-                        const exCount = Array.isArray(tpl.exercises) ? tpl.exercises.length : 0;
-                        return (
-                          <button
-                            key={`wpick-${tpl.id}`}
-                            type="button"
-                            onClick={() => {
-                              selectWeekOption(tpl.id);
-                              setShowWeekTemplatePicker(false);
-                            }}
-                            className={`rounded-2xl border p-3 text-left transition active:scale-95 cursor-pointer flex flex-col justify-between gap-1.5 ${
-                              isSel
-                                ? 'border-white bg-white text-zinc-950 shadow-[0_0_20px_rgba(255,255,255,0.2)]'
-                                : 'border-white/10 bg-[#101016] text-white hover:border-white/25 hover:bg-white/[0.06]'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-1">
-                              <span className="text-xs font-black leading-snug line-clamp-2">
-                                {tpl.name}
-                              </span>
-                              {isSel && <Check className="h-3.5 w-3.5 shrink-0 mt-0.5" />}
-                            </div>
-                            <div
-                              className={`text-[10px] font-semibold ${
-                                isSel ? 'text-zinc-700' : 'text-zinc-400'
-                              }`}
-                            >
-                              {exCount} {exCount === 1 ? 'ejercicio' : 'ejercicios'}
-                            </div>
-                          </button>
-                        );
-                      })}
+                    <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+                      {deduplicatedCustomWeekOptions.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="px-1 text-[10px] font-black uppercase tracking-[0.14em] text-zinc-400">
+                            MIS RUTINAS
+                          </div>
+                          <div className="flex flex-col gap-2">
+                            {deduplicatedCustomWeekOptions.map((tpl) =>
+                              renderWeekOptionRow(tpl, 'Mi rutina')
+                            )}
+                          </div>
+                        </div>
+                      )}
 
+                      {deduplicatedGymWeekOptions.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="px-1 text-[10px] font-black uppercase tracking-[0.14em] text-zinc-400">
+                            PLANTILLAS DEL GYM
+                          </div>
+                          <div className="flex flex-col gap-2">
+                            {deduplicatedGymWeekOptions.map((tpl) =>
+                              renderWeekOptionRow(tpl, 'Gym')
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="shrink-0 border-t border-white/10 bg-[#07070A] px-4 pt-3 pb-[max(env(safe-area-inset-bottom),1rem)]">
                       <button
                         type="button"
                         onClick={() => {
                           selectWeekOption('rest');
                           setShowWeekTemplatePicker(false);
                         }}
-                        className={`col-span-2 rounded-2xl border p-3 text-left transition active:scale-95 cursor-pointer flex items-center justify-between gap-2 ${
+                        className={`w-full rounded-2xl border px-3.5 py-3 text-left transition active:scale-[0.99] cursor-pointer flex items-center justify-between gap-2 ${
                           !summaryAssignedId || summaryAssignedId === 'rest'
                             ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
                             : 'border-white/10 bg-[#101016] text-zinc-300 hover:border-white/25'
                         }`}
                       >
-                        <span className="text-xs font-black">🛡 Descanso</span>
-                        <span className="text-[10px] text-zinc-400">Recuperación</span>
+                        <span className="text-xs font-black">🛡 Descanso · Recuperación</span>
+                        {(!summaryAssignedId || summaryAssignedId === 'rest') && (
+                          <Check className="h-4 w-4 shrink-0 text-amber-300" />
+                        )}
                       </button>
                     </div>
                   </div>
@@ -13297,7 +13496,7 @@ export default function MemberPortalPage({
                       </div>
 
                       {explorarCatalogMode === 'planes' ? (
-                        <div className="space-y-4">
+                        <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
                           {filteredWeeklyPlans.length === 0 ? (
                             <div className="bh-glass rounded-[24px] p-6 text-center space-y-2.5">
                               <div className="text-sm font-black text-white">
@@ -16900,7 +17099,7 @@ export default function MemberPortalPage({
                   .slice(0, 12);
 
                 return (
-                  <div className="space-y-4">
+                  <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
@@ -17378,8 +17577,47 @@ export default function MemberPortalPage({
           <div
             role="status"
             style={{ bottom: restBarBottom }}
-            className="fixed left-4 right-4 max-w-md mx-auto z-40 animate-bh-pop"
+            className="fixed left-4 right-4 max-w-md mx-auto z-40 animate-bh-pop space-y-2"
           >
+            {restBarPresetMenuOpen && (
+              <div className="bh-glass rounded-2xl p-2.5 shadow-2xl space-y-2 animate-bh-pop border border-white/15 bg-[#0B0B10]/95 backdrop-blur-xl">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                    Cambiar descanso rápido
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openProTimerModal(true)}
+                    className="rounded-full border border-[rgba(var(--bh-accent-rgb),0.45)] bg-[rgba(var(--bh-accent-rgb),0.18)] px-2.5 py-0.5 text-[10px] font-black text-white hover:opacity-90 bh-press cursor-pointer"
+                  >
+                    ⏱ Temporizador Pro ↗
+                  </button>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[45, 60, 90, 120, 180].map((secOpt) => {
+                    const isActiveDur = totalSecs === secOpt;
+                    return (
+                      <button
+                        key={`rbar-preset-${secOpt}`}
+                        type="button"
+                        onClick={() => {
+                          handleSelectRestDuration(secOpt);
+                          setRestBarPresetMenuOpen(false);
+                        }}
+                        className={`rounded-xl border py-1.5 text-[11px] font-black bh-tabular bh-press cursor-pointer ${
+                          isActiveDur
+                            ? 'border-white bg-white text-black'
+                            : 'border-white/12 bg-white/[0.05] text-zinc-200 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        {secOpt}s
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div
               className={`rounded-2xl px-3 py-2 shadow-2xl space-y-1.5 ${
                 isOvertime
@@ -17397,8 +17635,13 @@ export default function MemberPortalPage({
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRestBarPresetMenuOpen((prev) => !prev)}
+                  title="Toca para ajustar duración o abrir Temporizador Pro"
+                  className="flex items-center gap-2 min-w-0 rounded-xl px-1.5 py-0.5 hover:bg-white/[0.07] bh-press cursor-pointer"
+                >
                   <Timer
                     className={`h-3.5 w-3.5 shrink-0 ${
                       isOvertime
@@ -17406,17 +17649,17 @@ export default function MemberPortalPage({
                         : 'text-[var(--bh-accent-bright)] animate-pulse'
                     }`}
                   />
-                  <div className="min-w-0 flex items-baseline gap-2">
+                  <div className="min-w-0 flex items-baseline gap-1.5">
                     <div className="bh-kicker text-[9px] text-zinc-400">
                       {isOvertime ? 'LISTO' : 'DESCANSO'}
                     </div>
-                    <span className="font-mono text-lg font-black text-white bh-tabular leading-none">
+                    <span className="font-mono text-lg font-black text-white bh-tabular leading-none underline decoration-white/25 underline-offset-4">
                       {isOvertime ? `+${mm}:${ss}` : `${mm}:${ss}`}
                     </span>
                   </div>
-                </div>
+                </button>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={toggleRestSoundMuted}
@@ -17431,15 +17674,22 @@ export default function MemberPortalPage({
                   </button>
                   <button
                     type="button"
+                    onClick={() => extendRestTimer(-15)}
+                    className="rounded-full border border-white/15 bg-white/[0.08] hover:bg-white/[0.16] px-2 py-1 text-[11px] font-black text-white bh-press bh-tabular cursor-pointer"
+                  >
+                    -15s
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => extendRestTimer(15)}
-                    className="rounded-full border border-white/15 bg-white/[0.08] hover:bg-white/[0.16] px-2.5 py-1 text-[11px] font-black text-white bh-press bh-tabular cursor-pointer"
+                    className="rounded-full border border-white/15 bg-white/[0.08] hover:bg-white/[0.16] px-2 py-1 text-[11px] font-black text-white bh-press bh-tabular cursor-pointer"
                   >
                     +15s
                   </button>
                   <button
                     type="button"
                     onClick={stopRestTimer}
-                    className="bh-cta-skin bh-press rounded-full px-3 py-1 text-[11px] font-black text-white cursor-pointer"
+                    className="bh-cta-skin bh-press rounded-full px-2.5 py-1 text-[11px] font-black text-white cursor-pointer"
                   >
                     {isOvertime ? 'Listo' : 'Saltar'}
                   </button>
@@ -17448,6 +17698,335 @@ export default function MemberPortalPage({
             </div>
           </div>
         );
+      })()}
+
+      {/* Modal Pantalla Completa: Temporizador Pro Independiente */}
+      {proTimerOpen && (() => {
+        const isTimerMode = proTimerMode === 'timer';
+        const isRunning = isTimerMode ? proTimerEndTs !== null : proStopwatchStartTs !== null;
+        const remainingMs = isTimerMode
+          ? proTimerEndTs !== null
+            ? Math.max(0, proTimerEndTs - proClockNowTs)
+            : proTimerPausedMs
+          : 0;
+        const stopwatchMs = !isTimerMode
+          ? proStopwatchAccumMs +
+            (proStopwatchStartTs !== null ? Math.max(0, proClockNowTs - proStopwatchStartTs) : 0)
+          : 0;
+
+        const displaySecs = isTimerMode
+          ? proTimerEndTs !== null
+            ? Math.ceil(remainingMs / 1000)
+            : Math.ceil(proTimerPausedMs / 1000)
+          : Math.floor(stopwatchMs / 1000);
+        const displayClock = formatCountdownMmSs(displaySecs);
+
+        const totalTargetMs = Math.max(15000, proTimerTotalSecs * 1000);
+        const progressRatio = isTimerMode
+          ? proTimerDoneAlert
+            ? 1
+            : Math.max(0, Math.min(1, remainingMs / totalTargetMs))
+          : ((stopwatchMs % 60000) / 60000);
+
+        const svgSize = 250;
+        const strokeWidth = 10;
+        const radius = (svgSize - strokeWidth * 2) / 2;
+        const circumference = 2 * Math.PI * radius;
+        const dashOffset = circumference * (1 - progressRatio);
+
+        const statusLabel = isTimerMode
+          ? proTimerDoneAlert
+            ? '¡Tiempo listo!'
+            : isRunning
+            ? 'Corriendo'
+            : 'En pausa'
+          : isRunning
+          ? 'Corriendo'
+          : stopwatchMs > 0
+          ? 'En pausa'
+          : 'Listo';
+
+        const proTimerModalNode = (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Temporizador Pro"
+            className="fixed inset-0 z-[120] bg-[#09090b]/98 backdrop-blur-2xl flex flex-col text-white animate-bh-pop"
+            style={{
+              paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
+              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',
+            }}
+          >
+            <div className="max-w-md w-full mx-auto flex-1 flex flex-col justify-between px-5 py-3 overflow-y-auto">
+              {/* Top header + Switch Temporizador / Cronómetro */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="h-8 w-8 rounded-xl bg-[rgba(var(--bh-accent-rgb),0.2)] border border-[rgba(var(--bh-accent-rgb),0.45)] flex items-center justify-center">
+                      <Timer className="h-4 w-4 text-[var(--bh-accent-bright)]" />
+                    </span>
+                    <span className="text-base font-black tracking-tight text-white">
+                      Temporizador Pro
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleRestSoundMuted}
+                      aria-label={restSoundMuted ? 'Activar sonido' : 'Silenciar sonido'}
+                      className={`h-9 px-3 rounded-full border inline-flex items-center gap-1.5 text-xs font-bold bh-press cursor-pointer ${
+                        restSoundMuted
+                          ? 'border-white/15 bg-white/[0.05] text-zinc-400'
+                          : 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                      }`}
+                    >
+                      {restSoundMuted ? (
+                        <>
+                          <VolumeX className="h-3.5 w-3.5" />
+                          <span>Silencio</span>
+                        </>
+                      ) : (
+                        <>
+                          <Volume2 className="h-3.5 w-3.5" />
+                          <span>Sonido</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProTimerOpen(false)}
+                      aria-label="Cerrar Temporizador Pro"
+                      className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] flex items-center justify-center text-zinc-200 bh-press cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bh-glass rounded-2xl p-1 grid grid-cols-2 gap-1">
+                  {[
+                    { id: 'timer', label: 'Temporizador' },
+                    { id: 'stopwatch', label: 'Cronómetro' },
+                  ].map((mOpt) => {
+                    const active = proTimerMode === mOpt.id;
+                    return (
+                      <button
+                        key={mOpt.id}
+                        type="button"
+                        onClick={() => {
+                          setProTimerMode(mOpt.id);
+                          setProTimerCustomEditOpen(false);
+                        }}
+                        className={`rounded-xl py-2.5 text-xs font-black transition bh-press cursor-pointer ${
+                          active ? 'bh-cta-skin text-white shadow-md' : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {mOpt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Centro: Anillo SVG animado + Lectura gigante */}
+              <div className="py-4 flex flex-col items-center justify-center space-y-4">
+                {isTimerMode && proTimerDoneAlert && (
+                  <div
+                    role="status"
+                    className="rounded-full border border-emerald-400/60 bg-emerald-500/20 px-4 py-1.5 text-xs font-black uppercase tracking-wider text-emerald-200 shadow-[0_0_24px_rgba(16,185,129,0.35)] animate-bounce"
+                  >
+                    ¡Descanso terminado!
+                  </div>
+                )}
+
+                <div className="relative flex items-center justify-center w-[250px] h-[250px]">
+                  {isRunning && (
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-4 rounded-full blur-2xl opacity-35 animate-pulse pointer-events-none"
+                      style={{ background: 'var(--bh-accent)' }}
+                    />
+                  )}
+                  <svg
+                    width={svgSize}
+                    height={svgSize}
+                    viewBox={`0 0 ${svgSize} ${svgSize}`}
+                    className="-rotate-90 relative z-10"
+                  >
+                    <circle
+                      cx={svgSize / 2}
+                      cy={svgSize / 2}
+                      r={radius}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.08)"
+                      strokeWidth={strokeWidth}
+                    />
+                    <circle
+                      cx={svgSize / 2}
+                      cy={svgSize / 2}
+                      r={radius}
+                      fill="none"
+                      stroke={proTimerDoneAlert ? '#10B981' : 'var(--bh-accent)'}
+                      strokeWidth={strokeWidth}
+                      strokeLinecap="round"
+                      strokeDasharray={circumference}
+                      strokeDashoffset={dashOffset}
+                      className="transition-[stroke-dashoffset] duration-300 ease-linear"
+                    />
+                  </svg>
+
+                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-4">
+                    {isTimerMode && !isRunning && proTimerCustomEditOpen ? (
+                      <form
+                        onSubmit={handleProTimerApplyManualEdit}
+                        className="flex flex-col items-center gap-2"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={0}
+                            max={60}
+                            value={proTimerEditMin}
+                            onChange={(e) => setProTimerEditMin(e.target.value)}
+                            aria-label="Minutos"
+                            className="w-16 rounded-xl border border-white/25 bg-black/70 py-1.5 text-center font-mono text-2xl font-black text-white bh-tabular focus:outline-none focus:border-[var(--bh-accent)]"
+                          />
+                          <span className="text-2xl font-black text-zinc-400">:</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={59}
+                            value={proTimerEditSec}
+                            onChange={(e) => setProTimerEditSec(e.target.value)}
+                            aria-label="Segundos"
+                            className="w-16 rounded-xl border border-white/25 bg-black/70 py-1.5 text-center font-mono text-2xl font-black text-white bh-tabular focus:outline-none focus:border-[var(--bh-accent)]"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          className="rounded-full bg-white text-black px-3.5 py-1 text-[11px] font-black cursor-pointer"
+                        >
+                          Aplicar
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!isTimerMode || isRunning}
+                        onClick={() => {
+                          if (!isTimerMode || isRunning) return;
+                          const curSecs = Math.max(15, Math.ceil(proTimerPausedMs / 1000) || proTimerTotalSecs);
+                          setProTimerEditMin(String(Math.floor(curSecs / 60)));
+                          setProTimerEditSec(String(curSecs % 60).padStart(2, '0'));
+                          setProTimerCustomEditOpen(true);
+                        }}
+                        className={`flex flex-col items-center ${
+                          isTimerMode && !isRunning ? 'cursor-pointer group' : 'cursor-default'
+                        }`}
+                      >
+                        <span className="tabular-nums text-6xl font-black tracking-tight text-white leading-none">
+                          {displayClock}
+                        </span>
+                        <span
+                          className={`mt-2 text-xs font-extrabold uppercase tracking-widest ${
+                            proTimerDoneAlert
+                              ? 'text-emerald-300'
+                              : isRunning
+                              ? 'text-[var(--bh-accent-bright)]'
+                              : 'text-zinc-400'
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
+                        {isTimerMode && !isRunning && (
+                          <span className="mt-1 text-[10px] font-medium text-zinc-500 group-hover:text-zinc-300">
+                            Toca para editar tiempo
+                          </span>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Chips rápidos + -15s / +15s en modo Temporizador */}
+                {isTimerMode && (
+                  <div className="w-full space-y-2.5">
+                    <div className="grid grid-cols-6 gap-1.5">
+                      {[30, 45, 60, 90, 120, 180].map((secPreset) => {
+                        const isSel = proTimerTotalSecs === secPreset;
+                        return (
+                          <button
+                            key={`pro-chip-${secPreset}`}
+                            type="button"
+                            onClick={() => handleProTimerSetDuration(secPreset)}
+                            className={`rounded-xl border py-2 text-xs font-black bh-tabular bh-press cursor-pointer ${
+                              isSel
+                                ? 'border-white bg-white text-black'
+                                : 'bh-glass text-zinc-200 hover:text-white'
+                            }`}
+                          >
+                            {formatCountdownMmSs(secPreset)}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleProTimerAdjustSecs(-15)}
+                        className="bh-glass bh-press rounded-2xl py-2.5 text-sm font-black text-white bh-tabular cursor-pointer"
+                      >
+                        − 15 seg
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleProTimerAdjustSecs(15)}
+                        className="bh-glass bh-press rounded-2xl py-2.5 text-sm font-black text-white bh-tabular cursor-pointer"
+                      >
+                        + 15 seg
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Controles grandes abajo */}
+              <div className="grid grid-cols-[1fr_auto] gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={handleProTimerStartPause}
+                  className="bh-cta-skin bh-press rounded-2xl py-4 px-5 text-base font-black text-white inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {isRunning ? (
+                    <>
+                      <Pause className="h-5 w-5 fill-white shrink-0" />
+                      <span>Pausar</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-5 w-5 fill-white shrink-0" />
+                      <span>Iniciar</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleProTimerReset}
+                  className="bh-glass bh-press rounded-2xl px-5 py-4 text-sm font-black text-zinc-200 hover:text-white inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RotateCcw className="h-4 w-4 shrink-0" />
+                  <span>Reiniciar</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+
+        return typeof document !== 'undefined'
+          ? createPortal(proTimerModalNode, document.body)
+          : proTimerModalNode;
       })()}
 
       {/* Floating Liquid Glass Bottom Dock V3.0 (oculto automáticamente en Modo Enfoque) */}
@@ -19555,17 +20134,42 @@ export default function MemberPortalPage({
           setTodaySwapModalOpen(false);
         };
 
+        const seenSwapCustom = new Set();
+        const swapCustomList = [];
+        customTemplates.forEach((tpl) => {
+          const idKey = String(tpl?.id || '').trim();
+          const nameKey = normalizeText(tpl?.name || '');
+          if (!nameKey || seenSwapCustom.has(`n:${nameKey}`) || (idKey && seenSwapCustom.has(`i:${idKey}`))) {
+            return;
+          }
+          seenSwapCustom.add(`n:${nameKey}`);
+          if (idKey) seenSwapCustom.add(`i:${idKey}`);
+          swapCustomList.push(tpl);
+        });
+
+        const swapGymList = [];
+        readyGymTemplates.forEach((tpl) => {
+          const idKey = String(tpl?.id || '').trim();
+          const nameKey = normalizeText(tpl?.name || '');
+          if (!nameKey || seenSwapCustom.has(`n:${nameKey}`) || (idKey && seenSwapCustom.has(`i:${idKey}`))) {
+            return;
+          }
+          seenSwapCustom.add(`n:${nameKey}`);
+          if (idKey) seenSwapCustom.add(`i:${idKey}`);
+          swapGymList.push(tpl);
+        });
+
         const swapModalNode = (
           <div
             role="dialog"
             aria-modal="true"
             aria-label="Cambiar entreno de hoy"
             onClick={() => setTodaySwapModalOpen(false)}
-            className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm"
+            className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/10 bg-[#0B0B0F] text-white shadow-2xl overflow-hidden animate-bh-pop"
+              className="w-full max-w-md max-h-[82vh] flex flex-col rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/10 bg-[#0B0B0F] text-white shadow-2xl overflow-hidden animate-bh-pop"
             >
               <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
                 <div>
@@ -19584,7 +20188,7 @@ export default function MemberPortalPage({
                 </button>
               </div>
 
-              <div className="p-4 pb-[max(env(safe-area-inset-bottom),1rem)] space-y-4 overflow-y-auto flex-1">
+              <div className="px-4 pt-3 pb-2 space-y-2.5 shrink-0 border-b border-white/[0.06]">
                 {todayOverrideWorkout && (
                   <button
                     type="button"
@@ -19598,80 +20202,126 @@ export default function MemberPortalPage({
                   </button>
                 )}
 
-                {/* Sección 1: Otros días de tu semana */}
-                <div className="space-y-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 px-1">
-                    Otros días de tu semana
-                  </div>
-                  {weekDayOptions.length === 0 ? (
-                    <p className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-3 py-2.5 text-xs text-zinc-400">
-                      Sin otros días con ejercicios asignados esta semana.
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {weekDayOptions.map((dOpt) => (
-                        <button
-                          key={`swap-day-${dOpt.key}`}
-                          type="button"
-                          onClick={() => selectDayForToday(dOpt)}
-                          className="w-full rounded-2xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition active:scale-[0.99] cursor-pointer"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-black text-white truncate">
-                              {dOpt.dayLabel}: {dOpt.focusLabel}
-                            </div>
-                            <div className="text-[10px] font-mono text-zinc-400">
-                              {dOpt.exercises.length}{' '}
-                              {dOpt.exercises.length === 1 ? 'ejercicio' : 'ejercicios'}
-                            </div>
-                          </div>
-                          <ArrowRight className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                <div className="bh-glass rounded-2xl p-1 grid grid-cols-2 gap-1">
+                  {[
+                    { id: 'week', label: 'Días de mi semana' },
+                    { id: 'templates', label: 'Mis plantillas' },
+                  ].map((tabOpt) => {
+                    const active = todaySwapTab === tabOpt.id;
+                    return (
+                      <button
+                        key={tabOpt.id}
+                        type="button"
+                        onClick={() => setTodaySwapTab(tabOpt.id)}
+                        className={`rounded-xl py-2 px-2 text-xs font-black transition bh-press cursor-pointer ${
+                          active
+                            ? 'bg-white text-zinc-950 shadow-sm'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {tabOpt.label}
+                      </button>
+                    );
+                  })}
                 </div>
+              </div>
 
-                {/* Sección 2: Tus plantillas y las plantillas listas del gym */}
-                <div className="space-y-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 px-1">
-                    Tus plantillas y plantillas del gym
+              <div className="p-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] space-y-4 overflow-y-auto flex-1 min-h-0">
+                {todaySwapTab === 'week' ? (
+                  <div className="space-y-2">
+                    {weekDayOptions.length === 0 ? (
+                      <p className="rounded-2xl border border-white/[0.07] bg-white/[0.02] px-3 py-3 text-xs text-zinc-400 text-center">
+                        Sin otros días con ejercicios asignados esta semana.
+                      </p>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {weekDayOptions.map((dOpt) => (
+                          <button
+                            key={`swap-day-${dOpt.key}`}
+                            type="button"
+                            onClick={() => selectDayForToday(dOpt)}
+                            className="w-full rounded-2xl border border-white/10 bg-[#101016] hover:border-white/25 hover:bg-white/[0.06] px-3.5 py-3 flex items-center justify-between gap-3 text-left transition active:scale-[0.99] cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-sm font-black text-white leading-snug whitespace-normal break-words">
+                                {dOpt.dayLabel} · {dOpt.focusLabel}
+                              </div>
+                              <div className="text-[11px] font-semibold text-zinc-400 bh-tabular">
+                                {dOpt.exercises.length}{' '}
+                                {dOpt.exercises.length === 1 ? 'ejercicio' : 'ejercicios'}
+                              </div>
+                            </div>
+                            <ArrowRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="space-y-1.5">
-                    {customTemplates.map((tpl) => (
-                      <button
-                        key={`swap-custom-${tpl.id}`}
-                        type="button"
-                        onClick={() => selectTemplateForToday(tpl)}
-                        className="w-full rounded-2xl border border-[#EF4444]/30 bg-[#EF4444]/[0.07] hover:bg-[#EF4444]/15 px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition active:scale-[0.99] cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-black text-white truncate">{tpl.name}</div>
-                          <div className="text-[10px] font-mono text-red-200/80">
-                            Mi plantilla · {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
-                          </div>
+                ) : (
+                  <div className="space-y-4">
+                    {swapCustomList.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="px-1 text-[10px] font-black uppercase tracking-[0.14em] text-zinc-400">
+                          MIS RUTINAS
                         </div>
-                        <ArrowRight className="h-3.5 w-3.5 text-red-300 shrink-0" />
-                      </button>
-                    ))}
-                    {readyGymTemplates.map((tpl) => (
-                      <button
-                        key={`swap-ready-${tpl.id}`}
-                        type="button"
-                        onClick={() => selectTemplateForToday(tpl)}
-                        className="w-full rounded-2xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition active:scale-[0.99] cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-black text-white truncate">{tpl.name}</div>
-                          <div className="text-[10px] font-mono text-zinc-400">
-                            Gym · {Array.isArray(tpl.exercises) ? tpl.exercises.length : 0} ej.
-                          </div>
+                        <div className="flex flex-col gap-2">
+                          {swapCustomList.map((tpl) => {
+                            const exCount = Array.isArray(tpl.exercises) ? tpl.exercises.length : 0;
+                            return (
+                              <button
+                                key={`swap-custom-${tpl.id}`}
+                                type="button"
+                                onClick={() => selectTemplateForToday(tpl)}
+                                className="w-full rounded-2xl border border-[#EF4444]/30 bg-[#EF4444]/[0.07] hover:bg-[#EF4444]/15 px-3.5 py-3 flex items-center justify-between gap-3 text-left transition active:scale-[0.99] cursor-pointer"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-sm font-black text-white leading-snug whitespace-normal break-words">
+                                    {tpl.name}
+                                  </div>
+                                  <div className="text-[11px] font-semibold text-red-200/80 bh-tabular">
+                                    {exCount} {exCount === 1 ? 'ejercicio' : 'ejercicios'} · Mi rutina
+                                  </div>
+                                </div>
+                                <ArrowRight className="h-4 w-4 text-red-300 shrink-0" />
+                              </button>
+                            );
+                          })}
                         </div>
-                        <ArrowRight className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
-                      </button>
-                    ))}
+                      </div>
+                    )}
+
+                    {swapGymList.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="px-1 text-[10px] font-black uppercase tracking-[0.14em] text-zinc-400">
+                          PLANTILLAS DEL GYM
+                        </div>
+                        <div className="flex flex-col gap-2">
+                          {swapGymList.map((tpl) => {
+                            const exCount = Array.isArray(tpl.exercises) ? tpl.exercises.length : 0;
+                            return (
+                              <button
+                                key={`swap-ready-${tpl.id}`}
+                                type="button"
+                                onClick={() => selectTemplateForToday(tpl)}
+                                className="w-full rounded-2xl border border-white/10 bg-[#101016] hover:border-white/25 hover:bg-white/[0.06] px-3.5 py-3 flex items-center justify-between gap-3 text-left transition active:scale-[0.99] cursor-pointer"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="text-sm font-black text-white leading-snug whitespace-normal break-words">
+                                    {tpl.name}
+                                  </div>
+                                  <div className="text-[11px] font-semibold text-zinc-400 bh-tabular">
+                                    {exCount} {exCount === 1 ? 'ejercicio' : 'ejercicios'} · Gym
+                                  </div>
+                                </div>
+                                <ArrowRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
+                )}
               </div>
             </div>
           </div>
@@ -20862,6 +21512,80 @@ export default function MemberPortalPage({
                                 />
                               </div>
                             </div>
+
+                            {(() => {
+                              const exRestSecs = Math.max(
+                                15,
+                                Math.min(
+                                  300,
+                                  Number(selEx.restSeconds ?? selEx.descansoSeg ?? selEx.rest_seconds) || 90
+                                )
+                              );
+                              const setExRestSecs = (nextVal) => {
+                                const clamped = Math.max(15, Math.min(300, Math.round(nextVal)));
+                                setTemplateModalState((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        exercises: prev.exercises.map((it, i) =>
+                                          i === idx
+                                            ? { ...it, restSeconds: clamped, descansoSeg: clamped }
+                                            : it
+                                        ),
+                                      }
+                                    : prev
+                                );
+                              };
+                              return (
+                                <div className="space-y-2 pt-0.5 border-t border-white/[0.06]">
+                                  <div className="flex items-center justify-between gap-2 pt-1.5">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                      ⏱ Descanso:{' '}
+                                      <strong className="font-mono text-white bh-tabular">
+                                        {formatCountdownMmSs(exRestSecs)}
+                                      </strong>
+                                    </span>
+                                    <div className="inline-flex items-center gap-1 rounded-2xl border border-white/10 bg-white/[0.03] p-1">
+                                      <button
+                                        type="button"
+                                        disabled={exRestSecs <= 15}
+                                        onClick={() => setExRestSecs(exRestSecs - 15)}
+                                        className="h-8 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-35 text-[11px] font-black text-white bh-tabular bh-press cursor-pointer"
+                                      >
+                                        -15s
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={exRestSecs >= 300}
+                                        onClick={() => setExRestSecs(exRestSecs + 15)}
+                                        className="h-8 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-35 text-[11px] font-black text-white bh-tabular bh-press cursor-pointer"
+                                      >
+                                        +15s
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {[45, 60, 90, 120, 180].map((secPreset) => {
+                                      const isRestPreset = exRestSecs === secPreset;
+                                      return (
+                                        <button
+                                          key={`rest-${secPreset}`}
+                                          type="button"
+                                          onClick={() => setExRestSecs(secPreset)}
+                                          className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold bh-tabular bh-press cursor-pointer ${
+                                            isRestPreset
+                                              ? 'border-white bg-white text-black font-black'
+                                              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
+                                          }`}
+                                        >
+                                          {secPreset}s
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
 
