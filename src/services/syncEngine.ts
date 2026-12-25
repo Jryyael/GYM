@@ -12585,3 +12585,346 @@ export async function removeWorkoutSessionPhotoInCloud({
     };
   }
 }
+
+// ============================================================================
+// ANUNCIOS PATROCINADOS GLOBALES & MODERACIÓN SUPER ADMIN (public.global_sponsored_posts)
+// ============================================================================
+
+function parseSponsoredDateBoundaryMs(raw: unknown, endOfDay = false): number | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const dt = new Date(`${s}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}`);
+    return Number.isFinite(dt.getTime()) ? dt.getTime() : null;
+  }
+  const dt = new Date(s);
+  return Number.isFinite(dt.getTime()) ? dt.getTime() : null;
+}
+
+export function hydrateGlobalSponsoredPostRow(row: Record<string, any>) {
+  const rawTargets = Array.isArray(row?.target_gym_ids)
+    ? row.target_gym_ids
+    : typeof row?.target_gym_ids === 'string' && row.target_gym_ids.trim().startsWith('[')
+    ? (() => {
+        try {
+          const parsed = JSON.parse(row.target_gym_ids);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      })()
+    : [];
+  const target_gym_ids = rawTargets
+    .map((g: any) => String(g || '').trim())
+    .filter(Boolean);
+
+  return {
+    id: String(row?.id || ''),
+    sponsor_name: String(row?.sponsor_name || '').trim(),
+    title: String(row?.title || '').trim(),
+    description: String(row?.description || '').trim(),
+    image_url: String(row?.image_url || '').trim(),
+    cta_label: String(row?.cta_label || '').trim(),
+    cta_url: String(row?.cta_url || '').trim(),
+    target_gym_ids,
+    starts_at: row?.starts_at ? String(row.starts_at) : null,
+    ends_at: row?.ends_at ? String(row.ends_at) : null,
+    active: row?.active !== false,
+    clicks_count: Number(row?.clicks_count || 0) || 0,
+    created_at: row?.created_at || null,
+    updated_at: row?.updated_at || null,
+  };
+}
+
+export async function fetchGlobalSponsoredPostsFromCloud({
+  gymId,
+  activeOnly = false,
+}: {
+  gymId?: string | null;
+  activeOnly?: boolean;
+} = {}): Promise<{ ok: boolean; posts: Record<string, any>[]; message?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, posts: [], message: 'Supabase no configurado.' };
+  }
+  const cleanGym = gymId ? resolveCloudGymFilterId(gymId) : '';
+  try {
+    let query = client
+      .from('global_sponsored_posts')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (activeOnly) {
+      query = query.eq('active', true);
+    }
+    const { data, error } = await query;
+    if (error) {
+      return { ok: false, posts: [], message: error.message || 'Error consultando patrocinados.' };
+    }
+    const nowMs = Date.now();
+    const hydrated = (Array.isArray(data) ? data : [])
+      .map(hydrateGlobalSponsoredPostRow)
+      .filter((item) => {
+        if (activeOnly && item.active === false) return false;
+        if (activeOnly) {
+          const startMs = parseSponsoredDateBoundaryMs(item.starts_at, false);
+          if (startMs !== null && nowMs < startMs) return false;
+          const endMs = parseSponsoredDateBoundaryMs(item.ends_at, true);
+          if (endMs !== null && nowMs > endMs) return false;
+        }
+        if (cleanGym && Array.isArray(item.target_gym_ids) && item.target_gym_ids.length > 0) {
+          const normalizedTargets = item.target_gym_ids.map((g) => resolveCloudGymFilterId(g));
+          if (!normalizedTargets.includes(cleanGym)) return false;
+        }
+        return true;
+      });
+    return { ok: true, posts: hydrated };
+  } catch (err: any) {
+    return {
+      ok: false,
+      posts: [],
+      message: err instanceof Error ? err.message : 'Error consultando anuncios patrocinados.',
+    };
+  }
+}
+
+export async function upsertGlobalSponsoredPostInCloud(
+  payload: Record<string, any>
+): Promise<{ ok: boolean; post?: Record<string, any>; message: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, message: 'Supabase no configurado.' };
+  }
+  const cleanTargets = Array.isArray(payload?.target_gym_ids)
+    ? payload.target_gym_ids.map((g: any) => resolveCloudGymFilterId(String(g || ''))).filter(Boolean)
+    : [];
+  const row = {
+    id: ensureValidUuid(payload?.id),
+    sponsor_name: String(payload?.sponsor_name || 'Patrocinador').trim(),
+    title: String(payload?.title || '').trim(),
+    description: String(payload?.description || '').trim(),
+    image_url: String(payload?.image_url || '').trim() || null,
+    cta_label: String(payload?.cta_label || '').trim() || null,
+    cta_url: String(payload?.cta_url || '').trim() || null,
+    target_gym_ids: cleanTargets.length > 0 ? cleanTargets : null,
+    starts_at: payload?.starts_at ? String(payload.starts_at).trim() : null,
+    ends_at: payload?.ends_at ? String(payload.ends_at).trim() : null,
+    active: payload?.active !== false,
+    updated_at: new Date().toISOString(),
+  };
+
+  try {
+    const { data, error } = await client
+      .from('global_sponsored_posts')
+      .upsert(row, { onConflict: 'id' })
+      .select('*')
+      .single();
+    if (error) {
+      return { ok: false, message: error.message || 'No se pudo guardar el anuncio patrocinado.' };
+    }
+    return {
+      ok: true,
+      post: hydrateGlobalSponsoredPostRow(data || row),
+      message: 'Anuncio patrocinado guardado ✓',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error guardando anuncio patrocinado.',
+    };
+  }
+}
+
+export async function deleteGlobalSponsoredPostInCloud(
+  id: string
+): Promise<{ ok: boolean; message: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(id || '').trim();
+  if (!client || !cleanId) {
+    return { ok: false, message: 'ID inválido para eliminar anuncio.' };
+  }
+  try {
+    const { error } = await client.from('global_sponsored_posts').delete().eq('id', cleanId);
+    if (error) {
+      return { ok: false, message: error.message || 'No se pudo eliminar anuncio patrocinado.' };
+    }
+    return { ok: true, message: 'Anuncio patrocinado eliminado ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error eliminando anuncio patrocinado.',
+    };
+  }
+}
+
+export async function incrementSponsoredPostClickInCloud(
+  id: string
+): Promise<{ ok: boolean; clicks_count?: number }> {
+  const client = getSupabaseClient();
+  const cleanId = String(id || '').trim();
+  if (!client || !cleanId) return { ok: false };
+  try {
+    const { data: current } = await client
+      .from('global_sponsored_posts')
+      .select('id, clicks_count')
+      .eq('id', cleanId)
+      .maybeSingle();
+    const nextCount = (Number(current?.clicks_count || 0) || 0) + 1;
+    const { error } = await client
+      .from('global_sponsored_posts')
+      .update({ clicks_count: nextCount })
+      .eq('id', cleanId);
+    if (error) return { ok: false };
+    return { ok: true, clicks_count: nextCount };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function fetchAllCommunityForModerationInCloud({
+  gymId,
+  limit = 60,
+}: {
+  gymId?: string | null;
+  limit?: number;
+} = {}): Promise<{
+  ok: boolean;
+  posts: Record<string, any>[];
+  comments: Record<string, any>[];
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, posts: [], comments: [], message: 'Supabase no configurado.' };
+  }
+  const safeLimit = Math.max(1, Math.min(200, Math.round(Number(limit) || 60)));
+  const cleanGym = gymId && gymId !== 'all' ? resolveCloudGymFilterId(gymId) : '';
+  try {
+    let postsQuery = client
+      .from('community_posts')
+      .select(
+        'id, gym_id, member_id, author_name, author_photo_url, is_anonymous, post_type, content, photo_url, status, created_at'
+      )
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
+    let commentsQuery = client
+      .from('community_comments')
+      .select(
+        'id, post_id, gym_id, member_id, author_name, is_anonymous, parent_id, content, status, created_at'
+      )
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
+
+    if (cleanGym) {
+      postsQuery = postsQuery.eq('gym_id', cleanGym);
+      commentsQuery = commentsQuery.eq('gym_id', cleanGym);
+    }
+
+    const [postsRes, commentsRes] = await Promise.all([postsQuery, commentsQuery]);
+    if (postsRes.error && commentsRes.error) {
+      return {
+        ok: false,
+        posts: [],
+        comments: [],
+        message: postsRes.error.message || commentsRes.error.message,
+      };
+    }
+
+    const rawPosts = Array.isArray(postsRes.data) ? postsRes.data : [];
+    const rawComments = Array.isArray(commentsRes.data) ? commentsRes.data : [];
+
+    const memberIds = Array.from(
+      new Set(
+        [...rawPosts, ...rawComments]
+          .map((r: any) => String(r?.member_id || '').trim())
+          .filter(Boolean)
+      )
+    );
+
+    const memberNameById = new Map<string, string>();
+    if (memberIds.length > 0) {
+      const { data: membersRows } = await client
+        .from('members')
+        .select('id, name')
+        .in('id', memberIds);
+      (Array.isArray(membersRows) ? membersRows : []).forEach((m: any) => {
+        if (m?.id) {
+          memberNameById.set(String(m.id), String(m.name || '').trim());
+        }
+      });
+    }
+
+    const posts = rawPosts.map((p: any) => {
+      const mid = String(p?.member_id || '').trim();
+      const resolvedReal = (mid && memberNameById.get(mid)) || String(p?.author_name || '').trim() || 'Socio';
+      return {
+        ...p,
+        is_anonymous: Boolean(p?.is_anonymous),
+        real_author_name: resolvedReal,
+      };
+    });
+
+    const comments = rawComments.map((c: any) => {
+      const mid = String(c?.member_id || '').trim();
+      const resolvedReal = (mid && memberNameById.get(mid)) || String(c?.author_name || '').trim() || 'Socio';
+      return {
+        ...c,
+        is_anonymous: Boolean(c?.is_anonymous),
+        real_author_name: resolvedReal,
+      };
+    });
+
+    return { ok: true, posts, comments };
+  } catch (err: any) {
+    return {
+      ok: false,
+      posts: [],
+      comments: [],
+      message: err instanceof Error ? err.message : 'Error cargando moderación de comunidad.',
+    };
+  }
+}
+
+export async function deleteCommunityCommentInCloud(
+  commentId: string
+): Promise<{ ok: boolean; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(commentId || '').trim();
+  if (!client || !cleanId) {
+    return { ok: false, message: 'ID de comentario inválido.' };
+  }
+  try {
+    const { error } = await client.from('community_comments').delete().eq('id', cleanId);
+    if (error) {
+      return { ok: false, message: error.message || 'No se pudo eliminar el comentario.' };
+    }
+    return { ok: true, message: 'Comentario eliminado ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error eliminando comentario.',
+    };
+  }
+}
+
+export async function deleteCommunityPostAsSuperAdminInCloud(
+  postId: string
+): Promise<{ ok: boolean; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(postId || '').trim();
+  if (!client || !cleanId) {
+    return { ok: false, message: 'ID de publicación inválido.' };
+  }
+  try {
+    const { error } = await client.from('community_posts').delete().eq('id', cleanId);
+    if (error) {
+      return { ok: false, message: error.message || 'No se pudo eliminar la publicación.' };
+    }
+    return { ok: true, message: 'Publicación eliminada ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error eliminando publicación.',
+    };
+  }
+}

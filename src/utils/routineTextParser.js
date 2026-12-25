@@ -122,10 +122,29 @@ const MUSCLE_HEADER_WORDS = new Set([
 ]);
 
 const NOTE_INSTRUCTION_REGEX =
-  /\b(ejecutaran|ejecutar|ejecuta|controlados?|bajaran|bajar|subiran|subir|descansar|descansa|mantener|manten|tecnica|segundos|respirar|respira|aproximacion|calentamiento|estiramiento|cadencia|movimiento|sin impulso|espalda recta|rango completo|entre series|hidratacion|recordatorio|indicaciones?|observaciones?|importante)\b/i;
+  /\b(ejecutaran|ejecutar|ejecuta|bajaran|bajar|subiran|subir|descansar|descansa|mantener|manten|tecnica|respirar|respira|aproximacion|calentamiento|estiramiento|cadencia|sin impulso|espalda recta|rango completo|entre series|hidratacion|recordatorio|indicaciones?|observaciones?|importante)\b/i;
 
 const GENERIC_NOTE_TITLE_REGEX =
-  /^(?:plan de entrenamiento|rutina semanal|rutina mensual|indicaciones|observaciones|notas?(?: del coach| generales)?|calentamiento general|enfriamiento|estiramiento general|cardio opcional|recomendaciones)\b/i;
+  /^(?:indicaciones|observaciones|notas?(?: del coach| generales)?|calentamiento general|enfriamiento|estiramiento general|cardio opcional|recomendaciones)\b/i;
+
+const STANDALONE_GENERIC_TITLE_SET = new Set([
+  'entrenamiento',
+  'rutina',
+  'plan',
+  'plan de entrenamiento',
+  'mi rutina',
+  'rutina semanal',
+  'rutina mensual',
+  'programa',
+  'workout',
+  'gym',
+  'gimnasio',
+  'ejercicios',
+  'nuevo',
+]);
+
+const EXERCISE_OR_EQUIPMENT_KEYWORD_REGEX =
+  /\b(cross\s*over|crossover|cables?|poleas?|mancuernas?|barras?|smith|prensa|sentadillas?|desplantes?|zancadas?|extension(?:es)?|curls?|press|remos?|jalon(?:es)?|elevacion(?:es)?|abductor(?:es)?|aductor(?:es)?|patada|fondos?|pull\s*over|pullover|hip\s*thrust|peso\s*muerto|face\s*pull|pec\s*fly|peck?\s*deck|cristos?|aperturas?|martillo|predicador|pantorrillas?|gemelos?|dominadas?|crunch|plancha)\b/i;
 
 const DAY_HEADER_REGEX =
   /^(?:dia\s*\d+|semana\s*\d+|lunes|martes|miercoles|jueves|viernes|sabado|domingo|sesion\s*[a-z0-9]+|bloque\s*[a-z0-9]+|entrenamiento\s*[a-z0-9]+)\b/i;
@@ -142,7 +161,7 @@ function cleanVisualNoise(line = '') {
     .trim();
 }
 
-function extractMovementPattern(normText = '') {
+function extractMovementPattern(normText = '', blockContext = null) {
   const t = ` ${normText} `;
   if (!t.trim()) return null;
 
@@ -176,7 +195,7 @@ function extractMovementPattern(normText = '') {
   if (/\b(fondos?|dips?)\b/.test(t)) {
     return 'fondos';
   }
-  if (/\b(aperturas?|cristos?|cruces?|cable\s*crossover|peck?\s*deck|mariposa|fly)\b/.test(t)) {
+  if (/\b(aperturas?|cristos?|cruces?|cross\s*over|cable\s*crossover|peck?\s*deck|pec\s*fly|mariposa|fly)\b/.test(t)) {
     return 'aperturas_cruces';
   }
   if (/\b(predicador|banco\s+scott)\b/.test(t)) {
@@ -194,11 +213,19 @@ function extractMovementPattern(normText = '') {
   if (/\bcurl\b/.test(t)) {
     return 'curl_biceps';
   }
-  if (/\b(extension(?:es)?\s+(?:de\s+)?(?:piernas?|cuadriceps?|rodilla)|leg\s+extension)\b/.test(t)) {
+  if (/\b(extension(?:es)?\s+(?:de\s+|a\s+\d+\s+)?(?:piernas?|cuadriceps?|rodilla)|leg\s+extension)\b/.test(t)) {
     return 'extension_cuadriceps';
   }
   if (/\b(extension(?:es)?\s+(?:de\s+)?(?:triceps?|cuerda|polea|trasnuca|sobre\s+cabeza)|copa\s+(?:a\s+una\s+mano|dos\s+manos|con\s+mancuerna|triceps?)|patada\s+(?:de\s+)?triceps?)\b/.test(t)) {
     return 'extension_triceps';
+  }
+  if (/\bextension(?:es)?\b/.test(t) && blockContext?.muscleSet) {
+    if (blockContext.muscleSet.has('cuadriceps') || blockContext.muscleSet.has('pierna')) {
+      return 'extension_cuadriceps';
+    }
+    if (blockContext.muscleSet.has('triceps')) {
+      return 'extension_triceps';
+    }
   }
   if (/\b(jalon(?:es)?|dominadas?|lat\s+pulldown|pull\s*ups?|chin\s*ups?)\b/.test(t)) {
     return 'jalon_vertical';
@@ -286,14 +313,18 @@ function extractTechNotesAndClean(segment = '') {
   let text = String(segment || '').trim();
   const techParts = [];
 
-  // Extraer notas técnicas comunes: "2 pesos 8 y 8", "drop set", "al fallo", "pausa 2s", "unilateral", etc.
+  // Extraer notas técnicas comunes: "2 pesos 8 y 8", "apretando 2 segundos abajo", "drop set", "al fallo", "pausa 2s", "unilateral", etc.
   const techPatterns = [
     /\b\d+\s+pesos?\s+\d+(?:\s*(?:y|,|\/|-)\s*\d+)?\b/gi,
+    /\b\d+\s+pesos?\b/gi,
+    /\b(?:apretando|sosteniendo|manteniendo|aguantando|con\s+pausa\s+de?)\s+\d+\s*(?:s|seg|segundos?)(?:\s+(?:abajo|arriba|al\s+final|en\s+contraccion))?\b/gi,
+    /\b\d+\s*(?:s|seg|segundos?)\s+(?:abajo|arriba|de\s+pausa|en\s+cada\s+rep(?:eticion)?)\b/gi,
+    /\bapretando\s+(?:abajo|arriba)\b/gi,
     /\bdrop\s*sets?\b/gi,
     /\brest\s*pause\b/gi,
     /\b(?:hasta|al)\s+fallo\b/gi,
     /\bpausa\s+de?\s*\d+\s*(?:s|seg|segundos?)\b/gi,
-    /\bisometria\s*\d*\s*(?:s|seg)?\b/gi,
+    /\bisometria\s*\d*\s*(?:s|seg|segundos?)?\b/gi,
     /\b(?:en\s+)?piramide\b/gi,
     /\bcontrolad[oa]s?\b/gi,
   ];
@@ -361,12 +392,28 @@ function extractSetsRepsAndNotes(cleanedSegment = '') {
       hasExplicit = true;
       text = `${text.slice(0, deMatch.index)} ${text.slice((deMatch.index || 0) + deMatch[0].length)}`;
     } else {
-      // 3) Trailing reps solo al final en biseries tipo "Elevaciones laterales 15" o "Curl barra 12 reps"
-      const trailingReps = text.match(/\s+(\d{1,2}(?:\s*[-–]\s*\d{1,2})?)\s*(?:reps?|repeticiones)?$/i);
-      if (trailingReps && Number(trailingReps[1].split(/[-–]/)[0]) >= 5) {
-        reps = trailingReps[1].replace(/\s*[-–]\s*/, '-').trim();
+      // 3) Reps naturales ("24 pasos", "15 pesadas", "15 movimientos", "15 reps") o número suelto 5–50 después del nombre
+      const naturalUnitPattern =
+        /(?:^|\s)(\d{1,2}(?:\s*[-–]\s*\d{1,2})?)\s*(pasos|pesadas|movimientos|reps?|repeticiones)(?=\s|$|[.,;])/i;
+      const naturalMatch = text.match(naturalUnitPattern);
+      if (naturalMatch) {
+        const numVal = naturalMatch[1].replace(/\s*[-–]\s*/, '-').trim();
+        const unitRaw = String(naturalMatch[2] || '').toLowerCase();
+        reps = /^(?:pasos|pesadas|movimientos)$/.test(unitRaw)
+          ? `${numVal} ${unitRaw}`
+          : numVal;
         hasExplicit = true;
-        text = text.slice(0, trailingReps.index).trim();
+        text = `${text.slice(0, naturalMatch.index)} ${text.slice((naturalMatch.index || 0) + naturalMatch[0].length)}`;
+      } else {
+        const trailingReps = text.match(
+          /\s+(?!\d+\s*(?:pesos?|seg|segundos?))(\d{1,2}(?:\s*[-–]\s*\d{1,2})?)\s*$/i
+        );
+        const firstTrailingNum = trailingReps ? Number(trailingReps[1].split(/[-–]/)[0]) : 0;
+        if (trailingReps && firstTrailingNum >= 5 && firstTrailingNum <= 50) {
+          reps = trailingReps[1].replace(/\s*[-–]\s*/, '-').trim();
+          hasExplicit = true;
+          text = text.slice(0, trailingReps.index).trim();
+        }
       }
     }
   }
@@ -421,37 +468,93 @@ function splitSupersetParts(cleaned = '') {
   return null;
 }
 
-function classifyCleanedLine(cleaned = '') {
+function extractBlockMuscleContext(blockTitle = '') {
+  const norm = normalizeExerciseText(blockTitle);
+  const muscleSet = new Set();
+  if (!norm) return { muscleSet, groupPolarity: 'neutral' };
+  const checks = [
+    ['cuadriceps', /\b(cuadriceps?|quads?|piernas?)\b/],
+    ['femoral', /\b(femorales?|isquios?|isquiotibiales?)\b/],
+    ['gluteo', /\b(gluteos?)\b/],
+    ['aductor', /\b(aductores?)\b/],
+    ['abductor', /\b(abductores?)\b/],
+    ['pantorrilla', /\b(pantorrillas?|gemelos?|soleo)\b/],
+    ['pierna', /\b(piernas?|lower|tren\s+inferior|cuadriceps?|femorales?|gluteos?|aductores?|abductores?)\b/],
+    ['pecho', /\b(pecho|pectoral(?:es)?|push|empuje)\b/],
+    ['espalda', /\b(espalda|dorsal(?:es)?|pull|tiron|remada)\b/],
+    ['hombro', /\b(hombros?|deltoides?)\b/],
+    ['biceps', /\b(biceps?)\b/],
+    ['triceps', /\b(triceps?)\b/],
+    ['brazo', /\b(brazos?|biceps?|triceps?)\b/],
+    ['abdomen', /\b(abdomen|abdominales?|core)\b/],
+  ];
+  checks.forEach(([key, rx]) => {
+    if (rx.test(norm)) muscleSet.add(key);
+  });
+  const hasLower = ['cuadriceps', 'femoral', 'gluteo', 'aductor', 'abductor', 'pantorrilla', 'pierna'].some((k) =>
+    muscleSet.has(k)
+  );
+  const hasUpper = ['pecho', 'espalda', 'hombro', 'biceps', 'triceps', 'brazo'].some((k) =>
+    muscleSet.has(k)
+  );
+  const groupPolarity = hasLower && !hasUpper ? 'lower' : hasUpper && !hasLower ? 'upper' : 'neutral';
+  return { muscleSet, groupPolarity };
+}
+
+function classifyCleanedLine(cleaned = '', blockContext = null) {
   if (!cleaned) return 'ignore';
-  const norm = normalizeExerciseText(cleaned);
+  const strippedColon = cleaned.replace(/:+$/, '').trim();
+  const norm = normalizeExerciseText(strippedColon);
   if (!norm || norm.length < 2) return 'ignore';
 
+  if (STANDALONE_GENERIC_TITLE_SET.has(norm)) {
+    return 'ignore';
+  }
+
   const words = norm.split(' ').filter(Boolean);
+  const hasExerciseKeyword = EXERCISE_OR_EQUIPMENT_KEYWORD_REGEX.test(norm);
+
+  // Fórmulas o frases con "=" sin ejercicio real van directo a notas (antes de evaluar "+")
+  if (cleaned.includes('=') && !hasExerciseKeyword && !extractMovementPattern(norm, blockContext)) {
+    return 'note';
+  }
+
   const supersetParts = splitSupersetParts(cleaned);
   if (supersetParts) {
     return 'superset';
   }
 
   const extracted = extractSetsRepsAndNotes(cleaned);
-  const cleanPattern = extractMovementPattern(normalizeExerciseText(extracted.rawName || norm));
+  const normName = normalizeExerciseText(extracted.rawName || norm);
+  const cleanPattern = extractMovementPattern(normName, blockContext);
+  const hasRealExercise = Boolean(
+    cleanPattern || hasExerciseKeyword || EXERCISE_OR_EQUIPMENT_KEYWORD_REGEX.test(normName)
+  );
   const hasExplicitOrSetTech = Boolean(
     extracted.hasExplicit || /\d+\s+pesos?|drop\s*set|fallo|piramide/i.test(extracted.techNote || '')
   );
 
-  // 1) Notas generales o instrucciones largas (si no tienen patrón de movimiento ni series explícitas)
-  if (GENERIC_NOTE_TITLE_REGEX.test(norm) && !cleanPattern) {
+  // 1) Notas generales o instrucciones largas (solo si NO tienen ejercicio/equipo real)
+  if (GENERIC_NOTE_TITLE_REGEX.test(norm) && !hasRealExercise) {
     return 'note';
   }
-  if (NOTE_INSTRUCTION_REGEX.test(norm) && !extracted.hasExplicit && (!cleanPattern || words.length >= 9)) {
+  if (!hasRealExercise && NOTE_INSTRUCTION_REGEX.test(norm) && !extracted.hasExplicit) {
     return 'note';
   }
-  if (words.length >= 8 && !hasExplicitOrSetTech && !cleanPattern) {
+  if (
+    hasRealExercise &&
+    /^(?:nota|indicaciones?|observaciones?|importante|recordatorio|descansa(?:r)?)\s*:/i.test(cleaned) &&
+    !extracted.hasExplicit
+  ) {
+    return 'note';
+  }
+  if (words.length >= 8 && !hasExplicitOrSetTech && !hasRealExercise) {
     return 'note';
   }
 
   // 2) Encabezados de sección / día / grupo muscular puro
   if (!hasExplicitOrSetTech) {
-    if (DAY_HEADER_REGEX.test(norm) && words.length <= 6 && !cleanPattern) {
+    if (DAY_HEADER_REGEX.test(norm) && words.length <= 6 && !hasRealExercise) {
       return 'section';
     }
 
@@ -463,7 +566,7 @@ function classifyCleanedLine(cleaned = '') {
       return 'section';
     }
 
-    if (/:$/.test(cleaned) && !cleanPattern && words.length <= 6) {
+    if (/:$/.test(cleaned) && !hasRealExercise && words.length <= 6) {
       return 'section';
     }
   }
@@ -477,7 +580,7 @@ function getSignificantTokens(normStr = '') {
     .filter((tok) => tok.length >= 2 && !STOP_WORDS.has(tok));
 }
 
-function scoreCatalogCandidate(item, rawName, queryTokens) {
+function scoreCatalogCandidate(item, rawName, queryTokens, blockContext = null) {
   if (!item || item.is_active === false) return { score: 0, patternMatch: false };
   const itemNameRaw = String(item.name || item.nombre || item.ejercicio || '').trim();
   if (!itemNameRaw) return { score: 0, patternMatch: false };
@@ -491,7 +594,7 @@ function scoreCatalogCandidate(item, rawName, queryTokens) {
 
   if (itemNorm === qNorm) return { score: 1000, patternMatch: true };
 
-  const queryPattern = extractMovementPattern(qNorm);
+  const queryPattern = extractMovementPattern(qNorm, blockContext);
   const itemPattern = extractMovementPattern(itemNorm);
   const patternsCompatible = arePatternsCompatible(queryPattern, itemPattern);
 
@@ -578,6 +681,58 @@ function scoreCatalogCandidate(item, rawName, queryTokens) {
     if (hitsMuscle) score += 20;
   }
 
+  // Contexto del bloque muscular actual (ej. "Cuádriceps y Aductor" -> Extensión de piernas / Prensa de pierna)
+  if (score > 0 && blockContext?.muscleSet && blockContext.muscleSet.size > 0) {
+    const combinedItem = `${muscleNorm} ${itemNorm}`;
+    let matchedBlockMuscle = false;
+    blockContext.muscleSet.forEach((mTag) => {
+      if (mTag === 'cuadriceps' && /\b(cuadriceps?|piernas?|hack|sentadilla|prensa)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      } else if (mTag === 'femoral' && /\b(femorales?|isquios?|isquiotibiales?)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      } else if (mTag === 'gluteo' && /\b(gluteos?|hip\s*thrust|patada)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      } else if (mTag === 'aductor' && /\b(aductores?)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      } else if (mTag === 'abductor' && /\b(abductores?)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      } else if (mTag === 'pierna' && /\b(piernas?|cuadriceps?|femorales?|gluteos?|aductores?|abductores?|prensa|sentadilla|desplante)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      } else if (mTag === 'pecho' && /\b(pecho|pectoral)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      } else if (mTag === 'espalda' && /\b(espalda|dorsal)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      } else if (mTag === 'hombro' && /\b(hombros?|deltoides?)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      } else if (mTag === 'triceps' && /\b(triceps?)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      } else if (mTag === 'biceps' && /\b(biceps?)\b/.test(combinedItem)) {
+        matchedBlockMuscle = true;
+      }
+    });
+
+    if (matchedBlockMuscle) {
+      score += 80;
+    } else if (blockContext.groupPolarity === 'lower' && /\b(triceps?|biceps?|pecho|pectoral|hombro|dorsal|espalda)\b/.test(muscleNorm)) {
+      score = Math.max(0, score - 140);
+    } else if (blockContext.groupPolarity === 'upper' && /\b(cuadriceps?|femoral|gluteo|pierna|pantorrilla|aductor|abductor)\b/.test(muscleNorm)) {
+      score = Math.max(0, score - 140);
+    }
+
+    // Desempate específico de Prensa en bloque de Cuádriceps/Pierna (prioriza prensa de pierna sobre pantorrilla)
+    if (
+      queryPattern === 'prensa' &&
+      (blockContext.muscleSet.has('cuadriceps') || blockContext.muscleSet.has('pierna')) &&
+      !/\b(pantorrilla|gemelo)\b/.test(qNorm)
+    ) {
+      if (/\b(pantorrilla|gemelo|soleo)\b/.test(combinedItem)) {
+        score = Math.max(0, score - 180);
+      } else if (/\b(cuadriceps?|pierna|45|inclinada|horizontal|leg\s*press)\b/.test(combinedItem)) {
+        score += 90;
+      }
+    }
+  }
+
   return { score, patternMatch: exactPatternMatch || (!queryPattern && itemNorm === qNorm) };
 }
 
@@ -591,14 +746,14 @@ function formatSuggestionItem(item) {
   };
 }
 
-function matchExerciseAgainstCatalog(rawName, safeCatalog) {
+function matchExerciseAgainstCatalog(rawName, safeCatalog, blockContext = null) {
   const queryNorm = normalizeExerciseText(rawName);
   const queryTokens = getSignificantTokens(queryNorm);
-  const queryPattern = extractMovementPattern(queryNorm);
+  const queryPattern = extractMovementPattern(queryNorm, blockContext);
 
   const scored = safeCatalog
     .map((item) => {
-      const { score, patternMatch } = scoreCatalogCandidate(item, rawName, queryTokens);
+      const { score, patternMatch } = scoreCatalogCandidate(item, rawName, queryTokens, blockContext);
       return { item, score, patternMatch };
     })
     .filter((entry) => entry.score >= 145)
@@ -687,7 +842,8 @@ export function parseRoutineText(rawText = '', catalog = []) {
     const cleaned = cleanVisualNoise(rawLine);
     if (!cleaned) return;
 
-    const kind = classifyCleanedLine(cleaned);
+    const currentBlockCtx = extractBlockMuscleContext(currentBlock?.title || '');
+    const kind = classifyCleanedLine(cleaned, currentBlockCtx);
 
     if (kind === 'ignore') return;
 
@@ -728,11 +884,12 @@ export function parseRoutineText(rawText = '', catalog = []) {
       const supersetId = `ss-${block.id}-${supersetCounter + 1}`;
       supersetCounter += 1;
 
+      const blockCtx = extractBlockMuscleContext(block.title);
       extractedParts.forEach((ep, partIdx) => {
         if (!ep.rawName || ep.rawName.length < 2) return;
         const seriesVal = ep.hasExplicit ? ep.series : sharedSeries;
         const repsVal = ep.hasExplicit ? ep.reps : sharedReps;
-        const match = matchExerciseAgainstCatalog(ep.rawName, safeCatalog);
+        const match = matchExerciseAgainstCatalog(ep.rawName, safeCatalog, blockCtx);
         const capName = ep.rawName.charAt(0).toUpperCase() + ep.rawName.slice(1);
         const item = {
           lineId: `parsed-${lineIdx}-p${partIdx}-${normalizeExerciseText(ep.rawName).slice(0, 10).replace(/\s+/g, '-')}`,
@@ -758,7 +915,8 @@ export function parseRoutineText(rawText = '', catalog = []) {
     const ep = extractSetsRepsAndNotes(cleaned);
     if (!ep.rawName || ep.rawName.length < 2) return;
 
-    const match = matchExerciseAgainstCatalog(ep.rawName, safeCatalog);
+    const blockCtx = extractBlockMuscleContext(block.title);
+    const match = matchExerciseAgainstCatalog(ep.rawName, safeCatalog, blockCtx);
     const capName = ep.rawName.charAt(0).toUpperCase() + ep.rawName.slice(1);
     const item = {
       lineId: `parsed-${lineIdx}-${normalizeExerciseText(ep.rawName).slice(0, 12).replace(/\s+/g, '-')}`,

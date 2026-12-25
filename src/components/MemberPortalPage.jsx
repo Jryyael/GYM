@@ -86,6 +86,7 @@ import {
   fetchCoachesFromCloud,
   fetchCommunityCommentsFromCloud,
   fetchCommunityPostsFromCloud,
+  fetchGlobalSponsoredPostsFromCloud,
   fetchGymBrandingFromCloud,
   fetchLatestMeasurementsForMembers,
   fetchLatestMemberCoachRequestFromCloud,
@@ -105,6 +106,7 @@ import {
   getExerciseAlternativesRpc,
   getSupabaseClient,
   incrementSharedRoutineCopyInCloud,
+  incrementSponsoredPostClickInCloud,
   isSupabaseConfigured,
   likeCommunityPostInCloud,
   loadCachedGymBranding,
@@ -263,6 +265,65 @@ const ADVISORY_GOALS = [
 const BH_ACTIVE_TIMER_KEY = 'bh_active_timer';
 const BH_REST_TIMER_KEY = 'bh_rest_timer_end';
 const BH_REST_DURATION_KEY = 'bh_rest_timer_duration_sec';
+const COMBO_PART_LETTERS = ['A', 'B', 'C', 'D'];
+
+export function splitComboExerciseParts(exercise = {}) {
+  const rawName = String(
+    exercise?.name || exercise?.ejercicio || exercise?.exercise_name || exercise?.machine?.nombre || ''
+  ).trim();
+  const rawReps = String(exercise?.reps || '10–12 reps').trim();
+  const isExplicitTriserie = /^(?:triserie)\s*:/i.test(rawName);
+  const isExplicitBiserie = /^(?:biserie|superserie|superset)\s*:/i.test(rawName);
+  const cleanBody = rawName.replace(/^(?:triserie|biserie|superserie|superset)\s*:\s*/i, '').trim();
+  const sepRegex = /\s*(?:🆚|\bvs\.?\b)\s*/i;
+  const rawParts = sepRegex.test(cleanBody)
+    ? cleanBody
+        .split(sepRegex)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [cleanBody || rawName].filter(Boolean);
+  const repParts = rawReps
+    ? rawReps
+        .split(sepRegex)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  const isCombo = rawParts.length > 1 || isExplicitBiserie || isExplicitTriserie;
+  const parts = (rawParts.length > 0 ? rawParts : [rawName || 'Ejercicio']).map((partName, idx) => {
+    const cleanPartName = partName.replace(/^(?:[A-Da-d]\s*[.:·-]\s*)/, '').trim() || partName;
+    const shortName =
+      cleanPartName.length > 22 ? `${cleanPartName.slice(0, 21).trim()}…` : cleanPartName;
+    const partReps = repParts[idx] || repParts[0] || rawReps || '10–12 reps';
+    const partMuscle = normalizeCanonicalMuscleGroup(
+      exercise?.muscle_group || exercise?.grupoMuscular || exercise?.machine?.zonaMuscular || '',
+      cleanPartName
+    );
+    const partEquipment = normalizeExerciseEquipmentLabel(
+      exercise?.equipment_type || exercise?.machine?.zona || exercise?.patronMovimiento || '',
+      cleanPartName
+    );
+    return {
+      index: idx,
+      letter: COMBO_PART_LETTERS[idx] || `P${idx + 1}`,
+      name: cleanPartName,
+      shortName,
+      reps: partReps,
+      muscle: partMuscle,
+      equipment: partEquipment,
+    };
+  });
+
+  const kindLabel =
+    isExplicitTriserie || parts.length >= 3 ? 'Triserie' : isCombo ? 'Biserie' : '';
+
+  return {
+    isCombo,
+    kindLabel,
+    parts,
+    generalNote: String(exercise?.notas || '').trim(),
+  };
+}
 function formatRoutineDayPillLabels(day) {
   const raw = String(day?.dayLabel || '')
     .split('·')[0]
@@ -3067,6 +3128,8 @@ export default function MemberPortalPage({
   const [readOnlyPreviewEx, setReadOnlyPreviewEx] = useState(null);
   const [readOnlyModalVisualMode, setReadOnlyModalVisualMode] = useState('motion');
   const [readOnlyModalPaused, setReadOnlyModalPaused] = useState(false);
+  const [readOnlyPreviewPartIdx, setReadOnlyPreviewPartIdx] = useState(0);
+  const [sponsoredPosts, setSponsoredPosts] = useState([]);
   const [todaySummaryModalOpen, setTodaySummaryModalOpen] = useState(false);
   const [pendingCoachInviteBusyId, setPendingCoachInviteBusyId] = useState('');
   const [coachInviteFeedback, setCoachInviteFeedback] = useState('');
@@ -3187,6 +3250,20 @@ export default function MemberPortalPage({
         if (now - lastRoutineRefreshAt < 5000) return;
         lastRoutineRefreshAt = now;
         syncMemberRoutineStateFromCloud();
+        fetchAnnouncementsFromCloud(targetGymId, { activeOnly: true })
+          .then((annRes) => {
+            if (active && annRes?.ok && Array.isArray(annRes.announcements)) {
+              setRemoteAnnouncements(annRes.announcements);
+            }
+          })
+          .catch(() => {});
+        fetchGlobalSponsoredPostsFromCloud({ gymId: targetGymId, activeOnly: true })
+          .then((spRes) => {
+            if (active && spRes?.ok && Array.isArray(spRes.posts)) {
+              setSponsoredPosts(spRes.posts);
+            }
+          })
+          .catch(() => {});
       };
 
       const handleVisibilityChange = () => {
@@ -3219,6 +3296,13 @@ export default function MemberPortalPage({
             setRemoteMachines(snapshot.machines || []);
             setRemoteExercises(snapshot.gymExercises || []);
             setRemoteAnnouncements(snapshot.announcements || []);
+            fetchGlobalSponsoredPostsFromCloud({ gymId: targetGymId, activeOnly: true })
+              .then((spRes) => {
+                if (active && spRes?.ok && Array.isArray(spRes.posts)) {
+                  setSponsoredPosts(spRes.posts);
+                }
+              })
+              .catch(() => {});
             setRemoteMeasurements(snapshot.memberMeasurements || []);
             setRemoteMemberRoutine(snapshot.memberRoutine || null);
             fetchMemberEffectiveRoutineFromCloud(activeSession.memberId, targetGymId)
@@ -10295,6 +10379,86 @@ export default function MemberPortalPage({
         }, 0)
       : 0;
 
+    const visibleSponsoredAds = !isMiMuro && Array.isArray(sponsoredPosts) ? sponsoredPosts : [];
+
+    const renderSponsoredPostCard = (ad, adIdx = 0) => {
+      if (!ad?.id) return null;
+      const rawUrl = String(ad.cta_url || '').trim();
+      const safeCtaUrl = /^https?:\/\//i.test(rawUrl)
+        ? rawUrl
+        : rawUrl && !/^javascript:/i.test(rawUrl)
+        ? `https://${rawUrl}`
+        : '';
+      return (
+        <article
+          key={`sp-ad-${ad.id}-${adIdx}`}
+          className="bh-glass rounded-3xl border border-amber-400/20 overflow-hidden"
+        >
+          <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-9 w-9 rounded-full ring-1 ring-amber-400/35 bg-amber-500/15 flex items-center justify-center text-xs font-black text-amber-200 shrink-0">
+                {String(ad.sponsor_name || 'P').slice(0, 2).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-black text-white truncate">
+                  {ad.sponsor_name || 'Aliado del gimnasio'}
+                </div>
+                <span className="inline-flex items-center rounded-full border border-amber-400/25 bg-amber-500/10 px-2 py-0.2 text-[9px] font-bold uppercase tracking-wider text-amber-200">
+                  Patrocinado
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="px-4 pb-3 space-y-2">
+            {ad.title && (
+              <h3 className="text-sm font-black text-white leading-snug">{ad.title}</h3>
+            )}
+            {ad.description && (
+              <p className="text-xs sm:text-[13px] text-zinc-200 leading-relaxed whitespace-pre-wrap break-words">
+                {ad.description}
+              </p>
+            )}
+          </div>
+
+          {ad.image_url && (
+            <div className="px-4 pb-3">
+              <img
+                src={ad.image_url}
+                alt={ad.title || ad.sponsor_name || 'Anuncio patrocinado'}
+                loading="lazy"
+                className="w-full max-h-[340px] object-cover rounded-2xl border border-white/10 bg-zinc-900"
+              />
+            </div>
+          )}
+
+          {safeCtaUrl && (
+            <div className="px-4 pb-3.5">
+              <a
+                href={safeCtaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  setSponsoredPosts((prev) =>
+                    (Array.isArray(prev) ? prev : []).map((it) =>
+                      it.id === ad.id
+                        ? { ...it, clicks_count: (Number(it.clicks_count) || 0) + 1 }
+                        : it
+                    )
+                  );
+                  incrementSponsoredPostClickInCloud(ad.id).catch(() => {});
+                }}
+                className="bh-cta-skin bh-press w-full rounded-2xl py-2.5 px-4 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span>{ad.cta_label || 'Ver promoción'}</span>
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              </a>
+            </div>
+          )}
+        </article>
+      );
+    };
+
     const memberAvatarUrl = String(member?.fotoUrl || member?.photo_url || '').trim();
     const memberDisplayInitials = String(member?.nombre || member?.name || 'AT')
       .trim()
@@ -10385,7 +10549,9 @@ export default function MemberPortalPage({
             Cargando tus publicaciones...
           </div>
         ) : displayPosts.length === 0 ? (
-          <div className="relative overflow-hidden bh-glass rounded-[28px] p-6 text-center space-y-4">
+          <div className="space-y-3.5">
+            {visibleSponsoredAds.map((ad, adIdx) => renderSponsoredPostCard(ad, adIdx))}
+            <div className="relative overflow-hidden bh-glass rounded-[28px] p-6 text-center space-y-4">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full bg-[rgba(var(--bh-accent-rgb),0.22)] blur-2xl bh-pulse-glow"
@@ -10424,14 +10590,30 @@ export default function MemberPortalPage({
               </button>
             </div>
           </div>
+          </div>
         ) : (
           <div className="space-y-3.5">
-            {displayPosts.map((post) => {
+            {displayPosts.map((post, postIdx) => {
               const meta = resolveCommunityPostMeta(post);
+              const firstAnchorIdx = Math.min(1, displayPosts.length - 1);
+              let adAfterThisPost = null;
+              if (visibleSponsoredAds.length > 0 && postIdx === firstAnchorIdx) {
+                adAfterThisPost = renderSponsoredPostCard(visibleSponsoredAds[0], 0);
+              } else if (
+                visibleSponsoredAds.length > 1 &&
+                postIdx > firstAnchorIdx &&
+                (postIdx - firstAnchorIdx) % 4 === 0
+              ) {
+                const nextAdIdx = Math.floor((postIdx - firstAnchorIdx) / 4);
+                if (visibleSponsoredAds[nextAdIdx]) {
+                  adAfterThisPost = renderSponsoredPostCard(visibleSponsoredAds[nextAdIdx], nextAdIdx);
+                }
+              }
 
               if (post._wallKind === 'community_post') {
                 const isEditingThisPost = editingPostState?.id === meta.pid;
                 return (
+                  <React.Fragment key={`cp-wrap-${meta.pid}`}>
                   <article
                     key={`cp-${meta.pid}`}
                     className="bh-glass rounded-3xl overflow-visible"
@@ -10562,6 +10744,8 @@ export default function MemberPortalPage({
                       trayPrefix: resolvedMode,
                     })}
                   </article>
+                  {adAfterThisPost}
+                  </React.Fragment>
                 );
               }
 
@@ -10571,6 +10755,7 @@ export default function MemberPortalPage({
               const fireTotal = Number(post.fireCount ?? fireActors.length) || 0;
 
               return (
+                <React.Fragment key={`ws-wrap-${meta.pid}`}>
                 <article
                   key={`ws-${meta.pid}`}
                   className="bh-glass rounded-3xl overflow-visible"
@@ -10652,6 +10837,8 @@ export default function MemberPortalPage({
                     )}
                   </div>
                 </article>
+                {adAfterThisPost}
+                </React.Fragment>
               );
             })}
 
@@ -11441,13 +11628,6 @@ export default function MemberPortalPage({
               const filteredRealNotices = gymNotices.filter((n) => {
                 if (!n || n.isFallback) return false;
                 if (closedId && String(n.id || '') === closedId) return false;
-                if (
-                  todayClosedAnnouncement &&
-                  String(n.day_status || '').toLowerCase() === 'closed' &&
-                  String(n.fecha || '') === todayISO
-                ) {
-                  return false;
-                }
                 const hasText = Boolean(String(n.titulo || n.detalle || '').trim());
                 return hasText;
               });
@@ -12491,6 +12671,7 @@ export default function MemberPortalPage({
                                 return visiblePreviewExercises.map((ex, idx) => {
                                 const exName =
                                   resolveExerciseDisplayName(ex) || `Ejercicio ${idx + 1}`;
+                                const combo = splitComboExerciseParts(ex);
                                 const sets = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
                                 const reps = String(ex?.reps || '10–12 reps');
                                 const done =
@@ -12501,7 +12682,7 @@ export default function MemberPortalPage({
                                   <div
                                     key={ex?.uid || `prev-ex-${idx}`}
                                     className={`bh-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-2.5 ${
-                                      ssInfo ? 'border-l-4 border-l-[var(--bh-accent)]' : ''
+                                      ssInfo || combo.isCombo ? 'border-l-4 border-l-[var(--bh-accent)]' : ''
                                     }`}
                                   >
                                     <button
@@ -12509,6 +12690,7 @@ export default function MemberPortalPage({
                                       onClick={() => {
                                         setReadOnlyModalVisualMode('motion');
                                         setReadOnlyModalPaused(false);
+                                        setReadOnlyPreviewPartIdx(0);
                                         setReadOnlyPreviewEx({ exercise: ex, idx });
                                       }}
                                       className="min-w-0 flex-1 flex items-center gap-3 text-left bh-press cursor-pointer"
@@ -12521,19 +12703,47 @@ export default function MemberPortalPage({
                                         {done ? '✓' : numBadge}
                                       </span>
                                       <div className="min-w-0 flex-1">
-                                        {ssInfo && (
-                                          <div className="mb-0.5 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-[1px] text-[10px] font-black uppercase tracking-wider text-white">
-                                            <span>
-                                              {ssInfo.label} {ssInfo.group}
-                                            </span>
-                                          </div>
+                                        {combo.isCombo ? (
+                                          <>
+                                            <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-[1px] text-[10px] font-black uppercase tracking-wider text-white">
+                                              <span>{idx + 1}. ⚡ {combo.kindLabel}</span>
+                                            </div>
+                                            <div className="space-y-0.5">
+                                              {combo.parts.map((part) => (
+                                                <div
+                                                  key={`prev-part-${idx}-${part.letter}`}
+                                                  className="flex items-center justify-between gap-2 text-xs sm:text-sm"
+                                                >
+                                                  <span className="font-bold text-white truncate">
+                                                    <span className="font-mono text-[11px] text-[var(--bh-accent-bright)] mr-1">
+                                                      {part.letter} ·
+                                                    </span>
+                                                    {part.name}
+                                                  </span>
+                                                  <span className="shrink-0 font-mono text-[11px] font-bold text-zinc-300 bh-tabular">
+                                                    {part.reps}
+                                                  </span>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          </>
+                                        ) : (
+                                          <>
+                                            {ssInfo && (
+                                              <div className="mb-0.5 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] border border-[rgba(var(--bh-accent-rgb),0.4)] px-2 py-[1px] text-[10px] font-black uppercase tracking-wider text-white">
+                                                <span>
+                                                  {ssInfo.label} {ssInfo.group}
+                                                </span>
+                                              </div>
+                                            )}
+                                            <div className="text-sm sm:text-base font-bold text-white leading-snug">
+                                              {exName}
+                                            </div>
+                                            <div className="text-xs sm:text-sm font-semibold text-zinc-200 truncate bh-tabular">
+                                              {reps}
+                                            </div>
+                                          </>
                                         )}
-                                        <div className="text-sm sm:text-base font-bold text-white leading-snug">
-                                          {exName}
-                                        </div>
-                                        <div className="text-xs sm:text-sm font-semibold text-zinc-200 truncate bh-tabular">
-                                          {reps}
-                                        </div>
                                       </div>
                                     </button>
                                     <div className="flex items-center gap-2 shrink-0">
@@ -12641,21 +12851,56 @@ export default function MemberPortalPage({
                           : `Ejercicio ${safeIdx + 1}`;
                         const key = ex?.uid || `${activeDayPlan.dayKey}-${safeIdx}`;
                         const status = getExerciseStatus(ex, activeDayPlan.dayKey, safeIdx);
+                        const combo = splitComboExerciseParts(ex);
+                        const supersetLoadParts = combo.parts;
+                        const isMultiPartSuperset = combo.isCombo;
+                        const safePartIdx = isMultiPartSuperset
+                          ? Math.max(0, Math.min(activeSupersetPartIdx, supersetLoadParts.length - 1))
+                          : 0;
+                        const activePart = isMultiPartSuperset ? supersetLoadParts[safePartIdx] : null;
+                        const activeTargetName = activePart ? activePart.name : exName;
+                        const activeTargetRepsText = activePart?.reps || ex?.reps || '8–12 reps';
+                        const matchedRemoteEx =
+                          (!isMultiPartSuperset && ex?.id && remoteExerciseByKey.byId.get(String(ex.id))) ||
+                          remoteExerciseByKey.byName.get(normalizeText(activeTargetName)) ||
+                          remoteExerciseByKey.byName.get(normalizeText(exName)) ||
+                          null;
                         const canonicalMuscle = normalizeCanonicalMuscleGroup(
-                          ex?.muscle_group || ex?.grupoMuscular || ex?.machine?.zonaMuscular || activeDayPlan.focusLabel,
-                          exName
+                          matchedRemoteEx?.muscle_group ||
+                            ex?.muscle_group ||
+                            ex?.grupoMuscular ||
+                            ex?.machine?.zonaMuscular ||
+                            activeDayPlan.focusLabel,
+                          activeTargetName
                         );
                         const shortEquipment = normalizeExerciseEquipmentLabel(
-                          ex?.equipment_type || ex?.machine?.zona || ex?.patronMovimiento,
-                          exName
+                          matchedRemoteEx?.equipment_type ||
+                            ex?.equipment_type ||
+                            ex?.machine?.zona ||
+                            ex?.patronMovimiento,
+                          activeTargetName
                         );
-                        const rawEquipStr = String(ex?.equipment_type || '').trim();
-                        const rawMachineStr = String(ex?.machine_name || '').trim();
+                        const rawEquipStr = String(
+                          (isMultiPartSuperset ? matchedRemoteEx?.equipment_type : ex?.equipment_type) || ''
+                        ).trim();
+                        const rawMachineStr = String(
+                          (isMultiPartSuperset ? matchedRemoteEx?.machine_name : ex?.machine_name) || ''
+                        ).trim();
                         const hasSpecificEquip = Boolean(
                           shortEquipment && !/^gimnasio$/i.test(shortEquipment)
                         );
+                        const stageAnimationUrl =
+                          (!isMultiPartSuperset && ex?.animation_url) ||
+                          matchedRemoteEx?.animation_url ||
+                          resolveExerciseAnimationUrl(ex, remoteExercises, activeTargetName) ||
+                          ex?.animation_url ||
+                          '';
                         const stageExerciseProp = {
                           ...ex,
+                          name: activeTargetName,
+                          ejercicio: activeTargetName,
+                          muscle_group: canonicalMuscle,
+                          animation_url: stageAnimationUrl,
                           equipment_type:
                             /^gimnasio$/i.test(rawEquipStr) || (hasSpecificEquip && !rawEquipStr)
                               ? hasSpecificEquip
@@ -12682,29 +12927,7 @@ export default function MemberPortalPage({
                             ex?.machine?.is_active === false ||
                             (ex?.machine?.estado && ex.machine.estado !== 'activa')
                         );
-                        const supersetLoadParts = splitExerciseSupersetParts(
-                          exName,
-                          ex?.reps || '8–12 reps'
-                        );
-                        const isMultiPartSuperset = supersetLoadParts.length > 1;
-                        const safePartIdx = isMultiPartSuperset
-                          ? Math.max(0, Math.min(activeSupersetPartIdx, supersetLoadParts.length - 1))
-                          : 0;
-                        const activePart = isMultiPartSuperset ? supersetLoadParts[safePartIdx] : null;
-                        const activeTargetName = activePart ? activePart.name : exName;
-                        const activeTargetRepsText = activePart?.reps || ex?.reps || '8–12 reps';
                         const isTargetBodyweight = isBodyweightExercise(ex, activeTargetName);
-                        const matchedRemoteEx =
-                          (ex?.id && remoteExerciseByKey.byId.get(String(ex.id))) ||
-                          remoteExerciseByKey.byName.get(normalizeText(activeTargetName)) ||
-                          remoteExerciseByKey.byName.get(normalizeText(exName)) ||
-                          null;
-                        const stageAnimationUrl =
-                          (!isMultiPartSuperset && ex?.animation_url) ||
-                          matchedRemoteEx?.animation_url ||
-                          resolveExerciseAnimationUrl(ex, remoteExercises, activeTargetName) ||
-                          ex?.animation_url ||
-                          '';
                         const loadSummaryEntry =
                           exerciseLoadSummary?.[normalizeExerciseLogKey(activeTargetName)] || null;
                         const rankInfo = computeExerciseRank(loadSummaryEntry);
@@ -12786,10 +13009,15 @@ export default function MemberPortalPage({
                           <div className="space-y-3">
                             {/* B. Selector superior de ejercicios en pills numerados compactos */}
                             <div className="space-y-2">
-                              <div className="w-full text-center px-1">
+                              <div className="w-full flex items-center justify-center flex-wrap gap-2 px-1">
                                 <span className="text-xs sm:text-sm font-extrabold uppercase tracking-[0.12em] text-zinc-200 bh-tabular">
                                   EJERCICIOS DE HOY ({safeIdx + 1} de {activeExercises.length})
                                 </span>
+                                {isMultiPartSuperset && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.22)] border border-[rgba(var(--bh-accent-rgb),0.45)] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
+                                    {safeIdx + 1}. ⚡ {combo.kindLabel}
+                                  </span>
+                                )}
                               </div>
 
                               {showAllExercisesList ? (
@@ -12798,7 +13026,7 @@ export default function MemberPortalPage({
                                     const lName = resolveExerciseDisplayName(itemEx) || `Ejercicio ${lIdx + 1}`;
                                     const lDone = getExerciseStatus(itemEx, activeDayPlan.dayKey, lIdx) === 'hecho';
                                     const isSel = lIdx === safeIdx;
-                                    const lParts = splitExerciseSupersetParts(lName, itemEx?.reps || '12');
+                                    const lCombo = splitComboExerciseParts(itemEx);
                                     return (
                                       <button
                                         key={itemEx?.uid || `list-${lIdx}`}
@@ -12826,11 +13054,14 @@ export default function MemberPortalPage({
                                           </span>
                                           <div className="min-w-0">
                                             <div className="text-xs font-bold text-white truncate">
-                                              {lName}
+                                              {lCombo.isCombo
+                                                ? `${lIdx + 1}. ⚡ ${lCombo.kindLabel} (${lCombo.parts.map((p) => p.letter).join(' · ')})`
+                                                : lName}
                                             </div>
-                                            <div className="text-[10px] text-zinc-400 bh-tabular">
-                                              {lParts.length > 1 ? 'Biserie VS · ' : ''}
-                                              {itemEx?.series ?? 4} series × {itemEx?.reps || '12'}
+                                            <div className="text-[10px] text-zinc-400 truncate bh-tabular">
+                                              {lCombo.isCombo
+                                                ? lCombo.parts.map((p) => `${p.letter}: ${p.name}`).join(' | ')
+                                                : `${itemEx?.series ?? 4} series × ${itemEx?.reps || '12'}`}
                                             </div>
                                           </div>
                                         </div>
@@ -12845,8 +13076,8 @@ export default function MemberPortalPage({
                                     const cName = resolveExerciseDisplayName(itemEx) || `Ejercicio ${cIdx + 1}`;
                                     const cDone = getExerciseStatus(itemEx, activeDayPlan.dayKey, cIdx) === 'hecho';
                                     const cSelected = cIdx === safeIdx;
-                                    const cParts = splitExerciseSupersetParts(cName, itemEx?.reps || '12');
-                                    const isCBi = cParts.length > 1;
+                                    const cCombo = splitComboExerciseParts(itemEx);
+                                    const isCBi = cCombo.isCombo;
                                     if (isCBi) {
                                       const frameCls = supersetFrameColors[cIdx % supersetFrameColors.length];
                                       return (
@@ -12856,7 +13087,7 @@ export default function MemberPortalPage({
                                             cSelected ? 'ring-2 ring-white/80' : 'opacity-85 hover:opacity-100'
                                           }`}
                                         >
-                                          {cParts.map((_, pIdx) => (
+                                          {cCombo.parts.map((part, pIdx) => (
                                             <button
                                               key={`${cIdx}-p-${pIdx}`}
                                               type="button"
@@ -12864,7 +13095,7 @@ export default function MemberPortalPage({
                                                 setActiveExerciseIdx(cIdx);
                                                 setActiveSupersetPartIdx(pIdx);
                                               }}
-                                              aria-label={`${cName} parte ${pIdx + 1}`}
+                                              aria-label={`${cCombo.kindLabel} ${part.letter}: ${part.name}`}
                                               className={`relative h-9 px-2.5 rounded-xl flex items-center justify-center gap-1 border bh-press cursor-pointer ${
                                                 cSelected && activeSupersetPartIdx === pIdx
                                                   ? 'bg-white text-black border-white font-black'
@@ -12872,7 +13103,7 @@ export default function MemberPortalPage({
                                               }`}
                                             >
                                               <span className="text-[11px] font-mono font-black leading-none bh-tabular">
-                                                A{pIdx + 1}
+                                                {part.letter}
                                               </span>
                                               {cDone && (
                                                 <Check className="h-3 w-3 text-emerald-400 stroke-[3]" />
@@ -12977,22 +13208,58 @@ export default function MemberPortalPage({
 
                               <div className="space-y-2.5 text-center">
                                 {isMultiPartSuperset && (
-                                  <div className="inline-flex items-center gap-1 rounded-2xl border border-white/10 bg-white/[0.04] p-1">
-                                    {supersetLoadParts.map((part, pIdx) => (
-                                      <button
-                                        key={`tab-vs-${pIdx}`}
-                                        type="button"
-                                        onClick={() => setActiveSupersetPartIdx(pIdx)}
-                                        className={`rounded-xl px-3 py-1 text-[11px] font-black bh-press cursor-pointer ${
-                                          safePartIdx === pIdx
-                                            ? 'bg-[#DC2626] text-white shadow-xs'
-                                            : 'text-zinc-400 hover:text-white'
-                                        }`}
-                                      >
-                                        A{pIdx + 1} · {part.name.slice(0, 18)}
-                                        {part.name.length > 18 ? '…' : ''}
-                                      </button>
-                                    ))}
+                                  <div className="w-full rounded-2xl border border-[rgba(var(--bh-accent-rgb),0.4)] bg-[rgba(var(--bh-accent-rgb),0.1)] p-2 space-y-1.5 text-left">
+                                    <div className="flex items-center justify-between gap-2 px-1">
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-white">
+                                        <span>⚡ {combo.kindLabel}</span>
+                                      </span>
+                                      <span className="text-[10px] font-semibold text-zinc-300 bh-tabular">
+                                        Toca A · B {supersetLoadParts.length >= 3 ? '· C ' : ''}para cambiar
+                                      </span>
+                                    </div>
+                                    <div
+                                      className={`grid gap-1.5 ${
+                                        supersetLoadParts.length >= 3 ? 'grid-cols-3' : 'grid-cols-2'
+                                      }`}
+                                    >
+                                      {supersetLoadParts.map((part, pIdx) => {
+                                        const isCurrentPart = safePartIdx === pIdx;
+                                        return (
+                                          <button
+                                            key={`tab-vs-${pIdx}`}
+                                            type="button"
+                                            onClick={() => setActiveSupersetPartIdx(pIdx)}
+                                            className={`rounded-xl border px-2 py-2 text-left transition bh-press cursor-pointer flex flex-col gap-0.5 min-w-0 ${
+                                              isCurrentPart
+                                                ? 'border-white bg-white text-black shadow-sm'
+                                                : 'border-white/15 bg-black/40 text-zinc-200 hover:bg-white/[0.1]'
+                                            }`}
+                                          >
+                                            <div className="flex items-center justify-between gap-1 min-w-0">
+                                              <span
+                                                className={`h-4 w-4 rounded font-mono text-[10px] font-black flex items-center justify-center shrink-0 ${
+                                                  isCurrentPart
+                                                    ? 'bg-black text-white'
+                                                    : 'bg-white/15 text-white'
+                                                }`}
+                                              >
+                                                {part.letter}
+                                              </span>
+                                              <span
+                                                className={`text-[10px] font-mono font-bold truncate bh-tabular ${
+                                                  isCurrentPart ? 'text-zinc-700' : 'text-zinc-400'
+                                                }`}
+                                              >
+                                                {part.reps}
+                                              </span>
+                                            </div>
+                                            <span className="text-[11px] font-extrabold truncate leading-tight">
+                                              {part.shortName}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
                                   </div>
                                 )}
 
@@ -13071,9 +13338,9 @@ export default function MemberPortalPage({
                                       {supersetNoticeMsg}
                                     </div>
                                   )}
-                                  <h3 className="text-lg font-black tracking-tight text-white leading-snug px-2">
-                                    {isMultiPartSuperset
-                                      ? `A${safePartIdx + 1}: ${activeTargetName}`
+                                  <h3 className="text-lg font-black tracking-tight text-white leading-snug px-2 truncate max-w-full">
+                                    {isMultiPartSuperset && activePart
+                                      ? `${activePart.letter} · ${activeTargetName}`
                                       : activeTargetName}
                                   </h3>
                                   <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -13105,6 +13372,11 @@ export default function MemberPortalPage({
                                           : `Meta: ${totalSetsCount} ${seriesWord} × ${cleanedReps || '10'} repeticiones`;
                                       })()}
                                     </span>
+                                    {canonicalMuscle && (
+                                      <span className="rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 text-xs font-bold text-zinc-200">
+                                        {canonicalMuscle}
+                                      </span>
+                                    )}
                                     {shortEquipment && !/^gimnasio$/i.test(shortEquipment) && (
                                       <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-200">
                                         {shortEquipment}
@@ -13116,6 +13388,19 @@ export default function MemberPortalPage({
                                       </span>
                                     )}
                                   </div>
+                                  {(isMultiPartSuperset || activeSupersetInfo) && (
+                                    <p className="text-[11px] font-semibold text-zinc-400 px-2">
+                                      {showCoachNote
+                                        ? rawNote
+                                        : `Sin pausa entre A–${
+                                            isMultiPartSuperset
+                                              ? supersetLoadParts[supersetLoadParts.length - 1]?.letter || 'B'
+                                              : activeSupersetInfo?.indices?.length >= 3
+                                              ? 'C'
+                                              : 'B'
+                                          } · Descanso ${restLabel} al completar la ronda`}
+                                    </p>
+                                  )}
                                   {shortInjuryWarning && (
                                     <span className="inline-flex items-center rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 text-[10px] font-bold text-red-300">
                                       {shortInjuryWarning}
@@ -13138,12 +13423,12 @@ export default function MemberPortalPage({
                                         rawEx: ex,
                                         rawIdx: safeIdx,
                                         dayPlan: activeDayPlan,
-                                        name: exName,
+                                        name: isMultiPartSuperset ? activeTargetName : exName,
                                         muscle: canonicalMuscle,
                                         equipment: shortEquipment,
                                         machineName: ex?.machine_name || '',
                                         series: ex?.series ?? 4,
-                                        reps: ex?.reps || '8–12 reps',
+                                        reps: activeTargetRepsText || ex?.reps || '8–12 reps',
                                         note: showCoachNote ? rawNote : '',
                                       });
                                     }}
@@ -13677,12 +13962,7 @@ export default function MemberPortalPage({
                           if (getExerciseStatus(currentActiveEx, activeDayPlan.dayKey, currentSafeIdx) === 'hecho') {
                             return true;
                           }
-                          const exDisplayName =
-                            resolveExerciseDisplayName(currentActiveEx) || `Ejercicio ${currentSafeIdx + 1}`;
-                          const supersetParts = splitExerciseSupersetParts(
-                            exDisplayName,
-                            currentActiveEx?.reps || '8–12 reps'
-                          );
+                          const supersetParts = splitComboExerciseParts(currentActiveEx).parts;
                           const exKey = currentActiveEx?.uid || `${activeDayPlan.dayKey}-${currentSafeIdx}`;
                           const activeRowKey =
                             supersetParts.length > 1
@@ -19932,29 +20212,41 @@ export default function MemberPortalPage({
         const ex = readOnlyPreviewEx.exercise;
         const idx = Number(readOnlyPreviewEx.idx || 0);
         const exName = resolveExerciseDisplayName(ex) || `Ejercicio ${idx + 1}`;
+        const previewCombo = splitComboExerciseParts(ex);
+        const safePreviewPartIdx = previewCombo.isCombo
+          ? Math.max(0, Math.min(readOnlyPreviewPartIdx, previewCombo.parts.length - 1))
+          : 0;
+        const activePreviewPart = previewCombo.isCombo ? previewCombo.parts[safePreviewPartIdx] : null;
+        const previewTargetName = activePreviewPart ? activePreviewPart.name : exName;
+        const previewMatchedRemote =
+          remoteExerciseByKey.byName.get(normalizeText(previewTargetName)) || null;
         const canonicalMuscle = normalizeCanonicalMuscleGroup(
-          ex?.muscle_group || ex?.grupoMuscular || activeDayPlan?.focusLabel,
-          exName
+          previewMatchedRemote?.muscle_group || ex?.muscle_group || ex?.grupoMuscular || activeDayPlan?.focusLabel,
+          previewTargetName
         );
         const shortEquip = normalizeExerciseEquipmentLabel(
-          ex?.equipment_type || ex?.patronMovimiento,
-          exName
+          previewMatchedRemote?.equipment_type || ex?.equipment_type || ex?.patronMovimiento,
+          previewTargetName
         );
+        const animUrl =
+          previewMatchedRemote?.animation_url ||
+          (!previewCombo.isCombo && ex?.animation_url) ||
+          resolveExerciseAnimationUrl(ex, remoteExercises, previewTargetName) ||
+          '';
         const stageExerciseProp = {
           ...ex,
+          name: previewTargetName,
+          ejercicio: previewTargetName,
+          muscle_group: canonicalMuscle,
+          animation_url: animUrl,
           equipment_type:
-            /^gimnasio$/i.test(String(ex?.equipment_type || '')) || !ex?.equipment_type
+            /^gimnasio$/i.test(String(ex?.equipment_type || '')) || !ex?.equipment_type || previewCombo.isCombo
               ? shortEquip || ''
               : ex.equipment_type,
         };
-        const animUrl =
-          ex?.animation_url ||
-          remoteExerciseByKey.byName.get(normalizeText(exName))?.animation_url ||
-          resolveExerciseAnimationUrl(ex, remoteExercises, exName) ||
-          '';
-        const guide = buildExerciseTechniqueGuide(exName, canonicalMuscle, shortEquip);
+        const guide = buildExerciseTechniqueGuide(previewTargetName, canonicalMuscle, shortEquip);
         const setsCount = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
-        const repsLabel = String(ex?.reps || '10–12 reps');
+        const repsLabel = String(activePreviewPart?.reps || ex?.reps || '10–12 reps');
         const closeSingleModal = () => setReadOnlyPreviewEx(null);
 
         const singleNode = (
@@ -19962,7 +20254,7 @@ export default function MemberPortalPage({
             className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-bh-pop"
             role="dialog"
             aria-modal="true"
-            aria-label={exName}
+            aria-label={previewTargetName}
             onClick={closeSingleModal}
           >
             <div
@@ -19973,9 +20265,15 @@ export default function MemberPortalPage({
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400">
-                    Técnica · Ejercicio #{idx + 1}
+                    {previewCombo.isCombo
+                      ? `${idx + 1}. ⚡ ${previewCombo.kindLabel} · ${activePreviewPart?.letter}`
+                      : `Técnica · Ejercicio #${idx + 1}`}
                   </div>
-                  <h3 className="text-base font-black text-white truncate">{exName}</h3>
+                  <h3 className="text-base font-black text-white truncate">
+                    {previewCombo.isCombo && activePreviewPart
+                      ? `${activePreviewPart.letter} · ${previewTargetName}`
+                      : previewTargetName}
+                  </h3>
                 </div>
                 <button
                   type="button"
@@ -19986,6 +20284,36 @@ export default function MemberPortalPage({
                   <X className="h-4 w-4" />
                 </button>
               </div>
+
+              {previewCombo.isCombo && (
+                <div
+                  className={`grid gap-1.5 ${
+                    previewCombo.parts.length >= 3 ? 'grid-cols-3' : 'grid-cols-2'
+                  }`}
+                >
+                  {previewCombo.parts.map((part, pIdx) => {
+                    const active = safePreviewPartIdx === pIdx;
+                    return (
+                      <button
+                        key={`prev-modal-part-${pIdx}`}
+                        type="button"
+                        onClick={() => setReadOnlyPreviewPartIdx(pIdx)}
+                        className={`rounded-xl border px-2.5 py-2 text-left transition cursor-pointer ${
+                          active
+                            ? 'border-white bg-white text-black'
+                            : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[10px] font-mono font-black">
+                          <span>{part.letter}</span>
+                          <span className={active ? 'text-zinc-700' : 'text-zinc-400'}>{part.reps}</span>
+                        </div>
+                        <div className="text-[11px] font-extrabold truncate">{part.shortName}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="relative rounded-2xl border border-white/10 bg-black/50 p-2">
                 <div className="flex items-center justify-between gap-2 pb-2 px-1">
@@ -20376,21 +20704,32 @@ export default function MemberPortalPage({
                   {c.content}
                 </p>
                 <div className="flex items-center gap-4 pt-0.5 text-[11px] font-bold">
-                  {!isReply && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setReplyTargetByPostId((prev) => ({
-                          ...prev,
-                          [meta.pid]: { id: c.id, authorName: cName },
-                        }));
-                        setTimeout(() => detailCommentInputRef.current?.focus(), 40);
-                      }}
-                      className="text-zinc-400 hover:text-white cursor-pointer"
-                    >
-                      Responder
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const threadRootId = String(c.parent_id || c.id);
+                      setReplyTargetByPostId((prev) => ({
+                        ...prev,
+                        [meta.pid]: {
+                          id: threadRootId,
+                          authorName: cName,
+                          replyToName: cName,
+                        },
+                      }));
+                      if (isReply && !cAnon) {
+                        const mentionPrefix = `@${cName} `;
+                        setCommentDraftByPostId((prev) => {
+                          const existing = String(prev[meta.pid] || '');
+                          if (existing.startsWith(mentionPrefix)) return prev;
+                          return { ...prev, [meta.pid]: `${mentionPrefix}${existing}` };
+                        });
+                      }
+                      setTimeout(() => detailCommentInputRef.current?.focus(), 40);
+                    }}
+                    className="text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    Responder
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleToggleCommentLike(meta.pid, c)}

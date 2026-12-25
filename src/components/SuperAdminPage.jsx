@@ -6,11 +6,14 @@ import {
   Dumbbell,
   ExternalLink,
   Film,
+  Image as ImageIcon,
   KeyRound,
   LifeBuoy,
   Link2,
   Lock,
   LogOut,
+  Megaphone,
+  MessageSquare,
   Pencil,
   Phone,
   Plus,
@@ -28,9 +31,14 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  deleteCommunityCommentInCloud,
+  deleteCommunityPostAsSuperAdminInCloud,
+  deleteGlobalSponsoredPostInCloud,
   deleteGymCoachInCloud,
   deleteMemberRoutineInCloud,
   ensureValidUuid,
+  fetchAllCommunityForModerationInCloud,
+  fetchGlobalSponsoredPostsFromCloud,
   fetchGymExercisesFromCloud,
   fetchSuperAdminDashboardDataFromCloud,
   getSupabaseClient,
@@ -43,6 +51,7 @@ import {
   updateUserPhoneAndPinInCloud,
   uploadAnnouncementImagesToStorage,
   uploadExerciseAnimationToStorage,
+  upsertGlobalSponsoredPostInCloud,
   upsertGymExerciseInCloud,
   upsertMemberRoutineInCloud,
   upsertSeasonRouletteSuperAdminInCloud,
@@ -176,6 +185,174 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [vipExcludeRankingDraft, setVipExcludeRankingDraft] = useState(false);
   const [isSavingVipPrivileges, setIsSavingVipPrivileges] = useState(false);
   const [vipDetailFeedback, setVipDetailFeedback] = useState('');
+
+  // Pestaña Muro: Anuncios patrocinados globales + Moderación de comunidad
+  const [wallSubTab, setWallSubTab] = useState('sponsored'); // 'sponsored' | 'moderation'
+  const [sponsoredPosts, setSponsoredPosts] = useState([]);
+  const [moderationPosts, setModerationPosts] = useState([]);
+  const [moderationComments, setModerationComments] = useState([]);
+  const [moderationGymFilter, setModerationGymFilter] = useState('all');
+  const [moderationKindFilter, setModerationKindFilter] = useState('all'); // 'all' | 'anonymous' | 'posts' | 'comments'
+  const [isLoadingWallAdmin, setIsLoadingWallAdmin] = useState(false);
+  const [sponsoredIdDraft, setSponsoredIdDraft] = useState('');
+  const [sponsoredSponsorDraft, setSponsoredSponsorDraft] = useState('');
+  const [sponsoredTitleDraft, setSponsoredTitleDraft] = useState('');
+  const [sponsoredDescDraft, setSponsoredDescDraft] = useState('');
+  const [sponsoredImageDraft, setSponsoredImageDraft] = useState('');
+  const [sponsoredCtaLabelDraft, setSponsoredCtaLabelDraft] = useState('Ver promoción');
+  const [sponsoredCtaUrlDraft, setSponsoredCtaUrlDraft] = useState('');
+  const [sponsoredAllGymsDraft, setSponsoredAllGymsDraft] = useState(true);
+  const [sponsoredTargetGymsDraft, setSponsoredTargetGymsDraft] = useState([]);
+  const [sponsoredStartsAtDraft, setSponsoredStartsAtDraft] = useState('');
+  const [sponsoredEndsAtDraft, setSponsoredEndsAtDraft] = useState('');
+  const [sponsoredActiveDraft, setSponsoredActiveDraft] = useState(true);
+  const [isSavingSponsored, setIsSavingSponsored] = useState(false);
+  const [isUploadingSponsoredImg, setIsUploadingSponsoredImg] = useState(false);
+
+  const loadWallAdminData = useCallback(async () => {
+    setIsLoadingWallAdmin(true);
+    try {
+      const [spRes, modRes] = await Promise.all([
+        fetchGlobalSponsoredPostsFromCloud({ activeOnly: false }),
+        fetchAllCommunityForModerationInCloud({
+          gymId: moderationGymFilter === 'all' ? undefined : moderationGymFilter,
+          limit: 60,
+        }),
+      ]);
+      if (spRes?.ok) {
+        setSponsoredPosts(spRes.posts || []);
+      }
+      if (modRes?.ok) {
+        setModerationPosts(modRes.posts || []);
+        setModerationComments(modRes.comments || []);
+      }
+    } finally {
+      setIsLoadingWallAdmin(false);
+    }
+  }, [moderationGymFilter]);
+
+  useEffect(() => {
+    if (authorizedEmail && activeTab === 'wall') {
+      loadWallAdminData();
+    }
+  }, [authorizedEmail, activeTab, loadWallAdminData]);
+
+  const resetSponsoredForm = () => {
+    setSponsoredIdDraft('');
+    setSponsoredSponsorDraft('');
+    setSponsoredTitleDraft('');
+    setSponsoredDescDraft('');
+    setSponsoredImageDraft('');
+    setSponsoredCtaLabelDraft('Ver promoción');
+    setSponsoredCtaUrlDraft('');
+    setSponsoredAllGymsDraft(true);
+    setSponsoredTargetGymsDraft([]);
+    setSponsoredStartsAtDraft('');
+    setSponsoredEndsAtDraft('');
+    setSponsoredActiveDraft(true);
+  };
+
+  const handleUploadSponsoredImage = async (e) => {
+    const file = e.target?.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingSponsoredImg(true);
+    setErrorMsg('');
+    try {
+      const up = await uploadAnnouncementImagesToStorage([file], 'sponsored-global');
+      if (up?.ok && up.urls?.[0]) {
+        setSponsoredImageDraft(up.urls[0]);
+        setFeedback('Imagen del anuncio subida ✓');
+      } else {
+        setErrorMsg(up?.errorMessage || 'No se pudo subir la imagen.');
+      }
+    } finally {
+      setIsUploadingSponsoredImg(false);
+    }
+  };
+
+  const handleSaveSponsoredPost = async (e) => {
+    e.preventDefault();
+    if (isSavingSponsored) return;
+    if (!sponsoredSponsorDraft.trim() || !sponsoredTitleDraft.trim()) {
+      setErrorMsg('Escribe al menos el nombre del negocio y el título del anuncio.');
+      return;
+    }
+    setIsSavingSponsored(true);
+    setErrorMsg('');
+    setFeedback('');
+    try {
+      const res = await upsertGlobalSponsoredPostInCloud({
+        id: sponsoredIdDraft || undefined,
+        sponsor_name: sponsoredSponsorDraft.trim(),
+        title: sponsoredTitleDraft.trim(),
+        description: sponsoredDescDraft.trim(),
+        image_url: sponsoredImageDraft.trim(),
+        cta_label: sponsoredCtaLabelDraft.trim(),
+        cta_url: sponsoredCtaUrlDraft.trim(),
+        target_gym_ids: sponsoredAllGymsDraft ? [] : sponsoredTargetGymsDraft,
+        starts_at: sponsoredStartsAtDraft || null,
+        ends_at: sponsoredEndsAtDraft || null,
+        active: sponsoredActiveDraft,
+      });
+      if (!res?.ok) {
+        setErrorMsg(res?.message || 'Error guardando anuncio patrocinado.');
+        return;
+      }
+      setFeedback(res.message || 'Anuncio patrocinado guardado ✓');
+      resetSponsoredForm();
+      await loadWallAdminData();
+    } finally {
+      setIsSavingSponsored(false);
+    }
+  };
+
+  const handleToggleSponsoredActive = async (ad) => {
+    if (!ad?.id) return;
+    setErrorMsg('');
+    const res = await upsertGlobalSponsoredPostInCloud({
+      ...ad,
+      active: !ad.active,
+    });
+    if (!res?.ok) {
+      setErrorMsg(res?.message || 'No se pudo cambiar el estado del anuncio.');
+      return;
+    }
+    setFeedback(!ad.active ? 'Anuncio activado ✓' : 'Anuncio pausado ✓');
+    await loadWallAdminData();
+  };
+
+  const handleDeleteSponsoredPost = async (ad) => {
+    if (!ad?.id) return;
+    setErrorMsg('');
+    const res = await deleteGlobalSponsoredPostInCloud(ad.id);
+    if (!res?.ok) {
+      setErrorMsg(res?.message || 'No se pudo eliminar anuncio.');
+      return;
+    }
+    if (sponsoredIdDraft === ad.id) resetSponsoredForm();
+    setFeedback(res.message || 'Anuncio eliminado ✓');
+    await loadWallAdminData();
+  };
+
+  const handleDeleteModerationItem = async (kind, item) => {
+    if (!item?.id) return;
+    setErrorMsg('');
+    const res =
+      kind === 'comment'
+        ? await deleteCommunityCommentInCloud(item.id)
+        : await deleteCommunityPostAsSuperAdminInCloud(item.id);
+    if (!res?.ok) {
+      setErrorMsg(res?.message || 'No se pudo eliminar contenido.');
+      return;
+    }
+    setFeedback(res.message || 'Contenido eliminado ✓');
+    if (kind === 'comment') {
+      setModerationComments((prev) => prev.filter((c) => c.id !== item.id));
+    } else {
+      setModerationPosts((prev) => prev.filter((p) => p.id !== item.id));
+    }
+  };
 
   const loadDashboard = useCallback(async () => {
     setIsLoadingData(true);
@@ -1884,6 +2061,488 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
           </section>
         )}
 
+        {/* TAB: MURO (PATROCINADOS + MODERACIÓN DE ANÓNIMOS) */}
+        {activeTab === 'wall' && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-2xl border border-zinc-800 bg-[#141417] p-1">
+                <button
+                  type="button"
+                  onClick={() => setWallSubTab('sponsored')}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-black cursor-pointer transition ${
+                    wallSubTab === 'sponsored'
+                      ? 'bg-[#DC2626] text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Patrocinados ({sponsoredPosts.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWallSubTab('moderation')}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-black cursor-pointer transition ${
+                    wallSubTab === 'moderation'
+                      ? 'bg-[#DC2626] text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Moderación ({moderationPosts.length + moderationComments.length})
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={isLoadingWallAdmin}
+                onClick={loadWallAdminData}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-[#141417] px-3 py-1.5 text-xs font-bold text-zinc-200 hover:text-white disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isLoadingWallAdmin ? 'animate-spin' : ''}`} />
+                <span>Actualizar</span>
+              </button>
+            </div>
+
+            {wallSubTab === 'sponsored' && (
+              <div className="space-y-4">
+                <form
+                  onSubmit={handleSaveSponsoredPost}
+                  className="rounded-2xl border border-zinc-800 bg-[#141417] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                      {sponsoredIdDraft ? 'Editar anuncio patrocinado' : 'Nuevo anuncio global'}
+                    </h3>
+                    {sponsoredIdDraft && (
+                      <button
+                        type="button"
+                        onClick={resetSponsoredForm}
+                        className="text-[11px] font-bold text-zinc-400 hover:text-white cursor-pointer"
+                      >
+                        Cancelar edición
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                        Negocio / Patrocinador
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={sponsoredSponsorDraft}
+                        onChange={(e) => setSponsoredSponsorDraft(e.target.value)}
+                        placeholder="Ej. Suplementos Oaxaca"
+                        className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                        Título del anuncio
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={sponsoredTitleDraft}
+                        onChange={(e) => setSponsoredTitleDraft(e.target.value)}
+                        placeholder="Ej. 15% OFF en Proteína ISO"
+                        className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                      Texto promocional
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={sponsoredDescDraft}
+                      onChange={(e) => setSponsoredDescDraft(e.target.value)}
+                      placeholder="Detalle de la promoción o beneficio para socios..."
+                      className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                        Imagen (URL o subir archivo)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="url"
+                          value={sponsoredImageDraft}
+                          onChange={(e) => setSponsoredImageDraft(e.target.value)}
+                          placeholder="https://..."
+                          className="flex-1 min-w-0 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                        />
+                        <label className="shrink-0 inline-flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-3 py-2 text-xs font-bold text-zinc-200 cursor-pointer">
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>{isUploadingSponsoredImg ? 'Subiendo...' : 'Subir'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            disabled={isUploadingSponsoredImg}
+                            onChange={handleUploadSponsoredImage}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                          Botón CTA
+                        </label>
+                        <input
+                          type="text"
+                          value={sponsoredCtaLabelDraft}
+                          onChange={(e) => setSponsoredCtaLabelDraft(e.target.value)}
+                          placeholder="Ver promoción"
+                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                          URL WhatsApp / Web
+                        </label>
+                        <input
+                          type="url"
+                          value={sponsoredCtaUrlDraft}
+                          onChange={(e) => setSponsoredCtaUrlDraft(e.target.value)}
+                          placeholder="https://wa.me/..."
+                          className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                        Vigente desde
+                      </label>
+                      <input
+                        type="date"
+                        value={String(sponsoredStartsAtDraft || '').slice(0, 10)}
+                        onChange={(e) => setSponsoredStartsAtDraft(e.target.value)}
+                        className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                        Vigente hasta
+                      </label>
+                      <input
+                        type="date"
+                        value={String(sponsoredEndsAtDraft || '').slice(0, 10)}
+                        onChange={(e) => setSponsoredEndsAtDraft(e.target.value)}
+                        className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-mono text-white"
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <label className="w-full flex items-center justify-between gap-2 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-bold text-zinc-200 cursor-pointer">
+                        <span>Anuncio activo</span>
+                        <input
+                          type="checkbox"
+                          checked={sponsoredActiveDraft}
+                          onChange={(e) => setSponsoredActiveDraft(e.target.checked)}
+                          className="h-4 w-4 accent-[#DC2626]"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                        Alcance de sucursales
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-xs font-bold text-white cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={sponsoredAllGymsDraft}
+                          onChange={(e) => setSponsoredAllGymsDraft(e.target.checked)}
+                          className="h-4 w-4 accent-[#DC2626]"
+                        />
+                        <span>Todos los gyms</span>
+                      </label>
+                    </div>
+                    {!sponsoredAllGymsDraft && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {gyms.map((g) => {
+                          const gid = String(g.id);
+                          const selected = sponsoredTargetGymsDraft.includes(gid);
+                          return (
+                            <button
+                              key={`sp-target-${gid}`}
+                              type="button"
+                              onClick={() =>
+                                setSponsoredTargetGymsDraft((prev) =>
+                                  prev.includes(gid) ? prev.filter((x) => x !== gid) : [...prev, gid]
+                                )
+                              }
+                              className={`rounded-full border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                                selected
+                                  ? 'border-[#DC2626] bg-[#DC2626]/20 text-white'
+                                  : 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                              }`}
+                            >
+                              {g.name || g.nombreGym || gid}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isSavingSponsored || isUploadingSponsoredImg}
+                    className="w-full rounded-xl bg-[#DC2626] hover:bg-red-600 disabled:opacity-50 py-2.5 text-xs font-black text-white cursor-pointer"
+                  >
+                    {isSavingSponsored
+                      ? 'Guardando...'
+                      : sponsoredIdDraft
+                      ? 'Actualizar anuncio'
+                      : 'Publicar anuncio patrocinado'}
+                  </button>
+                </form>
+
+                <div className="space-y-2.5">
+                  {sponsoredPosts.map((ad) => {
+                    const scopeLabel =
+                      Array.isArray(ad.target_gym_ids) && ad.target_gym_ids.length > 0
+                        ? ad.target_gym_ids
+                            .map((id) => gymNameById.get(id) || id)
+                            .join(', ')
+                        : 'Todos los gyms';
+                    return (
+                      <div
+                        key={ad.id}
+                        className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5 space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            {ad.image_url && (
+                              <img
+                                src={ad.image_url}
+                                alt={ad.title}
+                                className="h-14 w-14 rounded-xl object-cover border border-zinc-700 shrink-0"
+                              />
+                            )}
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
+                                    ad.active
+                                      ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
+                                      : 'bg-zinc-800 border border-zinc-700 text-zinc-400'
+                                  }`}
+                                >
+                                  {ad.active ? 'Activo' : 'Pausado'}
+                                </span>
+                                <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                                  Clics: {ad.clicks_count || 0}
+                                </span>
+                                <span className="text-[10px] font-bold text-zinc-400 truncate">
+                                  {scopeLabel}
+                                </span>
+                              </div>
+                              <div className="text-xs font-bold text-zinc-400">
+                                {ad.sponsor_name}
+                              </div>
+                              <div className="text-sm font-black text-white">{ad.title}</div>
+                              {ad.description && (
+                                <p className="text-xs text-zinc-300 line-clamp-2">{ad.description}</p>
+                              )}
+                              {(ad.starts_at || ad.ends_at) && (
+                                <div className="text-[10px] font-mono text-zinc-500">
+                                  Vigencia: {ad.starts_at ? String(ad.starts_at).slice(0, 10) : '∞'} →{' '}
+                                  {ad.ends_at ? String(ad.ends_at).slice(0, 10) : '∞'}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-800/80">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSponsoredIdDraft(ad.id);
+                              setSponsoredSponsorDraft(ad.sponsor_name || '');
+                              setSponsoredTitleDraft(ad.title || '');
+                              setSponsoredDescDraft(ad.description || '');
+                              setSponsoredImageDraft(ad.image_url || '');
+                              setSponsoredCtaLabelDraft(ad.cta_label || '');
+                              setSponsoredCtaUrlDraft(ad.cta_url || '');
+                              const hasTargets =
+                                Array.isArray(ad.target_gym_ids) && ad.target_gym_ids.length > 0;
+                              setSponsoredAllGymsDraft(!hasTargets);
+                              setSponsoredTargetGymsDraft(hasTargets ? ad.target_gym_ids : []);
+                              setSponsoredStartsAtDraft(ad.starts_at ? String(ad.starts_at).slice(0, 10) : '');
+                              setSponsoredEndsAtDraft(ad.ends_at ? String(ad.ends_at).slice(0, 10) : '');
+                              setSponsoredActiveDraft(ad.active !== false);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            <span>Editar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSponsoredActive(ad)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
+                          >
+                            <span>{ad.active ? 'Pausar' : 'Activar'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSponsoredPost(ad)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/15 px-2.5 py-1.5 text-xs font-bold text-red-200 hover:bg-red-500/25 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Eliminar</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {sponsoredPosts.length === 0 && !isLoadingWallAdmin && (
+                    <p className="rounded-2xl border border-zinc-800 bg-[#141417] p-6 text-center text-xs text-zinc-400">
+                      Aún no hay anuncios patrocinados creados.
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {wallSubTab === 'moderation' && (
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <select
+                    value={moderationGymFilter}
+                    onChange={(e) => setModerationGymFilter(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-bold text-white"
+                  >
+                    <option value="all">Todos los gimnasios</option>
+                    <option value="default">Sucursal Default</option>
+                    {gyms.map((g) => (
+                      <option key={`mod-gym-${g.id}`} value={g.id}>
+                        {g.name || g.nombreGym || g.id}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={moderationKindFilter}
+                    onChange={(e) => setModerationKindFilter(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-bold text-white"
+                  >
+                    <option value="all">Todo (Posts y Comentarios)</option>
+                    <option value="anonymous">Solo Anónimos 🥷 (ver identidad real)</option>
+                    <option value="posts">Solo Publicaciones</option>
+                    <option value="comments">Solo Comentarios</option>
+                  </select>
+                </div>
+
+                {(() => {
+                  const combined = [
+                    ...(moderationKindFilter === 'comments'
+                      ? []
+                      : moderationPosts.map((p) => ({ ...p, _modKind: 'post' }))),
+                    ...(moderationKindFilter === 'posts'
+                      ? []
+                      : moderationComments.map((c) => ({ ...c, _modKind: 'comment' }))),
+                  ]
+                    .filter((it) => moderationKindFilter !== 'anonymous' || it.is_anonymous)
+                    .sort((a, b) =>
+                      String(b.created_at || '').localeCompare(String(a.created_at || ''))
+                    );
+
+                  if (combined.length === 0) {
+                    return (
+                      <div className="rounded-2xl border border-zinc-800 bg-[#141417] p-6 text-center text-xs text-zinc-400">
+                        {isLoadingWallAdmin
+                          ? 'Cargando actividad del Muro...'
+                          : 'Sin publicaciones o comentarios para este filtro.'}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-2.5">
+                      {combined.map((item) => {
+                        const isComment = item._modKind === 'comment';
+                        const gymLabel = gymNameById.get(item.gym_id) || item.gym_id || 'default';
+                        return (
+                          <div
+                            key={`mod-${item._modKind}-${item.id}`}
+                            className="rounded-2xl border border-zinc-800 bg-[#141417] p-3.5 space-y-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-black uppercase ${
+                                    isComment
+                                      ? 'border-sky-500/35 bg-sky-500/15 text-sky-200'
+                                      : 'border-zinc-700 bg-zinc-900 text-zinc-200'
+                                  }`}
+                                >
+                                  {isComment ? 'Comentario' : 'Publicación'}
+                                </span>
+                                {item.is_anonymous ? (
+                                  <span className="rounded-full border border-amber-500/45 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-black text-amber-200">
+                                    🥷 Anónimo · Real: {item.real_author_name}
+                                  </span>
+                                ) : (
+                                  <span className="text-xs font-black text-white">
+                                    {item.real_author_name}
+                                  </span>
+                                )}
+                                <span className="rounded-full border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] font-bold text-zinc-400">
+                                  {gymLabel}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDeleteModerationItem(
+                                    isComment ? 'comment' : 'post',
+                                    item
+                                  )
+                                }
+                                className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/15 hover:bg-red-500/25 px-2.5 py-1 text-[11px] font-black text-red-200 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Eliminar</span>
+                              </button>
+                            </div>
+                            {item.content && (
+                              <p className="text-xs text-zinc-200 whitespace-pre-wrap break-words leading-relaxed">
+                                {item.content}
+                              </p>
+                            )}
+                            {item.photo_url && (
+                              <img
+                                src={item.photo_url}
+                                alt="Foto moderación"
+                                className="max-h-40 rounded-xl border border-zinc-800 object-cover"
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+          </section>
+        )}
+
         {/* TAB 4: TEMPORADAS / PREMIOS (streak_roulettes) */}
         {activeTab === 'seasons' && (
           <section className="space-y-4">
@@ -3150,16 +3809,17 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
         </div>
       )}
 
-      {/* Navegación inferior Mobile-First (5 pestañas SaaS) */}
+      {/* Navegación inferior Mobile-First (6 pestañas SaaS) */}
       <nav
         aria-label="Navegación Super Admin"
         className="fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800 bg-[#09090b]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="max-w-5xl mx-auto px-1 py-1.5 grid grid-cols-5 gap-0.5">
+        <div className="max-w-5xl mx-auto px-1 py-1.5 grid grid-cols-6 gap-0.5">
           {[
             { id: 'gyms', label: 'Gyms', icon: Building2 },
             { id: 'users', label: 'Usuarios', icon: Users },
             { id: 'routines', label: 'Rutinas', icon: Dumbbell },
+            { id: 'wall', label: 'Muro', icon: Megaphone },
             { id: 'seasons', label: 'Premios', icon: Trophy },
             { id: 'support', label: 'Soporte', icon: LifeBuoy, badge: openTicketsCount },
           ].map((tab) => {
