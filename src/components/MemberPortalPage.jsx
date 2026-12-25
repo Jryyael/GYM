@@ -7170,26 +7170,9 @@ export default function MemberPortalPage({
       routineSubTab !== 'progreso' &&
       workoutViewState === 'active'
   );
-  const isTodayWorkoutDoneGlobal = Boolean(
-    !isDayExplicitlyReopened &&
-      (isTodayRoutineCompleted ||
-        member?.routine?.completedDays?.[todayISO]?.status === 'external' ||
-        (member?.lastWorkoutCompletedAt &&
-          getMexicoDateString(member.lastWorkoutCompletedAt) === todayISO))
-  );
-  const isFloatingWorkoutBarVisible = Boolean(
-    activeWorkoutContext && !isFocusWorkoutMode && !isTodayWorkoutDoneGlobal
-  );
   const isRestBarVisible = Boolean(
     restTimerEndTs !== null && activeTimerState?.mode !== 'warmup'
   );
-  const routineBottomPadClass = isFocusWorkoutMode
-    ? isRestBarVisible
-      ? 'pb-44'
-      : 'pb-36'
-    : isFloatingWorkoutBarVisible
-    ? 'pb-48'
-    : 'pb-32';
   const todayOverrideResolvedDay = (() => {
     if (!todayOverrideWorkout || todayOverrideWorkout.dateISO !== todayISO) return null;
     if (todayOverrideWorkout.kind === 'template') {
@@ -7271,6 +7254,23 @@ export default function MemberPortalPage({
       completedDayKeysToday,
       legacyCompletedToday: legacyRoutineCompletedToday,
     });
+  const isTodayWorkoutDoneGlobal = Boolean(
+    !isDayExplicitlyReopened &&
+      (isTodayRoutineCompleted ||
+        member?.routine?.completedDays?.[todayISO]?.status === 'external' ||
+        (member?.lastWorkoutCompletedAt &&
+          getMexicoDateString(member.lastWorkoutCompletedAt) === todayISO))
+  );
+  const isFloatingWorkoutBarVisible = Boolean(
+    activeWorkoutContext && !isFocusWorkoutMode && !isTodayWorkoutDoneGlobal
+  );
+  const routineBottomPadClass = isFocusWorkoutMode
+    ? isRestBarVisible
+      ? 'pb-44'
+      : 'pb-36'
+    : isFloatingWorkoutBarVisible
+    ? 'pb-48'
+    : 'pb-32';
   const baseActiveExercises = activeDayPlan?.exercises ?? [];
   const activeExercises =
     activeDayPlan?.dayKey && Array.isArray(swappedDayExercises[activeDayPlan.dayKey])
