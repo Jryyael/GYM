@@ -70,6 +70,7 @@ import {
   autoCloseStaleMemberRoutineInCloud,
   checkPushSubscriptionExistsInCloud,
   createCoachRequestInCloud,
+  createCommunityCommentInCloud,
   createGymFeedbackInCloud,
   completeMemberDailyRoutineInCloud,
   createCommunityPostInCloud,
@@ -77,6 +78,7 @@ import {
   fetchAnnouncementsFromCloud,
   fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
+  fetchCommunityCommentsFromCloud,
   fetchCommunityPostsFromCloud,
   fetchGymBrandingFromCloud,
   fetchLatestMeasurementsForMembers,
@@ -120,12 +122,14 @@ import {
   syncMemberActiveSlotsRpc,
   toggleWorkoutSessionFireInCloud,
   updateActiveSlotStatusRpc,
+  updateCommunityPostReactionsInCloud,
   updateMemberPrivilegesInCloud,
   uploadCommunityPhotoToStorage,
   uploadMemberAvatarToStorageAndCloud,
   upsertMemberRoutineInCloud,
 } from '../services/syncEngine';
 import { validateCommunityText } from '../utils/communityModeration';
+import { parseRoutineText } from '../utils/routineTextParser';
 import {
   analyzeWorkoutProgressAndStaleSessions,
   applyMissedWorkoutAdjustment,
@@ -1643,6 +1647,24 @@ export default function MemberPortalPage({
       return [];
     }
   });
+  const [userReactionsByPostId, setUserReactionsByPostId] = useState(() => {
+    try {
+      const raw =
+        typeof window !== 'undefined' && window.localStorage
+          ? window.localStorage.getItem('bh_community_reactions_v1')
+          : null;
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const [communityCommentsByPostId, setCommunityCommentsByPostId] = useState({});
+  const [expandedCommentsPostId, setExpandedCommentsPostId] = useState(null);
+  const [commentDraftByPostId, setCommentDraftByPostId] = useState({});
+  const [commentAnonByPostId, setCommentAnonByPostId] = useState({});
+  const [commentErrorByPostId, setCommentErrorByPostId] = useState({});
+  const [submittingCommentPostId, setSubmittingCommentPostId] = useState(null);
   const [postComposerOpen, setPostComposerOpen] = useState(false);
   const [postComposerText, setPostComposerText] = useState('');
   const [postComposerPhotoFile, setPostComposerPhotoFile] = useState(null);
@@ -1674,7 +1696,19 @@ export default function MemberPortalPage({
         );
       }
       if (postsRes.status === 'fulfilled' && postsRes.value?.ok) {
-        setCommunityPosts(Array.isArray(postsRes.value.posts) ? postsRes.value.posts : []);
+        const postsList = Array.isArray(postsRes.value.posts) ? postsRes.value.posts : [];
+        setCommunityPosts(postsList);
+        if (postsList.length > 0) {
+          fetchCommunityCommentsFromCloud(postsList.map((p) => p.id))
+            .then((cRes) => {
+              if (cRes?.ok && cRes.byPostId) {
+                setCommunityCommentsByPostId(cRes.byPostId);
+              }
+            })
+            .catch(() => {});
+        } else {
+          setCommunityCommentsByPostId({});
+        }
       }
     } catch {
       setWorkoutWallSessions([]);
@@ -1727,6 +1761,118 @@ export default function MemberPortalPage({
       prev.map((p) => (String(p.id) === pid ? { ...p, likes_count: nextLikes } : p))
     );
     await likeCommunityPostInCloud(pid, nextLikes);
+  };
+
+  const handleReactCommunityPost = async (postItem, reactionKey) => {
+    const pid = String(postItem?.id || '');
+    if (!pid || !reactionKey) return;
+    const baseReactions =
+      postItem?.reactions && typeof postItem.reactions === 'object' && !Array.isArray(postItem.reactions)
+        ? {
+            fire: Math.max(0, Number(postItem.reactions.fire) || 0),
+            muscle: Math.max(0, Number(postItem.reactions.muscle) || 0),
+            clap: Math.max(0, Number(postItem.reactions.clap) || 0),
+            goat: Math.max(0, Number(postItem.reactions.goat) || 0),
+          }
+        : {
+            fire: Math.max(0, Number(postItem?.likes_count) || 0),
+            muscle: 0,
+            clap: 0,
+            goat: 0,
+          };
+
+    const currentUserMap =
+      userReactionsByPostId[pid] && typeof userReactionsByPostId[pid] === 'object'
+        ? userReactionsByPostId[pid]
+        : {};
+    const alreadyReacted = Boolean(currentUserMap[reactionKey]);
+    const nextCount = alreadyReacted
+      ? Math.max(0, (baseReactions[reactionKey] || 0) - 1)
+      : (baseReactions[reactionKey] || 0) + 1;
+
+    const nextReactions = {
+      ...baseReactions,
+      [reactionKey]: nextCount,
+    };
+    const nextTotalLikes =
+      (nextReactions.fire || 0) +
+      (nextReactions.muscle || 0) +
+      (nextReactions.clap || 0) +
+      (nextReactions.goat || 0);
+
+    const nextUserReactionsMap = {
+      ...userReactionsByPostId,
+      [pid]: {
+        ...currentUserMap,
+        [reactionKey]: !alreadyReacted,
+      },
+    };
+    setUserReactionsByPostId(nextUserReactionsMap);
+    try {
+      window.localStorage?.setItem(
+        'bh_community_reactions_v1',
+        JSON.stringify(nextUserReactionsMap)
+      );
+    } catch {
+      // ignore storage errors
+    }
+    setCommunityPosts((prev) =>
+      prev.map((p) =>
+        String(p.id) === pid
+          ? { ...p, reactions: nextReactions, likes_count: nextTotalLikes }
+          : p
+      )
+    );
+    await updateCommunityPostReactionsInCloud(pid, nextReactions, nextTotalLikes);
+  };
+
+  const handleSubmitCommunityComment = async (postItem) => {
+    const pid = String(postItem?.id || '');
+    if (!pid || submittingCommentPostId === pid) return;
+    const rawDraft = String(commentDraftByPostId[pid] || '');
+    const validation = validateCommunityText(rawDraft);
+    if (!validation.ok) {
+      setCommentErrorByPostId((prev) => ({
+        ...prev,
+        [pid]:
+          validation.reason ||
+          'Mantengamos el Muro positivo y respetuoso. Evita insultos, nombres o datos personales.',
+      }));
+      return;
+    }
+
+    setCommentErrorByPostId((prev) => ({ ...prev, [pid]: '' }));
+    setSubmittingCommentPostId(pid);
+    try {
+      const currentGymId = remoteMember?.gym_id || gymId || 'black-horse';
+      const isAnon = Boolean(commentAnonByPostId[pid]);
+      const res = await createCommunityCommentInCloud({
+        postId: pid,
+        gymId: currentGymId,
+        memberId: rawMember?.id || sessionMemberId || null,
+        authorName: rawMember?.nombre || rawMember?.name || 'Socio',
+        authorPhotoUrl: rawMember?.fotoUrl || rawMember?.photo_url || '',
+        isAnonymous: isAnon,
+        content: rawDraft.trim(),
+      });
+      if (!res?.ok) {
+        setCommentErrorByPostId((prev) => ({
+          ...prev,
+          [pid]: res?.message || 'No se pudo publicar tu comentario.',
+        }));
+        return;
+      }
+      if (res.data) {
+        setCommunityCommentsByPostId((prev) => ({
+          ...prev,
+          [pid]: [...(Array.isArray(prev[pid]) ? prev[pid] : []), res.data],
+        }));
+      }
+      setCommentDraftByPostId((prev) => ({ ...prev, [pid]: '' }));
+      setCommentAnonByPostId((prev) => ({ ...prev, [pid]: false }));
+    } finally {
+      setSubmittingCommentPostId(null);
+    }
   };
 
   const handleReportCommunityPost = async (postItem) => {
@@ -2303,7 +2449,8 @@ export default function MemberPortalPage({
   const [useCustomWeek, setUseCustomWeek] = useState(false);
   const [editingWeekDayKey, setEditingWeekDayKey] = useState(null);
   const [showWeekTemplatePicker, setShowWeekTemplatePicker] = useState(false);
-  const [plantillasCatalogTab, setPlantillasCatalogTab] = useState('planes');
+  const [plantillasCatalogTab, setPlantillasCatalogTab] = useState('semana'); // 'semana' | 'mis' | 'explorar'
+  const [explorarCatalogMode, setExplorarCatalogMode] = useState('planes'); // 'planes' | 'comunidad'
   const [plantillasSearchQuery, setPlantillasSearchQuery] = useState('');
   const [plantillasDaysFilter, setPlantillasDaysFilter] = useState('todos');
   const [plantillasFocusFilter, setPlantillasFocusFilter] = useState('todos');
@@ -6529,7 +6676,8 @@ export default function MemberPortalPage({
         setSharedRoutines((prev) => [res.data, ...prev]);
       }
       setShareRoutineModalState(null);
-      setPlantillasCatalogTab('comunidad');
+      setPlantillasCatalogTab('explorar');
+      setExplorarCatalogMode('comunidad');
       setPlantillasToastMsg('¡Rutina compartida con la comunidad! ✓');
       setTimeout(() => setPlantillasToastMsg(''), 4000);
     } finally {
@@ -8796,9 +8944,34 @@ export default function MemberPortalPage({
                   ? ''
                   : String(post.author_photo_url || postAuthor?.fotoUrl || postAuthor?.photo_url || '').trim();
                 const pid = String(post.id || '');
-                const likedByMe = likedCommunityPostIds.includes(pid);
                 const reportedByMe = reportedCommunityPostIds.includes(pid);
-                const likesTotal = Math.max(0, Number(post.likes_count) || 0);
+                const postReactions =
+                  post.reactions && typeof post.reactions === 'object' && !Array.isArray(post.reactions)
+                    ? post.reactions
+                    : {
+                        fire: Math.max(0, Number(post.likes_count) || 0),
+                        muscle: 0,
+                        clap: 0,
+                        goat: 0,
+                      };
+                const myReactionMap =
+                  userReactionsByPostId[pid] && typeof userReactionsByPostId[pid] === 'object'
+                    ? userReactionsByPostId[pid]
+                    : {};
+                const postComments = Array.isArray(communityCommentsByPostId[pid])
+                  ? communityCommentsByPostId[pid]
+                  : [];
+                const isCommentsOpen = expandedCommentsPostId === pid;
+                const commentDraft = String(commentDraftByPostId[pid] || '');
+                const commentIsAnon = Boolean(commentAnonByPostId[pid]);
+                const commentError = String(commentErrorByPostId[pid] || '');
+                const isSendingComment = submittingCommentPostId === pid;
+                const reactionItems = [
+                  { key: 'fire', emoji: '🔥', label: 'Fuego' },
+                  { key: 'muscle', emoji: '💪', label: 'Fuerza' },
+                  { key: 'clap', emoji: '👏', label: 'Aplauso' },
+                  { key: 'goat', emoji: '🐐', label: 'GOAT' },
+                ];
                 const timeLabel = post.created_at
                   ? new Intl.DateTimeFormat('es-MX', {
                       timeZone: 'America/Mexico_City',
@@ -8868,35 +9041,173 @@ export default function MemberPortalPage({
                       </div>
                     )}
 
-                    <div className="px-4 py-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCommunityPostLike(post)}
-                        className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold bh-press cursor-pointer ${
-                          likedByMe
-                            ? 'bh-cta-skin border-white/25 text-white'
-                            : 'border-white/12 bg-white/[0.05] text-zinc-200 hover:border-white/25 hover:text-white'
-                        }`}
-                      >
-                        <Flame
-                          className={`h-3.5 w-3.5 ${likedByMe ? 'text-amber-300' : 'text-orange-400'}`}
-                        />
-                        <span className="bh-tabular">{likesTotal}</span>
-                      </button>
+                    <div className="px-4 py-2.5 border-t border-white/[0.06] space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {reactionItems.map((rx) => {
+                            const count = Math.max(0, Number(postReactions?.[rx.key]) || 0);
+                            const activeRx = Boolean(myReactionMap[rx.key]);
+                            return (
+                              <button
+                                key={`${pid}-${rx.key}`}
+                                type="button"
+                                aria-label={`${rx.label} (${count})`}
+                                onClick={() => handleReactCommunityPost(post, rx.key)}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold bh-press cursor-pointer ${
+                                  activeRx
+                                    ? 'bh-cta-skin border-white/25 text-white'
+                                    : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:border-white/25 hover:text-white'
+                                }`}
+                              >
+                                <span>{rx.emoji}</span>
+                                <span className="bh-tabular">{count}</span>
+                              </button>
+                            );
+                          })}
 
-                      <button
-                        type="button"
-                        disabled={reportedByMe}
-                        onClick={() => handleReportCommunityPost(post)}
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                          reportedByMe
-                            ? 'text-amber-300/80 cursor-default'
-                            : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
-                        }`}
-                      >
-                        <Flag className="h-3 w-3 shrink-0" />
-                        <span>{reportedByMe ? 'Reportado' : 'Reportar'}</span>
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedCommentsPostId((prev) => (prev === pid ? null : pid))
+                            }
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold bh-press cursor-pointer ${
+                              isCommentsOpen
+                                ? 'border-white/30 bg-white/15 text-white'
+                                : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            <span>💬</span>
+                            <span className="bh-tabular">{postComments.length}</span>
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={reportedByMe}
+                          onClick={() => handleReportCommunityPost(post)}
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                            reportedByMe
+                              ? 'text-amber-300/80 cursor-default'
+                              : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          <Flag className="h-3 w-3 shrink-0" />
+                          <span>{reportedByMe ? 'Reportado' : 'Reportar'}</span>
+                        </button>
+                      </div>
+
+                      {isCommentsOpen && (
+                        <div className="rounded-2xl border border-white/[0.08] bg-[#07070A]/80 p-3 space-y-2.5 animate-bh-pop">
+                          {postComments.length === 0 ? (
+                            <div className="text-[11px] text-zinc-500 text-center py-1">
+                              Sé el primero en comentar con buena vibra.
+                            </div>
+                          ) : (
+                            <div className="space-y-2 max-h-52 overflow-y-auto pr-0.5">
+                              {postComments.map((c) => {
+                                const cAnon = Boolean(c.is_anonymous);
+                                const cName = cAnon
+                                  ? 'Socio Anónimo 🥷'
+                                  : String(c.author_name || 'Socio').trim();
+                                const cTime = c.created_at
+                                  ? new Intl.DateTimeFormat('es-MX', {
+                                      timeZone: 'America/Mexico_City',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                      hour12: true,
+                                    }).format(new Date(c.created_at))
+                                  : '';
+                                return (
+                                  <div
+                                    key={c.id}
+                                    className="rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 space-y-0.5"
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                                      <span className="font-black text-zinc-200 truncate">
+                                        {cName}
+                                      </span>
+                                      {cTime && (
+                                        <span className="text-zinc-500 bh-tabular shrink-0">
+                                          {cTime}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-xs text-zinc-300 leading-relaxed break-words">
+                                      {c.content}
+                                    </p>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <div className="space-y-1.5 pt-1 border-t border-white/[0.06]">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                maxLength={280}
+                                value={commentDraft}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setCommentDraftByPostId((prev) => ({ ...prev, [pid]: val }));
+                                  if (commentError) {
+                                    setCommentErrorByPostId((prev) => ({ ...prev, [pid]: '' }));
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault();
+                                    handleSubmitCommunityComment(post);
+                                  }
+                                }}
+                                placeholder="Escribe un comentario positivo..."
+                                className="flex-1 min-w-0 rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={isSendingComment}
+                                onClick={() => handleSubmitCommunityComment(post)}
+                                aria-label="Enviar comentario"
+                                className="bh-cta-skin bh-press h-8 w-8 rounded-xl text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
+                              >
+                                <Send className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCommentAnonByPostId((prev) => ({
+                                    ...prev,
+                                    [pid]: !prev[pid],
+                                  }))
+                                }
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold transition cursor-pointer ${
+                                  commentIsAnon
+                                    ? 'border-white/30 bg-white/15 text-white'
+                                    : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                <span>🥷 Anónimo</span>
+                                <span>{commentIsAnon ? 'ON' : 'OFF'}</span>
+                              </button>
+                              <span className="text-[10px] text-zinc-500 bh-tabular">
+                                {commentDraft.length}/280
+                              </span>
+                            </div>
+
+                            {commentError && (
+                              <div
+                                role="alert"
+                                className="rounded-xl border border-amber-500/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200"
+                              >
+                                ⚠️ {commentError}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </article>
                 );
@@ -12102,227 +12413,359 @@ export default function MemberPortalPage({
               </div>
             )}
 
-            {/* Sub-tab 2: Plantillas V3.0 (Bloque A: Mi Semana + Bloque B: Mis Rutinas / Biblioteca) */}
-            {routineSubTab === 'plantillas' && (
-              <div
-                key="plantillas"
-                className={`space-y-5 ${
-                  isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'
-                } animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
-              >
-                {/* BLOQUE A: MI SEMANA */}
-                {(() => {
-                  const summaryDayKey = normalizeWeekDayKey(
-                    editingWeekDayKey || activeCustomWeekShortKey || 'lun'
+            {/* Sub-tab 2: Plantillas V4.0 (3 pestañas limpias: Mi Semana | Mis Rutinas | Explorar) */}
+            {routineSubTab === 'plantillas' && (() => {
+              const activePlantillasTab = ['semana', 'mis', 'explorar'].includes(plantillasCatalogTab)
+                ? plantillasCatalogTab
+                : 'semana';
+
+              const qPlantNorm = normalizeExerciseText(plantillasSearchQuery);
+              const matchesFocusFilter = (itemFocus = '', itemText = '') => {
+                if (plantillasFocusFilter === 'todos') return true;
+                if (itemFocus) {
+                  if (plantillasFocusFilter === 'tren_superior') {
+                    return itemFocus === 'tren_superior' || itemFocus === 'estetica';
+                  }
+                  return itemFocus === plantillasFocusFilter;
+                }
+                const hay = normalizeExerciseText(itemText);
+                if (plantillasFocusFilter === 'gluteo_pierna') {
+                  return /glute|femoral|pierna|cuadricep/.test(hay);
+                }
+                if (plantillasFocusFilter === 'tren_superior') {
+                  return /pecho|espalda|hombro|torso|empuje|traccion|bicep|tricep|upper|tren superior/.test(
+                    hay
                   );
-                  const summaryDayMeta =
-                    CUSTOM_WEEK_DAYS.find((d) => d.key === summaryDayKey) ||
-                    CUSTOM_WEEK_DAYS[0];
-                  const summaryAssignedId =
-                    customWeekSchedule?.[summaryDayMeta.key] || null;
-                  const summaryAssignedTpl =
-                    summaryAssignedId && summaryAssignedId !== 'rest'
-                      ? customTemplates.find(
-                          (t) => String(t.id) === String(summaryAssignedId)
-                        ) ||
-                        readyGymTemplates.find(
-                          (t) => String(t.id) === String(summaryAssignedId)
-                        ) ||
-                        null
-                      : null;
-                  const assignedExercises = Array.isArray(summaryAssignedTpl?.exercises)
-                    ? summaryAssignedTpl.exercises
-                    : [];
-                  const estimatedDayMins =
-                    assignedExercises.length > 0
-                      ? Math.max(
-                          15,
-                          Math.round(
-                            assignedExercises.reduce(
-                              (acc, ex) => acc + (Number(ex?.series) || 4) * 2.3,
-                              0
-                            )
-                          )
+                }
+                if (plantillasFocusFilter === 'full_body') {
+                  return /full body|express|cuerpo completo/.test(hay);
+                }
+                if (plantillasFocusFilter === 'hipertrofia') {
+                  return /hipertrofia|push|pull|torso|empuje|traccion|fuerza/.test(hay);
+                }
+                return true;
+              };
+
+              const filteredWeeklyPlans = WEEKLY_PLANS_CATALOG.filter((plan) => {
+                if (
+                  plantillasDaysFilter !== 'todos' &&
+                  String(plan.daysPerWeek) !== String(plantillasDaysFilter)
+                ) {
+                  return false;
+                }
+                if (!matchesFocusFilter(plan.focus, `${plan.title} ${plan.subtitle}`)) {
+                  return false;
+                }
+                if (!qPlantNorm) return true;
+                const dayNames = CUSTOM_WEEK_DAYS.map((wd) => plan.schedule?.[wd.key]?.name || '').join(' ');
+                const hay = normalizeExerciseText(
+                  `${plan.title} ${plan.subtitle} ${plan.focusLabel} ${plan.daysPerWeek} dias ${plan.level} ${dayNames}`
+                );
+                return hay.includes(qPlantNorm);
+              });
+
+              const filteredReadyTemplates = readyGymTemplates.filter((tpl) => {
+                const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
+                const textAll = `${tpl?.name || ''} ${tpl?.subtitle || ''} ${exList
+                  .map((e) => `${e?.name || e?.ejercicio || ''} ${e?.muscle_group || ''}`)
+                  .join(' ')}`;
+                if (!matchesFocusFilter('', textAll)) return false;
+                if (!qPlantNorm) return true;
+                return normalizeExerciseText(textAll).includes(qPlantNorm);
+              });
+
+              const filteredSharedRoutines = (Array.isArray(sharedRoutines) ? sharedRoutines : []).filter(
+                (sr) => {
+                  const exTexts =
+                    sr.routine_type === 'weekly' && sr.payload?.schedule
+                      ? CUSTOM_WEEK_DAYS.map((wd) => {
+                          const d = sr.payload.schedule?.[wd.key];
+                          return `${d?.name || ''} ${(Array.isArray(d?.exercises) ? d.exercises : [])
+                            .map((e) => `${e?.name || ''} ${e?.muscle_group || ''}`)
+                            .join(' ')}`;
+                        }).join(' ')
+                      : (Array.isArray(sr.payload?.exercises) ? sr.payload.exercises : [])
+                          .map((e) => `${e?.name || ''} ${e?.muscle_group || ''}`)
+                          .join(' ');
+                  const textAll = `${sr?.title || ''} ${sr?.description || ''} ${sr?.focus || ''} ${
+                    sr?.author_name || ''
+                  } ${exTexts}`;
+                  if (!matchesFocusFilter('', textAll)) return false;
+                  if (!qPlantNorm) return true;
+                  return normalizeExerciseText(textAll).includes(qPlantNorm);
+                }
+              );
+
+              const catalogForPlans =
+                Array.isArray(remoteExercises) && remoteExercises.length > 0
+                  ? remoteExercises
+                  : machinesList;
+
+              const summaryDayKey = normalizeWeekDayKey(
+                editingWeekDayKey || activeCustomWeekShortKey || 'lun'
+              );
+              const summaryDayMeta =
+                CUSTOM_WEEK_DAYS.find((d) => d.key === summaryDayKey) || CUSTOM_WEEK_DAYS[0];
+              const summaryAssignedId = customWeekSchedule?.[summaryDayMeta.key] || null;
+              const summaryAssignedTpl =
+                summaryAssignedId && summaryAssignedId !== 'rest'
+                  ? customTemplates.find((t) => String(t.id) === String(summaryAssignedId)) ||
+                    readyGymTemplates.find((t) => String(t.id) === String(summaryAssignedId)) ||
+                    null
+                  : null;
+              const assignedExercises = Array.isArray(summaryAssignedTpl?.exercises)
+                ? summaryAssignedTpl.exercises
+                : [];
+              const estimatedDayMins =
+                assignedExercises.length > 0
+                  ? Math.max(
+                      15,
+                      Math.round(
+                        assignedExercises.reduce(
+                          (acc, ex) => acc + (Number(ex?.series) || 4) * 2.3,
+                          0
                         )
-                      : 0;
-                  const matchedCustomOwner = summaryAssignedTpl
-                    ? customTemplates.find(
-                        (t) => String(t.id) === String(summaryAssignedTpl.id)
-                      ) || null
-                    : null;
+                      )
+                    )
+                  : 0;
+              const matchedCustomOwner = summaryAssignedTpl
+                ? customTemplates.find((t) => String(t.id) === String(summaryAssignedTpl.id)) || null
+                : null;
 
-                  const selectWeekOption = async (val) => {
-                    const nextSched = {
-                      ...(customWeekSchedule || {}),
-                      [summaryDayMeta.key]: val,
-                    };
-                    setActiveCustomTemplateId('');
-                    applyTodayOverrideWorkout(null);
-                    const saveRes = await persistRoutinePreferences({
-                      nextSchedule: nextSched,
-                      nextUseCustomWeek: true,
-                    });
-                    if (saveRes?.ok) {
-                      setPlantillasToastMsg(
-                        `✓ ${summaryDayMeta.label} actualizado y Mi Semana guardada en la nube`
-                      );
-                      setTimeout(() => setPlantillasToastMsg(''), 3000);
-                    }
-                  };
+              const selectWeekOption = async (val) => {
+                const nextSched = {
+                  ...(customWeekSchedule || {}),
+                  [summaryDayMeta.key]: val,
+                };
+                setActiveCustomTemplateId('');
+                applyTodayOverrideWorkout(null);
+                const saveRes = await persistRoutinePreferences({
+                  nextSchedule: nextSched,
+                  nextUseCustomWeek: true,
+                });
+                if (saveRes?.ok) {
+                  setPlantillasToastMsg(
+                    `✓ ${summaryDayMeta.label} actualizado y Mi Semana guardada en la nube`
+                  );
+                  setTimeout(() => setPlantillasToastMsg(''), 3000);
+                }
+              };
 
-                  const openCreateOrEditDayExercises = () => {
-                    if (matchedCustomOwner) {
-                      setTemplateModalState({
-                        mode: 'edit',
-                        id: matchedCustomOwner.id,
-                        name: matchedCustomOwner.name || `Rutina ${summaryDayMeta.label}`,
-                        searchQuery: '',
-                        muscleFilter: 'Todos',
-                        activeTab: assignedExercises.length > 0 ? 'selected' : 'catalog',
-                        assignToWeekDayKey: summaryDayMeta.key,
-                        includeWarmupStretch: matchedCustomOwner.includeWarmupStretch !== false,
-                        exercises: assignedExercises.map((e, idx) => ({
-                          ...e,
-                          uid: e?.uid || `TPL-EX-${Date.now()}-${idx}`,
-                        })),
-                      });
-                    } else {
-                      setTemplateModalState({
-                        mode: 'create',
-                        id: '',
-                        name: summaryAssignedTpl
-                          ? `${summaryAssignedTpl.name} (${summaryDayMeta.label})`
-                          : `Rutina ${summaryDayMeta.label}`,
-                        searchQuery: '',
-                        muscleFilter: 'Todos',
-                        activeTab: assignedExercises.length > 0 ? 'selected' : 'catalog',
-                        assignToWeekDayKey: summaryDayMeta.key,
-                        includeWarmupStretch: summaryAssignedTpl?.includeWarmupStretch !== false,
-                        exercises: assignedExercises.map((e, idx) => ({
-                          ...e,
-                          uid: `TPL-EX-${Date.now()}-${idx}`,
-                        })),
-                      });
-                    }
-                  };
-
-                  const dayShortCodeMap = {
-                    lun: 'L',
-                    mar: 'M',
-                    mie: 'Mi',
-                    jue: 'J',
-                    vie: 'V',
-                    sab: 'S',
-                    dom: 'D',
-                  };
-
-                  const seenTemplateNames = new Set();
-                  const deduplicatedWeekOptions = [];
-                  [
-                    ...customTemplates.map((t) => ({ ...t, _source: 'custom' })),
-                    ...readyGymTemplates.map((t) => ({ ...t, _source: 'gym' })),
-                  ].forEach((tpl) => {
-                    const normKey = normalizeText(tpl?.name || '');
-                    if (!normKey || seenTemplateNames.has(normKey)) return;
-                    seenTemplateNames.add(normKey);
-                    deduplicatedWeekOptions.push(tpl);
+              const openCreateOrEditDayExercises = () => {
+                if (matchedCustomOwner) {
+                  setTemplateModalState({
+                    mode: 'edit',
+                    id: matchedCustomOwner.id,
+                    name: matchedCustomOwner.name || `Rutina ${summaryDayMeta.label}`,
+                    searchQuery: '',
+                    muscleFilter: 'Todos',
+                    activeTab: assignedExercises.length > 0 ? 'selected' : 'catalog',
+                    assignToWeekDayKey: summaryDayMeta.key,
+                    includeWarmupStretch: matchedCustomOwner.includeWarmupStretch !== false,
+                    exercises: assignedExercises.map((e, idx) => ({
+                      ...e,
+                      uid: e?.uid || `TPL-EX-${Date.now()}-${idx}`,
+                    })),
                   });
+                } else {
+                  setTemplateModalState({
+                    mode: 'create',
+                    id: '',
+                    name: summaryAssignedTpl
+                      ? `${summaryAssignedTpl.name} (${summaryDayMeta.label})`
+                      : `Rutina ${summaryDayMeta.label}`,
+                    searchQuery: '',
+                    muscleFilter: 'Todos',
+                    activeTab: assignedExercises.length > 0 ? 'selected' : 'catalog',
+                    assignToWeekDayKey: summaryDayMeta.key,
+                    includeWarmupStretch: summaryAssignedTpl?.includeWarmupStretch !== false,
+                    exercises: assignedExercises.map((e, idx) => ({
+                      ...e,
+                      uid: `TPL-EX-${Date.now()}-${idx}`,
+                    })),
+                  });
+                }
+              };
 
-                  const weekPickerModalNode = showWeekTemplatePicker ? (
-                    <div
-                      role="dialog"
-                      aria-modal="true"
-                      aria-label={`Elegir rutina para ${summaryDayMeta.label}`}
-                      onClick={() => setShowWeekTemplatePicker(false)}
-                      className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm"
-                    >
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full max-w-md max-h-[82dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/15 bg-[#07070A] text-white shadow-2xl overflow-hidden animate-bh-pop"
-                      >
-                        <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
-                          <div>
-                            <div className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">
-                              Mi Semana · {summaryDayMeta.label}
-                            </div>
-                            <h3 className="text-base font-black text-white">
-                              Elegir rutina
-                            </h3>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setShowWeekTemplatePicker(false)}
-                            aria-label="Cerrar selector"
-                            className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.05] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
-                          >
-                            <X className="h-4 w-4" />
-                          </button>
+              const dayShortCodeMap = {
+                lun: 'L',
+                mar: 'M',
+                mie: 'Mi',
+                jue: 'J',
+                vie: 'V',
+                sab: 'S',
+                dom: 'D',
+              };
+
+              const seenTemplateNames = new Set();
+              const deduplicatedWeekOptions = [];
+              [
+                ...customTemplates.map((t) => ({ ...t, _source: 'custom' })),
+                ...readyGymTemplates.map((t) => ({ ...t, _source: 'gym' })),
+              ].forEach((tpl) => {
+                const normKey = normalizeText(tpl?.name || '');
+                if (!normKey || seenTemplateNames.has(normKey)) return;
+                seenTemplateNames.add(normKey);
+                deduplicatedWeekOptions.push(tpl);
+              });
+
+              const weekPickerModalNode = showWeekTemplatePicker ? (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={`Elegir rutina para ${summaryDayMeta.label}`}
+                  onClick={() => setShowWeekTemplatePicker(false)}
+                  className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm"
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-md max-h-[82dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/15 bg-[#07070A] text-white shadow-2xl overflow-hidden animate-bh-pop"
+                  >
+                    <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">
+                          Mi Semana · {summaryDayMeta.label}
                         </div>
+                        <h3 className="text-base font-black text-white">Cambiar rutina</h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowWeekTemplatePicker(false)}
+                        aria-label="Cerrar selector"
+                        className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.05] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
 
-                        <div className="p-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] overflow-y-auto grid grid-cols-2 gap-2">
-                          {deduplicatedWeekOptions.map((tpl) => {
-                            const isSel = String(summaryAssignedId) === String(tpl.id);
-                            const exCount = Array.isArray(tpl.exercises) ? tpl.exercises.length : 0;
-                            return (
-                              <button
-                                key={`wpick-${tpl.id}`}
-                                type="button"
-                                onClick={() => {
-                                  selectWeekOption(tpl.id);
-                                  setShowWeekTemplatePicker(false);
-                                }}
-                                className={`rounded-2xl border p-3 text-left transition active:scale-95 cursor-pointer flex flex-col justify-between gap-1.5 ${
-                                  isSel
-                                    ? 'border-white bg-white text-zinc-950 shadow-[0_0_20px_rgba(255,255,255,0.2)]'
-                                    : 'border-white/10 bg-[#101016] text-white hover:border-white/25 hover:bg-white/[0.06]'
-                                }`}
-                              >
-                                <div className="flex items-start justify-between gap-1">
-                                  <span className="text-xs font-black leading-snug line-clamp-2">
-                                    {tpl.name}
-                                  </span>
-                                  {isSel && <Check className="h-3.5 w-3.5 shrink-0 mt-0.5" />}
-                                </div>
-                                <div
-                                  className={`text-[10px] font-semibold ${
-                                    isSel ? 'text-zinc-700' : 'text-zinc-400'
-                                  }`}
-                                >
-                                  {exCount} {exCount === 1 ? 'ejercicio' : 'ejercicios'}
-                                </div>
-                              </button>
-                            );
-                          })}
-
+                    <div className="p-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] overflow-y-auto grid grid-cols-2 gap-2">
+                      {deduplicatedWeekOptions.map((tpl) => {
+                        const isSel = String(summaryAssignedId) === String(tpl.id);
+                        const exCount = Array.isArray(tpl.exercises) ? tpl.exercises.length : 0;
+                        return (
                           <button
+                            key={`wpick-${tpl.id}`}
                             type="button"
                             onClick={() => {
-                              selectWeekOption('rest');
+                              selectWeekOption(tpl.id);
                               setShowWeekTemplatePicker(false);
                             }}
-                            className={`col-span-2 rounded-2xl border p-3 text-left transition active:scale-95 cursor-pointer flex items-center justify-between gap-2 ${
-                              !summaryAssignedId || summaryAssignedId === 'rest'
-                                ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
-                                : 'border-white/10 bg-[#101016] text-zinc-300 hover:border-white/25'
+                            className={`rounded-2xl border p-3 text-left transition active:scale-95 cursor-pointer flex flex-col justify-between gap-1.5 ${
+                              isSel
+                                ? 'border-white bg-white text-zinc-950 shadow-[0_0_20px_rgba(255,255,255,0.2)]'
+                                : 'border-white/10 bg-[#101016] text-white hover:border-white/25 hover:bg-white/[0.06]'
                             }`}
                           >
-                            <span className="text-xs font-black">🛡 Descanso</span>
-                            <span className="text-[10px] text-zinc-400">Recuperación</span>
+                            <div className="flex items-start justify-between gap-1">
+                              <span className="text-xs font-black leading-snug line-clamp-2">
+                                {tpl.name}
+                              </span>
+                              {isSel && <Check className="h-3.5 w-3.5 shrink-0 mt-0.5" />}
+                            </div>
+                            <div
+                              className={`text-[10px] font-semibold ${
+                                isSel ? 'text-zinc-700' : 'text-zinc-400'
+                              }`}
+                            >
+                              {exCount} {exCount === 1 ? 'ejercicio' : 'ejercicios'}
+                            </div>
                           </button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : null;
+                        );
+                      })}
 
-                  return (
-                    <section className="bh-glass rounded-[28px] p-5 space-y-4">
-                      {/* Header en 1 línea: Mi Semana + Switch USAR EN ENTRENAR */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          selectWeekOption('rest');
+                          setShowWeekTemplatePicker(false);
+                        }}
+                        className={`col-span-2 rounded-2xl border p-3 text-left transition active:scale-95 cursor-pointer flex items-center justify-between gap-2 ${
+                          !summaryAssignedId || summaryAssignedId === 'rest'
+                            ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
+                            : 'border-white/10 bg-[#101016] text-zinc-300 hover:border-white/25'
+                        }`}
+                      >
+                        <span className="text-xs font-black">🛡 Descanso</span>
+                        <span className="text-[10px] text-zinc-400">Recuperación</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null;
+
+              return (
+                <div
+                  key="plantillas"
+                  className={`space-y-4 ${
+                    isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'
+                  } animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
+                >
+                  {/* Navegación única en 3 pestañas limpias */}
+                  <div className="bh-glass rounded-2xl p-1 grid grid-cols-3 gap-1">
+                    {[
+                      { id: 'semana', label: 'Mi Semana' },
+                      { id: 'mis', label: 'Mis Rutinas' },
+                      { id: 'explorar', label: 'Explorar' },
+                    ].map((tabItem) => {
+                      const isTabActive = activePlantillasTab === tabItem.id;
+                      return (
+                        <button
+                          key={tabItem.id}
+                          type="button"
+                          onClick={() => {
+                            setPlantillasCatalogTab(tabItem.id);
+                            if (tabItem.id === 'explorar' && explorarCatalogMode === 'comunidad') {
+                              loadSharedRoutines();
+                            }
+                          }}
+                          className={`rounded-xl py-2 px-2 text-xs transition-all bh-press cursor-pointer truncate ${
+                            isTabActive
+                              ? 'bg-white text-zinc-950 font-black shadow-sm'
+                              : 'text-zinc-400 hover:text-white font-semibold'
+                          }`}
+                        >
+                          {tabItem.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {plantillasErrorMsg && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2.5 text-xs font-bold text-amber-200 text-center animate-bh-pop"
+                    >
+                      ⚠️ {plantillasErrorMsg}
+                    </div>
+                  )}
+
+                  {plantillasToastMsg && (
+                    <div
+                      role="status"
+                      className="rounded-2xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-bold text-emerald-200 text-center animate-bh-pop"
+                    >
+                      {plantillasToastMsg}
+                    </div>
+                  )}
+
+                  {/* PESTAÑA 1: MI SEMANA */}
+                  {activePlantillasTab === 'semana' && (
+                    <section className="bh-glass rounded-[28px] p-5 space-y-4 animate-bh-tab">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <Calendar className="h-4 w-4 text-[#EF4444] shrink-0" />
                           <h2 className="text-sm sm:text-base font-black text-white tracking-tight truncate">
                             Mi Semana
                           </h2>
+                          <button
+                            type="button"
+                            title="Compartir semana"
+                            aria-label="Compartir semana"
+                            onClick={openShareWeeklyScheduleModal}
+                            className="h-7 w-7 rounded-full border border-white/12 bg-white/[0.04] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 hover:text-white bh-press cursor-pointer shrink-0"
+                          >
+                            <Share2 className="h-3.5 w-3.5 text-[var(--bh-accent-bright)]" />
+                          </button>
                         </div>
                         <button
                           type="button"
@@ -12338,7 +12781,7 @@ export default function MemberPortalPage({
                               : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
                           }`}
                         >
-                          <span>USAR EN ENTRENAR</span>
+                          <span>Usar en Entrenar</span>
                           <span
                             aria-hidden="true"
                             className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
@@ -12354,7 +12797,6 @@ export default function MemberPortalPage({
                         </button>
                       </div>
 
-                      {/* Rejilla grid-cols-7 perfectamente alineada y centrada */}
                       <div className="grid grid-cols-7 gap-1.5">
                         {CUSTOM_WEEK_DAYS.map((wd) => {
                           const assignedId = customWeekSchedule?.[wd.key] || null;
@@ -12394,7 +12836,6 @@ export default function MemberPortalPage({
                         })}
                       </div>
 
-                      {/* Sub-tarjeta limpia del día seleccionado */}
                       <div
                         key={`day-panel-${summaryDayMeta.key}`}
                         className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 space-y-3 animate-bh-pop"
@@ -12417,30 +12858,44 @@ export default function MemberPortalPage({
                           </div>
                         </div>
 
+                        {summaryAssignedTpl && assignedExercises.length > 0 ? (
+                          <div className="rounded-xl border border-white/[0.07] bg-[#07070A]/75 divide-y divide-white/[0.05]">
+                            {assignedExercises.map((ex, idx) => (
+                              <div
+                                key={ex.uid || `${summaryDayMeta.key}-ex-${idx}`}
+                                className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <span className="font-semibold text-zinc-200 truncate">
+                                  {idx + 1}. {ex.name || ex.ejercicio}
+                                </span>
+                                <span className="font-mono text-[10px] text-zinc-400 shrink-0 bh-tabular">
+                                  {ex.series || 4}×{ex.reps || '10-12'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.02] px-3 py-3 text-center text-xs text-zinc-400">
+                            Día de recuperación · Toca <strong className="text-white">Cambiar rutina</strong> para asignar un entreno.
+                          </div>
+                        )}
+
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
                             onClick={() => setShowWeekTemplatePicker(true)}
                             className="w-full rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2.5 text-xs font-bold text-white bh-press cursor-pointer"
                           >
-                            Elegir rutina
+                            Cambiar rutina
                           </button>
                           <button
                             type="button"
                             onClick={openCreateOrEditDayExercises}
                             className="w-full rounded-xl bg-white text-black hover:bg-zinc-200 px-3 py-2.5 text-xs font-bold bh-press cursor-pointer"
                           >
-                            ✎ Editar ejercicios
+                            ✎ Editar
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={openShareWeeklyScheduleModal}
-                          className="w-full rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.08] px-3 py-2 text-[11px] font-bold text-zinc-200 inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer"
-                        >
-                          <Share2 className="h-3.5 w-3.5 text-[var(--bh-accent-bright)]" />
-                          <span>Compartir mi semana</span>
-                        </button>
                       </div>
 
                       {weekPickerModalNode &&
@@ -12448,917 +12903,868 @@ export default function MemberPortalPage({
                           ? createPortal(weekPickerModalNode, document.body)
                           : weekPickerModalNode)}
                     </section>
-                  );
-                })()}
-
-                {/* BLOQUE B: PLANES SEMANALES / MIS RUTINAS / BIBLIOTECA */}
-                {(() => {
-                  const qPlantNorm = normalizeExerciseText(plantillasSearchQuery);
-                  const matchesFocusFilter = (itemFocus = '', itemText = '') => {
-                    if (plantillasFocusFilter === 'todos') return true;
-                    if (itemFocus) {
-                      if (plantillasFocusFilter === 'tren_superior') {
-                        return itemFocus === 'tren_superior' || itemFocus === 'estetica';
-                      }
-                      return itemFocus === plantillasFocusFilter;
-                    }
-                    const hay = normalizeExerciseText(itemText);
-                    if (plantillasFocusFilter === 'gluteo_pierna') {
-                      return /glute|femoral|pierna|cuadricep/.test(hay);
-                    }
-                    if (plantillasFocusFilter === 'tren_superior') {
-                      return /pecho|espalda|hombro|torso|empuje|traccion|bicep|tricep|upper|tren superior/.test(hay);
-                    }
-                    if (plantillasFocusFilter === 'full_body') {
-                      return /full body|express|cuerpo completo/.test(hay);
-                    }
-                    if (plantillasFocusFilter === 'hipertrofia') {
-                      return /hipertrofia|push|pull|torso|empuje|traccion|fuerza/.test(hay);
-                    }
-                    return true;
-                  };
-
-                  const filteredWeeklyPlans = WEEKLY_PLANS_CATALOG.filter((plan) => {
-                    if (
-                      plantillasDaysFilter !== 'todos' &&
-                      String(plan.daysPerWeek) !== String(plantillasDaysFilter)
-                    ) {
-                      return false;
-                    }
-                    if (!matchesFocusFilter(plan.focus, `${plan.title} ${plan.subtitle}`)) {
-                      return false;
-                    }
-                    if (!qPlantNorm) return true;
-                    const dayNames = CUSTOM_WEEK_DAYS.map((wd) => plan.schedule?.[wd.key]?.name || '').join(' ');
-                    const hay = normalizeExerciseText(
-                      `${plan.title} ${plan.subtitle} ${plan.focusLabel} ${plan.daysPerWeek} dias ${plan.level} ${dayNames}`
-                    );
-                    return hay.includes(qPlantNorm);
-                  });
-
-                  const filteredCustomTemplates = customTemplates.filter((tpl) => {
-                    const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
-                    const textAll = `${tpl?.name || ''} ${exList
-                      .map((e) => `${e?.name || e?.ejercicio || ''} ${e?.muscle_group || ''}`)
-                      .join(' ')}`;
-                    if (!matchesFocusFilter('', textAll)) return false;
-                    if (!qPlantNorm) return true;
-                    return normalizeExerciseText(textAll).includes(qPlantNorm);
-                  });
-
-                  const filteredReadyTemplates = readyGymTemplates.filter((tpl) => {
-                    const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
-                    const textAll = `${tpl?.name || ''} ${tpl?.subtitle || ''} ${exList
-                      .map((e) => `${e?.name || e?.ejercicio || ''} ${e?.muscle_group || ''}`)
-                      .join(' ')}`;
-                    if (!matchesFocusFilter('', textAll)) return false;
-                    if (!qPlantNorm) return true;
-                    return normalizeExerciseText(textAll).includes(qPlantNorm);
-                  });
-
-                  const filteredSharedRoutines = (Array.isArray(sharedRoutines) ? sharedRoutines : []).filter(
-                    (sr) => {
-                      const exTexts =
-                        sr.routine_type === 'weekly' && sr.payload?.schedule
-                          ? CUSTOM_WEEK_DAYS.map((wd) => {
-                              const d = sr.payload.schedule?.[wd.key];
-                              return `${d?.name || ''} ${(Array.isArray(d?.exercises) ? d.exercises : [])
-                                .map((e) => `${e?.name || ''} ${e?.muscle_group || ''}`)
-                                .join(' ')}`;
-                            }).join(' ')
-                          : (Array.isArray(sr.payload?.exercises) ? sr.payload.exercises : [])
-                              .map((e) => `${e?.name || ''} ${e?.muscle_group || ''}`)
-                              .join(' ');
-                      const textAll = `${sr?.title || ''} ${sr?.description || ''} ${sr?.focus || ''} ${sr?.author_name || ''} ${exTexts}`;
-                      if (!matchesFocusFilter('', textAll)) return false;
-                      if (!qPlantNorm) return true;
-                      return normalizeExerciseText(textAll).includes(qPlantNorm);
-                    }
-                  );
-
-                  const catalogForPlans =
-                    Array.isArray(remoteExercises) && remoteExercises.length > 0
-                      ? remoteExercises
-                      : machinesList;
-
-                  return (
-                <div className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="grid grid-cols-4 flex-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1 gap-1">
-                      {[
-                        { id: 'planes', label: 'Planes' },
-                        { id: 'mis', label: `Mis (${customTemplates.length})` },
-                        { id: 'biblioteca', label: 'Sesiones' },
-                        { id: 'comunidad', label: 'Comunidad' },
-                      ].map((tabItem) => {
-                        const isTabActive = plantillasCatalogTab === tabItem.id;
-                        return (
-                          <button
-                            key={tabItem.id}
-                            type="button"
-                            onClick={() => {
-                              setPlantillasCatalogTab(tabItem.id);
-                              if (tabItem.id === 'comunidad') {
-                                loadSharedRoutines();
-                              }
-                            }}
-                            className={`rounded-xl py-1.5 px-1 text-[10.5px] sm:text-[11px] transition-all bh-press cursor-pointer truncate ${
-                              isTabActive
-                                ? 'bg-white text-zinc-950 font-black shadow-sm'
-                                : 'text-zinc-400 hover:text-white font-semibold'
-                            }`}
-                          >
-                            {tabItem.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setTemplateModalState({
-                          mode: 'create',
-                          id: '',
-                          name: '',
-                          searchQuery: '',
-                          muscleFilter: 'Todos',
-                          includeWarmupStretch: true,
-                          exercises: [],
-                        })
-                      }
-                      className="shrink-0 inline-flex items-center gap-1 rounded-2xl bg-white text-black hover:bg-zinc-200 px-3 py-2 text-xs font-bold bh-press cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.16)]"
-                    >
-                      <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
-                      <span>Crear</span>
-                    </button>
-                  </div>
-
-                  {/* Buscador + Filtros por Días y Enfoque */}
-                  <div className="space-y-2">
-                    <div className="relative">
-                      <Search className="h-4 w-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        value={plantillasSearchQuery}
-                        onChange={(e) => setPlantillasSearchQuery(e.target.value)}
-                        placeholder="Buscar plan o ejercicio (ej. glúteo, torso, push...)"
-                        className="w-full rounded-2xl border border-white/10 bg-white/[0.04] pl-10 pr-8 py-2.5 text-xs font-medium text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
-                      />
-                      {plantillasSearchQuery && (
-                        <button
-                          type="button"
-                          onClick={() => setPlantillasSearchQuery('')}
-                          aria-label="Limpiar búsqueda"
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-
-                    {plantillasCatalogTab === 'planes' && (
-                      <div
-                        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-                        className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
-                      >
-                        {[
-                          { id: 'todos', label: 'Todos los días' },
-                          { id: '3', label: '3d' },
-                          { id: '4', label: '4d' },
-                          { id: '5', label: '5d' },
-                          { id: '6', label: '6d' },
-                        ].map((chip) => {
-                          const activeChip = plantillasDaysFilter === chip.id;
-                          return (
-                            <button
-                              key={`df-${chip.id}`}
-                              type="button"
-                              onClick={() => setPlantillasDaysFilter(chip.id)}
-                              className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition bh-press cursor-pointer ${
-                                activeChip
-                                  ? 'border-white bg-white text-black'
-                                  : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
-                              }`}
-                            >
-                              {chip.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div
-                      style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-                      className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
-                    >
-                      {[
-                        { id: 'todos', label: 'Todos' },
-                        { id: 'gluteo_pierna', label: 'Mujer / Glúteo' },
-                        { id: 'tren_superior', label: 'Tren Superior' },
-                        { id: 'full_body', label: 'Full Body' },
-                        { id: 'hipertrofia', label: 'Hipertrofia' },
-                      ].map((chip) => {
-                        const activeChip = plantillasFocusFilter === chip.id;
-                        return (
-                          <button
-                            key={`ff-${chip.id}`}
-                            type="button"
-                            onClick={() => setPlantillasFocusFilter(chip.id)}
-                            className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition bh-press cursor-pointer ${
-                              activeChip
-                                ? 'bh-cta-skin border-white/25 text-white'
-                                : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
-                            }`}
-                          >
-                            {chip.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {plantillasErrorMsg && (
-                    <div
-                      role="alert"
-                      className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2.5 text-xs font-bold text-amber-200 text-center animate-bh-pop"
-                    >
-                      ⚠️ {plantillasErrorMsg}
-                    </div>
                   )}
 
-                  {plantillasToastMsg && (
-                    <div
-                      role="status"
-                      className="rounded-2xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-bold text-emerald-200 text-center animate-bh-pop"
-                    >
-                      {plantillasToastMsg}
-                    </div>
-                  )}
-
-                  {plantillasCatalogTab === 'planes' ? (
-                    filteredWeeklyPlans.length === 0 ? (
-                      <div className="bh-glass rounded-[24px] p-6 text-center space-y-2.5">
-                        <div className="text-sm font-black text-white">
-                          Sin planes que coincidan
-                        </div>
-                        <p className="text-xs text-zinc-400">
-                          Prueba cambiando el filtro de días o enfoque, o crea tu propio plan día por día en Mi Semana.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPlantillasSearchQuery('');
-                            setPlantillasDaysFilter('todos');
-                            setPlantillasFocusFilter('todos');
-                          }}
-                          className="rounded-full border border-white/15 bg-white/[0.06] px-4 py-1.5 text-xs font-bold text-white hover:bg-white/[0.12] cursor-pointer"
-                        >
-                          Limpiar filtros
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {filteredWeeklyPlans.map((plan) => {
-                          const isExpanded = expandedWeeklyPlanId === plan.id;
-                          const isCurrentlyApplied = CUSTOM_WEEK_DAYS.some((wd) =>
-                            String(customWeekSchedule?.[wd.key] || '').startsWith(`wp-${plan.id}-`)
-                          );
-                          const activeDaysCount = CUSTOM_WEEK_DAYS.filter(
-                            (wd) => Boolean(plan.schedule?.[wd.key])
-                          ).length;
-
-                          return (
-                            <div
-                              key={plan.id}
-                              className={`bh-glass rounded-[24px] p-4 space-y-3 ${
-                                isCurrentlyApplied ? 'border-emerald-500/40' : ''
-                              }`}
-                            >
-                              <div className="space-y-1.5">
-                                <div className="flex items-start justify-between gap-2">
-                                  <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
-                                    {plan.title}
-                                  </h3>
-                                  {isCurrentlyApplied && (
-                                    <span className="shrink-0 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black text-emerald-300">
-                                      ✓ Activo
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="text-xs text-zinc-400 leading-relaxed">
-                                  {plan.subtitle}
-                                </p>
-                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                  <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200 bh-tabular">
-                                    {activeDaysCount} días / semana
-                                  </span>
-                                  <span className="rounded-full border border-[var(--bh-accent)]/35 bg-[rgba(var(--bh-accent-rgb),0.12)] px-2.5 py-0.5 text-[10px] font-bold text-red-200">
-                                    {plan.focusLabel}
-                                  </span>
-                                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300 capitalize">
-                                    {plan.level}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* Mini tira visual L-D */}
-                              <div className="grid grid-cols-7 gap-1">
-                                {CUSTOM_WEEK_DAYS.map((wd) => {
-                                  const hasDay = Boolean(plan.schedule?.[wd.key]);
-                                  return (
-                                    <div
-                                      key={`${plan.id}-${wd.key}`}
-                                      className={`rounded-xl border py-1.5 text-center text-[10px] font-bold ${
-                                        hasDay
-                                          ? 'border-white/15 bg-white/[0.07] text-white'
-                                          : 'border-white/[0.04] bg-white/[0.01] text-zinc-600'
-                                      }`}
-                                    >
-                                      {wd.pill}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-
-                              {isExpanded && (
-                                <div className="rounded-2xl border border-white/10 bg-[#07070A] p-3 space-y-2 animate-bh-pop">
-                                  {CUSTOM_WEEK_DAYS.map((wd) => {
-                                    const dayObj = plan.schedule?.[wd.key];
-                                    const resolvedCount = Array.isArray(dayObj?.exercises)
-                                      ? dayObj.exercises.length
-                                      : 0;
-                                    const samplePreview = Array.isArray(dayObj?.exercises)
-                                      ? dayObj.exercises
-                                          .map((sp, i) =>
-                                            resolveExerciseWithAliases(sp, catalogForPlans, null, `${plan.id}-${wd.key}`, i).name
-                                          )
-                                          .slice(0, 3)
-                                          .join(' · ')
-                                      : '';
-                                    return (
-                                      <div
-                                        key={`${plan.id}-det-${wd.key}`}
-                                        className="flex items-start justify-between gap-2 text-xs border-b border-white/[0.05] pb-1.5 last:border-b-0 last:pb-0"
-                                      >
-                                        <span className="w-10 shrink-0 font-black text-zinc-400">
-                                          {wd.pill}
-                                        </span>
-                                        {dayObj ? (
-                                          <div className="min-w-0 flex-1">
-                                            <div className="font-bold text-white">
-                                              {dayObj.name}{' '}
-                                              <span className="text-[10px] text-zinc-400 font-semibold bh-tabular">
-                                                ({resolvedCount} ej.)
-                                              </span>
-                                            </div>
-                                            <div className="text-[10px] text-zinc-400 truncate">
-                                              {samplePreview}
-                                            </div>
-                                          </div>
-                                        ) : (
-                                          <span className="flex-1 text-zinc-500">Descanso</span>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              )}
-
-                              <div className="grid grid-cols-[1fr_auto] gap-2 pt-0.5">
-                                <button
-                                  type="button"
-                                  disabled={isSavingTemplate}
-                                  onClick={() => handleApplyWeeklyPlan(plan)}
-                                  className="bh-cta-skin bh-press rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                                >
-                                  <Check className="h-3.5 w-3.5 shrink-0" />
-                                  <span>
-                                    {isSavingTemplate ? 'Aplicando...' : 'Aplicar Plan Semanal'}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedWeeklyPlanId((prev) =>
-                                      prev === plan.id ? null : plan.id
-                                    )
-                                  }
-                                  className="rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2.5 text-xs font-bold text-zinc-200 bh-press cursor-pointer"
-                                >
-                                  {isExpanded ? 'Ocultar' : 'Ver días'}
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )
-                  ) : plantillasCatalogTab === 'mis' ? (
-                    filteredCustomTemplates.length === 0 ? (
-                      <div className="bh-glass rounded-[24px] p-6 text-center space-y-3">
-                        <div className="h-10 w-10 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center text-zinc-300">
-                          <Layers className="h-4 w-4" />
-                        </div>
-                        <div className="text-sm font-black text-white">
-                          {customTemplates.length === 0
-                            ? 'Aún no tienes rutinas propias'
-                            : 'Sin rutinas propias con ese filtro'}
-                        </div>
-                        <p className="text-xs text-zinc-400 max-w-xs mx-auto">
-                          Crea una desde cero con <strong className="text-white">+ Crear</strong> o aplica un <strong className="text-white">Plan Semanal</strong> completo.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {filteredCustomTemplates.map((tpl) => {
-                          const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
-                          const totalSets = exList.reduce(
-                            (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
-                            0
-                          );
-                          const estMins =
-                            exList.length > 0 ? Math.max(20, Math.round(totalSets * 2.5)) : 20;
-                          const dist = computeMuscleDistributionPct(exList, tpl?.name || '').slice(0, 3);
-                          const tplTarget = {
-                            source: 'template',
-                            key: `tpl:${tpl.id}`,
-                            templateId: tpl.id,
-                            dayKey: `tpl-${tpl.id}`,
-                            title: tpl.name || 'Mi Rutina',
-                            exercises: exList,
-                          };
-                          const isMenuOpen = templateMenuOpenId === tpl.id;
-                          const isAssignOpen = assignMenuTplId === tpl.id;
-                          const barGradients = [
-                            'from-[#DC2626] to-[#EF4444]',
-                            'from-orange-500 to-amber-400',
-                            'from-rose-500 to-orange-400',
-                          ];
-
-                          return (
-                            <div
-                              key={tpl.id}
-                              className="relative bh-glass rounded-[24px] p-4 space-y-3"
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0 space-y-1.5">
-                                  <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
-                                    {tpl.name || 'Mi Rutina'}
-                                  </h3>
-                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
-                                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-300 bh-tabular">
-                                      {exList.length} {exList.length === 1 ? 'ejercicio' : 'ejercicios'}
-                                    </span>
-                                    <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-400 bh-tabular">
-                                      ~{estMins} min
-                                    </span>
-                                    {dist.map((d) => (
-                                      <span
-                                        key={`${tpl.id}-chip-${d.muscle}`}
-                                        className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10px] text-zinc-300 bh-tabular"
-                                      >
-                                        {d.muscle} {d.pct}%
-                                      </span>
-                                    ))}
-                                  </div>
-                                </div>
-
-                                <div className="relative shrink-0">
-                                  <button
-                                    type="button"
-                                    aria-label="Opciones de rutina"
-                                    onClick={() =>
-                                      setTemplateMenuOpenId((prev) =>
-                                        prev === tpl.id ? null : tpl.id
-                                      )
-                                    }
-                                    className="h-8 w-8 rounded-full border border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white flex items-center justify-center bh-press cursor-pointer"
-                                  >
-                                    <MoreVertical className="h-4 w-4" />
-                                  </button>
-                                  {isMenuOpen && (
-                                    <div className="absolute right-0 top-9 w-40 rounded-2xl border border-white/12 bg-[#14141A] shadow-2xl py-1 z-20 animate-bh-pop">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setTemplateMenuOpenId(null);
-                                          setAssignMenuTplId((prev) => (prev === tpl.id ? null : tpl.id));
-                                        }}
-                                        className="w-full px-3 py-2 text-left text-xs font-semibold text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
-                                      >
-                                        <Calendar className="h-3.5 w-3.5 text-zinc-400" />
-                                        <span>Asignar a día</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDeleteCustomTemplate(tpl.id)}
-                                        className="w-full px-3 py-2 text-left text-xs font-semibold text-red-300 hover:bg-red-500/15 flex items-center gap-2 cursor-pointer"
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5 text-red-400" />
-                                        <span>Eliminar</span>
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-
-                              {dist.length > 0 && (
-                                <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] gap-[1px]">
-                                  {dist.map((d, dIdx) => (
-                                    <div
-                                      key={`${tpl.id}-bar-${d.muscle}`}
-                                      style={{ width: `${d.pct}%` }}
-                                      className={`h-full rounded-full bg-gradient-to-r ${
-                                        barGradients[dIdx % barGradients.length]
-                                      }`}
-                                    />
-                                  ))}
-                                </div>
-                              )}
-
-                              {/* Botones claros: Usar hoy / Editar / Compartir */}
-                              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleUseTemplateToday(tplTarget)}
-                                  className="rounded-xl bg-white text-black hover:bg-zinc-200 py-2.5 px-2 text-xs font-bold inline-flex items-center justify-center gap-1 bh-press cursor-pointer shadow"
-                                >
-                                  <Play className="h-3.5 w-3.5 fill-current shrink-0" />
-                                  <span className="truncate">Usar hoy</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setTemplateMenuOpenId(null);
-                                    setTemplateModalState({
-                                      mode: 'edit',
-                                      id: tpl.id,
-                                      name: tpl.name || '',
-                                      searchQuery: '',
-                                      muscleFilter: 'Todos',
-                                      activeTab: 'selected',
-                                      includeWarmupStretch: tpl.includeWarmupStretch !== false,
-                                      exercises: exList.map((e) => ({ ...e })),
-                                    });
-                                  }}
-                                  className="rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] py-2.5 px-2 text-xs font-bold text-white inline-flex items-center justify-center gap-1 bh-press cursor-pointer"
-                                >
-                                  <Pencil className="h-3.5 w-3.5 shrink-0" />
-                                  <span className="truncate">Editar</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openShareCustomRoutineModal(tpl)}
-                                  className="rounded-xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.1] py-2.5 px-2 text-xs font-bold text-zinc-200 inline-flex items-center justify-center gap-1 bh-press cursor-pointer"
-                                >
-                                  <Share2 className="h-3.5 w-3.5 shrink-0 text-[var(--bh-accent-bright)]" />
-                                  <span className="truncate">Compartir</span>
-                                </button>
-                              </div>
-
-                              {/* Selector rápido Lun-Dom al tocar "Asignar a día" */}
-                              {isAssignOpen && (
-                                <div className="rounded-2xl border border-white/10 bg-[#07070A] p-2.5 space-y-2 animate-bh-pop">
-                                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1">
-                                    Elige en qué día de Mi Semana hacer esta rutina:
-                                  </div>
-                                  <div className="grid grid-cols-7 gap-1">
-                                    {CUSTOM_WEEK_DAYS.map((wd) => {
-                                      const isDayAssigned =
-                                        String(customWeekSchedule?.[wd.key] || '') === String(tpl.id);
-                                      return (
-                                        <button
-                                          key={`assign-${tpl.id}-${wd.key}`}
-                                          type="button"
-                                          onClick={async () => {
-                                            const nextSched = {
-                                              ...(customWeekSchedule || {}),
-                                              [wd.key]: tpl.id,
-                                            };
-                                            setActiveCustomTemplateId('');
-                                            applyTodayOverrideWorkout(null);
-                                            setEditingWeekDayKey(wd.key);
-                                            setAssignMenuTplId(null);
-                                            const saveRes = await persistRoutinePreferences({
-                                              nextSchedule: nextSched,
-                                              nextUseCustomWeek: true,
-                                            });
-                                            if (saveRes?.ok) {
-                                              setPlantillasToastMsg(
-                                                `✓ "${tpl.name}" asignada a ${wd.label} en la nube`
-                                              );
-                                              setTimeout(() => setPlantillasToastMsg(''), 3000);
-                                            }
-                                          }}
-                                          className={`rounded-xl border py-1.5 text-[11px] font-bold bh-press cursor-pointer ${
-                                            isDayAssigned
-                                              ? 'border-[#EF4444] bg-[#EF4444]/20 text-white'
-                                              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] hover:text-white'
-                                          }`}
-                                        >
-                                          {wd.pill}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )
-                  ) : filteredReadyTemplates.length === 0 ? (
-                    <div className="bh-glass rounded-[24px] p-6 text-center space-y-2.5">
-                      <div className="text-sm font-black text-white">
-                        Sin sesiones con ese filtro
-                      </div>
-                      <p className="text-xs text-zinc-400">
-                        Limpia la búsqueda o cambia el enfoque para ver todas las sesiones listas.
-                      </p>
-                    </div>
-                  ) : plantillasCatalogTab === 'comunidad' ? (
-                    <div className="space-y-3">
+                  {/* PESTAÑA 2: MIS RUTINAS */}
+                  {activePlantillasTab === 'mis' && (
+                    <div className="space-y-3.5 animate-bh-tab">
                       <div className="flex items-center justify-between gap-2 px-1">
-                        <span className="text-[11px] font-semibold text-zinc-400">
-                          Rutinas compartidas por coaches y atletas de {effectiveGymName || 'tu gimnasio'}
-                        </span>
+                        <div>
+                          <h2 className="text-sm sm:text-base font-black text-white">
+                            Mis Rutinas ({customTemplates.length})
+                          </h2>
+                          <p className="text-[11px] text-zinc-400">
+                            Tus plantillas guardadas listas para entrenar o asignar.
+                          </p>
+                        </div>
                         <button
                           type="button"
-                          onClick={loadSharedRoutines}
-                          disabled={isLoadingSharedRoutines}
-                          className="h-7 w-7 rounded-full border border-white/12 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white bh-press cursor-pointer shrink-0"
-                          aria-label="Actualizar rutinas de la comunidad"
+                          onClick={() =>
+                            setTemplateModalState({
+                              mode: 'create',
+                              id: '',
+                              name: '',
+                              searchQuery: '',
+                              muscleFilter: 'Todos',
+                              activeTab: 'catalog',
+                              includeWarmupStretch: true,
+                              exercises: [],
+                            })
+                          }
+                          className="shrink-0 inline-flex items-center gap-1 rounded-2xl bg-white text-black hover:bg-zinc-200 px-3.5 py-2 text-xs font-black bh-press cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.16)]"
                         >
-                          <RefreshCw
-                            className={`h-3.5 w-3.5 ${
-                              isLoadingSharedRoutines ? 'animate-spin text-[var(--bh-accent-bright)]' : ''
-                            }`}
-                          />
+                          <Plus className="h-3.5 w-3.5 stroke-[2.75]" />
+                          <span>Nueva</span>
                         </button>
                       </div>
 
-                      {isLoadingSharedRoutines && filteredSharedRoutines.length === 0 ? (
-                        <div className="bh-glass rounded-[24px] p-6 text-center text-xs font-semibold text-zinc-400">
-                          Cargando rutinas de la comunidad...
-                        </div>
-                      ) : filteredSharedRoutines.length === 0 ? (
-                        <div className="bh-glass rounded-[24px] p-6 text-center space-y-2.5">
+                      {customTemplates.length === 0 ? (
+                        <div className="bh-glass rounded-[24px] p-6 text-center space-y-3">
                           <div className="h-10 w-10 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center text-zinc-300">
-                            <Users className="h-4 w-4" />
+                            <Layers className="h-4 w-4" />
                           </div>
                           <div className="text-sm font-black text-white">
-                            {sharedRoutines.length === 0
-                              ? 'Aún no hay rutinas compartidas'
-                              : 'Sin rutinas compartidas con ese filtro'}
+                            Aún no tienes rutinas propias
                           </div>
                           <p className="text-xs text-zinc-400 max-w-xs mx-auto">
-                            Sé el primero en compartir una rutina desde <strong className="text-white">Mis Rutinas</strong> o <strong className="text-white">Mi Semana</strong>.
+                            Crea una con <strong className="text-white">+ Nueva</strong> (catálogo o pegando texto) o explora planes semanales listos.
                           </p>
                         </div>
                       ) : (
                         <div className="space-y-3">
-                          {filteredSharedRoutines.map((sr) => {
-                            const isCoach = String(sr.author_role || '').toLowerCase() === 'coach';
-                            const isWeekly = String(sr.routine_type || '').toLowerCase() === 'weekly';
-                            const copies = Math.max(0, Number(sr.copies_count) || 0);
-                            const daysNum = Math.max(1, Number(sr.days_per_week) || 1);
-                            const singleExCount = Array.isArray(sr.payload?.exercises)
-                              ? sr.payload.exercises.length
-                              : 0;
-                            const isUsingThis = usingSharedRoutineId === sr.id;
+                          {customTemplates.map((tpl) => {
+                            const exList = Array.isArray(tpl?.exercises) ? tpl.exercises : [];
+                            const totalSets = exList.reduce(
+                              (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
+                              0
+                            );
+                            const estMins =
+                              exList.length > 0 ? Math.max(20, Math.round(totalSets * 2.5)) : 20;
+                            const dist = computeMuscleDistributionPct(exList, tpl?.name || '').slice(
+                              0,
+                              3
+                            );
+                            const tplTarget = {
+                              source: 'template',
+                              key: `tpl:${tpl.id}`,
+                              templateId: tpl.id,
+                              dayKey: `tpl-${tpl.id}`,
+                              title: tpl.name || 'Mi Rutina',
+                              exercises: exList,
+                            };
+                            const isMenuOpen = templateMenuOpenId === tpl.id;
+                            const isAssignOpen = assignMenuTplId === tpl.id;
+                            const barGradients = [
+                              'from-[#DC2626] to-[#EF4444]',
+                              'from-orange-500 to-amber-400',
+                              'from-rose-500 to-orange-400',
+                            ];
 
                             return (
                               <div
-                                key={sr.id}
-                                className={`bh-glass rounded-[24px] p-4 space-y-3 ${
-                                  isCoach ? 'border-amber-400/25' : ''
-                                }`}
+                                key={tpl.id}
+                                className="relative bh-glass rounded-[24px] p-4 space-y-3"
                               >
-                                <div className="space-y-1.5">
-                                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span
-                                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider ${
-                                          isCoach
-                                            ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
-                                            : 'border-white/15 bg-white/[0.06] text-zinc-200'
-                                        }`}
-                                      >
-                                        {isCoach ? 'COACH' : 'SOCIO'}
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0 space-y-1.5">
+                                    <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
+                                      {tpl.name || 'Mi Rutina'}
+                                    </h3>
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+                                      <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-300 bh-tabular">
+                                        {exList.length}{' '}
+                                        {exList.length === 1 ? 'ejercicio' : 'ejercicios'}
                                       </span>
-                                      <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-bold text-zinc-300 bh-tabular">
-                                        {isWeekly ? `Plan ${daysNum} días` : '1 día'}
+                                      <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-400 bh-tabular">
+                                        ~{estMins} min
                                       </span>
-                                      {sr.focus && (
-                                        <span className="rounded-full border border-[var(--bh-accent)]/35 bg-[rgba(var(--bh-accent-rgb),0.12)] px-2.5 py-0.5 text-[10px] font-bold text-red-200">
-                                          {sr.focus}
+                                      {dist.map((d) => (
+                                        <span
+                                          key={`${tpl.id}-chip-${d.muscle}`}
+                                          className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10px] text-zinc-300 bh-tabular"
+                                        >
+                                          {d.muscle} {d.pct}%
                                         </span>
-                                      )}
+                                      ))}
                                     </div>
-                                    <span className="text-[10px] font-semibold text-zinc-400 bh-tabular">
-                                      {copies} {copies === 1 ? 'persona la usa' : 'personas la usan'}
-                                    </span>
-                                  </div>
-
-                                  <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
-                                    {sr.title}
-                                  </h3>
-
-                                  <div className="text-[11px] font-semibold text-zinc-400">
-                                    Por <span className="text-zinc-200">{sr.author_name || 'Atleta'}</span>
-                                    {!isWeekly && singleExCount > 0 && (
-                                      <span className="bh-tabular"> · {singleExCount} ejercicios</span>
+                                    {exList.length > 0 && (
+                                      <div className="text-[11px] text-zinc-400 truncate">
+                                        {exList
+                                          .slice(0, 4)
+                                          .map((e) => e?.name || e?.ejercicio || '')
+                                          .filter(Boolean)
+                                          .join(' · ')}
+                                      </div>
                                     )}
                                   </div>
 
-                                  {sr.description && (
-                                    <p className="text-xs text-zinc-300 leading-relaxed">
-                                      {sr.description}
-                                    </p>
-                                  )}
+                                  <div className="relative shrink-0">
+                                    <button
+                                      type="button"
+                                      aria-label="Opciones de rutina"
+                                      onClick={() =>
+                                        setTemplateMenuOpenId((prev) =>
+                                          prev === tpl.id ? null : tpl.id
+                                        )
+                                      }
+                                      className="h-8 w-8 rounded-full border border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white flex items-center justify-center bh-press cursor-pointer"
+                                    >
+                                      <MoreVertical className="h-4 w-4" />
+                                    </button>
+                                    {isMenuOpen && (
+                                      <div className="absolute right-0 top-9 w-44 rounded-2xl border border-white/12 bg-[#14141A] shadow-2xl py-1 z-20 animate-bh-pop">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setTemplateMenuOpenId(null);
+                                            setTemplateModalState({
+                                              mode: 'edit',
+                                              id: tpl.id,
+                                              name: tpl.name || '',
+                                              searchQuery: '',
+                                              muscleFilter: 'Todos',
+                                              activeTab: 'selected',
+                                              includeWarmupStretch:
+                                                tpl.includeWarmupStretch !== false,
+                                              exercises: exList.map((e) => ({ ...e })),
+                                            });
+                                          }}
+                                          className="w-full px-3 py-2 text-left text-xs font-semibold text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
+                                        >
+                                          <Pencil className="h-3.5 w-3.5 text-zinc-400" />
+                                          <span>Editar</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setTemplateMenuOpenId(null);
+                                            setAssignMenuTplId((prev) =>
+                                              prev === tpl.id ? null : tpl.id
+                                            );
+                                          }}
+                                          className="w-full px-3 py-2 text-left text-xs font-semibold text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
+                                        >
+                                          <Calendar className="h-3.5 w-3.5 text-zinc-400" />
+                                          <span>Asignar a día</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setTemplateMenuOpenId(null);
+                                            openShareCustomRoutineModal(tpl);
+                                          }}
+                                          className="w-full px-3 py-2 text-left text-xs font-semibold text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
+                                        >
+                                          <Share2 className="h-3.5 w-3.5 text-[var(--bh-accent-bright)]" />
+                                          <span>Compartir</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteCustomTemplate(tpl.id)}
+                                          className="w-full px-3 py-2 text-left text-xs font-semibold text-red-300 hover:bg-red-500/15 flex items-center gap-2 cursor-pointer"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5 text-red-400" />
+                                          <span>Eliminar</span>
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
                                 </div>
 
-                                {isWeekly && sr.payload?.schedule ? (
-                                  <div className="grid grid-cols-7 gap-1">
-                                    {CUSTOM_WEEK_DAYS.map((wd) => {
-                                      const hasDay = Boolean(
-                                        sr.payload.schedule?.[wd.key]?.exercises?.length
-                                      );
-                                      return (
-                                        <div
-                                          key={`${sr.id}-${wd.key}`}
-                                          className={`rounded-xl border py-1.5 text-center text-[10px] font-bold ${
-                                            hasDay
-                                              ? 'border-white/15 bg-white/[0.07] text-white'
-                                              : 'border-white/[0.04] bg-white/[0.01] text-zinc-600'
-                                          }`}
-                                        >
-                                          {wd.pill}
-                                        </div>
-                                      );
-                                    })}
+                                {dist.length > 0 && (
+                                  <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] gap-[1px]">
+                                    {dist.map((d, dIdx) => (
+                                      <div
+                                        key={`${tpl.id}-bar-${d.muscle}`}
+                                        style={{ width: `${d.pct}%` }}
+                                        className={`h-full rounded-full bg-gradient-to-r ${
+                                          barGradients[dIdx % barGradients.length]
+                                        }`}
+                                      />
+                                    ))}
                                   </div>
-                                ) : (
-                                  Array.isArray(sr.payload?.exercises) &&
-                                  sr.payload.exercises.length > 0 && (
-                                    <div className="text-[11px] text-zinc-400 truncate">
-                                      {sr.payload.exercises
-                                        .slice(0, 4)
-                                        .map((e) => e?.name || e?.ejercicio || '')
-                                        .filter(Boolean)
-                                        .join(' · ')}
-                                    </div>
-                                  )
                                 )}
 
                                 <button
                                   type="button"
-                                  disabled={Boolean(usingSharedRoutineId)}
-                                  onClick={() => handleUseSharedRoutine(sr)}
-                                  className="w-full bh-cta-skin bh-press rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                  onClick={() => handleUseTemplateToday(tplTarget)}
+                                  className="w-full bh-cta-skin bh-press rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
                                 >
-                                  <Check className="h-3.5 w-3.5 shrink-0" />
-                                  <span>{isUsingThis ? 'Aplicando...' : 'Usar rutina'}</span>
+                                  <Play className="h-3.5 w-3.5 fill-current shrink-0" />
+                                  <span>Entrenar</span>
                                 </button>
+
+                                {isAssignOpen && (
+                                  <div className="rounded-2xl border border-white/10 bg-[#07070A] p-2.5 space-y-2 animate-bh-pop">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 px-1">
+                                      Elige en qué día de Mi Semana hacer esta rutina:
+                                    </div>
+                                    <div className="grid grid-cols-7 gap-1">
+                                      {CUSTOM_WEEK_DAYS.map((wd) => {
+                                        const isDayAssigned =
+                                          String(customWeekSchedule?.[wd.key] || '') ===
+                                          String(tpl.id);
+                                        return (
+                                          <button
+                                            key={`assign-${tpl.id}-${wd.key}`}
+                                            type="button"
+                                            onClick={async () => {
+                                              const nextSched = {
+                                                ...(customWeekSchedule || {}),
+                                                [wd.key]: tpl.id,
+                                              };
+                                              setActiveCustomTemplateId('');
+                                              applyTodayOverrideWorkout(null);
+                                              setEditingWeekDayKey(wd.key);
+                                              setAssignMenuTplId(null);
+                                              const saveRes = await persistRoutinePreferences({
+                                                nextSchedule: nextSched,
+                                                nextUseCustomWeek: true,
+                                              });
+                                              if (saveRes?.ok) {
+                                                setPlantillasToastMsg(
+                                                  `✓ "${tpl.name}" asignada a ${wd.label} en la nube`
+                                                );
+                                                setTimeout(() => setPlantillasToastMsg(''), 3000);
+                                              }
+                                            }}
+                                            className={`rounded-xl border py-1.5 text-[11px] font-bold bh-press cursor-pointer ${
+                                              isDayAssigned
+                                                ? 'border-[#EF4444] bg-[#EF4444]/20 text-white'
+                                                : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] hover:text-white'
+                                            }`}
+                                          >
+                                            {wd.pill}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             );
                           })}
                         </div>
                       )}
                     </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {filteredReadyTemplates.map((readyTpl) => {
-                        const exList = Array.isArray(readyTpl.exercises) ? readyTpl.exercises : [];
-                        const totalSets = exList.reduce(
-                          (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
-                          0
-                        );
-                        const estMins =
-                          readyTpl.id === 'ready-fullbody'
-                            ? 45
-                            : Math.max(25, Math.round(totalSets * 2.5));
-                        const dist = computeMuscleDistributionPct(exList, readyTpl.name).slice(0, 3);
-                        const readyTarget = {
-                          source: 'template',
-                          key: `ready:${readyTpl.id}`,
-                          templateId: readyTpl.id,
-                          dayKey: readyTpl.id,
-                          title: readyTpl.name,
-                          exercises: exList,
-                        };
-                        const alreadyCloned = customTemplates.some(
-                          (c) => String(c?.sourceReadyId || '') === readyTpl.id
-                        );
-                        const barGradients = [
-                          'from-[#DC2626] to-[#EF4444]',
-                          'from-orange-500 to-amber-400',
-                          'from-rose-500 to-orange-400',
-                        ];
+                  )}
 
-                        return (
+                  {/* PESTAÑA 3: EXPLORAR (Planes + Sesiones | Comunidad) */}
+                  {activePlantillasTab === 'explorar' && (
+                    <div className="space-y-3.5 animate-bh-tab">
+                      {/* Switch Planes | Comunidad */}
+                      <div className="bh-glass rounded-2xl p-1 grid grid-cols-2 gap-1">
+                        {[
+                          { id: 'planes', label: 'Planes' },
+                          { id: 'comunidad', label: 'Comunidad' },
+                        ].map((sub) => {
+                          const activeSub = explorarCatalogMode === sub.id;
+                          return (
+                            <button
+                              key={`exp-${sub.id}`}
+                              type="button"
+                              onClick={() => {
+                                setExplorarCatalogMode(sub.id);
+                                if (sub.id === 'comunidad') {
+                                  loadSharedRoutines();
+                                }
+                              }}
+                              className={`rounded-xl py-2 px-3 text-xs transition-all bh-press cursor-pointer ${
+                                activeSub
+                                  ? 'bh-cta-skin text-white font-black shadow-sm'
+                                  : 'text-zinc-400 hover:text-white font-semibold'
+                              }`}
+                            >
+                              {sub.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Buscador + Chips de Filtros */}
+                      <div className="space-y-2">
+                        <div className="relative">
+                          <Search className="h-4 w-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={plantillasSearchQuery}
+                            onChange={(e) => setPlantillasSearchQuery(e.target.value)}
+                            placeholder="Buscar plan, músculo o ejercicio..."
+                            className="w-full rounded-2xl border border-white/10 bg-white/[0.04] pl-10 pr-8 py-2.5 text-xs font-medium text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
+                          />
+                          {plantillasSearchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setPlantillasSearchQuery('')}
+                              aria-label="Limpiar búsqueda"
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        {explorarCatalogMode === 'planes' && (
                           <div
-                            key={readyTpl.id}
-                            className="bh-glass rounded-[24px] p-4 space-y-3"
+                            style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                            className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
                           >
-                            <div className="space-y-1.5">
-                              <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
-                                {readyTpl.name}
-                              </h3>
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
-                                <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-300 bh-tabular">
-                                  {exList.length} {exList.length === 1 ? 'ejercicio' : 'ejercicios'}
-                                </span>
-                                <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-400 bh-tabular">
-                                  ~{estMins} min
-                                </span>
-                                {dist.map((d) => (
-                                  <span
-                                    key={`${readyTpl.id}-chip-${d.muscle}`}
-                                    className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10px] text-zinc-300 bh-tabular"
-                                  >
-                                    {d.muscle} {d.pct}%
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
+                            {[
+                              { id: 'todos', label: 'Todos' },
+                              { id: '3', label: '3d' },
+                              { id: '4', label: '4d' },
+                              { id: '5', label: '5d' },
+                              { id: '6', label: '6d' },
+                            ].map((chip) => {
+                              const activeChip = plantillasDaysFilter === chip.id;
+                              return (
+                                <button
+                                  key={`df-${chip.id}`}
+                                  type="button"
+                                  onClick={() => setPlantillasDaysFilter(chip.id)}
+                                  className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition bh-press cursor-pointer ${
+                                    activeChip
+                                      ? 'border-white bg-white text-black'
+                                      : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
+                                  }`}
+                                >
+                                  {chip.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
 
-                            {dist.length > 0 && (
-                              <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] gap-[1px]">
-                                {dist.map((d, dIdx) => (
-                                  <div
-                                    key={`${readyTpl.id}-bar-${d.muscle}`}
-                                    style={{ width: `${d.pct}%` }}
-                                    className={`h-full rounded-full bg-gradient-to-r ${
-                                      barGradients[dIdx % barGradients.length]
-                                    }`}
-                                  />
-                                ))}
-                              </div>
-                            )}
-
-                            <div className="grid grid-cols-2 gap-2 pt-0.5">
+                        <div
+                          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
+                        >
+                          {[
+                            { id: 'todos', label: 'Todos' },
+                            { id: 'gluteo_pierna', label: 'Mujer / Glúteo' },
+                            { id: 'tren_superior', label: 'Tren Superior' },
+                            { id: 'full_body', label: 'Full Body' },
+                            { id: 'hipertrofia', label: 'Hipertrofia' },
+                          ].map((chip) => {
+                            const activeChip = plantillasFocusFilter === chip.id;
+                            return (
                               <button
+                                key={`ff-${chip.id}`}
                                 type="button"
-                                onClick={() => handleUseTemplateToday(readyTarget)}
-                                className="rounded-xl bg-white text-black hover:bg-zinc-200 py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer shadow"
-                              >
-                                <Play className="h-3.5 w-3.5 fill-current" />
-                                <span>Usar hoy</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isSavingTemplate}
-                                onClick={async () => {
-                                  const cloned = {
-                                    id: `tpl-${Date.now()}`,
-                                    sourceReadyId: readyTpl.id,
-                                    name: readyTpl.name,
-                                    updatedAt: new Date().toISOString(),
-                                    exercises: exList.map((item, idx) => ({
-                                      ...item,
-                                      uid: `TPL-EX-${Date.now()}-${idx}`,
-                                    })),
-                                  };
-                                  const saveRes = await persistCustomTemplates([cloned, ...customTemplates]);
-                                  if (saveRes?.ok) {
-                                    setPlantillasToastMsg(
-                                      `✓ "${readyTpl.name}" guardada en Mis Rutinas (nube)`
-                                    );
-                                    setTimeout(() => setPlantillasToastMsg(''), 3000);
-                                  }
-                                }}
-                                className={`rounded-xl border py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1 bh-press cursor-pointer ${
-                                  alreadyCloned
-                                    ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
-                                    : 'border-white/12 bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1] hover:text-white'
+                                onClick={() => setPlantillasFocusFilter(chip.id)}
+                                className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition bh-press cursor-pointer ${
+                                  activeChip
+                                    ? 'bh-cta-skin border-white/25 text-white'
+                                    : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
                                 }`}
                               >
-                                {alreadyCloned ? (
-                                  <>
-                                    <Check className="h-3.5 w-3.5 shrink-0" />
-                                    <span>Guardada</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Plus className="h-3.5 w-3.5 shrink-0" />
-                                    <span>Guardar</span>
-                                  </>
-                                )}
+                                {chip.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {explorarCatalogMode === 'planes' ? (
+                        <div className="space-y-4">
+                          {filteredWeeklyPlans.length === 0 ? (
+                            <div className="bh-glass rounded-[24px] p-6 text-center space-y-2.5">
+                              <div className="text-sm font-black text-white">
+                                Sin planes semanales que coincidan
+                              </div>
+                              <p className="text-xs text-zinc-400">
+                                Prueba cambiando el filtro de días o enfoque.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPlantillasSearchQuery('');
+                                  setPlantillasDaysFilter('todos');
+                                  setPlantillasFocusFilter('todos');
+                                }}
+                                className="rounded-full border border-white/15 bg-white/[0.06] px-4 py-1.5 text-xs font-bold text-white hover:bg-white/[0.12] cursor-pointer"
+                              >
+                                Limpiar filtros
                               </button>
                             </div>
+                          ) : (
+                            <div className="space-y-3">
+                              {filteredWeeklyPlans.map((plan) => {
+                                const isExpanded = expandedWeeklyPlanId === plan.id;
+                                const isCurrentlyApplied = CUSTOM_WEEK_DAYS.some((wd) =>
+                                  String(customWeekSchedule?.[wd.key] || '').startsWith(
+                                    `wp-${plan.id}-`
+                                  )
+                                );
+                                const activeDaysCount = CUSTOM_WEEK_DAYS.filter((wd) =>
+                                  Boolean(plan.schedule?.[wd.key])
+                                ).length;
+
+                                return (
+                                  <div
+                                    key={plan.id}
+                                    className={`bh-glass rounded-[24px] p-4 space-y-3 ${
+                                      isCurrentlyApplied ? 'border-emerald-500/40' : ''
+                                    }`}
+                                  >
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-start justify-between gap-2">
+                                        <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
+                                          {plan.title}
+                                        </h3>
+                                        {isCurrentlyApplied && (
+                                          <span className="shrink-0 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black text-emerald-300">
+                                            ✓ Activo
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-xs text-zinc-400 leading-relaxed">
+                                        {plan.subtitle}
+                                      </p>
+                                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                        <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200 bh-tabular">
+                                          {activeDaysCount} días / semana
+                                        </span>
+                                        <span className="rounded-full border border-[var(--bh-accent)]/35 bg-[rgba(var(--bh-accent-rgb),0.12)] px-2.5 py-0.5 text-[10px] font-bold text-red-200">
+                                          {plan.focusLabel}
+                                        </span>
+                                        <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-semibold text-zinc-300 capitalize">
+                                          {plan.level}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-7 gap-1">
+                                      {CUSTOM_WEEK_DAYS.map((wd) => {
+                                        const hasDay = Boolean(plan.schedule?.[wd.key]);
+                                        return (
+                                          <div
+                                            key={`${plan.id}-${wd.key}`}
+                                            className={`rounded-xl border py-1.5 text-center text-[10px] font-bold ${
+                                              hasDay
+                                                ? 'border-white/15 bg-white/[0.07] text-white'
+                                                : 'border-white/[0.04] bg-white/[0.01] text-zinc-600'
+                                            }`}
+                                          >
+                                            {wd.pill}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+
+                                    {isExpanded && (
+                                      <div className="rounded-2xl border border-white/10 bg-[#07070A] p-3 space-y-2 animate-bh-pop">
+                                        {CUSTOM_WEEK_DAYS.map((wd) => {
+                                          const dayObj = plan.schedule?.[wd.key];
+                                          const resolvedCount = Array.isArray(dayObj?.exercises)
+                                            ? dayObj.exercises.length
+                                            : 0;
+                                          const samplePreview = Array.isArray(dayObj?.exercises)
+                                            ? dayObj.exercises
+                                                .map(
+                                                  (sp, i) =>
+                                                    resolveExerciseWithAliases(
+                                                      sp,
+                                                      catalogForPlans,
+                                                      null,
+                                                      `${plan.id}-${wd.key}`,
+                                                      i
+                                                    ).name
+                                                )
+                                                .slice(0, 3)
+                                                .join(' · ')
+                                            : '';
+                                          return (
+                                            <div
+                                              key={`${plan.id}-det-${wd.key}`}
+                                              className="flex items-start justify-between gap-2 text-xs border-b border-white/[0.05] pb-1.5 last:border-b-0 last:pb-0"
+                                            >
+                                              <span className="w-10 shrink-0 font-black text-zinc-400">
+                                                {wd.pill}
+                                              </span>
+                                              {dayObj ? (
+                                                <div className="min-w-0 flex-1">
+                                                  <div className="font-bold text-white">
+                                                    {dayObj.name}{' '}
+                                                    <span className="text-[10px] text-zinc-400 font-semibold bh-tabular">
+                                                      ({resolvedCount} ej.)
+                                                    </span>
+                                                  </div>
+                                                  <div className="text-[10px] text-zinc-400 truncate">
+                                                    {samplePreview}
+                                                  </div>
+                                                </div>
+                                              ) : (
+                                                <span className="flex-1 text-zinc-500">Descanso</span>
+                                              )}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+
+                                    <div className="grid grid-cols-[1fr_auto] gap-2 pt-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={isSavingTemplate}
+                                        onClick={() => handleApplyWeeklyPlan(plan)}
+                                        className="bh-cta-skin bh-press rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                      >
+                                        <Check className="h-3.5 w-3.5 shrink-0" />
+                                        <span>
+                                          {isSavingTemplate ? 'Aplicando...' : 'Aplicar Plan Semanal'}
+                                        </span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedWeeklyPlanId((prev) =>
+                                            prev === plan.id ? null : plan.id
+                                          )
+                                        }
+                                        className="rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2.5 text-xs font-bold text-zinc-200 bh-press cursor-pointer"
+                                      >
+                                        {isExpanded ? 'Ocultar' : 'Ver días'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Sesiones individuales (Biblioteca del gym) */}
+                          {filteredReadyTemplates.length > 0 && (
+                            <div className="space-y-3 pt-2">
+                              <div className="px-1 flex items-center justify-between">
+                                <span className="bh-kicker text-zinc-400">
+                                  Sesiones de 1 día ({filteredReadyTemplates.length})
+                                </span>
+                              </div>
+                              {filteredReadyTemplates.map((readyTpl) => {
+                                const exList = Array.isArray(readyTpl.exercises)
+                                  ? readyTpl.exercises
+                                  : [];
+                                const totalSets = exList.reduce(
+                                  (s, item) => s + Math.max(1, Number(item?.series ?? 4) || 4),
+                                  0
+                                );
+                                const estMins =
+                                  readyTpl.id === 'ready-fullbody'
+                                    ? 45
+                                    : Math.max(25, Math.round(totalSets * 2.5));
+                                const dist = computeMuscleDistributionPct(exList, readyTpl.name).slice(
+                                  0,
+                                  3
+                                );
+                                const readyTarget = {
+                                  source: 'template',
+                                  key: `ready:${readyTpl.id}`,
+                                  templateId: readyTpl.id,
+                                  dayKey: readyTpl.id,
+                                  title: readyTpl.name,
+                                  exercises: exList,
+                                };
+                                const alreadyCloned = customTemplates.some(
+                                  (c) => String(c?.sourceReadyId || '') === readyTpl.id
+                                );
+                                const barGradients = [
+                                  'from-[#DC2626] to-[#EF4444]',
+                                  'from-orange-500 to-amber-400',
+                                  'from-rose-500 to-orange-400',
+                                ];
+
+                                return (
+                                  <div
+                                    key={readyTpl.id}
+                                    className="bh-glass rounded-[24px] p-4 space-y-3"
+                                  >
+                                    <div className="space-y-1.5">
+                                      <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
+                                        {readyTpl.name}
+                                      </h3>
+                                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+                                        <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-300 bh-tabular">
+                                          {exList.length}{' '}
+                                          {exList.length === 1 ? 'ejercicio' : 'ejercicios'}
+                                        </span>
+                                        <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-zinc-400 bh-tabular">
+                                          ~{estMins} min
+                                        </span>
+                                        {dist.map((d) => (
+                                          <span
+                                            key={`${readyTpl.id}-chip-${d.muscle}`}
+                                            className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10px] text-zinc-300 bh-tabular"
+                                          >
+                                            {d.muscle} {d.pct}%
+                                          </span>
+                                        ))}
+                                      </div>
+                                    </div>
+
+                                    {dist.length > 0 && (
+                                      <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06] gap-[1px]">
+                                        {dist.map((d, dIdx) => (
+                                          <div
+                                            key={`${readyTpl.id}-bar-${d.muscle}`}
+                                            style={{ width: `${d.pct}%` }}
+                                            className={`h-full rounded-full bg-gradient-to-r ${
+                                              barGradients[dIdx % barGradients.length]
+                                            }`}
+                                          />
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleUseTemplateToday(readyTarget)}
+                                        className="rounded-xl bg-white text-black hover:bg-zinc-200 py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer shadow"
+                                      >
+                                        <Play className="h-3.5 w-3.5 fill-current" />
+                                        <span>Usar hoy</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isSavingTemplate}
+                                        onClick={async () => {
+                                          const cloned = {
+                                            id: `tpl-${Date.now()}`,
+                                            sourceReadyId: readyTpl.id,
+                                            name: readyTpl.name,
+                                            updatedAt: new Date().toISOString(),
+                                            exercises: exList.map((item, idx) => ({
+                                              ...item,
+                                              uid: `TPL-EX-${Date.now()}-${idx}`,
+                                            })),
+                                          };
+                                          const saveRes = await persistCustomTemplates([
+                                            cloned,
+                                            ...customTemplates,
+                                          ]);
+                                          if (saveRes?.ok) {
+                                            setPlantillasToastMsg(
+                                              `✓ "${readyTpl.name}" guardada en Mis Rutinas (nube)`
+                                            );
+                                            setTimeout(() => setPlantillasToastMsg(''), 3000);
+                                          }
+                                        }}
+                                        className={`rounded-xl border py-2.5 px-3 text-xs font-bold inline-flex items-center justify-center gap-1 bh-press cursor-pointer ${
+                                          alreadyCloned
+                                            ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
+                                            : 'border-white/12 bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1] hover:text-white'
+                                        }`}
+                                      >
+                                        {alreadyCloned ? (
+                                          <>
+                                            <Check className="h-3.5 w-3.5 shrink-0" />
+                                            <span>Guardada</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Plus className="h-3.5 w-3.5 shrink-0" />
+                                            <span>Guardar</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between gap-2 px-1">
+                            <span className="text-[11px] font-semibold text-zinc-400">
+                              Rutinas compartidas por coaches y atletas de{' '}
+                              {effectiveGymName || 'tu gimnasio'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={loadSharedRoutines}
+                              disabled={isLoadingSharedRoutines}
+                              className="h-7 w-7 rounded-full border border-white/12 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white bh-press cursor-pointer shrink-0"
+                              aria-label="Actualizar rutinas de la comunidad"
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${
+                                  isLoadingSharedRoutines
+                                    ? 'animate-spin text-[var(--bh-accent-bright)]'
+                                    : ''
+                                }`}
+                              />
+                            </button>
                           </div>
-                        );
-                      })}
+
+                          {isLoadingSharedRoutines && filteredSharedRoutines.length === 0 ? (
+                            <div className="bh-glass rounded-[24px] p-6 text-center text-xs font-semibold text-zinc-400">
+                              Cargando rutinas de la comunidad...
+                            </div>
+                          ) : filteredSharedRoutines.length === 0 ? (
+                            <div className="bh-glass rounded-[24px] p-6 text-center space-y-2.5">
+                              <div className="h-10 w-10 rounded-2xl border border-white/10 bg-white/[0.04] mx-auto flex items-center justify-center text-zinc-300">
+                                <Users className="h-4 w-4" />
+                              </div>
+                              <div className="text-sm font-black text-white">
+                                {sharedRoutines.length === 0
+                                  ? 'Aún no hay rutinas compartidas'
+                                  : 'Sin rutinas compartidas con ese filtro'}
+                              </div>
+                              <p className="text-xs text-zinc-400 max-w-xs mx-auto">
+                                Sé el primero en compartir una rutina desde{' '}
+                                <strong className="text-white">Mis Rutinas</strong> o{' '}
+                                <strong className="text-white">Mi Semana</strong>.
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="space-y-3">
+                              {filteredSharedRoutines.map((sr) => {
+                                const isCoach =
+                                  String(sr.author_role || '').toLowerCase() === 'coach';
+                                const isWeekly =
+                                  String(sr.routine_type || '').toLowerCase() === 'weekly';
+                                const copies = Math.max(0, Number(sr.copies_count) || 0);
+                                const daysNum = Math.max(1, Number(sr.days_per_week) || 1);
+                                const singleExCount = Array.isArray(sr.payload?.exercises)
+                                  ? sr.payload.exercises.length
+                                  : 0;
+                                const isUsingThis = usingSharedRoutineId === sr.id;
+
+                                return (
+                                  <div
+                                    key={sr.id}
+                                    className={`bh-glass rounded-[24px] p-4 space-y-3 ${
+                                      isCoach ? 'border-amber-400/25' : ''
+                                    }`}
+                                  >
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <span
+                                            className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider ${
+                                              isCoach
+                                                ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                                                : 'border-white/15 bg-white/[0.06] text-zinc-200'
+                                            }`}
+                                          >
+                                            {isCoach ? 'COACH' : 'SOCIO'}
+                                          </span>
+                                          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-bold text-zinc-300 bh-tabular">
+                                            {isWeekly ? `Plan ${daysNum} días` : '1 día'}
+                                          </span>
+                                          {sr.focus && (
+                                            <span className="rounded-full border border-[var(--bh-accent)]/35 bg-[rgba(var(--bh-accent-rgb),0.12)] px-2.5 py-0.5 text-[10px] font-bold text-red-200">
+                                              {sr.focus}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <span className="text-[10px] font-semibold text-zinc-400 bh-tabular">
+                                          {copies}{' '}
+                                          {copies === 1 ? 'persona la usa' : 'personas la usan'}
+                                        </span>
+                                      </div>
+
+                                      <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
+                                        {sr.title}
+                                      </h3>
+
+                                      <div className="text-[11px] font-semibold text-zinc-400">
+                                        Por{' '}
+                                        <span className="text-zinc-200">
+                                          {sr.author_name || 'Atleta'}
+                                        </span>
+                                        {!isWeekly && singleExCount > 0 && (
+                                          <span className="bh-tabular">
+                                            {' '}
+                                            · {singleExCount} ejercicios
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {sr.description && (
+                                        <p className="text-xs text-zinc-300 leading-relaxed">
+                                          {sr.description}
+                                        </p>
+                                      )}
+                                    </div>
+
+                                    {isWeekly && sr.payload?.schedule ? (
+                                      <div className="grid grid-cols-7 gap-1">
+                                        {CUSTOM_WEEK_DAYS.map((wd) => {
+                                          const hasDay = Boolean(
+                                            sr.payload.schedule?.[wd.key]?.exercises?.length
+                                          );
+                                          return (
+                                            <div
+                                              key={`${sr.id}-${wd.key}`}
+                                              className={`rounded-xl border py-1.5 text-center text-[10px] font-bold ${
+                                                hasDay
+                                                  ? 'border-white/15 bg-white/[0.07] text-white'
+                                                  : 'border-white/[0.04] bg-white/[0.01] text-zinc-600'
+                                              }`}
+                                            >
+                                              {wd.pill}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    ) : (
+                                      Array.isArray(sr.payload?.exercises) &&
+                                      sr.payload.exercises.length > 0 && (
+                                        <div className="text-[11px] text-zinc-400 truncate">
+                                          {sr.payload.exercises
+                                            .slice(0, 4)
+                                            .map((e) => e?.name || e?.ejercicio || '')
+                                            .filter(Boolean)
+                                            .join(' · ')}
+                                        </div>
+                                      )
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(usingSharedRoutineId)}
+                                      onClick={() => handleUseSharedRoutine(sr)}
+                                      className="w-full bh-cta-skin bh-press rounded-xl py-2.5 px-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Check className="h-3.5 w-3.5 shrink-0" />
+                                      <span>{isUsingThis ? 'Aplicando...' : 'Usar rutina'}</span>
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-                  );
-                })()}
-              </div>
-            )}
+              );
+            })()}
 
             {/* Sub-tab 3: Rangos (Silueta Anatómica Estilizada + Progreso al Siguiente Rango) */}
             {routineSubTab === 'rangos' && (() => {
@@ -19277,7 +19683,12 @@ export default function MemberPortalPage({
 
         const qNorm = normalizeText(templateModalState.searchQuery || '');
         const fZone = String(templateModalState.muscleFilter || 'Todos');
-        const creatorTab = templateModalState.activeTab === 'selected' ? 'selected' : 'catalog';
+        const creatorTab =
+          templateModalState.activeTab === 'selected'
+            ? 'selected'
+            : templateModalState.activeTab === 'import'
+            ? 'import'
+            : 'catalog';
 
         const isGluteExercise = (muscle, name) =>
           /glute|hip thrust|puente|patada|abduccion|bulgara|zancada/.test(
@@ -19439,7 +19850,7 @@ export default function MemberPortalPage({
                   className="w-full text-base font-semibold bg-white/[0.05] border border-white/10 rounded-2xl px-4 py-3 text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none"
                 />
 
-                <div className="grid grid-cols-2 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1 gap-1">
+                <div className="grid grid-cols-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1 gap-1">
                   <button
                     type="button"
                     onClick={() =>
@@ -19447,7 +19858,7 @@ export default function MemberPortalPage({
                         prev ? { ...prev, activeTab: 'catalog' } : prev
                       )
                     }
-                    className={`rounded-xl py-2 px-2 text-xs font-bold bh-press cursor-pointer ${
+                    className={`rounded-xl py-2 px-1.5 text-[11px] font-bold bh-press cursor-pointer truncate ${
                       creatorTab === 'catalog'
                         ? 'bg-white text-black font-bold shadow-[0_4px_14px_rgba(255,255,255,0.16)]'
                         : 'text-zinc-400 hover:text-white'
@@ -19459,19 +19870,34 @@ export default function MemberPortalPage({
                     type="button"
                     onClick={() =>
                       setTemplateModalState((prev) =>
+                        prev ? { ...prev, activeTab: 'import' } : prev
+                      )
+                    }
+                    className={`rounded-xl py-2 px-1.5 text-[11px] font-bold bh-press cursor-pointer truncate ${
+                      creatorTab === 'import'
+                        ? 'bg-white text-black font-bold shadow-[0_4px_14px_rgba(255,255,255,0.16)]'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    📋 Pegar texto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTemplateModalState((prev) =>
                         prev ? { ...prev, activeTab: 'selected' } : prev
                       )
                     }
-                    className={`rounded-xl py-2 px-2 text-xs font-bold bh-press cursor-pointer flex items-center justify-center gap-1.5 ${
+                    className={`rounded-xl py-2 px-1.5 text-[11px] font-bold bh-press cursor-pointer flex items-center justify-center gap-1 truncate ${
                       creatorTab === 'selected'
                         ? 'bg-white text-black font-bold shadow-[0_4px_14px_rgba(255,255,255,0.16)]'
                         : 'text-zinc-300 hover:text-white'
                     }`}
                   >
-                    <span className="bh-tabular">Tu rutina ({selectedCount})</span>
+                    <span className="bh-tabular truncate">Tu rutina ({selectedCount})</span>
                     {selectedCount > 0 && (
                       <span
-                        className={`h-2 w-2 rounded-full ${
+                        className={`h-2 w-2 rounded-full shrink-0 ${
                           creatorTab === 'selected' ? 'bg-emerald-600' : 'bg-emerald-400'
                         }`}
                       />
@@ -19724,6 +20150,385 @@ export default function MemberPortalPage({
                       )}
                     </div>
                   </>
+                ) : creatorTab === 'import' ? (
+                  (() => {
+                    const parsedRows = Array.isArray(templateModalState.importParsedItems)
+                      ? templateModalState.importParsedItems
+                      : null;
+                    const importErr = String(templateModalState.importError || '');
+
+                    const handleAnalyzeRoutineText = () => {
+                      const raw = String(templateModalState.importRawText || '').trim();
+                      if (!raw) {
+                        setTemplateModalState((prev) =>
+                          prev ? { ...prev, importError: 'Pega primero tu rutina en el recuadro.' } : prev
+                        );
+                        return;
+                      }
+                      const parsed = parseRoutineText(raw, rawCatalog);
+                      if (!parsed.length) {
+                        setTemplateModalState((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                importError:
+                                  'No detectamos líneas de ejercicios válidas. Intenta poner 1 ejercicio por línea.',
+                              }
+                            : prev
+                        );
+                        return;
+                      }
+                      const initialReview = parsed.map((item) => ({
+                        ...item,
+                        included: true,
+                        showSwapExact: false,
+                        choiceMode:
+                          item.status === 'exact'
+                            ? 'catalog'
+                            : item.status === 'unknown'
+                            ? 'custom'
+                            : 'pending',
+                        selectedChoice:
+                          item.status === 'exact'
+                            ? item.matchedExercise
+                            : item.status === 'unknown'
+                            ? {
+                                name: item.rawName,
+                                muscle_group: 'General',
+                                equipment_type: 'Personalizado',
+                                animation_url: '',
+                              }
+                            : null,
+                      }));
+                      setTemplateModalState((prev) =>
+                        prev ? { ...prev, importError: '', importParsedItems: initialReview } : prev
+                      );
+                    };
+
+                    if (!parsedRows) {
+                      return (
+                        <div className="space-y-3 animate-bh-pop">
+                          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-1">
+                            <div className="text-xs font-black text-white">
+                              Importar rutina desde WhatsApp o Notas
+                            </div>
+                            <p className="text-[11px] text-zinc-400 leading-relaxed">
+                              Pega los ejercicios (1 por línea). Detectaremos series, repeticiones y te mostraremos una confirmación antes de agregarlos.
+                            </p>
+                          </div>
+
+                          <textarea
+                            rows={8}
+                            value={String(templateModalState.importRawText || '')}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setTemplateModalState((prev) =>
+                                prev ? { ...prev, importRawText: val, importError: '' } : prev
+                              );
+                            }}
+                            placeholder={`Ejemplo:\n- Press de banca plano 4x10\n- Press inclinado con mancuernas 3x12\n- Elevaciones laterales 4 series de 15\n- Fondos en paralelas 3 x al fallo`}
+                            className="w-full rounded-2xl border border-white/12 bg-white/[0.04] px-3.5 py-3 text-xs text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none resize-none leading-relaxed"
+                          />
+
+                          {importErr && (
+                            <div
+                              role="alert"
+                              className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200"
+                            >
+                              ⚠️ {importErr}
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={handleAnalyzeRoutineText}
+                            className="w-full bh-cta-skin bh-press rounded-2xl py-3 px-4 text-xs font-black text-white inline-flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Sparkles className="h-4 w-4 shrink-0" />
+                            <span>Analizar rutina</span>
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    const approvedItems = parsedRows.filter(
+                      (row) => row.included && row.selectedChoice && row.selectedChoice.name
+                    );
+                    const pendingAmbiguousCount = parsedRows.filter(
+                      (row) =>
+                        row.included &&
+                        row.status === 'ambiguous' &&
+                        (!row.selectedChoice || row.choiceMode === 'pending')
+                    ).length;
+
+                    const updateParsedRow = (lineId, patch) => {
+                      setTemplateModalState((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              importParsedItems: (prev.importParsedItems || []).map((r) =>
+                                r.lineId === lineId ? { ...r, ...patch } : r
+                              ),
+                            }
+                          : prev
+                      );
+                    };
+
+                    const handleConfirmImportedExercises = () => {
+                      if (approvedItems.length === 0 || pendingAmbiguousCount > 0) return;
+                      const mappedToAdd = approvedItems.map((row, idx) => {
+                        const ch = row.selectedChoice;
+                        const isCustomNew = row.choiceMode === 'custom' || !ch?.id;
+                        const matchedAnim = !isCustomNew
+                          ? resolveExerciseAnimationUrl(ch, remoteExercises, ch.name)
+                          : '';
+                        return {
+                          uid: `TPL-IMP-${Date.now()}-${idx}`,
+                          id: isCustomNew ? undefined : ch.id,
+                          name: ch.name,
+                          ejercicio: ch.name,
+                          muscle_group: ch.muscle_group || 'General',
+                          equipment_type: ch.equipment_type || (isCustomNew ? 'Personalizado' : 'Máquina'),
+                          animation_url: matchedAnim || ch.animation_url || '',
+                          series: Math.max(1, Math.min(12, Number(row.series) || 3)),
+                          reps: String(row.reps || '10').trim() || '10',
+                          descansoSeg: 90,
+                        };
+                      });
+
+                      setTemplateModalState((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              activeTab: 'selected',
+                              importRawText: '',
+                              importParsedItems: null,
+                              importError: '',
+                              exercises: [...(prev.exercises || []), ...mappedToAdd],
+                            }
+                          : prev
+                      );
+                    };
+
+                    return (
+                      <div className="space-y-3 animate-bh-pop">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTemplateModalState((prev) =>
+                                prev ? { ...prev, importParsedItems: null, importError: '' } : prev
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-bold text-zinc-200 hover:bg-white/[0.1] cursor-pointer"
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                            <span>Editar texto</span>
+                          </button>
+                          <span className="text-[11px] font-bold text-zinc-400 bh-tabular">
+                            {parsedRows.length} líneas detectadas
+                          </span>
+                        </div>
+
+                        <div className="space-y-2.5">
+                          {parsedRows.map((row) => {
+                            const isExact = row.status === 'exact';
+                            const isAmb = row.status === 'ambiguous';
+                            const needsPick =
+                              row.included &&
+                              isAmb &&
+                              (!row.selectedChoice || row.choiceMode === 'pending');
+
+                            return (
+                              <div
+                                key={row.lineId}
+                                className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
+                                  !row.included
+                                    ? 'border-white/[0.06] bg-white/[0.01] opacity-55'
+                                    : isExact
+                                    ? 'border-emerald-500/35 bg-emerald-500/[0.06]'
+                                    : isAmb
+                                    ? 'border-amber-500/40 bg-amber-500/[0.07]'
+                                    : 'border-sky-400/30 bg-sky-500/[0.06]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <label className="flex items-start gap-2.5 min-w-0 cursor-pointer flex-1">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(row.included)}
+                                      onChange={(e) =>
+                                        updateParsedRow(row.lineId, { included: e.target.checked })
+                                      }
+                                      className="mt-1 h-4 w-4 rounded accent-[var(--bh-accent)] cursor-pointer shrink-0"
+                                    />
+                                    <div className="min-w-0 space-y-0.5">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span
+                                          className={`rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${
+                                            isExact
+                                              ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                                              : isAmb
+                                              ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                                              : 'border-sky-400/40 bg-sky-500/15 text-sky-200'
+                                          }`}
+                                        >
+                                          {isExact
+                                            ? '✓ Exacto'
+                                            : isAmb
+                                            ? '⚠ Varias opciones'
+                                            : '✨ Nuevo'}
+                                        </span>
+                                        <span className="text-[10px] text-zinc-400 truncate">
+                                          Texto: &ldquo;{row.rawName}&rdquo;
+                                        </span>
+                                      </div>
+
+                                      <div className="text-xs font-black text-white leading-snug">
+                                        {row.choiceMode === 'custom'
+                                          ? `${row.rawName} (Personalizado)`
+                                          : row.selectedChoice?.name || 'Selecciona la opción correcta abajo'}
+                                      </div>
+                                    </div>
+                                  </label>
+
+                                  {isExact && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateParsedRow(row.lineId, {
+                                          showSwapExact: !row.showSwapExact,
+                                        })
+                                      }
+                                      className="shrink-0 rounded-lg border border-white/15 bg-white/[0.05] px-2 py-1 text-[10px] font-bold text-zinc-300 hover:text-white cursor-pointer"
+                                    >
+                                      {row.showSwapExact ? 'Ocultar' : 'Cambiar'}
+                                    </button>
+                                  )}
+                                </div>
+
+                                {/* Series x Reps editables */}
+                                {row.included && (
+                                  <div className="flex items-center gap-2 pl-6">
+                                    <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 px-2 py-1">
+                                      <span className="text-[10px] text-zinc-400 font-bold">Series</span>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        max={12}
+                                        value={row.series}
+                                        onChange={(e) =>
+                                          updateParsedRow(row.lineId, {
+                                            series: Math.max(1, Math.min(12, Number(e.target.value) || 3)),
+                                          })
+                                        }
+                                        className="w-10 bg-transparent text-center font-mono text-xs font-black text-white focus:outline-none"
+                                      />
+                                    </div>
+                                    <span className="text-zinc-500 text-xs font-bold">×</span>
+                                    <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 px-2 py-1">
+                                      <span className="text-[10px] text-zinc-400 font-bold">Reps</span>
+                                      <input
+                                        type="text"
+                                        maxLength={16}
+                                        value={row.reps}
+                                        onChange={(e) =>
+                                          updateParsedRow(row.lineId, { reps: e.target.value })
+                                        }
+                                        className="w-16 bg-transparent text-center font-mono text-xs font-black text-white focus:outline-none"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Opciones para Ambiguous, Exact (al picar Cambiar) o Unknown */}
+                                {row.included && (isAmb || row.showSwapExact || row.status === 'unknown') && (
+                                  <div className="pl-6 space-y-1.5">
+                                    {needsPick && (
+                                      <div className="text-[10px] font-bold text-amber-200">
+                                        Elige a qué ejercicio del catálogo corresponde o créalo como nuevo:
+                                      </div>
+                                    )}
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {(row.suggestions || []).map((sug, sIdx) => {
+                                        const isPicked =
+                                          row.choiceMode === 'catalog' &&
+                                          row.selectedChoice?.name === sug.name;
+                                        return (
+                                          <button
+                                            key={`${row.lineId}-sug-${sug.id || sIdx}`}
+                                            type="button"
+                                            onClick={() =>
+                                              updateParsedRow(row.lineId, {
+                                                choiceMode: 'catalog',
+                                                selectedChoice: sug,
+                                                showSwapExact: false,
+                                              })
+                                            }
+                                            className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold text-left transition bh-press cursor-pointer ${
+                                              isPicked
+                                                ? 'border-white bg-white text-black'
+                                                : 'border-white/15 bg-white/[0.06] text-zinc-200 hover:bg-white/[0.12]'
+                                            }`}
+                                          >
+                                            {sug.name}
+                                          </button>
+                                        );
+                                      })}
+
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateParsedRow(row.lineId, {
+                                            choiceMode: 'custom',
+                                            showSwapExact: false,
+                                            selectedChoice: {
+                                              name: row.rawName,
+                                              muscle_group: 'General',
+                                              equipment_type: 'Personalizado',
+                                              animation_url: '',
+                                            },
+                                          })
+                                        }
+                                        className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition bh-press cursor-pointer ${
+                                          row.choiceMode === 'custom'
+                                            ? 'border-sky-300 bg-sky-500/25 text-white'
+                                            : 'border-dashed border-white/20 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
+                                        }`}
+                                      >
+                                        {row.status === 'unknown'
+                                          ? 'Crear como ejercicio nuevo'
+                                          : 'Crear como nuevo'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {pendingAmbiguousCount > 0 && (
+                          <div className="rounded-2xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-[11px] font-bold text-amber-200 text-center">
+                            Falta elegir opción en {pendingAmbiguousCount}{' '}
+                            {pendingAmbiguousCount === 1 ? 'ejercicio marcado en ámbar' : 'ejercicios marcados en ámbar'}.
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={approvedItems.length === 0 || pendingAmbiguousCount > 0}
+                          onClick={handleConfirmImportedExercises}
+                          className="w-full bh-cta-skin bh-press rounded-2xl py-3 px-4 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          <Check className="h-4 w-4 shrink-0" />
+                          <span className="bh-tabular">
+                            Confirmar y agregar ({approvedItems.length})
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })()
                 ) : selectedCount === 0 ? (
                   <div className="rounded-3xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center space-y-3">
                     <Dumbbell className="h-8 w-8 text-zinc-600 mx-auto" />

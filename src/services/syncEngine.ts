@@ -11640,7 +11640,9 @@ export async function fetchCommunityPostsFromCloud(
   try {
     const { data, error } = await client
       .from('community_posts')
-      .select('*')
+      .select(
+        'id, gym_id, member_id, author_name, author_photo_url, is_anonymous, post_type, content, photo_url, likes_count, reactions, reports_count, status, created_at'
+      )
       .eq('gym_id', effectiveGymId)
       .eq('status', 'approved')
       .order('created_at', { ascending: false })
@@ -11900,6 +11902,138 @@ export async function incrementSharedRoutineCopyInCloud(
     return {
       ok: false,
       message: err instanceof Error ? err.message : 'Error actualizando contador de copias.',
+    };
+  }
+}
+
+// ============================================================================
+// REACCIONES Y COMENTARIOS EN EL MURO (community_posts.reactions / community_comments)
+// ============================================================================
+
+export async function updateCommunityPostReactionsInCloud(
+  postId: string,
+  nextReactions: Record<string, number>,
+  totalLikes: number
+): Promise<{ ok: boolean; data?: Record<string, any>; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanId = String(postId || '').trim();
+  if (!client || !cleanId) return { ok: false, message: 'ID de publicación inválido.' };
+  const safeLikes = Math.max(0, Math.round(Number(totalLikes) || 0));
+  const safeReactions =
+    nextReactions && typeof nextReactions === 'object' ? nextReactions : {};
+  try {
+    const { data, error } = await client
+      .from('community_posts')
+      .update({
+        reactions: safeReactions,
+        likes_count: safeLikes,
+      })
+      .eq('id', cleanId)
+      .select()
+      .single();
+    if (error) return { ok: false, message: error.message };
+    return { ok: true, data };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error actualizando reacciones.',
+    };
+  }
+}
+
+export async function fetchCommunityCommentsFromCloud(
+  postIds: string[] = []
+): Promise<{
+  ok: boolean;
+  byPostId: Record<string, Record<string, any>[]>;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  const cleanIds = Array.from(
+    new Set((Array.isArray(postIds) ? postIds : []).map((id) => String(id || '').trim()).filter(Boolean))
+  );
+  if (!client || cleanIds.length === 0) {
+    return { ok: true, byPostId: {} };
+  }
+  try {
+    const { data, error } = await client
+      .from('community_comments')
+      .select('*')
+      .in('post_id', cleanIds)
+      .eq('status', 'approved')
+      .order('created_at', { ascending: true })
+      .limit(400);
+    if (error) {
+      return { ok: false, byPostId: {}, message: error.message };
+    }
+    const byPostId: Record<string, Record<string, any>[]> = {};
+    (Array.isArray(data) ? data : []).forEach((row) => {
+      const pid = String(row?.post_id || '').trim();
+      if (!pid) return;
+      if (!byPostId[pid]) byPostId[pid] = [];
+      byPostId[pid].push(row);
+    });
+    return { ok: true, byPostId };
+  } catch (err: any) {
+    return {
+      ok: false,
+      byPostId: {},
+      message: err instanceof Error ? err.message : 'Error cargando comentarios.',
+    };
+  }
+}
+
+export async function createCommunityCommentInCloud({
+  postId,
+  gymId,
+  memberId,
+  authorName,
+  authorPhotoUrl,
+  isAnonymous = false,
+  content,
+}: {
+  postId: string;
+  gymId?: string | null;
+  memberId?: string | null;
+  authorName?: string | null;
+  authorPhotoUrl?: string | null;
+  isAnonymous?: boolean;
+  content: string;
+}): Promise<{ ok: boolean; data?: Record<string, any>; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanPostId = String(postId || '').trim();
+  const cleanContent = String(content || '').trim();
+  if (!client || !cleanPostId || !cleanContent) {
+    return { ok: false, message: 'Datos incompletos para comentar.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  const anon = Boolean(isAnonymous);
+  const row = {
+    id: ensureValidUuid(),
+    post_id: cleanPostId,
+    gym_id: effectiveGymId,
+    member_id: memberId ? String(memberId).trim() : null,
+    author_name: anon ? 'Socio Anónimo' : String(authorName || 'Socio').trim(),
+    author_photo_url: anon ? null : String(authorPhotoUrl || '').trim() || null,
+    is_anonymous: anon,
+    content: cleanContent,
+    status: 'approved',
+    created_at: new Date().toISOString(),
+  };
+  try {
+    const { data, error } = await client
+      .from('community_comments')
+      .insert(row)
+      .select()
+      .single();
+    if (error) {
+      return { ok: false, message: error.message || 'No se pudo publicar tu comentario.' };
+    }
+    return { ok: true, data: data || row, message: 'Comentario publicado ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error publicando comentario.',
     };
   }
 }
