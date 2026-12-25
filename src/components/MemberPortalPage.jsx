@@ -1618,7 +1618,7 @@ export default function MemberPortalPage({
   const userPickedDayRef = useRef(false);
 
   const loadMemberOwnPosts = useCallback(async () => {
-    const mid = String(rawMember?.id || sessionMemberId || '').trim();
+    const mid = String(remoteMember?.id || sessionMemberId || '').trim();
     if (!hasCloudPortal || !mid) return;
     const currentGymId = remoteMember?.gym_id || gymId || 'black-horse';
     setIsLoadingOwnPosts(true);
@@ -1632,7 +1632,7 @@ export default function MemberPortalPage({
     } finally {
       setIsLoadingOwnPosts(false);
     }
-  }, [hasCloudPortal, rawMember?.id, sessionMemberId, remoteMember?.gym_id, gymId]);
+  }, [hasCloudPortal, remoteMember?.id, sessionMemberId, remoteMember?.gym_id, gymId]);
 
   const loadWorkoutWall = useCallback(async () => {
     if (!hasCloudPortal) return;
@@ -8059,38 +8059,6 @@ export default function MemberPortalPage({
     };
   }, [isSwapModalOpen]);
 
-  const hasModalBlockingScroll = Boolean(
-    isSwapModalOpen ||
-      proTimerOpen ||
-      templateModalState ||
-      todaySwapModalOpen ||
-      postComposerOpen ||
-      shareRoutineModalState ||
-      selectedNoticeModal ||
-      selectedTechniqueExercise ||
-      athleticWizardOpen ||
-      isCoachRequestExpanded ||
-      osvaldoCoachModalOpen ||
-      coachTipsModalOpen ||
-      showWeekTemplatePicker ||
-      readOnlyDayModalOpen ||
-      readOnlyPreviewEx ||
-      reactionInspectPost ||
-      todaySummaryModalOpen
-  );
-
-  useEffect(() => {
-    if (hasModalBlockingScroll || typeof window === 'undefined') return;
-    try {
-      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-    } catch {
-      window.scrollTo(0, 0);
-    }
-    if (typeof document !== 'undefined' && document.documentElement) {
-      document.documentElement.scrollTop = 0;
-    }
-  }, [activeTab, routineSubTab, communityTabMode, workoutViewState, hasModalBlockingScroll]);
-
   const effectiveGymName = tenantBrandName;
   const effectiveGymSlogan = String(
     cloudBranding?.tagline ?? remoteGym?.eslogan ?? gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'
@@ -10005,6 +9973,38 @@ export default function MemberPortalPage({
       </section>
     );
   };
+
+  const hasModalBlockingScroll = Boolean(
+    isSwapModalOpen ||
+      proTimerOpen ||
+      templateModalState ||
+      todaySwapModalOpen ||
+      postComposerOpen ||
+      shareRoutineModalState ||
+      selectedNoticeModal ||
+      selectedTechniqueExercise ||
+      athleticWizardOpen ||
+      isCoachRequestExpanded ||
+      osvaldoCoachModalOpen ||
+      coachTipsModalOpen ||
+      showWeekTemplatePicker ||
+      readOnlyDayModalOpen ||
+      readOnlyPreviewEx ||
+      reactionInspectPost ||
+      todaySummaryModalOpen
+  );
+
+  useEffect(() => {
+    if (hasModalBlockingScroll || typeof window === 'undefined') return;
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.scrollTop = 0;
+    }
+  }, [activeTab, routineSubTab, communityTabMode, workoutViewState, hasModalBlockingScroll]);
 
   return (
     <div
