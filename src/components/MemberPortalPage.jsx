@@ -11589,6 +11589,18 @@ export default function MemberPortalPage({
                   const assignedExercises = Array.isArray(summaryAssignedTpl?.exercises)
                     ? summaryAssignedTpl.exercises
                     : [];
+                  const estimatedDayMins =
+                    assignedExercises.length > 0
+                      ? Math.max(
+                          15,
+                          Math.round(
+                            assignedExercises.reduce(
+                              (acc, ex) => acc + (Number(ex?.series) || 4) * 2.3,
+                              0
+                            )
+                          )
+                        )
+                      : 0;
                   const matchedCustomOwner = summaryAssignedTpl
                     ? customTemplates.find(
                         (t) => String(t.id) === String(summaryAssignedTpl.id)
@@ -11611,6 +11623,7 @@ export default function MemberPortalPage({
                         name: matchedCustomOwner.name || `Rutina ${summaryDayMeta.label}`,
                         searchQuery: '',
                         muscleFilter: 'Todos',
+                        activeTab: assignedExercises.length > 0 ? 'selected' : 'catalog',
                         assignToWeekDayKey: summaryDayMeta.key,
                         exercises: assignedExercises.map((e, idx) => ({
                           ...e,
@@ -11626,6 +11639,7 @@ export default function MemberPortalPage({
                           : `Rutina ${summaryDayMeta.label}`,
                         searchQuery: '',
                         muscleFilter: 'Todos',
+                        activeTab: assignedExercises.length > 0 ? 'selected' : 'catalog',
                         assignToWeekDayKey: summaryDayMeta.key,
                         exercises: assignedExercises.map((e, idx) => ({
                           ...e,
@@ -11635,9 +11649,117 @@ export default function MemberPortalPage({
                     }
                   };
 
+                  const dayShortCodeMap = {
+                    lun: 'L',
+                    mar: 'M',
+                    mie: 'Mi',
+                    jue: 'J',
+                    vie: 'V',
+                    sab: 'S',
+                    dom: 'D',
+                  };
+
+                  const seenTemplateNames = new Set();
+                  const deduplicatedWeekOptions = [];
+                  [
+                    ...customTemplates.map((t) => ({ ...t, _source: 'custom' })),
+                    ...readyGymTemplates.map((t) => ({ ...t, _source: 'gym' })),
+                  ].forEach((tpl) => {
+                    const normKey = normalizeText(tpl?.name || '');
+                    if (!normKey || seenTemplateNames.has(normKey)) return;
+                    seenTemplateNames.add(normKey);
+                    deduplicatedWeekOptions.push(tpl);
+                  });
+
+                  const weekPickerModalNode = showWeekTemplatePicker ? (
+                    <div
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label={`Elegir rutina para ${summaryDayMeta.label}`}
+                      onClick={() => setShowWeekTemplatePicker(false)}
+                      className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm"
+                    >
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full max-w-md max-h-[82dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/15 bg-[#07070A] text-white shadow-2xl overflow-hidden animate-bh-pop"
+                      >
+                        <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                          <div>
+                            <div className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">
+                              Mi Semana · {summaryDayMeta.label}
+                            </div>
+                            <h3 className="text-base font-black text-white">
+                              Elegir rutina
+                            </h3>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowWeekTemplatePicker(false)}
+                            aria-label="Cerrar selector"
+                            className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.05] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        <div className="p-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] overflow-y-auto grid grid-cols-2 gap-2">
+                          {deduplicatedWeekOptions.map((tpl) => {
+                            const isSel = String(summaryAssignedId) === String(tpl.id);
+                            const exCount = Array.isArray(tpl.exercises) ? tpl.exercises.length : 0;
+                            return (
+                              <button
+                                key={`wpick-${tpl.id}`}
+                                type="button"
+                                onClick={() => {
+                                  selectWeekOption(tpl.id);
+                                  setShowWeekTemplatePicker(false);
+                                }}
+                                className={`rounded-2xl border p-3 text-left transition active:scale-95 cursor-pointer flex flex-col justify-between gap-1.5 ${
+                                  isSel
+                                    ? 'border-white bg-white text-zinc-950 shadow-[0_0_20px_rgba(255,255,255,0.2)]'
+                                    : 'border-white/10 bg-[#101016] text-white hover:border-white/25 hover:bg-white/[0.06]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-1">
+                                  <span className="text-xs font-black leading-snug line-clamp-2">
+                                    {tpl.name}
+                                  </span>
+                                  {isSel && <Check className="h-3.5 w-3.5 shrink-0 mt-0.5" />}
+                                </div>
+                                <div
+                                  className={`text-[10px] font-semibold ${
+                                    isSel ? 'text-zinc-700' : 'text-zinc-400'
+                                  }`}
+                                >
+                                  {exCount} {exCount === 1 ? 'ejercicio' : 'ejercicios'}
+                                </div>
+                              </button>
+                            );
+                          })}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              selectWeekOption('rest');
+                              setShowWeekTemplatePicker(false);
+                            }}
+                            className={`rounded-2xl border p-3 text-left transition active:scale-95 cursor-pointer flex flex-col justify-between gap-1.5 ${
+                              !summaryAssignedId || summaryAssignedId === 'rest'
+                                ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
+                                : 'border-white/10 bg-[#101016] text-zinc-300 hover:border-white/25'
+                            }`}
+                          >
+                            <span className="text-xs font-black">🛡 Descanso</span>
+                            <span className="text-[10px] text-zinc-400">Recuperación</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null;
+
                   return (
-                    <section className="rounded-3xl bg-[#0B0B0F]/90 border border-white/10 p-4 space-y-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-                      {/* Header Mi Semana + Switch USAR EN ENTRENAR */}
+                    <section className="rounded-3xl bg-[#0B0B0F]/90 border border-white/10 p-4 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+                      {/* Header en 1 línea: Mi Semana + Switch USAR EN ENTRENAR */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <Calendar className="h-4 w-4 text-[#EF4444] shrink-0" />
@@ -11675,11 +11797,8 @@ export default function MemberPortalPage({
                         </button>
                       </div>
 
-                      {/* Carrusel horizontal de 7 tarjetas compactas (LUN a DOM) */}
-                      <div
-                        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-                        className="flex gap-2 overflow-x-auto pb-1 snap-x [&::-webkit-scrollbar]:hidden"
-                      >
+                      {/* Tira completa de 7 días sin scroll horizontal */}
+                      <div className="grid grid-cols-7 gap-1.5">
                         {CUSTOM_WEEK_DAYS.map((wd) => {
                           const assignedId = customWeekSchedule?.[wd.key] || null;
                           const dayTpl =
@@ -11694,127 +11813,75 @@ export default function MemberPortalPage({
                               key={`week-card-${wd.key}`}
                               type="button"
                               onClick={() => setEditingWeekDayKey(wd.key)}
-                              className={`shrink-0 min-w-[84px] max-w-[96px] snap-start rounded-2xl border px-2.5 py-2.5 text-left transition active:scale-95 cursor-pointer flex flex-col justify-between gap-1 ${
+                              className={`rounded-2xl border py-2.5 px-1 transition active:scale-95 cursor-pointer flex flex-col items-center justify-center gap-1.5 ${
                                 isSelected
-                                  ? 'border-[#EF4444] ring-1 ring-white/75 bg-white/[0.09] shadow-[0_0_18px_rgba(239,68,68,0.28)]'
-                                  : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'
+                                  ? 'border-white bg-white text-black font-bold shadow-[0_0_18px_rgba(255,255,255,0.28)]'
+                                  : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
                               }`}
                             >
-                              <div className="flex items-center justify-between gap-1">
-                                <span
-                                  className={`text-[10px] font-black uppercase tracking-wider ${
-                                    isSelected ? 'text-white' : 'text-zinc-400'
-                                  }`}
-                                >
-                                  {wd.pill.toUpperCase()}
-                                </span>
-                                <span
-                                  aria-hidden="true"
-                                  className={`h-1.5 w-1.5 rounded-full ${
-                                    dayTpl
-                                      ? 'bg-red-500 shadow-[0_0_8px_#ef4444]'
-                                      : 'bg-zinc-600'
-                                  }`}
-                                />
-                              </div>
-                              <div
-                                className={`text-[11px] leading-tight truncate ${
-                                  dayTpl ? 'font-bold text-white' : 'font-medium text-zinc-500'
+                              <span className="text-xs leading-none">
+                                {dayShortCodeMap[wd.key] || wd.pill}
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  dayTpl
+                                    ? 'bg-[#EF4444] shadow-[0_0_8px_#ef4444]'
+                                    : isSelected
+                                    ? 'bg-zinc-400'
+                                    : 'bg-zinc-600'
                                 }`}
-                              >
-                                {dayTpl ? dayTpl.name : 'Descanso'}
-                              </div>
+                              />
                             </button>
                           );
                         })}
                       </div>
 
-                      {/* Panel de 3 acciones para el día seleccionado */}
+                      {/* Tarjeta única del día seleccionado */}
                       <div
                         key={`day-panel-${summaryDayMeta.key}`}
                         className="rounded-2xl border border-white/10 bg-[#07070A] p-3.5 space-y-3 animate-bh-pop"
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                            <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400">
                               {summaryDayMeta.label}
                             </span>
-                            <div className="text-xs sm:text-sm font-black text-white truncate">
+                            <div className="mt-0.5 text-base font-black text-white leading-tight truncate">
                               {summaryAssignedTpl ? summaryAssignedTpl.name : 'Descanso'}
                             </div>
-                          </div>
-                          {summaryAssignedTpl && (
-                            <span className="shrink-0 font-mono text-[10px] font-bold text-zinc-400">
-                              {assignedExercises.length} ej.
-                            </span>
-                          )}
-                        </div>
-
-                        {/* 1. Selector rápido de rutina (pills clicables) */}
-                        <div className="space-y-1.5">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                            Asignar rutina en 1 toque
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {customTemplates.map((tpl) => {
-                              const isSel = String(summaryAssignedId) === String(tpl.id);
-                              return (
-                                <button
-                                  key={`qpick-c-${tpl.id}`}
-                                  type="button"
-                                  onClick={() => selectWeekOption(tpl.id)}
-                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition active:scale-95 cursor-pointer max-w-[175px] truncate ${
-                                    isSel
-                                      ? 'border-[#EF4444] bg-[#EF4444]/20 text-white shadow-[0_0_12px_rgba(239,68,68,0.25)]'
-                                      : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
-                                  }`}
-                                >
-                                  {tpl.name}
-                                </button>
-                              );
-                            })}
-                            {readyGymTemplates.map((tpl) => {
-                              const isSel = String(summaryAssignedId) === String(tpl.id);
-                              return (
-                                <button
-                                  key={`qpick-r-${tpl.id}`}
-                                  type="button"
-                                  onClick={() => selectWeekOption(tpl.id)}
-                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition active:scale-95 cursor-pointer max-w-[175px] truncate ${
-                                    isSel
-                                      ? 'border-[#EF4444] bg-[#EF4444]/20 text-white shadow-[0_0_12px_rgba(239,68,68,0.25)]'
-                                      : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:bg-white/[0.07] hover:text-white'
-                                  }`}
-                                >
-                                  {tpl.name}
-                                </button>
-                              );
-                            })}
+                            {summaryAssignedTpl && (
+                              <div className="mt-0.5 text-[11px] font-semibold text-zinc-400 tabular-nums">
+                                {assignedExercises.length}{' '}
+                                {assignedExercises.length === 1 ? 'ejercicio' : 'ejercicios'} · ~
+                                {estimatedDayMins} min
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        {/* 2 y 3: Editar ejercicios de este día + Descanso */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowWeekTemplatePicker(true)}
+                            className="w-full rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-3 py-2.5 text-xs font-bold text-white transition active:scale-[0.98] cursor-pointer"
+                          >
+                            Elegir rutina
+                          </button>
                           <button
                             type="button"
                             onClick={openCreateOrEditDayExercises}
-                            className="w-full rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 px-3 py-2 text-xs font-black transition active:scale-[0.99] cursor-pointer inline-flex items-center justify-center gap-1.5"
+                            className="w-full rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 px-3 py-2.5 text-xs font-black transition active:scale-[0.98] cursor-pointer"
                           >
-                            <span>✎ Editar ejercicios de este día</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => selectWeekOption('rest')}
-                            className={`w-full rounded-xl border px-3 py-2 text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                              !summaryAssignedId || summaryAssignedId === 'rest'
-                                ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                                : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white'
-                            }`}
-                          >
-                            <span>🛡 Descanso</span>
+                            ✎ Editar ejercicios
                           </button>
                         </div>
                       </div>
+
+                      {weekPickerModalNode &&
+                        (typeof document !== 'undefined'
+                          ? createPortal(weekPickerModalNode, document.body)
+                          : weekPickerModalNode)}
                     </section>
                   );
                 })()}
@@ -17835,7 +17902,7 @@ export default function MemberPortalPage({
         return typeof document !== 'undefined' ? createPortal(swapModalNode, document.body) : swapModalNode;
       })()}
 
-      {/* Modal Creador / Editor de Plantillas Propias */}
+      {/* Modal Creador / Editor de Rutinas Propias */}
       {templateModalState && (() => {
         const rawCatalog =
           Array.isArray(remoteExercises) && remoteExercises.length > 0
@@ -17847,338 +17914,719 @@ export default function MemberPortalPage({
                 equipment_type: mc.zona || 'Máquina',
                 animation_url: '',
               }));
+
         const qNorm = normalizeText(templateModalState.searchQuery || '');
         const fZone = String(templateModalState.muscleFilter || 'Todos');
-        const filteredCatalog = rawCatalog
-          .filter((item) => {
-            const iName = String(item?.name || item?.nombre || '').trim();
-            if (!iName) return false;
-            const iMuscle = String(item?.muscle_group || item?.zonaMuscular || 'General');
-            if (fZone !== 'Todos' && mapMuscleToBodyZone(iMuscle, iName) !== fZone) {
-              return false;
-            }
-            if (!qNorm) return true;
-            return (
-              normalizeText(iName).includes(qNorm) || normalizeText(iMuscle).includes(qNorm)
-            );
-          })
-          .slice(0, 30);
+        const creatorTab = templateModalState.activeTab === 'selected' ? 'selected' : 'catalog';
+
+        const isGluteExercise = (muscle, name) =>
+          /glute|hip thrust|puente|patada|abduccion|bulgara|zancada/.test(
+            normalizeText(`${muscle} ${name}`)
+          );
+
+        const detectEquipmentTag = (itemName = '', rawEq = '') => {
+          const hay = normalizeText(`${itemName} ${rawEq}`);
+          if (/smith/.test(hay)) return { label: 'Smith', short: 'Smith' };
+          if (/prensa|leg press/.test(hay)) return { label: 'Prensa', short: 'Prensa' };
+          if (/polea|cable|jalon|cuerda/.test(hay)) return { label: 'Polea', short: 'Polea' };
+          if (/mancuerna|dumbbell|copa|martillo/.test(hay)) return { label: 'Mancuerna', short: 'Manc.' };
+          if (/barra|barbell|barra z/.test(hay)) return { label: 'Barra', short: 'Barra' };
+          if (/libre|corporal|dominada|fondo|plancha|crunch|zancada|flexion/.test(hay)) {
+            return { label: 'Peso Libre', short: 'Libre' };
+          }
+          if (/maquina|peck|extension|hack|femoral sentado|gemelo/.test(hay)) {
+            return { label: 'Máquina', short: 'Máq.' };
+          }
+          const cleanRaw = String(rawEq || '').trim();
+          if (cleanRaw && !/general/i.test(cleanRaw)) {
+            return { label: cleanRaw, short: cleanRaw.slice(0, 6) };
+          }
+          return { label: 'Máquina', short: 'Máq.' };
+        };
+
+        const getMuscleBadgeTheme = (muscle, name) => {
+          if (isGluteExercise(muscle, name)) {
+            return {
+              zone: 'Glúteos',
+              boxClass: 'bg-pink-500/15 border-pink-400/35 text-pink-300',
+            };
+          }
+          const zone = mapMuscleToBodyZone(muscle, name);
+          switch (zone) {
+            case 'Pecho':
+              return { zone, boxClass: 'bg-red-500/15 border-red-400/35 text-red-300' };
+            case 'Espalda':
+              return { zone, boxClass: 'bg-sky-500/15 border-sky-400/35 text-sky-300' };
+            case 'Hombros':
+              return { zone, boxClass: 'bg-amber-500/15 border-amber-400/35 text-amber-300' };
+            case 'Brazos':
+              return { zone, boxClass: 'bg-violet-500/15 border-violet-400/35 text-violet-300' };
+            case 'Piernas':
+              return { zone, boxClass: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300' };
+            case 'Core':
+              return { zone, boxClass: 'bg-orange-500/15 border-orange-400/35 text-orange-300' };
+            default:
+              return { zone: 'General', boxClass: 'bg-zinc-500/15 border-zinc-400/30 text-zinc-300' };
+          }
+        };
+
+        const getCompoundPriorityScore = (name = '') => {
+          const n = normalizeText(name);
+          if (/talon|pantorrilla|gemelo|antebrazo|muneca/.test(n)) return 3;
+          if (/press|sentadilla|jalon|remo|peso muerto|hip thrust|prensa|curl/.test(n)) return 0;
+          if (/dominada|fondos|aperturas|elevacion lateral|extension de cuadriceps|extension de tricep/.test(n)) {
+            return 1;
+          }
+          return 2;
+        };
+
+        const matchingItems = rawCatalog.filter((item) => {
+          const iName = String(item?.name || item?.nombre || '').trim();
+          if (!iName) return false;
+          const iMuscle = String(item?.muscle_group || item?.zonaMuscular || 'General');
+          if (fZone === 'Glúteos') {
+            if (!isGluteExercise(iMuscle, iName)) return false;
+          } else if (fZone !== 'Todos' && mapMuscleToBodyZone(iMuscle, iName) !== fZone) {
+            return false;
+          }
+          if (!qNorm) return true;
+          return (
+            normalizeText(iName).includes(qNorm) || normalizeText(iMuscle).includes(qNorm)
+          );
+        });
+
+        const sortedCatalog =
+          !qNorm && fZone === 'Todos'
+            ? [...matchingItems].sort((a, b) => {
+                const pa = getCompoundPriorityScore(a?.name || a?.nombre || '');
+                const pb = getCompoundPriorityScore(b?.name || b?.nombre || '');
+                if (pa !== pb) return pa - pb;
+                return String(a?.name || a?.nombre || '').localeCompare(
+                  String(b?.name || b?.nombre || ''),
+                  'es'
+                );
+              })
+            : matchingItems;
+
+        const filteredCatalog = sortedCatalog.slice(0, 60);
+
+        const selectedExercisesList = Array.isArray(templateModalState.exercises)
+          ? templateModalState.exercises
+          : [];
+        const selectedCount = selectedExercisesList.length;
+        const estimatedRoutineMins =
+          selectedCount > 0
+            ? Math.max(
+                10,
+                Math.round(
+                  selectedExercisesList.reduce(
+                    (acc, ex) => acc + (Number(ex?.series) || 4) * 2.3,
+                    0
+                  )
+                )
+              )
+            : 0;
+
+        const findSelectedIndex = (catItem) => {
+          const cId = catItem?.id ? String(catItem.id) : '';
+          const cNorm = normalizeText(catItem?.name || catItem?.nombre || '');
+          return selectedExercisesList.findIndex((ex) => {
+            if (cId && ex?.id && String(ex.id) === cId) return true;
+            return cNorm && normalizeText(ex?.name || ex?.ejercicio || '') === cNorm;
+          });
+        };
 
         const canSaveTpl =
           String(templateModalState.name || '').trim().length > 0 &&
-          Array.isArray(templateModalState.exercises) &&
-          templateModalState.exercises.length > 0 &&
+          selectedCount > 0 &&
           !isSavingTemplate;
 
         const tplModalNode = (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Constructor de plantilla"
+            aria-label="Constructor de rutina"
             onClick={() => !isSavingTemplate && setTemplateModalState(null)}
-            className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm"
+            className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/85 backdrop-blur-md"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border-t sm:border border-white/10 bg-[#121215] text-white shadow-2xl overflow-hidden"
+              className="w-full max-w-md h-[92dvh] max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-[#07070A] border-t sm:border border-white/15 text-white shadow-2xl overflow-hidden"
             >
-              <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
-                <div>
-                  <h2 className="text-base font-black text-white">
-                    {templateModalState.mode === 'edit' ? 'Editar plantilla' : 'Nueva plantilla'}
+              {/* Zona 1 — Cabecera fija */}
+              <div className="px-4 pt-4 pb-3 border-b border-white/10 space-y-3 shrink-0 bg-[#07070A]">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-black tracking-tight text-white">
+                    {templateModalState.mode === 'edit' ? 'Editar rutina' : 'Nueva rutina'}
                   </h2>
-                  <p className="text-[11px] text-zinc-400">
-                    Elige ejercicios del catálogo y define tus series y reps.
-                  </p>
+                  <button
+                    type="button"
+                    disabled={isSavingTemplate}
+                    onClick={() => setTemplateModalState(null)}
+                    aria-label="Cerrar modal de rutina"
+                    className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] flex items-center justify-center text-zinc-200 hover:bg-white/15 hover:text-white active:scale-95 transition cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setTemplateModalState(null)}
-                  aria-label="Cerrar modal de plantilla"
-                  className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
 
-              <div className="p-4 space-y-4 overflow-y-auto flex-1">
-                <label className="block space-y-1">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                    Nombre de la plantilla
-                  </span>
-                  <input
-                    type="text"
-                    value={templateModalState.name}
-                    placeholder="Ej. Día de pecho"
-                    onChange={(e) =>
+                <input
+                  type="text"
+                  value={templateModalState.name}
+                  placeholder="Ej. Espalda y Bíceps"
+                  onChange={(e) =>
+                    setTemplateModalState((prev) =>
+                      prev ? { ...prev, name: e.target.value } : prev
+                    )
+                  }
+                  className="w-full text-base font-semibold bg-white/[0.05] border border-white/10 rounded-2xl px-4 py-3 text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none"
+                />
+
+                <div className="grid grid-cols-2 rounded-2xl bg-white/[0.05] border border-white/10 p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
                       setTemplateModalState((prev) =>
-                        prev ? { ...prev, name: e.target.value } : prev
+                        prev ? { ...prev, activeTab: 'catalog' } : prev
                       )
                     }
-                    className="w-full rounded-2xl border border-white/15 bg-zinc-950 px-3.5 py-2.5 text-base font-semibold text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
-                  />
-                </label>
-
-                {templateModalState.exercises.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                      Ejercicios en tu plantilla ({templateModalState.exercises.length})
-                    </div>
-                    <div className="space-y-1.5">
-                      {templateModalState.exercises.map((selEx, idx) => (
-                        <div
-                          key={selEx.uid || `sel-${idx}`}
-                          className="rounded-2xl border border-white/10 bg-white/[0.03] p-2.5 space-y-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-white truncate">
-                              {idx + 1}. {selEx.name}
-                            </span>
-                            <button
-                              type="button"
-                              aria-label={`Quitar ${selEx.name}`}
-                              onClick={() =>
-                                setTemplateModalState((prev) =>
-                                  prev
-                                    ? {
-                                        ...prev,
-                                        exercises: prev.exercises.filter((_, i) => i !== idx),
-                                      }
-                                    : prev
-                                )
-                              }
-                              className="text-zinc-400 hover:text-red-400 cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2 text-xs">
-                            <label className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-950 px-2.5 py-1.5">
-                              <span className="text-[10px] font-bold text-zinc-400">Series</span>
-                              <input
-                                type="number"
-                                inputMode="numeric"
-                                min={1}
-                                max={10}
-                                value={selEx.series}
-                                onChange={(e) => {
-                                  const val = Math.max(
-                                    1,
-                                    Math.min(10, Number(e.target.value) || 1)
-                                  );
-                                  setTemplateModalState((prev) =>
-                                    prev
-                                      ? {
-                                          ...prev,
-                                          exercises: prev.exercises.map((it, i) =>
-                                            i === idx ? { ...it, series: val } : it
-                                          ),
-                                        }
-                                      : prev
-                                  );
-                                }}
-                                className="w-full bg-transparent text-right font-mono text-base font-bold text-white focus:outline-none"
-                              />
-                            </label>
-                            <label className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-950 px-2.5 py-1.5">
-                              <span className="text-[10px] font-bold text-zinc-400">Reps</span>
-                              <input
-                                type="text"
-                                value={selEx.reps}
-                                placeholder="10-12"
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setTemplateModalState((prev) =>
-                                    prev
-                                      ? {
-                                          ...prev,
-                                          exercises: prev.exercises.map((it, i) =>
-                                            i === idx ? { ...it, reps: val } : it
-                                          ),
-                                        }
-                                      : prev
-                                  );
-                                }}
-                                className="w-full bg-transparent text-right font-mono text-base font-bold text-white focus:outline-none"
-                              />
-                            </label>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                    Agregar ejercicios del catálogo
-                  </div>
-                  <div className="relative">
-                    <Search className="h-4 w-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={templateModalState.searchQuery}
-                      placeholder="Buscar ejercicio (ej. press, sentadilla, remo...)"
-                      onChange={(e) =>
-                        setTemplateModalState((prev) =>
-                          prev ? { ...prev, searchQuery: e.target.value } : prev
-                        )
-                      }
-                      className="w-full rounded-2xl border border-white/12 bg-zinc-950 pl-9 pr-3 py-2 text-base text-white placeholder:text-zinc-600 focus:border-white/35 focus:outline-none"
-                    />
-                  </div>
-                  <div
-                    style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-                    className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
+                    className={`rounded-xl py-2 px-2 text-xs font-bold transition cursor-pointer ${
+                      creatorTab === 'catalog'
+                        ? 'bg-white text-zinc-950 font-black shadow-sm'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
                   >
-                    {['Todos', 'Pecho', 'Espalda', 'Hombros', 'Brazos', 'Piernas', 'Core'].map(
-                      (zLabel) => {
-                        const activeZ = fZone === zLabel;
-                        return (
+                    Catálogo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTemplateModalState((prev) =>
+                        prev ? { ...prev, activeTab: 'selected' } : prev
+                      )
+                    }
+                    className={`rounded-xl py-2 px-2 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                      creatorTab === 'selected'
+                        ? 'bg-white text-zinc-950 font-black shadow-sm'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <span>Tu rutina ({selectedCount})</span>
+                    {selectedCount > 0 && (
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          creatorTab === 'selected' ? 'bg-emerald-600' : 'bg-emerald-400'
+                        }`}
+                      />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Zona 2 — Contenido scrollable */}
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 space-y-3">
+                {creatorTab === 'catalog' ? (
+                  <>
+                    <div className="space-y-2.5">
+                      <div className="relative">
+                        <Search className="h-4 w-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={templateModalState.searchQuery}
+                          placeholder="Buscar ejercicio (ej. press, sentadilla, remo...)"
+                          onChange={(e) =>
+                            setTemplateModalState((prev) =>
+                              prev ? { ...prev, searchQuery: e.target.value } : prev
+                            )
+                          }
+                          className="w-full rounded-2xl border border-white/10 bg-white/[0.04] pl-10 pr-9 py-2.5 text-base text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none"
+                        />
+                        {String(templateModalState.searchQuery || '').length > 0 && (
                           <button
-                            key={zLabel}
                             type="button"
+                            aria-label="Limpiar búsqueda"
                             onClick={() =>
                               setTemplateModalState((prev) =>
-                                prev ? { ...prev, muscleFilter: zLabel } : prev
+                                prev ? { ...prev, searchQuery: '' } : prev
                               )
                             }
-                            className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
-                              activeZ
-                                ? 'border-white bg-white text-zinc-950'
-                                : 'border-white/10 bg-white/[0.04] text-zinc-300'
-                            }`}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
                           >
-                            {zLabel}
+                            <X className="h-4 w-4" />
                           </button>
-                        );
-                      }
-                    )}
-                  </div>
-
-                  {String(templateModalState.searchQuery || '').trim().length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const customName = String(templateModalState.searchQuery || '').trim();
-                        if (!customName) return;
-                        setTemplateModalState((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                searchQuery: '',
-                                exercises: [
-                                  ...prev.exercises,
-                                  {
-                                    uid: `TPL-FREE-${Date.now()}-${prev.exercises.length}`,
-                                    name: customName,
-                                    ejercicio: customName,
-                                    muscle_group: fZone !== 'Todos' ? fZone : 'Personalizado',
-                                    equipment_type: 'Libre',
-                                    animation_url: '',
-                                    series: 4,
-                                    reps: '10–12 reps',
-                                    descansoSeg: 90,
-                                  },
-                                ],
-                              }
-                            : prev
-                        );
-                      }}
-                      className="w-full rounded-2xl border border-sky-500/40 bg-sky-500/12 hover:bg-sky-500/20 px-3 py-2 text-xs font-bold text-sky-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">
-                        Agregar "{String(templateModalState.searchQuery || '').trim()}" como ejercicio libre
-                      </span>
-                    </button>
-                  )}
-
-                  <div className="max-h-52 overflow-y-auto rounded-2xl border border-white/10 bg-zinc-950/70 divide-y divide-white/[0.06]">
-                    {filteredCatalog.length === 0 ? (
-                      <div className="p-4 text-center text-xs text-zinc-500">
-                        Sin coincidencias en el catálogo.
+                        )}
                       </div>
-                    ) : (
-                      filteredCatalog.map((catItem, cIdx) => {
-                        const cName = catItem.name || catItem.nombre || 'Ejercicio';
-                        const cMuscle = catItem.muscle_group || catItem.zonaMuscular || 'General';
-                        const resolvedCatAnimationUrl = resolveExerciseAnimationUrl(
-                          catItem,
-                          remoteExercises,
-                          cName
-                        );
-                        return (
-                          <button
-                            key={catItem.id || `cat-${cIdx}`}
-                            type="button"
-                            onClick={() =>
-                              setTemplateModalState((prev) =>
-                                prev
-                                  ? {
+
+                      <div
+                        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                        className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
+                      >
+                        {['Todos', 'Pecho', 'Espalda', 'Hombros', 'Brazos', 'Piernas', 'Glúteos', 'Core'].map(
+                          (zLabel) => {
+                            const activeZ = fZone === zLabel;
+                            return (
+                              <button
+                                key={zLabel}
+                                type="button"
+                                onClick={() =>
+                                  setTemplateModalState((prev) =>
+                                    prev ? { ...prev, muscleFilter: zLabel } : prev
+                                  )
+                                }
+                                className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold border transition cursor-pointer ${
+                                  activeZ
+                                    ? 'border-white bg-white text-zinc-950'
+                                    : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                                }`}
+                              >
+                                {zLabel}
+                              </button>
+                            );
+                          }
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {filteredCatalog.length === 0 ? (
+                        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 text-center text-xs text-zinc-400">
+                          Sin coincidencias exactas en el catálogo.
+                        </div>
+                      ) : (
+                        filteredCatalog.map((catItem, cIdx) => {
+                          const cName = String(catItem.name || catItem.nombre || 'Ejercicio').trim();
+                          const cMuscle = String(
+                            catItem.muscle_group || catItem.zonaMuscular || 'General'
+                          ).trim();
+                          const resolvedCatAnimationUrl = resolveExerciseAnimationUrl(
+                            catItem,
+                            remoteExercises,
+                            cName
+                          );
+                          const eqTag = detectEquipmentTag(
+                            cName,
+                            catItem.equipment_type || catItem.equipment_key || ''
+                          );
+                          const muscleTheme = getMuscleBadgeTheme(cMuscle, cName);
+                          const matchedIdx = findSelectedIndex(catItem);
+                          const isAdded = matchedIdx >= 0;
+
+                          return (
+                            <div
+                              key={catItem.id || `cat-${cIdx}`}
+                              className={`rounded-2xl border px-3 py-2.5 flex items-center justify-between gap-2.5 transition ${
+                                isAdded
+                                  ? 'border-emerald-500/35 bg-emerald-500/[0.06]'
+                                  : 'border-white/10 bg-[#0E0E14]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
+                                {resolvedCatAnimationUrl ? (
+                                  <div className="w-12 h-12 rounded-xl overflow-hidden bg-black border border-white/10 shrink-0">
+                                    {/\.mp4($|\?)|\.webm($|\?)/i.test(resolvedCatAnimationUrl) ? (
+                                      <video
+                                        src={resolvedCatAnimationUrl}
+                                        autoPlay
+                                        loop
+                                        muted
+                                        playsInline
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <img
+                                        src={resolvedCatAnimationUrl}
+                                        alt={cName}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div
+                                    className={`w-12 h-12 rounded-xl border shrink-0 flex flex-col items-center justify-center gap-0.5 ${muscleTheme.boxClass}`}
+                                  >
+                                    <Dumbbell className="h-4 w-4" />
+                                    <span className="text-[8px] font-black uppercase tracking-tight leading-none">
+                                      {eqTag.short}
+                                    </span>
+                                  </div>
+                                )}
+
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs sm:text-[13px] font-bold text-white leading-snug line-clamp-2">
+                                    {cName}
+                                  </div>
+                                  <div className="mt-0.5 text-[10px] font-medium text-zinc-400 truncate">
+                                    {muscleTheme.zone} · {eqTag.label}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTemplateModalState((prev) => {
+                                    if (!prev) return prev;
+                                    const currentList = Array.isArray(prev.exercises)
+                                      ? prev.exercises
+                                      : [];
+                                    const idxFound = currentList.findIndex((ex) => {
+                                      if (catItem.id && ex?.id && String(ex.id) === String(catItem.id)) {
+                                        return true;
+                                      }
+                                      return (
+                                        normalizeText(ex?.name || ex?.ejercicio || '') ===
+                                        normalizeText(cName)
+                                      );
+                                    });
+                                    if (idxFound >= 0) {
+                                      return {
+                                        ...prev,
+                                        exercises: currentList.filter((_, i) => i !== idxFound),
+                                      };
+                                    }
+                                    return {
                                       ...prev,
                                       exercises: [
-                                        ...prev.exercises,
+                                        ...currentList,
                                         {
-                                          uid: `TPL-EX-${Date.now()}-${prev.exercises.length}`,
+                                          uid: `TPL-EX-${Date.now()}-${currentList.length}`,
                                           id: catItem.id || undefined,
                                           name: cName,
                                           ejercicio: cName,
-                                          muscle_group: cMuscle,
-                                          equipment_type: catItem.equipment_type || 'Máquina',
+                                          muscle_group: muscleTheme.zone || cMuscle,
+                                          equipment_type: eqTag.label,
                                           animation_url:
                                             resolvedCatAnimationUrl || catItem.animation_url || '',
                                           series: 4,
-                                          reps: '10–12 reps',
+                                          reps: '10-12',
                                           descansoSeg: 90,
                                         },
                                       ],
-                                    }
-                                  : prev
-                              )
-                            }
-                            className="w-full px-3 py-2 flex items-center justify-between gap-2.5 text-left hover:bg-white/[0.05] transition cursor-pointer"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <ExerciseAnimationStage
-                                exercise={catItem}
-                                animationUrl={resolvedCatAnimationUrl}
-                                muscleGroup={cMuscle}
-                                mini
-                              />
+                                    };
+                                  })
+                                }
+                                className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-[11px] font-black transition active:scale-95 cursor-pointer ${
+                                  isAdded
+                                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                                    : 'border-white/15 bg-white/[0.07] text-white hover:bg-white/[0.15]'
+                                }`}
+                              >
+                                {isAdded ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5" />
+                                    <span>Listo</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus className="h-3.5 w-3.5" />
+                                    <span>Agregar</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+
+                      {String(templateModalState.searchQuery || '').trim().length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const customName = String(templateModalState.searchQuery || '').trim();
+                            if (!customName) return;
+                            setTemplateModalState((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    searchQuery: '',
+                                    exercises: [
+                                      ...prev.exercises,
+                                      {
+                                        uid: `TPL-FREE-${Date.now()}-${prev.exercises.length}`,
+                                        name: customName,
+                                        ejercicio: customName,
+                                        muscle_group: fZone !== 'Todos' ? fZone : 'Personalizado',
+                                        equipment_type: 'Libre',
+                                        animation_url: '',
+                                        series: 4,
+                                        reps: '10-12',
+                                        descansoSeg: 90,
+                                      },
+                                    ],
+                                  }
+                                : prev
+                            );
+                          }}
+                          className="w-full rounded-2xl border border-dashed border-white/20 bg-white/[0.03] hover:bg-white/[0.07] px-3 py-2.5 text-xs font-bold text-zinc-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          <span className="truncate">
+                            + Crear "{String(templateModalState.searchQuery || '').trim()}" como ejercicio libre
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : selectedCount === 0 ? (
+                  <div className="rounded-3xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center space-y-3">
+                    <Dumbbell className="h-8 w-8 text-zinc-600 mx-auto" />
+                    <p className="text-xs font-semibold text-zinc-400 max-w-[240px] mx-auto leading-relaxed">
+                      Agrega ejercicios desde el Catálogo para armar tu rutina
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTemplateModalState((prev) =>
+                          prev ? { ...prev, activeTab: 'catalog' } : prev
+                        )
+                      }
+                      className="rounded-full bg-white px-4 py-2 text-xs font-black text-zinc-950 hover:bg-zinc-200 transition cursor-pointer"
+                    >
+                      Ir al Catálogo
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {selectedExercisesList.map((selEx, idx) => {
+                      const numLabel = String(idx + 1).padStart(2, '0');
+                      const cleanRepsVal = String(selEx.reps || '10-12')
+                        .replace(/\s*reps?$/i, '')
+                        .replace(/–/g, '-')
+                        .trim();
+                      return (
+                        <div
+                          key={selEx.uid || `sel-${idx}`}
+                          className="rounded-2xl border border-white/10 bg-[#0E0E14] p-3.5 space-y-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                              <span className="h-7 w-7 rounded-lg bg-white/[0.07] border border-white/10 font-mono text-[11px] font-black text-zinc-200 flex items-center justify-center shrink-0">
+                                {numLabel}
+                              </span>
                               <div className="min-w-0">
-                                <div className="text-xs font-bold text-white truncate">{cName}</div>
-                                <div className="text-[10px] text-zinc-400 truncate">{cMuscle}</div>
+                                <div className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-2">
+                                  {selEx.name || selEx.ejercicio}
+                                </div>
+                                <div className="text-[10px] font-medium text-zinc-400 mt-0.5">
+                                  {selEx.muscle_group || 'General'} · {selEx.equipment_type || 'Máquina'}
+                                </div>
                               </div>
                             </div>
-                            <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[10px] font-black text-white">
-                              <Plus className="h-3 w-3" /> Agregar
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                aria-label="Subir ejercicio"
+                                onClick={() =>
+                                  setTemplateModalState((prev) => {
+                                    if (!prev || idx === 0) return prev;
+                                    const copy = [...prev.exercises];
+                                    [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                                    return { ...prev, exercises: copy };
+                                  })
+                                }
+                                className="h-7 w-7 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 cursor-pointer"
+                              >
+                                <ChevronUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === selectedCount - 1}
+                                aria-label="Bajar ejercicio"
+                                onClick={() =>
+                                  setTemplateModalState((prev) => {
+                                    if (!prev || idx >= prev.exercises.length - 1) return prev;
+                                    const copy = [...prev.exercises];
+                                    [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
+                                    return { ...prev, exercises: copy };
+                                  })
+                                }
+                                className="h-7 w-7 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 cursor-pointer"
+                              >
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Quitar ${selEx.name || selEx.ejercicio}`}
+                                onClick={() =>
+                                  setTemplateModalState((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          exercises: prev.exercises.filter((_, i) => i !== idx),
+                                        }
+                                      : prev
+                                  )
+                                }
+                                className="h-7 w-7 rounded-lg border border-red-500/25 bg-red-500/10 flex items-center justify-center text-red-300 hover:bg-red-500/20 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 pt-1 border-t border-white/[0.06]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                Series
+                              </span>
+                              <div className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#07070A] p-1">
+                                <button
+                                  type="button"
+                                  aria-label="Restar serie"
+                                  onClick={() =>
+                                    setTemplateModalState((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            exercises: prev.exercises.map((it, i) =>
+                                              i === idx
+                                                ? {
+                                                    ...it,
+                                                    series: Math.max(1, (Number(it.series) || 4) - 1),
+                                                  }
+                                                : it
+                                            ),
+                                          }
+                                        : prev
+                                    )
+                                  }
+                                  className="h-8 w-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] text-base font-black text-white flex items-center justify-center cursor-pointer active:scale-95"
+                                >
+                                  −
+                                </button>
+                                <span className="w-8 text-center font-mono text-sm font-black text-white tabular-nums">
+                                  {Number(selEx.series) || 4}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label="Sumar serie"
+                                  onClick={() =>
+                                    setTemplateModalState((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            exercises: prev.exercises.map((it, i) =>
+                                              i === idx
+                                                ? {
+                                                    ...it,
+                                                    series: Math.min(10, (Number(it.series) || 4) + 1),
+                                                  }
+                                                : it
+                                            ),
+                                          }
+                                        : prev
+                                    )
+                                  }
+                                  className="h-8 w-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] text-base font-black text-white flex items-center justify-center cursor-pointer active:scale-95"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                Reps
+                              </span>
+                              <div className="flex items-center gap-1 flex-wrap justify-end">
+                                {['6-8', '8-10', '10-12', '12-15'].map((preset) => {
+                                  const isActivePreset = cleanRepsVal === preset;
+                                  return (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() =>
+                                        setTemplateModalState((prev) =>
+                                          prev
+                                            ? {
+                                                ...prev,
+                                                exercises: prev.exercises.map((it, i) =>
+                                                  i === idx ? { ...it, reps: preset } : it
+                                                ),
+                                              }
+                                            : prev
+                                        )
+                                      }
+                                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold tabular-nums transition cursor-pointer ${
+                                        isActivePreset
+                                          ? 'border-white bg-white text-zinc-950 font-black'
+                                          : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
+                                      }`}
+                                    >
+                                      {preset}
+                                    </button>
+                                  );
+                                })}
+                                <input
+                                  type="text"
+                                  value={selEx.reps}
+                                  placeholder="10-12"
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setTemplateModalState((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            exercises: prev.exercises.map((it, i) =>
+                                              i === idx ? { ...it, reps: val } : it
+                                            ),
+                                          }
+                                        : prev
+                                    );
+                                  }}
+                                  className="w-16 rounded-lg border border-white/10 bg-[#07070A] px-2 py-1 text-center font-mono text-xs font-bold text-white focus:border-white/35 focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                </div>
+                )}
               </div>
 
-              <div className="p-4 pb-[max(env(safe-area-inset-bottom),1rem)] border-t border-white/10 grid grid-cols-2 gap-2.5 shrink-0 bg-[#121215]">
-                <button
-                  type="button"
-                  disabled={isSavingTemplate}
-                  onClick={() => setTemplateModalState(null)}
-                  className="rounded-full border border-white/15 bg-white/[0.04] py-3 text-xs font-bold text-zinc-300 hover:text-white cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  disabled={!canSaveTpl}
-                  onClick={handleSaveTemplateModal}
-                  className="rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-45 disabled:cursor-not-allowed py-3 text-xs font-black transition cursor-pointer"
-                >
-                  {isSavingTemplate ? 'Guardando...' : 'Guardar plantilla'}
-                </button>
+              {/* Zona 3 — Footer fijo inferior */}
+              <div className="px-4 pt-3 pb-[max(env(safe-area-inset-bottom),1rem)] border-t border-white/10 space-y-2.5 shrink-0 bg-[#07070A]">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
+                  <span>
+                    {selectedCount} {selectedCount === 1 ? 'ejercicio' : 'ejercicios'} · ~
+                    {estimatedRoutineMins} min
+                  </span>
+                  {selectedCount > 0 && creatorTab === 'catalog' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTemplateModalState((prev) =>
+                          prev ? { ...prev, activeTab: 'selected' } : prev
+                        )
+                      }
+                      className="text-emerald-300 hover:text-emerald-200 font-bold cursor-pointer"
+                    >
+                      Ver tu rutina →
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={isSavingTemplate}
+                    onClick={() => setTemplateModalState(null)}
+                    className="rounded-full border border-white/15 bg-white/[0.04] py-3 text-xs font-bold text-zinc-300 hover:text-white transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canSaveTpl}
+                    onClick={handleSaveTemplateModal}
+                    className="rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-45 disabled:cursor-not-allowed py-3 text-xs font-black transition cursor-pointer"
+                  >
+                    {isSavingTemplate ? 'Guardando...' : 'Guardar rutina'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

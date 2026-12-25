@@ -189,17 +189,41 @@ export default function StreakRouletteWidget({
     top100Pool[0]?.nombre ||
     '';
 
+  const isExcludedStaff = Boolean(
+    currentMember?.exclude_from_streak_ranking || currentMember?.excludeFromStreakRanking
+  );
+
+  const poolMatchIndex = useMemo(() => {
+    if (!currentMember?.id) return -1;
+    return top100Pool.findIndex((p) => String(p.id) === String(currentMember.id));
+  }, [currentMember?.id, top100Pool]);
+
+  const isCompetingInTop100 = !isExcludedStaff && poolMatchIndex >= 0;
+
   const resolvedRank = useMemo(() => {
-    if (Number(currentMemberRank) > 0) return Number(currentMemberRank);
+    if (isExcludedStaff) return 0;
+    if (poolMatchIndex >= 0) {
+      return Number(top100Pool[poolMatchIndex]?.rank || poolMatchIndex + 1);
+    }
+    if (Number(currentMemberRank) > 0 && !currentMemberInTop100) {
+      return Number(currentMemberRank);
+    }
     if (!currentMember?.id) return 0;
     const idx = (Array.isArray(eligibleParticipants) ? eligibleParticipants : []).findIndex(
       (p) => String(p.id) === String(currentMember.id)
     );
     return idx >= 0 ? idx + 1 : 0;
-  }, [currentMemberRank, currentMember?.id, eligibleParticipants]);
+  }, [
+    isExcludedStaff,
+    poolMatchIndex,
+    top100Pool,
+    currentMemberRank,
+    currentMemberInTop100,
+    currentMember?.id,
+    eligibleParticipants,
+  ]);
 
-  const memberInTop100 =
-    Boolean(currentMemberInTop100) || (resolvedRank >= 1 && resolvedRank <= 100);
+  const memberInTop100 = isCompetingInTop100;
 
   // Auto-apertura del modal y disparo cuando el reloj llega a 00:00:00
   useEffect(() => {
@@ -506,7 +530,9 @@ export default function StreakRouletteWidget({
     ? 'EN VIVO'
     : `${pad2(countdown.days)}d ${pad2(countdown.hours)}h ${pad2(countdown.minutes)}m`;
   const rankSummaryLabel = currentMember
-    ? memberInTop100
+    ? isExcludedStaff
+      ? 'Vista Staff / Admin'
+      : memberInTop100
       ? `Tu boleto #${resolvedRank}`
       : `#${resolvedRank || '—'} fuera Top 100`
     : 'Top 100';
@@ -566,7 +592,7 @@ export default function StreakRouletteWidget({
             </div>
           )}
 
-          <div className="p-4 sm:p-5 space-y-4">
+          <div className="p-4 sm:p-5 pb-8 space-y-4">
             {/* Encabezado del Modal */}
             <div className="flex items-start justify-between gap-2.5">
               <div className="min-w-0 space-y-1">
@@ -577,8 +603,8 @@ export default function StreakRouletteWidget({
                 <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
                   PASE DE TEMPORADA {seasonCodeNum} · GRAN SORTEO TOP 100
                 </h3>
-                <p className="text-[11px] text-amber-200/90 font-semibold truncate">
-                  {displayRoulette?.prize_name || `Bote de Proteína ${resolvedGymBrand}`}
+                <p className="text-[11px] text-zinc-400 font-semibold truncate">
+                  Temporada {seasonCodeNum} · #1 gana Mes Gratis + Corona Dorada
                 </p>
               </div>
               <button
@@ -636,37 +662,85 @@ export default function StreakRouletteWidget({
                 {renderHorizontalRouletteTrack()}
               </div>
             ) : (
-              /* Escenario Pedestal Iluminado + Carrusel Horizontal Limpio */
-              <div className="relative rounded-2xl border border-amber-500/20 bg-gradient-to-b from-amber-500/[0.08] via-[#0B0B0F] to-[#07070A] px-3 pt-5 pb-4 space-y-4">
+              /* Escenario 3D Animado del Premio + Carrusel Horizontal Limpio */
+              <div className="relative overflow-hidden rounded-2xl border border-amber-500/25 bg-gradient-to-b from-amber-500/[0.1] via-[#0B0B0F] to-[#07070A] px-3 pt-6 pb-4 space-y-4">
+                {/* Destello metálico diagonal periódico */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 h-32 w-56 rounded-full bg-amber-400/15 blur-2xl"
+                  className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-amber-200/15 to-transparent animate-sheen-sweep"
                 />
 
-                {/* Premio arriba en su propio pedestal iluminado (sin traslape) */}
-                <div className="relative flex flex-col items-center justify-center text-center">
-                  <div className="animate-float-prize flex flex-col items-center">
-                    <div className="relative h-28 w-28 rounded-2xl border border-amber-400/55 bg-black/90 p-1 shadow-[0_0_32px_rgba(251,191,36,0.28)]">
-                      <img
-                        src={prizeImageSrc}
-                        alt={displayRoulette?.prize_name || 'Premio Temporada'}
-                        className="h-full w-full rounded-xl object-cover"
-                      />
-                      <span className="absolute -top-2 -right-2 rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[9px] font-black text-zinc-950 shadow">
-                        {seasonLabel}
-                      </span>
+                {/* Halo radial dorado difuminado */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 h-36 w-56 rounded-full bg-amber-400/20 blur-2xl"
+                />
+
+                {/* Escenario flotante con anillo orbital y micro-partículas */}
+                <div className="relative flex flex-col items-center justify-center text-center pt-1">
+                  {/* Micro-partículas doradas subiendo suavemente */}
+                  {[
+                    { left: '28%', bottom: '36px', delay: '0s', duration: '3.1s' },
+                    { left: '38%', bottom: '28px', delay: '0.8s', duration: '3.5s' },
+                    { left: '62%', bottom: '30px', delay: '0.4s', duration: '2.9s' },
+                    { left: '72%', bottom: '40px', delay: '1.3s', duration: '3.4s' },
+                    { left: '48%', bottom: '24px', delay: '1.7s', duration: '3.2s' },
+                    { left: '56%', bottom: '44px', delay: '2.1s', duration: '3.7s' },
+                  ].map((pt, ptIdx) => (
+                    <span
+                      key={`prize-pt-${ptIdx}`}
+                      aria-hidden="true"
+                      style={{
+                        left: pt.left,
+                        bottom: pt.bottom,
+                        animationDelay: pt.delay,
+                        animationDuration: pt.duration,
+                      }}
+                      className="pointer-events-none absolute h-1 w-1 rounded-full bg-amber-300/90 shadow-[0_0_8px_rgba(251,191,36,0.9)] animate-prize-particle"
+                    />
+                  ))}
+
+                  {/* Anillo orbital luminoso detrás del premio */}
+                  <div className="relative flex items-center justify-center">
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        background:
+                          'conic-gradient(from 0deg, rgba(251,191,36,0.75), rgba(225,6,0,0.45), transparent 55%, rgba(253,230,138,0.65), rgba(251,191,36,0.75))',
+                        WebkitMask:
+                          'radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px))',
+                        mask:
+                          'radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px))',
+                      }}
+                      className="pointer-events-none absolute -inset-3 rounded-full opacity-80 animate-spin-slow"
+                    />
+
+                    {/* Premio levitando a 60fps */}
+                    <div className="animate-prize-float relative z-10 flex flex-col items-center">
+                      <div className="relative h-28 w-28 rounded-2xl border border-amber-400/60 bg-black/95 p-1 shadow-[0_0_36px_rgba(251,191,36,0.34)]">
+                        <img
+                          src={prizeImageSrc}
+                          alt={displayRoulette?.prize_name || 'Premio Temporada'}
+                          className="h-full w-full rounded-xl object-cover"
+                        />
+                        <span className="absolute -top-2 -right-2 rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[9px] font-black text-zinc-950 shadow">
+                          {seasonLabel}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                  <div className="mt-2.5 h-3 w-32 rounded-[100%] bg-gradient-to-r from-transparent via-amber-400/55 to-transparent blur-[2px]" />
-                  <div className="-mt-1 h-2.5 w-36 rounded-[100%] border border-amber-400/40 bg-zinc-950/95 shadow-[0_4px_20px_rgba(251,191,36,0.28)]" />
-                  <div className="mt-2 text-xs font-extrabold text-amber-200 truncate max-w-[260px]">
+
+                  {/* Sombra elíptica respirando al mismo ritmo + Pedestal */}
+                  <div className="mt-3 h-3 w-28 rounded-[100%] bg-black/90 blur-[3px] animate-prize-shadow" />
+                  <div className="-mt-1.5 h-2.5 w-36 rounded-[100%] border border-amber-400/45 bg-gradient-to-r from-zinc-950 via-amber-500/20 to-zinc-950 shadow-[0_4px_22px_rgba(251,191,36,0.32)]" />
+                  <div className="mt-2.5 text-xs sm:text-sm font-black tracking-tight text-amber-200 truncate max-w-[270px]">
                     {displayRoulette?.prize_name || `Bote de Proteína ${resolvedGymBrand}`}
                   </div>
                 </div>
 
                 {/* Carrusel horizontal limpio sin traslape */}
                 {top100Pool.length > 0 ? (
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 relative z-10">
                     <div className="flex items-center justify-between px-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                       <span>En competencia</span>
                       <span className="font-mono text-amber-300 tabular-nums">
@@ -760,7 +834,53 @@ export default function StreakRouletteWidget({
             </div>
 
             {/* Boleto Dorado VIP del Socio en cristal negro metálico */}
-            {memberInTop100 ? (
+            {isExcludedStaff ? (
+              <div className="relative overflow-hidden rounded-2xl border border-amber-400/45 bg-gradient-to-br from-[#191408] via-[#0E0E13] to-[#08080B] p-4 text-white shadow-[inset_0_1px_0_rgba(251,191,36,0.35),0_10px_28px_rgba(245,158,11,0.12)]">
+                <span
+                  aria-hidden="true"
+                  className="absolute -left-2.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded-full bg-[#0b0b0e] border border-amber-400/40"
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-2.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded-full bg-[#0b0b0e] border border-amber-400/40"
+                />
+                <div className="flex items-center justify-between gap-3 px-1">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    {memberPhotoUrl ? (
+                      <img
+                        src={memberPhotoUrl}
+                        alt={memberFirstName || 'Staff'}
+                        className="h-12 w-12 rounded-full object-cover border-2 border-amber-400/60 shrink-0"
+                      />
+                    ) : (
+                      <span className="h-12 w-12 rounded-full bg-amber-400/15 border border-amber-400/60 text-amber-200 font-black text-sm flex items-center justify-center shrink-0">
+                        {(memberFirstName || 'A').slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-black uppercase tracking-widest text-amber-300 flex items-center gap-1">
+                        <Ticket className="h-3 w-3 shrink-0 text-amber-400" />
+                        <span>BOLETO DORADO VIP</span>
+                      </div>
+                      <div className="mt-0.5 inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-sky-200">
+                        VISTA STAFF / ADMIN
+                      </div>
+                      <div className="mt-1 text-[11px] font-semibold text-zinc-400 truncate">
+                        {memberFirstName || 'Staff'} · Supervisión sin boleto en tómbola
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="border-l border-dashed border-amber-400/35 pl-3 text-center shrink-0">
+                    <div className="rounded-xl border border-sky-400/45 bg-sky-500/10 px-2.5 py-1.5 text-[9px] font-black uppercase tracking-wider leading-tight text-sky-200">
+                      MODO
+                      <br />
+                      ADMIN
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : memberInTop100 ? (
               <div className="relative overflow-hidden rounded-2xl border border-amber-400/55 bg-gradient-to-br from-[#191408] via-[#0E0E13] to-[#08080B] p-4 text-white shadow-[inset_0_1px_0_rgba(251,191,36,0.45),0_10px_28px_rgba(245,158,11,0.16)]">
                 {/* Muescas laterales de boleto */}
                 <span
@@ -949,7 +1069,9 @@ export default function StreakRouletteWidget({
             </div>
             <div className="text-xs text-zinc-300 truncate font-medium">
               {currentMember
-                ? memberInTop100
+                ? isExcludedStaff
+                  ? `Vista Staff / Admin · ${top100Pool.length}/100 clasificados`
+                  : memberInTop100
                   ? `Tu boleto #${resolvedRank} · ${top100Pool.length}/100`
                   : `#${resolvedRank || '—'} · ${top100Pool.length}/100 clasificados`
                 : `Top 100 · ${top100Pool.length}/100`}

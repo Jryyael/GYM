@@ -211,8 +211,100 @@
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-7px);
+    transform: translateY(-8px);
   }
+}
+
+@keyframes prizeFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes prizeShadowPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(0.84);
+    opacity: 0.34;
+  }
+}
+
+@keyframes spinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sheenSweep {
+  0%,
+  68% {
+    transform: translateX(-150%) skewX(-22deg);
+    opacity: 0;
+  }
+  74% {
+    opacity: 0.85;
+  }
+  92% {
+    transform: translateX(240%) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(240%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes prizeParticleRise {
+  0% {
+    transform: translateY(8px) scale(0.6);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.9;
+  }
+  75% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translateY(-38px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.animate-prize-float {
+  animation: prizeFloat 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-prize-shadow {
+  animation: prizeShadowPulse 3.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-spin-slow {
+  animation: spinSlow 12s linear infinite;
+  will-change: transform;
+}
+
+.animate-sheen-sweep {
+  animation: sheenSweep 4.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-prize-particle {
+  animation: prizeParticleRise 3.2s ease-out infinite;
+  will-change: transform, opacity;
 }
 
 @keyframes bhPodiumRise {
