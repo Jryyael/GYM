@@ -7318,6 +7318,9 @@ function hydrateCoachRequestRow(row: Record<string, any>) {
   const parsedFreq = typeMatch ? Number(typeMatch[1]) || 2 : Number(row.frequency) || 2;
   const parsedMuscle = typeMatch && typeMatch[2] ? typeMatch[2].trim() : String(row.muscle || '').trim();
   const statusRaw = String(row.status || row.estado || 'pendiente').trim().toLowerCase();
+  const directionRaw = String(row.direction || 'member_to_coach').trim().toLowerCase();
+  const direction: 'member_to_coach' | 'coach_to_member' =
+    directionRaw === 'coach_to_member' ? 'coach_to_member' : 'member_to_coach';
   const createdAt = row.created_at || row.createdAt || new Date().toISOString();
   const nextAllowedAt = computeNextAllowedAtISO(createdAt, row.next_allowed_at);
   return {
@@ -7333,6 +7336,7 @@ function hydrateCoachRequestRow(row: Record<string, any>) {
     coach_id: String(row.coach_id || row.coachId || ''),
     coachName: String(row.coach_name || row.coachName || ''),
     coach_name: String(row.coach_name || row.coachName || ''),
+    direction,
     request_type: rawType,
     requestType: rawType,
     muscle: parsedMuscle || 'General',
@@ -7377,7 +7381,7 @@ export async function fetchLatestMemberCoachRequestFromCloud({
         .eq('gym_id', canonicalGymId)
         .eq('member_id', cleanMemberId)
         .order('created_at', { ascending: false })
-        .limit(5);
+        .limit(8);
       if (!byIdRes.error && Array.isArray(byIdRes.data)) {
         rows = byIdRes.data;
       }
@@ -7390,13 +7394,16 @@ export async function fetchLatestMemberCoachRequestFromCloud({
         .eq('gym_id', canonicalGymId)
         .ilike('member_name', cleanMemberName)
         .order('created_at', { ascending: false })
-        .limit(5);
+        .limit(8);
       if (!byNameRes.error && Array.isArray(byNameRes.data)) {
         rows = byNameRes.data;
       }
     }
 
-    const latest = rows[0] ? hydrateCoachRequestRow(rows[0]) : null;
+    const hydratedMemberReqs = rows
+      .map(hydrateCoachRequestRow)
+      .filter((r) => r.direction !== 'coach_to_member');
+    const latest = hydratedMemberReqs[0] || null;
     return { ok: true, latestRequest: latest };
   } catch {
     return { ok: false, latestRequest: null };
@@ -7404,8 +7411,8 @@ export async function fetchLatestMemberCoachRequestFromCloud({
 }
 
 /**
- * Crea una solicitud al coach en `public.coach_requests` guardando `next_allowed_at = now() + 30 días`
- * y validando el candado de 30 días contra cambios seguidos.
+ * Crea una solicitud o invitación en `public.coach_requests` (`direction: 'member_to_coach' | 'coach_to_member'`),
+ * guardando `next_allowed_at = now() + 30 días` cuando aplica.
  */
 export async function createCoachRequestInCloud({
   id,
@@ -7417,6 +7424,7 @@ export async function createCoachRequestInCloud({
   coachName = '',
   requestType = 'Asesoría',
   notes = '',
+  direction = 'member_to_coach',
 }: {
   id?: string;
   gymId?: string;
@@ -7427,6 +7435,7 @@ export async function createCoachRequestInCloud({
   coachName?: string;
   requestType?: string;
   notes?: string;
+  direction?: 'member_to_coach' | 'coach_to_member';
 }): Promise<{
   ok: boolean;
   request: Record<string, any>;
@@ -7440,21 +7449,24 @@ export async function createCoachRequestInCloud({
   const nextAllowedAt = new Date(Date.now() + COACH_REQUEST_COOLDOWN_DAYS * DAY_MS).toISOString();
   const cleanId = String(id || `CREQ-${Date.now()}`);
   const canonicalGymId = resolveCanonicalGymId(gymId);
+  const resolvedDirection: 'member_to_coach' | 'coach_to_member' =
+    direction === 'coach_to_member' ? 'coach_to_member' : 'member_to_coach';
   const minimalPayload = {
     id: cleanId,
     gym_id: canonicalGymId,
     member_id: String(memberId || ''),
     member_name: String(memberName || 'Socio').trim(),
     member_phone: String(memberPhone || '').trim(),
-    request_type: String(requestType || 'Asesoría').trim(),
+    request_type: String(requestType || (resolvedDirection === 'coach_to_member' ? 'Invitación de Coach' : 'Asesoría')).trim(),
     notes: String(notes || '').trim(),
-    status: 'pending',
+    status: resolvedDirection === 'coach_to_member' ? 'pendiente' : 'pending',
     created_at: nowIso,
   };
   const extendedPayload = {
     ...minimalPayload,
     coach_id: String(coachId || '').trim() || null,
     coach_name: String(coachName || '').trim() || null,
+    direction: resolvedDirection,
     next_allowed_at: nextAllowedAt,
   };
   const hydrated = hydrateCoachRequestRow({ ...extendedPayload, gym_id: canonicalGymId });
@@ -7464,26 +7476,28 @@ export async function createCoachRequestInCloud({
   }
 
   try {
-    const latestRes = await fetchLatestMemberCoachRequestFromCloud({
-      memberId,
-      memberName,
-      gymId: effectiveGymId,
-    });
-    if (latestRes.latestRequest) {
-      const cooldown = evaluateCoachRequestCooldown([latestRes.latestRequest], memberId, memberName);
-      if (cooldown.isLocked) {
-        const msg = `Coach solicitado · Podrás pedir un nuevo cambio en ${cooldown.daysRemaining} ${
-          cooldown.daysRemaining === 1 ? 'día' : 'días'
-        }`;
-        return {
-          ok: false,
-          request: latestRes.latestRequest,
-          blockedByCooldown: true,
-          daysRemaining: cooldown.daysRemaining,
-          nextAllowedAt: cooldown.nextAllowedAt || undefined,
-          errorCode: 'COACH_REQUEST_COOLDOWN',
-          message: msg,
-        };
+    if (resolvedDirection === 'member_to_coach') {
+      const latestRes = await fetchLatestMemberCoachRequestFromCloud({
+        memberId,
+        memberName,
+        gymId: canonicalGymId,
+      });
+      if (latestRes.latestRequest) {
+        const cooldown = evaluateCoachRequestCooldown([latestRes.latestRequest], memberId, memberName);
+        if (cooldown.isLocked) {
+          const msg = `Coach solicitado · Podrás pedir un nuevo cambio en ${cooldown.daysRemaining} ${
+            cooldown.daysRemaining === 1 ? 'día' : 'días'
+          }`;
+          return {
+            ok: false,
+            request: latestRes.latestRequest,
+            blockedByCooldown: true,
+            daysRemaining: cooldown.daysRemaining,
+            nextAllowedAt: cooldown.nextAllowedAt || undefined,
+            errorCode: 'COACH_REQUEST_COOLDOWN',
+            message: msg,
+          };
+        }
       }
     }
 
@@ -7497,15 +7511,26 @@ export async function createCoachRequestInCloud({
       error &&
       (error.code === 'PGRST204' ||
         error.code === '42703' ||
-        /coach_id|coach_name|next_allowed_at/i.test(error.message || ''))
+        /coach_id|coach_name|next_allowed_at|direction/i.test(error.message || ''))
     ) {
-      const retry = await client
+      const { direction: _omitDir, ...withoutDirection } = extendedPayload;
+      const retryWithCoach = await client
         .from('coach_requests')
-        .upsert(minimalPayload, { onConflict: 'id' })
+        .upsert(withoutDirection, { onConflict: 'id' })
         .select()
         .single();
-      data = retry.data;
-      error = retry.error;
+      if (!retryWithCoach.error) {
+        data = retryWithCoach.data;
+        error = null;
+      } else {
+        const retry = await client
+          .from('coach_requests')
+          .upsert(minimalPayload, { onConflict: 'id' })
+          .select()
+          .single();
+        data = retry.data;
+        error = retry.error;
+      }
     }
 
     if (error) {
@@ -7522,7 +7547,10 @@ export async function createCoachRequestInCloud({
       ok: true,
       request: saved,
       nextAllowedAt: saved.next_allowed_at,
-      message: 'Tu solicitud ya está en la bandeja del coach.',
+      message:
+        resolvedDirection === 'coach_to_member'
+          ? 'Invitación enviada al socio.'
+          : 'Tu solicitud ya está en la bandeja del coach.',
     };
   } catch (err: any) {
     return {
@@ -7530,6 +7558,214 @@ export async function createCoachRequestInCloud({
       request: hydrated,
       errorCode: err?.code || 'NETWORK_ERROR',
       message: err instanceof Error ? err.message : 'Error enviando solicitud al coach.',
+    };
+  }
+}
+
+/**
+ * Responde una invitación de Coach -> Socio en `public.coach_requests` y, si acepta, vincula `members.coach_id`.
+ */
+export async function respondToCoachInvitationInCloud({
+  requestId,
+  memberId,
+  coachId,
+  gymId = 'default',
+  accept,
+}: {
+  requestId: string;
+  memberId: string;
+  coachId: string;
+  gymId?: string;
+  accept: boolean;
+}): Promise<{
+  ok: boolean;
+  updatedMember?: Record<string, any> | null;
+  status?: string;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  if (!client || !requestId) {
+    return { ok: false, message: 'Supabase no configurado o invitación inválida.' };
+  }
+  const nowIso = new Date().toISOString();
+  const nextStatus = accept ? 'aceptada' : 'rechazada';
+
+  try {
+    let { error: reqError } = await client
+      .from('coach_requests')
+      .update({ status: nextStatus, updated_at: nowIso })
+      .eq('id', requestId);
+
+    if (
+      reqError &&
+      (reqError.code === 'PGRST204' ||
+        reqError.code === '42703' ||
+        /updated_at/i.test(reqError.message || ''))
+    ) {
+      const retryReq = await client
+        .from('coach_requests')
+        .update({ status: nextStatus })
+        .eq('id', requestId);
+      reqError = retryReq.error;
+    }
+
+    if (reqError) {
+      return { ok: false, message: reqError.message };
+    }
+
+    let updatedMember: Record<string, any> | null = null;
+    if (accept && memberId && coachId) {
+      const { data: memberData, error: memberErr } = await client
+        .from('members')
+        .update({ coach_id: coachId, updated_at: nowIso })
+        .eq('id', memberId)
+        .eq('gym_id', effectiveGymId)
+        .select('*')
+        .maybeSingle();
+
+      if (memberErr) {
+        return { ok: false, message: memberErr.message };
+      }
+      updatedMember = memberData ? hydrateMemberFromSupabaseRow(memberData) : null;
+    }
+
+    return {
+      ok: true,
+      status: nextStatus,
+      updatedMember,
+      message: accept
+        ? 'Coach vinculado a tu perfil correctamente.'
+        : 'Invitación rechazada.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error respondiendo invitación del coach.',
+    };
+  }
+}
+
+/**
+ * Revierte un entrenamiento finalizado por error hoy en `public.members` y `public.workout_sessions`.
+ */
+export async function resetMemberTodayWorkoutInCloud({
+  memberId,
+  gymId = 'default',
+  todayISO,
+  wasExternal = false,
+}: {
+  memberId: string;
+  gymId?: string;
+  todayISO?: string;
+  wasExternal?: boolean;
+}): Promise<{
+  ok: boolean;
+  routine?: Record<string, any>;
+  streak?: number;
+  message?: string;
+}> {
+  const client = getSupabaseClient();
+  const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const targetDate = todayISO || getMexicoDateString();
+  const nowIso = new Date().toISOString();
+  if (!client || !memberId) {
+    return { ok: false, message: 'Supabase no configurado.' };
+  }
+
+  try {
+    const { data: currentMember, error: fetchErr } = await client
+      .from('members')
+      .select('routine, streak, last_workout_completed_at')
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId)
+      .maybeSingle();
+
+    if (fetchErr) {
+      return { ok: false, message: fetchErr.message };
+    }
+
+    const baseRoutine =
+      currentMember?.routine && typeof currentMember.routine === 'object'
+        ? { ...currentMember.routine }
+        : {};
+    const prevCompletedDays =
+      baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
+        ? { ...baseRoutine.completedDays }
+        : {};
+    const todayEntry = prevCompletedDays[targetDate];
+    const wasTodayMarked = Boolean(todayEntry) || baseRoutine.lastCompletedDate === targetDate;
+    const isExternalEntry = Boolean(wasExternal || todayEntry?.status === 'external');
+    delete prevCompletedDays[targetDate];
+
+    const nextRoutine: Record<string, any> = {
+      ...baseRoutine,
+      completedDays: prevCompletedDays,
+      ...(baseRoutine.lastCompletedDate === targetDate ? { lastCompletedDate: null } : {}),
+    };
+    if (
+      typeof nextRoutine.lastWorkoutCompletedAt === 'string' &&
+      getMexicoDateString(nextRoutine.lastWorkoutCompletedAt) === targetDate
+    ) {
+      nextRoutine.lastWorkoutCompletedAt = null;
+    }
+
+    const currentStreakVal = Math.max(0, Number(currentMember?.streak) || 0);
+    const nextStreakVal =
+      isExternalEntry || (wasTodayMarked && currentStreakVal > 0 && isExternalEntry)
+        ? Math.max(0, currentStreakVal - 1)
+        : currentStreakVal;
+
+    const updatePayload: Record<string, any> = {
+      routine: nextRoutine,
+      streak: nextStreakVal,
+      last_workout_completed_at: null,
+      updated_at: nowIso,
+    };
+
+    let { error: updErr } = await client
+      .from('members')
+      .update(updatePayload)
+      .eq('id', memberId)
+      .eq('gym_id', effectiveGymId);
+
+    if (
+      updErr &&
+      (updErr.code === 'PGRST204' ||
+        updErr.code === '42703' ||
+        /last_workout_completed_at|streak/i.test(updErr.message || ''))
+    ) {
+      const retry = await client
+        .from('members')
+        .update({ routine: nextRoutine, updated_at: nowIso })
+        .eq('id', memberId)
+        .eq('gym_id', effectiveGymId);
+      updErr = retry.error;
+    }
+
+    if (updErr) {
+      return { ok: false, message: updErr.message };
+    }
+
+    const { startIso } = getLocalDayBoundsIso();
+    await client
+      .from('workout_sessions')
+      .delete()
+      .eq('member_id', String(memberId))
+      .eq('gym_id', effectiveGymId)
+      .gte('completed_at', startIso)
+      .catch(() => null);
+
+    return {
+      ok: true,
+      routine: nextRoutine,
+      streak: nextStreakVal,
+      message: 'Sesión de hoy reiniciada correctamente.',
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error al reiniciar el entrenamiento de hoy.',
     };
   }
 }

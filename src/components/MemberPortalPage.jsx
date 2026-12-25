@@ -114,6 +114,8 @@ import {
   registerMemberQrCheckinInCloud,
   removeWorkoutSessionPhotoInCloud,
   reportCommunityPostInCloud,
+  resetMemberTodayWorkoutInCloud,
+  respondToCoachInvitationInCloud,
   resolveBrandingGymId,
   saveCoachAssignedRoutineToCloud,
   saveExternalHomeWorkoutInCloud,
@@ -3066,6 +3068,11 @@ export default function MemberPortalPage({
   const [readOnlyModalVisualMode, setReadOnlyModalVisualMode] = useState('motion');
   const [readOnlyModalPaused, setReadOnlyModalPaused] = useState(false);
   const [todaySummaryModalOpen, setTodaySummaryModalOpen] = useState(false);
+  const [pendingCoachInviteBusyId, setPendingCoachInviteBusyId] = useState('');
+  const [coachInviteFeedback, setCoachInviteFeedback] = useState('');
+  const [finishGuardPrompt, setFinishGuardPrompt] = useState(null);
+  const [resetTodayConfirmStep, setResetTodayConfirmStep] = useState(false);
+  const [isResettingTodayWorkout, setIsResettingTodayWorkout] = useState(false);
   const [pushUiState, setPushUiState] = useState({
     supported: false,
     isIosSafariPrompt: false,
@@ -6682,6 +6689,220 @@ export default function MemberPortalPage({
     }
   };
 
+  const pendingCoachInvitation = useMemo(() => {
+    const list = Array.isArray(memberFrequencyRequests) ? memberFrequencyRequests : [];
+    return (
+      list.find((r) => {
+        const dir = String(r?.direction || '').trim().toLowerCase();
+        const st = String(r?.status || '').trim().toLowerCase();
+        return dir === 'coach_to_member' && (st === 'pendiente' || st === 'pending');
+      }) || null
+    );
+  }, [memberFrequencyRequests]);
+
+  const handleRespondCoachInvitation = async (req, accept) => {
+    if (!req?.id || !member?.id || pendingCoachInviteBusyId) return;
+    setPendingCoachInviteBusyId(req.id);
+    setCoachInviteFeedback('');
+    try {
+      const targetGymId = member?.gym_id || gymId || 'black-horse';
+      const coachIdVal = String(req.coach_id || req.coachId || '').trim();
+      const res = await respondToCoachInvitationInCloud({
+        requestId: req.id,
+        memberId: member.id,
+        coachId: coachIdVal,
+        gymId: targetGymId,
+        accept: Boolean(accept),
+      });
+      if (!res?.ok) {
+        setCoachInviteFeedback(res?.message || 'No se pudo responder la invitación.');
+        return;
+      }
+      const nextStatus = accept ? 'aceptada' : 'rechazada';
+      setRemoteFrequencyRequests((prev) =>
+        (Array.isArray(prev) ? prev : []).map((it) =>
+          it?.id === req.id ? { ...it, status: nextStatus } : it
+        )
+      );
+      if (accept) {
+        const linkedCoachId = String(res?.updatedMember?.coach_id || coachIdVal).trim();
+        const coachLabel = String(
+          req.coach_name || req.coachNombre || member?.coachAsignado || ''
+        ).trim();
+        const nextMember = sanitizeMemberForClientPortal({
+          ...(rawMember || member),
+          ...(res?.updatedMember || {}),
+          coach_id: linkedCoachId || member?.coach_id || '',
+          coachId: linkedCoachId || member?.coachId || '',
+          coachAsignado: coachLabel || member?.coachAsignado || '',
+        });
+        if (nextMember) {
+          setRemoteMember(nextMember);
+          if (portalSession) {
+            savePortalSession({ ...portalSession, memberSnapshot: nextMember });
+          }
+        }
+      }
+    } catch (err) {
+      setCoachInviteFeedback(err?.message || 'Error al responder invitación.');
+    } finally {
+      setPendingCoachInviteBusyId('');
+    }
+  };
+
+  const countSessionCompletedSets = (dayKeyVal) => {
+    const cleanKey = String(dayKeyVal || '').trim();
+    const prefix = cleanKey ? `${cleanKey}::` : '';
+    const dayRowEntries = Object.entries(workoutRowsByEx || {}).filter(([k]) =>
+      prefix ? String(k).startsWith(prefix) : true
+    );
+    return dayRowEntries.reduce(
+      (acc, [, rows]) =>
+        acc + (Array.isArray(rows) ? rows.filter((r) => r && (r.completed || r.done)).length : 0),
+      0
+    );
+  };
+
+  const handleResetTodayWorkout = async () => {
+    if (!member?.id || isResettingTodayWorkout) return;
+    setIsResettingTodayWorkout(true);
+    try {
+      const targetGymId = member?.gym_id || gymId || 'black-horse';
+      const baseRoutine =
+        rawMember?.routine && typeof rawMember.routine === 'object'
+          ? rawMember.routine
+          : member?.routine && typeof member.routine === 'object'
+          ? member.routine
+          : {};
+      const wasExternal =
+        String(baseRoutine?.completedDays?.[todayISO]?.status || '').toLowerCase() === 'external';
+      const cloudRes = isSupabaseConfigured()
+        ? await resetMemberTodayWorkoutInCloud({
+            memberId: member.id,
+            gymId: targetGymId,
+            todayISO,
+            wasExternal,
+          })
+        : null;
+
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.removeItem(`${BH_WORKOUT_DONE_PREFIX}${member.id}_${todayISO}`);
+          window.localStorage.removeItem(`gymflow_portal_routine_done_${member.id}_${todayISO}`);
+          window.localStorage.removeItem(`gymflow_portal_routine_done_keys_${member.id}_${todayISO}`);
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      stopRestTimer();
+      setSessionStartedAt(null);
+      setActiveWorkoutContext(null);
+      setOwnRoutineMode(false);
+      setWorkoutViewState('preview');
+      setCompletedDayKeysToday([]);
+      setReopenedDayKeysToday([]);
+      setLocalRoutineCompletedToday(false);
+      setExternalWorkoutMsg('');
+      setRoutineCompleteMessage('');
+      setMemberRecentWorkoutSessions((prev) =>
+        (Array.isArray(prev) ? prev : []).filter((row) => {
+          const dt = String(row?.completed_at || row?.created_at || '');
+          return !dt || getMexicoDateString(dt) !== todayISO;
+        })
+      );
+
+      const fallbackNextCompletedDays = { ...(baseRoutine?.completedDays || {}) };
+      delete fallbackNextCompletedDays[todayISO];
+      const nextRoutine =
+        cloudRes?.routine || {
+          ...baseRoutine,
+          completedDays: fallbackNextCompletedDays,
+          lastCompletedDate:
+            baseRoutine?.lastCompletedDate === todayISO ? null : baseRoutine?.lastCompletedDate,
+          lastWorkoutCompletedAt: null,
+        };
+      const nextStreakVal = Number.isFinite(Number(cloudRes?.streak))
+        ? Math.max(0, Number(cloudRes.streak))
+        : wasExternal
+        ? Math.max(0, (Number(rawMember?.streak ?? member?.streak ?? 0) || 0) - 1)
+        : Number(rawMember?.streak ?? member?.streak ?? 0) || 0;
+
+      const nextMember = sanitizeMemberForClientPortal({
+        ...(rawMember || member),
+        routine: nextRoutine,
+        streak: nextStreakVal,
+        rachaActual: nextStreakVal,
+        last_workout_completed_at: '',
+        lastWorkoutCompletedAt: '',
+      });
+      if (nextMember) {
+        setRemoteMember(nextMember);
+        if (portalSession) {
+          savePortalSession({ ...portalSession, memberSnapshot: nextMember });
+        }
+      }
+      setTodaySummaryModalOpen(false);
+      setResetTodayConfirmStep(false);
+    } finally {
+      setIsResettingTodayWorkout(false);
+    }
+  };
+
+  const renderCoachInvitationCard = () => {
+    if (!pendingCoachInvitation) return null;
+    const coachNameLabel =
+      pendingCoachInvitation.coach_name ||
+      pendingCoachInvitation.coachNombre ||
+      'de tu gimnasio';
+    const isBusy = pendingCoachInviteBusyId === pendingCoachInvitation.id;
+    return (
+      <div className="rounded-3xl border border-emerald-500/35 bg-gradient-to-br from-emerald-950/55 via-[#0f1715] to-[#0a0a0e] p-4 shadow-xl space-y-3 animate-bh-pop">
+        <div className="flex items-start gap-3">
+          <div className="h-10 w-10 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 text-emerald-300">
+            <UserCheck className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] font-black uppercase tracking-widest text-emerald-300">
+              Invitación de entrenamiento
+            </div>
+            <p className="text-sm font-black text-white mt-0.5 leading-snug">
+              Coach {coachNameLabel} quiere gestionar tus rutinas
+            </p>
+            <p className="text-[11px] text-zinc-400 mt-1">
+              Al aceptar podrá ver tu perfil físico y enviarte rutinas personalizadas directo a tu app.
+            </p>
+          </div>
+        </div>
+        {coachInviteFeedback && (
+          <div className="text-[11px] font-semibold text-red-300 bg-red-500/10 border border-red-500/25 rounded-xl px-3 py-1.5">
+            {coachInviteFeedback}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => handleRespondCoachInvitation(pendingCoachInvitation, false)}
+            className="rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-50 py-2.5 text-xs font-bold text-zinc-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>Rechazar</span>
+          </button>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => handleRespondCoachInvitation(pendingCoachInvitation, true)}
+            className="rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 py-2.5 text-xs font-black text-white shadow-lg shadow-emerald-950/50 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Check className="h-3.5 w-3.5 stroke-[2.75]" />
+            <span>{isBusy ? 'Procesando...' : 'Aceptar'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const handleFinishDailyRoutine = async (dayPlan, options = {}) => {
     const skipWorkoutSessionInsert = Boolean(options?.skipWorkoutSessionInsert);
     if (!member?.id || isCompletingRoutine) return;
@@ -6693,6 +6914,20 @@ export default function MemberPortalPage({
         (!isOwnRoutine && targetDayKey && completedDayKeysToday.includes(targetDayKey)))
     ) {
       return;
+    }
+    if (!options?.forceFinish && !skipWorkoutSessionInsert && !isOwnRoutine) {
+      const completedSetsCount = countSessionCompletedSets(targetDayKey);
+      const elapsedSecsNow = sessionStartedAt
+        ? Math.max(0, Math.floor((Date.now() - Number(sessionStartedAt)) / 1000))
+        : 0;
+      if (completedSetsCount === 0 || elapsedSecsNow < 180) {
+        setFinishGuardPrompt({
+          dayPlan,
+          completedSets: completedSetsCount,
+          elapsedSecs: elapsedSecsNow,
+        });
+        return;
+      }
     }
     setIsCompletingRoutine(true);
     setRoutineCompleteMessage('');
@@ -8694,6 +8929,7 @@ export default function MemberPortalPage({
       readOnlyPreviewEx ||
       reactionInspectPost ||
       todaySummaryModalOpen ||
+      finishGuardPrompt ||
       detailPostId ||
       rankLadderModalOpen
   );
@@ -10757,6 +10993,7 @@ export default function MemberPortalPage({
         {/* ==================== TAB 1: INICIO V3.5 (CENTRO DE MANDO) ==================== */}
         {activeTab === 'inicio' && (
           <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
+            {renderCoachInvitationCard()}
             {/* 1. Centro de Mando (Pill inteligente + Bento HUD + CTA magnético) */}
             {(() => {
               const expIso = String(member?.fechaVencimiento || '').slice(0, 10);
@@ -11312,6 +11549,7 @@ export default function MemberPortalPage({
         {/* ==================== TAB 2: RUTINAS (TU RUTINA DE HOY) ==================== */}
         {activeTab === 'rutinas' && (
           <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
+            {!isFocusWorkoutMode && renderCoachInvitationCard()}
             {/* Sub-tabs minimalistas V3.0: Entrenar | Plantillas | Rangos | Progreso */}
             {!isFocusWorkoutMode && (() => {
               const routineTabKey =
@@ -13535,7 +13773,16 @@ export default function MemberPortalPage({
                                       disabled={!canFinishRoutine}
                                       onClick={() => {
                                         if (!canFinishRoutine) return;
-                                        if (!ownRoutineMode && doneCount < activeExercises.length) {
+                                        const setsCount = countSessionCompletedSets(activeDayPlan?.dayKey);
+                                        const elapsedNow = sessionStartedAt
+                                          ? Math.max(0, Math.floor((Date.now() - Number(sessionStartedAt)) / 1000))
+                                          : 0;
+                                        if (
+                                          !ownRoutineMode &&
+                                          doneCount < activeExercises.length &&
+                                          setsCount > 0 &&
+                                          elapsedNow >= 180
+                                        ) {
                                           const missingCount = activeExercises.length - doneCount;
                                           const confirmed = window.confirm(
                                             `Te falta(n) ${missingCount} ejercicio(s) por completar. ¿Seguro que quieres finalizar tu rutina de hoy?`
@@ -19921,16 +20168,134 @@ export default function MemberPortalPage({
 
               <button
                 type="button"
-                onClick={() => setTodaySummaryModalOpen(false)}
+                onClick={() => {
+                  setResetTodayConfirmStep(false);
+                  setTodaySummaryModalOpen(false);
+                }}
                 className="w-full rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.1] py-3 text-xs font-black text-white cursor-pointer"
               >
                 Cerrar resumen
               </button>
+
+              <div className="pt-2 border-t border-white/[0.06] text-center">
+                {!resetTodayConfirmStep ? (
+                  <button
+                    type="button"
+                    disabled={isResettingTodayWorkout}
+                    onClick={() => setResetTodayConfirmStep(true)}
+                    className="inline-flex items-center justify-center gap-1.5 text-[11px] font-bold text-zinc-400 hover:text-amber-300 transition py-1 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>¿Terminaste por error? Reiniciar sesión de hoy</span>
+                  </button>
+                ) : (
+                  <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3 space-y-2.5 text-left animate-bh-pop">
+                    <p className="text-[11px] leading-relaxed text-amber-100 font-semibold">
+                      Esto desbloqueará tu entreno de hoy y revertirá el registro de hoy para que puedas entrenarlo de nuevo.
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={isResettingTodayWorkout}
+                        onClick={() => setResetTodayConfirmStep(false)}
+                        className="rounded-xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.1] py-2 text-[11px] font-bold text-zinc-200 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isResettingTodayWorkout}
+                        onClick={handleResetTodayWorkout}
+                        className="rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black py-2 text-[11px] cursor-pointer disabled:opacity-50"
+                      >
+                        {isResettingTodayWorkout ? 'Reiniciando...' : 'Sí, reiniciar hoy'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         );
 
         return typeof document !== 'undefined' ? createPortal(summaryNode, document.body) : summaryNode;
+      })()}
+
+      {/* Modal Portal: Filtro anti-finalización accidental (<3 min o 0 series) */}
+      {finishGuardPrompt && (() => {
+        const setsLogged = Number(finishGuardPrompt.completedSets) || 0;
+        const elapsedSecsVal = Number(finishGuardPrompt.elapsedSecs) || 0;
+        const elapsedMin = Math.floor(elapsedSecsVal / 60);
+        const headline =
+          setsLogged === 0
+            ? 'Aún no registras series. ¿Solo estabas probando?'
+            : `Llevas menos de 3 min (${elapsedMin}m ${elapsedSecsVal % 60}s). ¿Solo estabas probando?`;
+        const guardNode = (
+          <div
+            className="fixed inset-0 z-[125] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-bh-pop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirmar finalización de rutina"
+            onClick={() => setFinishGuardPrompt(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-amber-500/30 bg-[#0A0A0E] p-5 space-y-4 shadow-2xl"
+              style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.25rem)' }}
+            >
+              <div className="flex items-start gap-3">
+                <div className="h-10 w-10 rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center shrink-0 text-amber-300">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-amber-300">
+                    Confirmación rápida
+                  </div>
+                  <h3 className="text-base font-black text-white mt-0.5 leading-snug">
+                    {headline}
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    Si estabas curioseando o aún no acabas, puedes salir sin marcar el día como terminado.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setFinishGuardPrompt(null)}
+                  className="bh-cta-skin bh-press w-full rounded-2xl py-3 px-4 text-xs font-black text-white cursor-pointer"
+                >
+                  Seguir entrenando
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFinishGuardPrompt(null);
+                    handleDiscardActiveWorkout();
+                  }}
+                  className="w-full rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.1] py-3 px-4 text-xs font-bold text-zinc-100 cursor-pointer"
+                >
+                  Salir sin guardar
+                </button>
+                <button
+                  type="button"
+                  disabled={isCompletingRoutine}
+                  onClick={() => {
+                    const pendingPlan = finishGuardPrompt.dayPlan;
+                    setFinishGuardPrompt(null);
+                    handleFinishDailyRoutine(pendingPlan, { forceFinish: true });
+                  }}
+                  className="w-full rounded-2xl border border-white/10 bg-transparent hover:bg-white/[0.04] py-2.5 px-4 text-[11px] font-bold text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  Finalizar de todos modos
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+
+        return typeof document !== 'undefined' ? createPortal(guardNode, document.body) : guardNode;
       })()}
 
       {/* Modal Portal: Vista de Detalle del Post y Comentarios en Hilo (Estilo Facebook) */}

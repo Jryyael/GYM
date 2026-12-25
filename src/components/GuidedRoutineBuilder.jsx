@@ -4,9 +4,13 @@ import {
   BellRing,
   Bot,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronUp,
   Dumbbell,
   Flame,
   Globe,
+  Layers,
   Loader2,
   Mic,
   MicOff,
@@ -27,6 +31,12 @@ import {
   buildMethodologyRoutineDays,
   parseVoiceRoutineTranscript,
 } from '../utils/exerciseCatalog';
+import { parseRoutineText } from '../utils/routineTextParser';
+import {
+  normalizeSupersetGroups,
+  resolveSupersetSequenceMeta,
+  toggleLinkNextSuperset,
+} from '../utils/routineAnalyzer';
 import CoachWarmupBanner from './CoachWarmupBanner';
 import { normalizeText } from '../utils/memberEnrich';
 
@@ -168,7 +178,7 @@ export default function GuidedRoutineBuilder({
 
   const lockedCoachName = useMemo(() => {
     if (isCoachPanel) {
-      return String(coachSession?.name || activeUser?.nombre || 'Osvaldo Sánchez').trim();
+      return String(coachSession?.name || activeUser?.nombre || 'Coach').trim();
     }
     return '';
   }, [isCoachPanel, coachSession?.name, activeUser?.nombre]);
@@ -245,6 +255,15 @@ export default function GuidedRoutineBuilder({
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [aiError, setAiError] = useState('');
   const [aiDraftBanner, setAiDraftBanner] = useState('');
+
+  // Navegación limpia en 3 pestañas + Copiloto IA colapsable + Importador de texto
+  const [builderTab, setBuilderTab] = useState('catalog'); // 'catalog' | 'import' | 'plan'
+  const [aiExpanded, setAiExpanded] = useState(false);
+  const [importRawText, setImportRawText] = useState('');
+  const [importError, setImportError] = useState('');
+  const [importNotes, setImportNotes] = useState([]);
+  const [importBlocks, setImportBlocks] = useState(null);
+  const [catalogAddedFlashUid, setCatalogAddedFlashUid] = useState('');
 
   // Voice Dictation (es-MX) state
   const recognitionRef = useRef(null);
@@ -499,10 +518,15 @@ export default function GuidedRoutineBuilder({
     setDays((prev) =>
       prev.map((day, idx) =>
         idx === activeDayIdx
-          ? { ...day, exercises: [...(day.exercises || []), newExercise] }
+          ? {
+              ...day,
+              exercises: normalizeSupersetGroups([...(day.exercises || []), newExercise]),
+            }
           : day
       )
     );
+    setCatalogAddedFlashUid(String(item.key || item.name || ''));
+    setTimeout(() => setCatalogAddedFlashUid(''), 1200);
     setFeedback(null);
   };
 
@@ -698,11 +722,12 @@ export default function GuidedRoutineBuilder({
       setRoutineNotes(String(routine.coach_summary || routine.notes || '').trim());
       setDays(mappedDays);
       setActiveDayIdx(0);
+      setBuilderTab('plan');
       setFeedback(null);
       setAiDraftBanner(
         `Borrador IA cargado (${mappedDays.length} días${
           nextMethodology ? ` · ${nextMethodology}` : ''
-        }). Revísalo, ajusta ejercicios o cargas y presiona "Guardar Rutina del Socio" cuando esté listo.`
+        }). Revísalo en Plan semanal y guarda cuando esté listo.`
       );
     } catch (err) {
       setAiError(
@@ -730,23 +755,28 @@ export default function GuidedRoutineBuilder({
 
     setIsSaving(true);
     try {
-      const normalizedDaysConfig = nonEmptyDays.map((d, idx) => ({
-        dayIndex: idx + 1,
-        dayKey: d.dayKey || '',
-        label: d.label || `Día ${idx + 1}`,
-        focus: d.focus || '',
-        grupos: Array.isArray(d.grupos) ? d.grupos : [],
-        exercises: (d.exercises || []).map((ex, eIdx) => {
+      const normalizedDaysConfig = nonEmptyDays.map((d, idx) => {
+        const cleanExs = normalizeSupersetGroups(d.exercises || []).map((ex, eIdx) => {
           const restSecs =
-            Number(ex?.rest_seconds ?? parseInt(String(ex?.rest || '90'), 10)) || 90;
+            Number(ex?.rest_seconds ?? ex?.descansoSeg ?? parseInt(String(ex?.rest || '90'), 10)) ||
+            90;
           return {
             ...ex,
             uid: ex?.uid || `EX-${idx + 1}-${eIdx + 1}`,
             rest_seconds: restSecs,
+            descansoSeg: restSecs,
             rest: `${restSecs}s`,
           };
-        }),
-      }));
+        });
+        return {
+          dayIndex: idx + 1,
+          dayKey: d.dayKey || '',
+          label: d.label || `Día ${idx + 1}`,
+          focus: d.focus || '',
+          grupos: Array.isArray(d.grupos) ? d.grupos : [],
+          exercises: cleanExs,
+        };
+      });
 
       const flattenedExercises = normalizedDaysConfig.flatMap((d) =>
         (d.exercises || []).map((ex) => ({
@@ -835,186 +865,334 @@ export default function GuidedRoutineBuilder({
     0
   );
 
-  return (
-    <div className="space-y-4 text-zinc-900">
-      <CoachWarmupBanner />
+  const handleAnalyzeBuilderImport = () => {
+    const raw = String(importRawText || '').trim();
+    if (!raw) {
+      setImportError('Pega primero la rutina en el recuadro.');
+      return;
+    }
+    const parsed = parseRoutineText(raw, exerciseCatalog.all || []);
+    const blocksList = Array.isArray(parsed?.blocks) ? parsed.blocks : [];
+    const notesList = Array.isArray(parsed?.notes) ? parsed.notes : [];
+    const allItemsList = Array.isArray(parsed?.allItems) ? parsed.allItems : [];
 
-      {/* Encabezado + Selector de Socio, Objetivo y Metodología */}
-      <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-black text-zinc-900 flex items-center gap-2">
-              <Dumbbell className="h-5 w-5 text-[#E10600]" />
-              Constructor del Coach (Catálogo Limpio + Dictado por Voz)
+    if (allItemsList.length === 0) {
+      setImportError('No detectamos ejercicios válidos. Escribe 1 ejercicio por línea.');
+      return;
+    }
+
+    const hydratedBlocks = blocksList.map((blk) => ({
+      ...blk,
+      items: (blk.items || []).map((item) => ({
+        ...item,
+        included: true,
+        showSwapExact: false,
+        choiceMode:
+          item.status === 'exact'
+            ? 'catalog'
+            : item.status === 'unknown'
+            ? 'custom'
+            : 'pending',
+        selectedChoice:
+          item.status === 'exact'
+            ? item.matchedExercise
+            : item.status === 'unknown'
+            ? {
+                name: item.rawName,
+                muscle_group: 'General',
+                equipment_type: 'Personalizado',
+              }
+            : null,
+      })),
+    }));
+
+    setImportError('');
+    setImportNotes(notesList);
+    setImportBlocks(hydratedBlocks);
+  };
+
+  const updateBuilderImportRow = (lineId, patch) => {
+    setImportBlocks((prev) =>
+      Array.isArray(prev)
+        ? prev.map((blk) => ({
+            ...blk,
+            items: (blk.items || []).map((r) => (r.lineId === lineId ? { ...r, ...patch } : r)),
+          }))
+        : prev
+    );
+  };
+
+  const handleLoadImportedBlocksToPlan = () => {
+    if (!Array.isArray(importBlocks) || importBlocks.length === 0) return;
+    const mappedDays = importBlocks
+      .map((blk, bIdx) => {
+        const includedRows = (blk.items || []).filter((r) => r.included);
+        if (includedRows.length === 0) return null;
+        const exs = normalizeSupersetGroups(
+          includedRows.map((row, eIdx) => {
+            const ch =
+              row.selectedChoice ||
+              row.suggestions?.[0] || {
+                name: row.rawName,
+                muscle_group: 'General',
+                equipment_type: 'Personalizado',
+              };
+            const isCustom = row.choiceMode === 'custom' || !ch?.id;
+            return {
+              id: isCustom ? undefined : ch.id,
+              uid: `IMP-${Date.now()}-${bIdx}-${eIdx}`,
+              sourceType: isCustom ? 'calistenia' : 'machine',
+              machineId: isCustom ? null : ch.id,
+              category: ch.muscle_group || 'General',
+              muscle_group: ch.muscle_group || 'General',
+              equipment_type: ch.equipment_type || (isCustom ? 'Personalizado' : 'Máquina'),
+              name: ch.name,
+              series: String(Math.max(1, Math.min(12, Number(row.series) || 3))),
+              reps: String(row.reps || '10').trim() || '10',
+              rest: '90s',
+              rest_seconds: 90,
+              descansoSeg: 90,
+              ...(row.supersetGroup ? { supersetGroup: row.supersetGroup } : {}),
+              ...(row.supersetId ? { supersetId: row.supersetId } : {}),
+              notes: String(row.techNote || '').trim(),
+              notas: String(row.techNote || '').trim(),
+            };
+          })
+        );
+        return {
+          dayIndex: bIdx + 1,
+          dayKey: '',
+          label: `Día ${bIdx + 1}`,
+          focus: blk.title && blk.title !== 'Rutina importada' ? blk.title : '',
+          grupos: [],
+          exercises: exs,
+        };
+      })
+      .filter(Boolean);
+
+    if (mappedDays.length === 0) return;
+
+    const currentIsEmpty =
+      days.length === 1 && (!days[0]?.exercises || days[0].exercises.length === 0);
+
+    if (currentIsEmpty || mappedDays.length >= 2) {
+      setDays(mappedDays);
+      setActiveDayIdx(0);
+    } else {
+      const mergedDayExs = normalizeSupersetGroups([
+        ...(activeDay.exercises || []),
+        ...(mappedDays[0].exercises || []),
+      ]);
+      setDays((prev) =>
+        prev.map((d, idx) =>
+          idx === activeDayIdx
+            ? {
+                ...d,
+                focus: d.focus || mappedDays[0].focus || '',
+                exercises: mergedDayExs,
+              }
+            : d
+        )
+      );
+    }
+
+    if (importNotes.length > 0) {
+      const extraNotes = importNotes.join('\n');
+      setRoutineNotes((prev) => (prev.trim() ? `${prev.trim()}\n${extraNotes}` : extraNotes));
+    }
+    setImportRawText('');
+    setImportBlocks(null);
+    setImportNotes([]);
+    setImportError('');
+    setBuilderTab('plan');
+    setFeedback({
+      ok: true,
+      message: `${mappedDays.length} ${mappedDays.length === 1 ? 'día cargado' : 'días cargados'} en Plan semanal ✓`,
+    });
+  };
+
+  return (
+    <div className="space-y-4 text-zinc-100">
+      <CoachWarmupBanner
+        coachName={resolvedAssignee.role === 'Coach' ? resolvedAssignee.name : ''}
+      />
+
+      {/* Tarjeta superior: Destino, Socio, Meta y Nombre */}
+      <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-4 shadow-xl">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
+              <Dumbbell className="h-5 w-5 text-[var(--bh-accent,#ef4444)] shrink-0" />
+              <span className="truncate">Constructor de Rutinas</span>
             </h2>
-            <p className="text-xs text-zinc-600 mt-0.5">
-              Arma paso a paso o dicta por voz rutinas con catálogo real filtrado (Máquinas, Peso libre y Calistenia / Sin equipo).
+            <p className="text-[11px] text-zinc-400">
+              Arma desde catálogo, importa texto de WhatsApp o usa el Copiloto IA.
             </p>
           </div>
-          <span className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-1.5 font-mono text-xs font-bold text-zinc-800">
-            {exerciseCatalog.all.length} ejercicios filtrados
+          <span className="rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-[11px] font-bold text-zinc-300 shrink-0">
+            {totalExercisesCount} ej. · {days.length}d
           </span>
         </div>
 
-        {/* Selector de Modo: Rutina General vs Socio Específico */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={() => setTargetType('general')}
-            className={`text-left rounded-2xl border p-3.5 transition cursor-pointer ${
-              targetType === 'general'
-                ? 'border-[#E10600] bg-[#E10600] text-white shadow-sm'
-                : 'border-zinc-200 bg-slate-50 text-zinc-900 hover:border-zinc-400 hover:bg-white'
-            }`}
-          >
-            <div className="flex items-center gap-2 text-sm font-extrabold">
-              <Globe className="h-4 w-4" />
-              Rutina General del Gimnasio
-            </div>
-            <p className={`text-xs mt-1 ${targetType === 'general' ? 'text-red-100' : 'text-zinc-600'}`}>
-              Rutina base que ven todos los socios en /mi-gym si aún no tienen personalizada.
-            </p>
-          </button>
-
+        {/* Switch Destino: Socio Específico vs Rutina General */}
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-white/10 bg-black/40 p-1">
           <button
             type="button"
             onClick={() => setTargetType('member')}
-            className={`text-left rounded-2xl border p-3.5 transition cursor-pointer ${
+            className={`rounded-xl py-2.5 px-3 text-xs font-black inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
               targetType === 'member'
-                ? 'border-[#E10600] bg-[#E10600] text-white shadow-sm'
-                : 'border-zinc-200 bg-slate-50 text-zinc-900 hover:border-zinc-400 hover:bg-white'
+                ? 'bg-[var(--bh-accent,#ef4444)] text-white shadow-sm'
+                : 'text-zinc-400 hover:text-white'
             }`}
           >
-            <div className="flex items-center gap-2 text-sm font-extrabold">
-              <UserCheck className="h-4 w-4" />
-              Socio Específico
-            </div>
-            <p className={`text-xs mt-1 ${targetType === 'member' ? 'text-red-100' : 'text-zinc-600'}`}>
-              Busca por nombre o ID (SOC-XXX) para crear o actualizar su rutina individual.
-            </p>
+            <UserCheck className="h-3.5 w-3.5 shrink-0" />
+            <span>Socio específico</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTargetType('general')}
+            className={`rounded-xl py-2.5 px-3 text-xs font-black inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              targetType === 'general'
+                ? 'bg-[var(--bh-accent,#ef4444)] text-white shadow-sm'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Globe className="h-3.5 w-3.5 shrink-0" />
+            <span>General del gym</span>
           </button>
         </div>
 
-        {/* Buscador de Socio + Objetivo + Coach */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1">
-          {targetType === 'member' && (
-            <div className="md:col-span-5 space-y-2">
-              <label className="block text-xs font-bold text-zinc-700">
-                1. Elegir Socio (nombre o SOC-XXX)
-              </label>
-              <div className="relative">
-                <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={memberSearch}
-                  onChange={(e) => setMemberSearch(e.target.value)}
-                  placeholder="Ej. Osvaldo o SOC-111..."
-                  className="w-full rounded-xl border border-zinc-300 bg-white pl-9 pr-3 py-2 text-sm font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
-                />
-              </div>
+        {/* Selector de Socio (si aplica) */}
+        {targetType === 'member' && (
+          <div className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+            <div className="relative">
+              <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+                placeholder="Buscar alumno por nombre o teléfono..."
+                className="w-full rounded-xl border border-white/10 bg-black/50 pl-9 pr-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
+              />
+            </div>
 
-              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pt-0.5">
-                {filteredMembers.length === 0 ? (
-                  <span className="text-xs text-zinc-500">Sin socios que coincidan.</span>
-                ) : (
-                  filteredMembers.map((m) => {
-                    const isSel = m.id === selectedMemberId;
-                    const hasCustom = (memberRoutines || []).some(
-                      (r) => !r?.is_general && String(r?.member_id || '') === String(m.id)
-                    );
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setSelectedMemberId(m.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
-                          isSel
-                            ? 'border-[#E10600] bg-[#E10600] text-white'
-                            : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span>{m.nombre || m.name}</span>
-                        {hasCustom && (
-                          <span className={`rounded px-1 text-[9px] font-extrabold ${
-                            isSel
-                              ? 'bg-white/20 text-white'
-                              : 'bg-emerald-50 border border-emerald-200 text-emerald-700'
-                          }`}>
-                            Personal
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-
-              {selectedMember && (memberMaxRoutines > 1 || existingMemberRoutines.length > 0) && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-[11px] font-bold text-zinc-600">
-                    Rutinas ({existingMemberRoutines.length}/{memberMaxRoutines}):
-                  </span>
-                  {existingMemberRoutines.map((r, rIdx) => (
+            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+              {filteredMembers.length === 0 ? (
+                <span className="text-xs text-zinc-500">Sin socios que coincidan.</span>
+              ) : (
+                filteredMembers.map((m) => {
+                  const isSel = m.id === selectedMemberId;
+                  const hasCustom = (memberRoutines || []).some(
+                    (r) => !r?.is_general && String(r?.member_id || '') === String(m.id)
+                  );
+                  return (
                     <button
-                      key={r.id || rIdx}
+                      key={m.id}
                       type="button"
-                      onClick={() => setSelectedRoutineSlotId(r.id)}
-                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
-                        selectedRoutineSlotId === r.id
-                          ? 'border-[#E10600] bg-[#E10600] text-white'
-                          : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                      onClick={() => setSelectedMemberId(m.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        isSel
+                          ? 'border-white bg-white text-black font-black'
+                          : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
                       }`}
                     >
-                      #{rIdx + 1}: {r.title || r.methodology || 'Rutina'}
+                      <span>{m.nombre || m.name}</span>
+                      {hasCustom && (
+                        <span
+                          className={`rounded px-1 text-[9px] font-black ${
+                            isSel ? 'bg-black/15 text-black' : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          Personal
+                        </span>
+                      )}
                     </button>
-                  ))}
-                  {existingMemberRoutines.length < memberMaxRoutines && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedRoutineSlotId('__new__')}
-                      className={`rounded-lg border border-dashed px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
-                        selectedRoutineSlotId === '__new__'
-                          ? 'border-[#E10600] bg-red-50 text-[#E10600]'
-                          : 'border-zinc-300 bg-white text-zinc-700 hover:border-[#E10600]'
-                      }`}
-                    >
-                      + Nueva rutina ({existingMemberRoutines.length + 1}/{memberMaxRoutines})
-                    </button>
-                  )}
-                </div>
+                  );
+                })
               )}
             </div>
-          )}
 
-          <div className={targetType === 'member' ? 'md:col-span-2' : 'md:col-span-4'}>
-            <label className="block text-xs font-bold text-zinc-700 mb-1.5">
+            {selectedMember && (memberMaxRoutines > 1 || existingMemberRoutines.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+                <span className="text-[11px] font-bold text-zinc-400">
+                  Slots ({existingMemberRoutines.length}/{memberMaxRoutines}):
+                </span>
+                {existingMemberRoutines.map((r, rIdx) => (
+                  <button
+                    key={r.id || rIdx}
+                    type="button"
+                    onClick={() => setSelectedRoutineSlotId(r.id)}
+                    className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
+                      selectedRoutineSlotId === r.id
+                        ? 'border-[var(--bh-accent,#ef4444)] bg-[var(--bh-accent,#ef4444)] text-white'
+                        : 'border-white/10 bg-white/[0.04] text-zinc-300'
+                    }`}
+                  >
+                    #{rIdx + 1}: {r.title || r.methodology || 'Rutina'}
+                  </button>
+                ))}
+                {existingMemberRoutines.length < memberMaxRoutines && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRoutineSlotId('__new__')}
+                    className={`rounded-lg border border-dashed px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
+                      selectedRoutineSlotId === '__new__'
+                        ? 'border-[var(--bh-accent,#ef4444)] bg-red-500/20 text-red-200'
+                        : 'border-white/20 text-zinc-300'
+                    }`}
+                  >
+                    + Nuevo slot
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Meta compacta: Nombre, Objetivo, Firma */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <div className="sm:col-span-5">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+              Nombre del plan
+            </label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Ej. Push / Pull / Legs 5 días"
+              className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
+            />
+          </div>
+          <div className="sm:col-span-4">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
               Objetivo
             </label>
             <select
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
-              className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
+              className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs font-bold text-white focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
             >
               {GOALS.map((g) => (
-                <option key={g} value={g}>{g}</option>
+                <option key={g} value={g}>
+                  {g}
+                </option>
               ))}
             </select>
           </div>
-
-          <div className={targetType === 'member' ? 'md:col-span-2' : 'md:col-span-4'}>
-            <label className="block text-xs font-bold text-zinc-700 mb-1.5">
-              Quién asigna
+          <div className="sm:col-span-3">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+              Coach
             </label>
             {isCoachPanel ? (
-              <div className="rounded-xl border border-zinc-200 bg-slate-50 px-3 py-2 text-sm font-extrabold text-zinc-900 truncate">
-                Coach {resolvedAssignee.name}
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-black text-white truncate">
+                {resolvedAssignee.name}
               </div>
             ) : (
               <select
                 value={assigneeChoice}
                 onChange={(e) => setAssigneeChoice(e.target.value)}
                 aria-label="Quién asigna la rutina"
-                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
+                className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs font-bold text-white focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
               >
                 {activeCoaches.map((c) => (
                   <option key={c.id} value={`coach:${c.id}`}>
@@ -1025,174 +1203,162 @@ export default function GuidedRoutineBuilder({
               </select>
             )}
           </div>
-
-          <div className={targetType === 'member' ? 'md:col-span-3' : 'md:col-span-4'}>
-            <label className="block text-xs font-bold text-zinc-700 mb-1.5">
-              Nombre del plan
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ej. Push / Pull / Legs 6 días"
-              className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
-            />
-          </div>
         </div>
 
-        {/* Copiloto IA (Borrador rápido para revisión del Coach) */}
-        <div className="rounded-2xl border border-zinc-200 bg-slate-50/90 p-3.5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#E10600] text-white shrink-0">
-                <Bot className="h-3.5 w-3.5" />
-              </span>
-              <div>
-                <div className="text-xs font-black text-zinc-900 flex flex-wrap items-center gap-1.5">
-                  <span>Copiloto IA (Borrador editable)</span>
-                  {aiMethodologyName && (
-                    <span className="rounded-md border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-extrabold text-[#E10600]">
-                      {aiMethodologyName}
-                    </span>
-                  )}
+        {/* Copiloto IA colapsado en botón limpio */}
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={() => setAiExpanded((v) => !v)}
+            className="w-full rounded-2xl border border-white/12 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-black text-white transition cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[var(--bh-accent,#ef4444)]" />
+              <span>✨ Generar borrador con IA</span>
+              {aiMethodologyName && (
+                <span className="rounded-full bg-[rgba(var(--bh-accent-rgb,220,38,38),0.2)] px-2 py-0.5 text-[10px] font-bold text-red-200">
+                  {aiMethodologyName}
+                </span>
+              )}
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-zinc-400 transition-transform ${
+                aiExpanded ? 'rotate-180 text-white' : ''
+              }`}
+            />
+          </button>
+
+          {aiExpanded && (
+            <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5 space-y-3 animate-bh-pop">
+              <p className="text-[11px] text-zinc-400">
+                {targetType === 'member' && selectedMember
+                  ? `Generará un borrador editable con perfil, lesiones e historial de ${selectedMember.nombre || selectedMember.name}.`
+                  : 'Selecciona "Socio específico" arriba para generar un borrador con IA personalizado.'}
+              </p>
+
+              <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end">
+                <div className="sm:col-span-3">
+                  <label className="block text-[10px] font-bold text-zinc-400 mb-1">
+                    Días / sem
+                  </label>
+                  <select
+                    value={aiDaysPerWeek}
+                    onChange={(e) => setAiDaysPerWeek(Number(e.target.value) || 4)}
+                    disabled={isGeneratingAi}
+                    className="w-full rounded-xl border border-white/12 bg-[#0e0f14] px-2.5 py-2 text-xs font-bold text-white focus:outline-none"
+                  >
+                    {[3, 4, 5, 6].map((dNum) => (
+                      <option key={dNum} value={dNum}>
+                        {dNum} días
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <p className="text-[11px] text-zinc-600">
-                  {targetType === 'member' && selectedMember
-                    ? `Usará perfil, lesiones, historial de ${selectedMember.nombre || selectedMember.name} y máquinas activas.`
-                    : 'Elige "Socio Específico" y un socio para generar un borrador personalizado.'}
-                </p>
+
+                <div className="sm:col-span-3">
+                  <label className="block text-[10px] font-bold text-zinc-400 mb-1">
+                    Sesión
+                  </label>
+                  <select
+                    value={aiSessionMinutes}
+                    onChange={(e) => setAiSessionMinutes(Number(e.target.value) || 60)}
+                    disabled={isGeneratingAi}
+                    className="w-full rounded-xl border border-white/12 bg-[#0e0f14] px-2.5 py-2 text-xs font-bold text-white focus:outline-none"
+                  >
+                    {[45, 60, 75, 90].map((mins) => (
+                      <option key={mins} value={mins}>
+                        {mins} min
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="col-span-2 sm:col-span-6">
+                  <label className="block text-[10px] font-bold text-zinc-400 mb-1">
+                    Indicaciones (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value)}
+                    disabled={isGeneratingAi}
+                    placeholder="Ej. Priorizar espalda y glúteo, evitar press militar"
+                    className="w-full rounded-xl border border-white/12 bg-[#0e0f14] px-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:outline-none"
+                  />
+                </div>
               </div>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-            <div className="sm:col-span-2">
-              <label className="block text-[11px] font-bold text-zinc-700 mb-1">
-                Días / sem
-              </label>
-              <select
-                value={aiDaysPerWeek}
-                onChange={(e) => setAiDaysPerWeek(Number(e.target.value) || 4)}
-                disabled={isGeneratingAi}
-                className="w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-2 text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none disabled:opacity-60"
-              >
-                {[3, 4, 5, 6].map((dNum) => (
-                  <option key={dNum} value={dNum}>
-                    {dNum} días
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-[11px] font-bold text-zinc-700 mb-1">
-                Sesión
-              </label>
-              <select
-                value={aiSessionMinutes}
-                onChange={(e) => setAiSessionMinutes(Number(e.target.value) || 60)}
-                disabled={isGeneratingAi}
-                className="w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-2 text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none disabled:opacity-60"
-              >
-                {[45, 60, 75, 90].map((mins) => (
-                  <option key={mins} value={mins}>
-                    {mins} min
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="sm:col-span-5">
-              <label className="block text-[11px] font-bold text-zinc-700 mb-1">
-                Indicaciones al Copiloto IA (opcional)
-              </label>
-              <input
-                type="text"
-                value={aiPrompt}
-                onChange={(e) => setAiPrompt(e.target.value)}
-                disabled={isGeneratingAi}
-                placeholder="Ej. Priorizar espalda y glúteo, evitar press militar por hombro"
-                className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none disabled:opacity-60"
-              />
-            </div>
-
-            <div className="sm:col-span-3">
               <button
                 type="button"
                 disabled={isGeneratingAi}
                 onClick={handleGenerateAiDraft}
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#E10600] disabled:opacity-50 transition cursor-pointer shadow-xs"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--bh-accent,#ef4444)] px-4 py-2.5 text-xs font-black text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer"
               >
                 {isGeneratingAi ? (
                   <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                    <span>Generando con IA...</span>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Generando borrador con IA...</span>
                   </>
                 ) : (
                   <>
-                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                    <span>Generar borrador con IA</span>
+                    <Bot className="h-3.5 w-3.5" />
+                    <span>Generar borrador editable</span>
                   </>
                 )}
               </button>
-            </div>
-          </div>
 
-          {aiError && (
-            <div
-              role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 flex items-start gap-2"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{aiError}</span>
-            </div>
-          )}
-
-          {aiDraftBanner && (
-            <div
-              role="status"
-              className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 flex items-start gap-2"
-            >
-              <Check className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{aiDraftBanner}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Plantillas Base en 1 Clic */}
-        <div className="pt-2 border-t border-zinc-200 space-y-2">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-[#E10600]" />
-            Metodología Base en 1 Clic (opcional para llenar los días rápido)
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2">
-            {ROUTINE_METHODOLOGIES.map((tpl) => {
-              const active = methodologyId === tpl.id;
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => handleApplyMethodologyTemplate(tpl)}
-                  className={`text-left rounded-xl border p-2.5 transition cursor-pointer ${
-                    active
-                      ? 'border-[#E10600] bg-red-50/70 text-zinc-900 ring-1 ring-[#E10600]/40'
-                      : 'border-zinc-200 bg-slate-50 text-zinc-800 hover:border-zinc-400 hover:bg-white'
-                  }`}
+              {aiError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2 text-xs font-bold text-red-200 flex items-start gap-2"
                 >
-                  <div className="text-xs font-black text-zinc-900">{tpl.name}</div>
-                  <div className="text-[11px] text-zinc-600 line-clamp-1 mt-0.5">{tpl.description}</div>
-                </button>
-              );
-            })}
-          </div>
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{aiError}</span>
+                </div>
+              )}
+
+              {aiDraftBanner && (
+                <div
+                  role="status"
+                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 flex items-start gap-2"
+                >
+                  <Check className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{aiDraftBanner}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Selector de Días + Dictado por Voz + Catálogo Filtrado + Filas Editables */}
-      <section className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm space-y-4">
-        {/* Días + Enfoque + Botón Micrófono ("Dictar rutina por voz") */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-zinc-200">
-          <div className="flex flex-wrap items-center gap-1.5">
+      {/* 3 Pestañas claras: Catálogo | Pegar texto | Plan semanal */}
+      <div className="grid grid-cols-3 gap-1 rounded-2xl border border-white/10 bg-[#0e0f14] p-1">
+        {[
+          { id: 'catalog', label: 'Catálogo' },
+          { id: 'import', label: '📋 Pegar texto' },
+          { id: 'plan', label: `Plan semanal (${totalExercisesCount})` },
+        ].map((tb) => {
+          const active = builderTab === tb.id;
+          return (
+            <button
+              key={tb.id}
+              type="button"
+              onClick={() => setBuilderTab(tb.id)}
+              className={`rounded-xl py-2.5 px-2 text-xs font-black transition truncate cursor-pointer ${
+                active ? 'bg-white text-black shadow-sm' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {tb.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Contenido según pestaña */}
+      <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-4 shadow-xl">
+        {/* Selector compacto de día activo (visible en Catálogo y Plan semanal) */}
+        {builderTab !== 'import' && (
+          <div className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-white/10">
             {days.map((day, idx) => {
               const isCurrent = idx === activeDayIdx;
               const count = day.exercises?.length || 0;
@@ -1201,20 +1367,20 @@ export default function GuidedRoutineBuilder({
                   <button
                     type="button"
                     onClick={() => setActiveDayIdx(idx)}
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-black transition cursor-pointer ${
                       isCurrent
-                        ? 'border-[#E10600] bg-[#E10600] text-white'
-                        : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-slate-50'
+                        ? 'border-[var(--bh-accent,#ef4444)] bg-[var(--bh-accent,#ef4444)] text-white'
+                        : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:text-white'
                     }`}
                   >
                     {day.label} ({count})
                   </button>
-                  {days.length > 1 && (
+                  {days.length > 1 && builderTab === 'plan' && (
                     <button
                       type="button"
                       title={`Quitar ${day.label}`}
                       onClick={() => handleRemoveDay(idx)}
-                      className="ml-0.5 rounded-lg p-1 text-zinc-400 hover:text-[#E10600] cursor-pointer"
+                      className="ml-0.5 rounded-lg p-1 text-zinc-500 hover:text-red-400 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -1225,447 +1391,838 @@ export default function GuidedRoutineBuilder({
             <button
               type="button"
               onClick={handleAddDay}
-              className="inline-flex items-center gap-1 rounded-xl border border-dashed border-zinc-300 bg-white px-3 py-1.5 text-xs font-bold text-zinc-800 hover:border-zinc-500 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-xl border border-dashed border-white/20 bg-white/[0.03] px-3 py-1.5 text-xs font-bold text-zinc-300 hover:text-white cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5" /> Agregar día
+              <Plus className="h-3.5 w-3.5" /> Día
             </button>
           </div>
+        )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={activeDay.focus || ''}
-              onChange={(e) =>
-                setDays((prev) =>
-                  prev.map((d, idx) => (idx === activeDayIdx ? { ...d, focus: e.target.value } : d))
-                )
-              }
-              placeholder={`Enfoque ${activeDay.label} (ej. Pecho y Tríceps)`}
-              className="w-full sm:w-56 rounded-xl border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
-            />
+        {builderTab === 'catalog' && (
+          <div className="space-y-3">
+            <div className="relative">
+              <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={exerciseSearch}
+                onChange={(e) => setExerciseSearch(e.target.value)}
+                placeholder={`Buscar ejercicio para agregar a ${activeDay.label}...`}
+                className="w-full rounded-2xl border border-white/12 bg-black/50 pl-9 pr-3 py-2.5 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
+              />
+            </div>
 
-            <button
-              type="button"
-              onClick={handleToggleVoiceDictation}
-              className={`w-full sm:w-auto justify-center whitespace-nowrap inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-extrabold transition cursor-pointer shadow-sm ${
-                isListeningVoice
-                  ? 'bg-[#E10600] text-white animate-pulse ring-2 ring-red-400/50'
-                  : 'bg-[#E10600] text-white hover:brightness-110'
-              }`}
-            >
-              {isListeningVoice ? (
-                <>
-                  <MicOff className="h-4 w-4 text-white shrink-0" />
-                  <span>Detener dictado</span>
-                </>
-              ) : (
-                <>
-                  <Mic className="h-4 w-4 shrink-0 text-white" />
-                  <span>Dictar rutina por voz</span>
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {['Todos', ...EXERCISE_GROUPS].map((cat) => {
+                const active = selectedCategory === cat;
+                const isCal = cat === EXERCISE_GROUP_CALISTHENICS;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`shrink-0 inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                      active
+                        ? 'border-white bg-white text-black font-black'
+                        : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {isCal && <Flame className="h-3 w-3" />}
+                    <span>{cat}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-            <button
-              type="button"
-              onClick={() => setShowManualVoiceBox((v) => !v)}
-              className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-2 text-xs font-bold text-zinc-800 hover:border-zinc-400 hover:bg-slate-50 cursor-pointer"
-              title="Escribir o pegar dictado rápido"
-            >
-              <Wand2 className="h-3.5 w-3.5 text-[#E10600]" /> Texto a rutina
-            </button>
-          </div>
-        </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {['Todos', ...EXERCISE_MUSCLE_GROUPS].map((mg) => {
+                const active = selectedMuscleFilter === mg;
+                return (
+                  <button
+                    key={`builder-mg-${mg}`}
+                    type="button"
+                    onClick={() => setSelectedMuscleFilter(mg)}
+                    className={`shrink-0 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                      active
+                        ? 'border-[var(--bh-accent,#ef4444)] bg-[var(--bh-accent,#ef4444)] text-white'
+                        : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {mg}
+                  </button>
+                );
+              })}
+            </div>
 
-        {/* Estado / Transcript del Dictado por Voz */}
-        {(voiceStatus || voiceTranscript || showManualVoiceBox) && (
-          <div className="rounded-xl border border-zinc-200 bg-slate-50 p-3.5 space-y-2.5">
-            {voiceStatus && (
-              <div className="text-xs font-semibold text-zinc-900 flex items-center gap-2">
-                <Mic className={`h-3.5 w-3.5 shrink-0 ${isListeningVoice ? 'text-[#E10600] animate-bounce' : 'text-zinc-500'}`} />
-                <span>{voiceStatus}</span>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {['Todos', ...EXERCISE_EQUIPMENT_TYPES].map((eq) => {
+                const active = selectedEquipmentFilter === eq;
+                return (
+                  <button
+                    key={`builder-eq-${eq}`}
+                    type="button"
+                    onClick={() => setSelectedEquipmentFilter(eq)}
+                    className={`shrink-0 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                      active
+                        ? 'border-amber-400 bg-amber-400 text-black font-black'
+                        : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {eq}
+                  </button>
+                );
+              })}
+            </div>
+
+            {visibleCatalogItems.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-6 text-center text-xs text-zinc-400">
+                Sin ejercicios con esos filtros.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-96 overflow-y-auto pr-0.5">
+                {visibleCatalogItems.map((item) => {
+                  const flashKey = String(item.key || item.name || '');
+                  const justAdded = catalogAddedFlashUid === flashKey;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => handleAddCatalogItem(item)}
+                      className="text-left rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] p-3 flex items-center justify-between gap-2.5 transition cursor-pointer active:scale-[0.98]"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-xs font-extrabold text-white truncate">
+                          {item.name}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold text-[var(--bh-accent,#ef4444)]">
+                            {item.muscle_group || item.muscle || item.category}
+                          </span>
+                          <span className="rounded-md border border-white/10 bg-black/40 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-400 truncate max-w-[155px]">
+                            {item.machine_name || item.equipment_type || item.category}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 inline-flex h-7 w-7 items-center justify-center rounded-xl text-xs font-black transition ${
+                          justAdded
+                            ? 'bg-emerald-500 text-black'
+                            : 'bg-white/10 text-white'
+                        }`}
+                      >
+                        {justAdded ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
-            {(showManualVoiceBox || voiceTranscript) && (
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={voiceTranscript}
-                  onChange={(e) => setVoiceTranscript(e.target.value)}
-                  placeholder='Ej: Press inclinado con mancuernas 4 de 10, lagartijas 3 de 15, fondos 4 de 12'
-                  className="flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
+
+            {totalExercisesCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setBuilderTab('plan')}
+                className="w-full rounded-2xl border border-emerald-500/35 bg-emerald-500/15 py-2.5 text-xs font-black text-emerald-200 hover:bg-emerald-500/25 transition cursor-pointer"
+              >
+                Revisar Plan semanal ({totalExercisesCount} ejercicios) →
+              </button>
+            )}
+          </div>
+        )}
+
+        {builderTab === 'import' && (
+          <div className="space-y-3">
+            {!importBlocks ? (
+              <>
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-1">
+                  <div className="text-xs font-black text-white">
+                    Pegar rutina de WhatsApp o Notas
+                  </div>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Soporta múltiples días juntos, notas técnicas automáticas y biseries (vs / 🆚 / +).
+                  </p>
+                </div>
+
+                <textarea
+                  rows={8}
+                  value={importRawText}
+                  onChange={(e) => {
+                    setImportRawText(e.target.value);
+                    if (importError) setImportError('');
+                  }}
+                  placeholder={`Ejemplo:\nCuádriceps y Aductor\n1.- Sentadilla Smith 4x10\n2.- Extensión de cuádriceps vs Aductor en máquina 4x12\nHombro y Brazos\n1.- Elevaciones laterales con mancuerna 🆚 Press militar con mancuerna 4x15`}
+                  className="w-full rounded-2xl border border-white/12 bg-black/50 px-3.5 py-3 text-xs text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none resize-none leading-relaxed"
                 />
+
+                {importError && (
+                  <div
+                    role="alert"
+                    className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200"
+                  >
+                    ⚠️ {importError}
+                  </div>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => appendParsedVoiceExercises(voiceTranscript)}
-                  className="whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E10600] px-4 py-2 text-xs font-extrabold text-white hover:brightness-110 cursor-pointer"
+                  onClick={handleAnalyzeBuilderImport}
+                  className="w-full rounded-2xl bg-[var(--bh-accent,#ef4444)] py-3 px-4 text-xs font-black text-white inline-flex items-center justify-center gap-2 hover:brightness-110 transition cursor-pointer"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Convertir a filas en {activeDay.label}
+                  <Sparkles className="h-4 w-4 shrink-0" />
+                  <span>Analizar rutina</span>
+                </button>
+              </>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImportBlocks(null);
+                      setImportNotes([]);
+                      setImportError('');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-bold text-zinc-200 hover:bg-white/[0.1] cursor-pointer"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <span>Editar texto</span>
+                  </button>
+                  <span className="text-[11px] font-bold text-zinc-400">
+                    {importBlocks.length} {importBlocks.length === 1 ? 'bloque' : 'días detectados'}
+                  </span>
+                </div>
+
+                {importNotes.length > 0 && (
+                  <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.07] p-3 space-y-1">
+                    <div className="text-[11px] font-black text-amber-200">
+                      📝 Notas del coach ({importNotes.length})
+                    </div>
+                    <ul className="space-y-0.5 text-[11px] text-zinc-200">
+                      {importNotes.map((n, nIdx) => (
+                        <li key={`bld-note-${nIdx}`}>• {n}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {importBlocks.map((blk, bIdx) => {
+                  const blkGroups = [];
+                  (blk.items || []).forEach((row) => {
+                    const prevGrp = blkGroups[blkGroups.length - 1];
+                    if (
+                      row.supersetId &&
+                      prevGrp &&
+                      prevGrp.supersetId &&
+                      prevGrp.supersetId === row.supersetId
+                    ) {
+                      prevGrp.items.push(row);
+                    } else {
+                      blkGroups.push({
+                        supersetId: row.supersetId || null,
+                        items: [row],
+                      });
+                    }
+                  });
+
+                  const renderRow = (row) => {
+                    const isExact = row.status === 'exact';
+                    const isAmb = row.status === 'ambiguous';
+                    return (
+                      <div
+                        key={row.lineId}
+                        className={`rounded-2xl border p-3 space-y-2 ${
+                          !row.included
+                            ? 'border-white/5 bg-white/[0.01] opacity-55'
+                            : isExact
+                            ? 'border-emerald-500/35 bg-emerald-500/[0.06]'
+                            : isAmb
+                            ? 'border-amber-500/40 bg-amber-500/[0.07]'
+                            : 'border-sky-400/30 bg-sky-500/[0.06]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <label className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(row.included)}
+                              onChange={(e) =>
+                                updateBuilderImportRow(row.lineId, { included: e.target.checked })
+                              }
+                              className="mt-1 h-4 w-4 rounded accent-[var(--bh-accent,#ef4444)]"
+                            />
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {row.groupLabel && (
+                                  <span className="rounded bg-white text-black px-1.5 py-0.5 font-mono text-[9px] font-black">
+                                    {row.groupLabel}
+                                  </span>
+                                )}
+                                <span className="text-[10px] font-black uppercase text-zinc-300">
+                                  {isExact
+                                    ? '✓ Exacto'
+                                    : isAmb
+                                    ? '⚠ Varias opciones'
+                                    : '✨ Nuevo'}
+                                </span>
+                                {row.techNote && (
+                                  <span className="rounded-full border border-purple-400/35 bg-purple-500/15 px-2 py-0.5 text-[9px] font-bold text-purple-200">
+                                    📝 {row.techNote}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-xs font-black text-white">
+                                {row.choiceMode === 'custom'
+                                  ? `${row.rawName} (Personalizado)`
+                                  : row.selectedChoice?.name || row.rawName}
+                              </div>
+                            </div>
+                          </label>
+                          <div className="flex items-center gap-1 shrink-0 font-mono text-xs text-white">
+                            <input
+                              type="number"
+                              min={1}
+                              max={12}
+                              value={row.series}
+                              onChange={(e) =>
+                                updateBuilderImportRow(row.lineId, {
+                                  series: Math.max(1, Math.min(12, Number(e.target.value) || 3)),
+                                })
+                              }
+                              className="w-10 rounded-lg border border-white/15 bg-black/50 py-1 text-center font-bold"
+                            />
+                            <span className="text-zinc-500">×</span>
+                            <input
+                              type="text"
+                              value={row.reps}
+                              onChange={(e) =>
+                                updateBuilderImportRow(row.lineId, { reps: e.target.value })
+                              }
+                              className="w-14 rounded-lg border border-white/15 bg-black/50 py-1 text-center font-bold"
+                            />
+                          </div>
+                        </div>
+
+                        {(isAmb || row.status === 'unknown') && (row.suggestions || []).length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pl-6">
+                            {row.suggestions.map((sug, sIdx) => (
+                              <button
+                                key={`${row.lineId}-bs-${sIdx}`}
+                                type="button"
+                                onClick={() =>
+                                  updateBuilderImportRow(row.lineId, {
+                                    choiceMode: 'catalog',
+                                    selectedChoice: sug,
+                                  })
+                                }
+                                className={`rounded-lg border px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                                  row.choiceMode === 'catalog' &&
+                                  row.selectedChoice?.name === sug.name
+                                    ? 'border-white bg-white text-black'
+                                    : 'border-white/15 bg-white/[0.05] text-zinc-200'
+                                }`}
+                              >
+                                {sug.name}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  };
+
+                  return (
+                    <div
+                      key={blk.id || bIdx}
+                      className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black text-white">
+                          Día {bIdx + 1}: {blk.title}
+                        </span>
+                        <span className="text-[10px] font-bold text-zinc-400">
+                          {blk.items?.length || 0} ej.
+                        </span>
+                      </div>
+
+                      <div className="space-y-2">
+                        {blkGroups.map((grp, gIdx) =>
+                          grp.supersetId && grp.items.length >= 2 ? (
+                            <div
+                              key={`bld-ss-${grp.supersetId}-${gIdx}`}
+                              className="rounded-2xl border border-white/10 border-l-4 border-l-[var(--bh-accent,#ef4444)] bg-white/[0.02] p-2 space-y-2"
+                            >
+                              <div className="text-[10px] font-black uppercase tracking-wider text-white px-1">
+                                ⚡ {grp.items.length >= 3 ? 'TRISERIE' : 'BISERIE'} · A + B
+                              </div>
+                              {grp.items.map(renderRow)}
+                            </div>
+                          ) : (
+                            grp.items.map(renderRow)
+                          )
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={handleLoadImportedBlocksToPlan}
+                  className="w-full rounded-2xl bg-emerald-500 py-3 px-4 text-xs font-black text-black hover:brightness-110 transition cursor-pointer inline-flex items-center justify-center gap-1.5"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>Cargar al Plan semanal</span>
                 </button>
               </div>
             )}
           </div>
         )}
 
-        {/* Catálogo 102 Ejercicios: Filtrado por Grupo Muscular y Tipo de Equipo */}
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-600 flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 text-[#E10600]" />
-              2. Elige grupo muscular o equipo ({visibleCatalogItems.length} ejercicios)
-            </div>
-            <div className="relative w-full sm:w-64">
-              <Search className="h-3.5 w-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+        {builderTab === 'plan' && (
+          <div className="space-y-4">
+            {/* Enfoque del día + Dictado por voz */}
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
-                value={exerciseSearch}
-                onChange={(e) => setExerciseSearch(e.target.value)}
-                placeholder="Buscar ejercicio o máquina..."
-                className="w-full rounded-xl border border-zinc-300 bg-white pl-8 pr-2.5 py-1.5 text-xs font-semibold text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
+                value={activeDay.focus || ''}
+                onChange={(e) =>
+                  setDays((prev) =>
+                    prev.map((d, idx) => (idx === activeDayIdx ? { ...d, focus: e.target.value } : d))
+                  )
+                }
+                placeholder={`Enfoque ${activeDay.label} (ej. Pecho y Tríceps)`}
+                className="flex-1 rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
               />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleToggleVoiceDictation}
+                  className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black transition cursor-pointer ${
+                    isListeningVoice
+                      ? 'bg-red-600 text-white animate-pulse'
+                      : 'border border-white/15 bg-white/[0.06] text-white hover:bg-white/[0.12]'
+                  }`}
+                >
+                  {isListeningVoice ? (
+                    <>
+                      <MicOff className="h-3.5 w-3.5" />
+                      <span>Detener</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="h-3.5 w-3.5 text-[var(--bh-accent,#ef4444)]" />
+                      <span>Dictar</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowManualVoiceBox((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-2 text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
+                >
+                  <Wand2 className="h-3.5 w-3.5 text-[var(--bh-accent,#ef4444)]" />
+                  <span>Rápido</span>
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {['Todos', ...EXERCISE_GROUPS].map((cat) => {
-              const active = selectedCategory === cat;
-              const isCal = cat === EXERCISE_GROUP_CALISTHENICS;
-              const count =
-                cat === 'Todos'
-                  ? (exerciseCatalog.all || []).length
-                  : (exerciseCatalog.byGroup[cat] || []).length;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-extrabold transition cursor-pointer ${
-                    active
-                      ? 'border-[#E10600] bg-[#E10600] text-white'
-                      : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400 hover:bg-slate-50'
-                  }`}
-                >
-                  {isCal && <Flame className="h-3.5 w-3.5" />}
-                  <span>{cat}</span>
-                  <span className={`font-mono text-[10px] ${active ? 'text-red-100' : 'text-zinc-500'}`}>
-                    ({count})
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Filtro por Grupo Muscular (10 grupos) */}
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="text-[10px] font-extrabold uppercase text-zinc-600 mr-1">Músculo:</span>
-            {['Todos', ...EXERCISE_MUSCLE_GROUPS].map((mg) => {
-              const active = selectedMuscleFilter === mg;
-              return (
-                <button
-                  key={`builder-mg-${mg}`}
-                  type="button"
-                  onClick={() => setSelectedMuscleFilter(mg)}
-                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold transition cursor-pointer ${
-                    active
-                      ? 'border-[#E10600] bg-[#E10600] text-white'
-                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:bg-slate-50'
-                  }`}
-                >
-                  {mg}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Filtro por Tipo de Equipo */}
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="text-[10px] font-extrabold uppercase text-zinc-600 mr-1">Equipo:</span>
-            {['Todos', ...EXERCISE_EQUIPMENT_TYPES].map((eq) => {
-              const active = selectedEquipmentFilter === eq;
-              return (
-                <button
-                  key={`builder-eq-${eq}`}
-                  type="button"
-                  onClick={() => setSelectedEquipmentFilter(eq)}
-                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold transition cursor-pointer ${
-                    active
-                      ? 'border-amber-500 bg-amber-500 text-zinc-950'
-                      : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400 hover:bg-slate-50'
-                  }`}
-                >
-                  {eq}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Tarjetas de Ejercicios con etiqueta discreta de máquina/equipo */}
-          {visibleCatalogItems.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-zinc-300 bg-slate-50 p-4 text-xs text-zinc-600">
-              No hay ejercicios disponibles con los filtros seleccionados.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-80 overflow-y-auto pr-0.5">
-              {visibleCatalogItems.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => handleAddCatalogItem(item)}
-                  className="text-left rounded-xl border border-zinc-200 bg-slate-50 hover:border-[#E10600] hover:bg-white p-2.5 flex items-center justify-between gap-2 transition cursor-pointer group"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="text-xs font-extrabold text-zinc-900 truncate">
-                      {item.name}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[10px] font-bold text-[#E10600]">
-                        {item.muscle_group || item.muscle || item.category}
-                      </span>
-                      <span className="rounded-md border border-zinc-200 bg-white px-1.5 py-0.2 text-[10px] font-semibold text-zinc-600 truncate max-w-[155px]">
-                        {item.machine_name || item.equipment_type || item.category}
-                      </span>
-                    </div>
+            {(voiceStatus || voiceTranscript || showManualVoiceBox) && (
+              <div className="rounded-2xl border border-white/10 bg-black/40 p-3 space-y-2">
+                {voiceStatus && (
+                  <div className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
+                    <Mic className="h-3.5 w-3.5 text-[var(--bh-accent,#ef4444)] shrink-0" />
+                    <span>{voiceStatus}</span>
                   </div>
-                  <span className="shrink-0 inline-flex h-6 w-6 items-center justify-center rounded-lg bg-zinc-200 text-zinc-800 text-xs font-bold group-hover:bg-[#E10600] group-hover:text-white transition">
-                    <Plus className="h-3.5 w-3.5" />
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Lista Editable de Ejercicios en el Día Actual */}
-        <div className="space-y-2.5 pt-2 border-t border-zinc-200">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-black text-zinc-900">
-                3. Ejercicios editables en {activeDay.label} ({activeDay.exercises?.length || 0})
-              </h3>
-              {(() => {
-                const dayCount = activeDay.exercises?.length || 0;
-                const meetsRecommended = dayCount >= 7;
-                return (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold ${
-                      meetsRecommended
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                        : 'border-amber-200 bg-amber-50 text-amber-800'
-                    }`}
-                  >
-                    Ejercicios en rutina: {dayCount} / 7-8 recomendados
-                    {meetsRecommended ? ' ✓' : ' (agrega más)'}
-                  </span>
-                );
-              })()}
-            </div>
-            <span className="text-xs font-semibold text-zinc-600">
-              Total en rutina: {totalExercisesCount} ejercicio(s) en {days.length} día(s)
-            </span>
-          </div>
-
-          {!activeDay.exercises || activeDay.exercises.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-zinc-300 bg-slate-50 p-6 text-center text-xs text-zinc-600">
-              Usa los botones de arriba, elige una metodología o presiona <strong>&ldquo;Dictar rutina por voz&rdquo;</strong> para llenar {activeDay.label}.
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {activeDay.exercises.map((ex, exIdx) => (
-                <div
-                  key={ex.uid}
-                  className="rounded-xl border border-zinc-200 bg-slate-50 p-3.5 space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-1 min-w-0">
-                      <span className="rounded-md bg-red-50 border border-red-200 px-2 py-0.5 font-mono text-[10px] font-extrabold text-[#E10600] shrink-0">
-                        #{exIdx + 1}
-                      </span>
-                      <input
-                        type="text"
-                        value={ex.name}
-                        onChange={(e) => handleUpdateExercise(ex.uid, { name: e.target.value })}
-                        className="flex-1 min-w-0 rounded-lg border border-transparent hover:border-zinc-300 focus:border-[#E10600] bg-transparent focus:bg-white px-2 py-0.5 text-sm font-extrabold text-zinc-900 focus:outline-none"
-                      />
-                      <span className="hidden sm:inline rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[10px] font-bold text-zinc-700 shrink-0">
-                        {ex.category || 'Ejercicio'}
-                      </span>
-                    </div>
+                )}
+                {(showManualVoiceBox || voiceTranscript) && (
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={voiceTranscript}
+                      onChange={(e) => setVoiceTranscript(e.target.value)}
+                      placeholder="Ej: Press inclinado con mancuernas 4 de 10, fondos 3 de 12"
+                      className="flex-1 rounded-xl border border-white/12 bg-[#0e0f14] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none"
+                    />
                     <button
                       type="button"
-                      onClick={() => handleRemoveExercise(ex.uid)}
-                      title="Quitar ejercicio"
-                      className="rounded-lg p-1.5 text-zinc-400 hover:bg-white hover:text-[#E10600] cursor-pointer shrink-0"
+                      onClick={() => appendParsedVoiceExercises(voiceTranscript)}
+                      className="rounded-xl bg-[var(--bh-accent,#ef4444)] px-3.5 py-2 text-xs font-black text-white cursor-pointer"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      + Convertir
                     </button>
                   </div>
+                )}
+              </div>
+            )}
 
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
-                    {/* Series */}
-                    <div className="lg:col-span-3 flex flex-wrap items-center gap-1">
-                      <span className="text-[11px] font-bold text-zinc-600 mr-1">Series:</span>
-                      {SERIES_QUICK_OPTIONS.map((sVal) => (
-                        <button
-                          key={sVal}
-                          type="button"
-                          onClick={() => handleUpdateExercise(ex.uid, { series: sVal })}
-                          className={`rounded-lg border px-2 py-1 font-mono text-xs font-extrabold cursor-pointer transition ${
-                            String(ex.series) === sVal
-                              ? 'border-[#E10600] bg-[#E10600] text-white'
-                              : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400'
-                          }`}
-                        >
-                          {sVal}
-                        </button>
-                      ))}
-                      <input
-                        type="text"
-                        aria-label="Series personalizadas"
-                        value={ex.series}
-                        onChange={(e) => handleUpdateExercise(ex.uid, { series: e.target.value })}
-                        className="w-11 rounded-lg border border-zinc-300 bg-white px-1.5 py-1 text-center font-mono text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
-                      />
-                    </div>
-
-                    {/* Repeticiones */}
-                    <div className="lg:col-span-4 flex flex-wrap items-center gap-1">
-                      <span className="text-[11px] font-bold text-zinc-600 mr-1">Reps:</span>
-                      {REPS_QUICK_OPTIONS.map((rVal) => (
-                        <button
-                          key={rVal}
-                          type="button"
-                          onClick={() => handleUpdateExercise(ex.uid, { reps: rVal })}
-                          className={`rounded-lg border px-2 py-1 text-xs font-bold cursor-pointer transition ${
-                            String(ex.reps) === rVal
-                              ? 'border-[#E10600] bg-[#E10600] text-white'
-                              : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400'
-                          }`}
-                        >
-                          {rVal}
-                        </button>
-                      ))}
-                      <input
-                        type="text"
-                        aria-label="Repeticiones personalizadas"
-                        value={ex.reps}
-                        onChange={(e) => handleUpdateExercise(ex.uid, { reps: e.target.value })}
-                        className="w-16 rounded-lg border border-zinc-300 bg-white px-1.5 py-1 text-center font-mono text-xs font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
-                      />
-                    </div>
-
-                    {/* Descanso */}
-                    <div className="lg:col-span-3 flex flex-wrap items-center gap-1">
-                      <span className="text-[11px] font-bold text-zinc-600 mr-1">Descanso:</span>
-                      {REST_QUICK_OPTIONS.map((restVal) => (
-                        <button
-                          key={restVal}
-                          type="button"
-                          onClick={() => handleUpdateExercise(ex.uid, { rest: restVal })}
-                          className={`rounded-lg border px-1.5 py-1 font-mono text-[11px] font-bold cursor-pointer transition ${
-                            String(ex.rest || '60s') === restVal
-                              ? 'border-[#E10600] bg-[#E10600] text-white'
-                              : 'border-zinc-200 bg-white text-zinc-800 hover:border-zinc-400'
-                          }`}
-                        >
-                          {restVal}
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Nota breve */}
-                    <div className="lg:col-span-2">
-                      <input
-                        type="text"
-                        value={ex.notes || ''}
-                        onChange={(e) => handleUpdateExercise(ex.uid, { notes: e.target.value })}
-                        placeholder="Nota..."
-                        className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-xs text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
+            {/* Metodologías base opcionales (tira horizontal limpia) */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400 shrink-0 mr-1">
+                Base:
+              </span>
+              {ROUTINE_METHODOLOGIES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => handleApplyMethodologyTemplate(tpl)}
+                  className={`shrink-0 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                    methodologyId === tpl.id
+                      ? 'border-white bg-white text-black font-black'
+                      : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  {tpl.name}
+                </button>
               ))}
             </div>
-          )}
-        </div>
 
-        {/* Resumen / Notas generales del plan (editable antes de guardar) */}
-        <div className="space-y-1.5 pt-2 border-t border-zinc-200">
-          <label className="block text-xs font-bold text-zinc-700">
-            Resumen y notas generales del plan (opcional · incluye resumen del Coach IA si aplica)
-          </label>
-          <textarea
-            rows={2}
-            value={routineNotes}
-            onChange={(e) => setRoutineNotes(e.target.value)}
-            placeholder="Indicaciones generales de progresión, RIR o cuidados para el socio..."
-            className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-900 placeholder-zinc-400 focus:border-[#E10600] focus:outline-none resize-y"
-          />
-        </div>
+            {/* Lista de ejercicios con soporte visual de biseries */}
+            {!activeDay.exercises || activeDay.exercises.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-6 text-center space-y-2.5">
+                <p className="text-xs text-zinc-400">
+                  {activeDay.label} aún no tiene ejercicios.
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBuilderTab('catalog')}
+                    className="rounded-full bg-white text-black px-3.5 py-1.5 text-xs font-black cursor-pointer"
+                  >
+                    + Ir al Catálogo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBuilderTab('import')}
+                    className="rounded-full border border-white/15 bg-white/[0.05] text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+                  >
+                    📋 Pegar texto
+                  </button>
+                </div>
+              </div>
+            ) : (
+              (() => {
+                const dayExList = activeDay.exercises || [];
+                const daySsMeta = resolveSupersetSequenceMeta(dayExList);
+                const units = [];
+                dayExList.forEach((ex, exIdx) => {
+                  const ss = daySsMeta[exIdx] || null;
+                  const prevU = units[units.length - 1];
+                  if (ss && prevU && prevU.supersetGroup && prevU.supersetGroup === ss.group) {
+                    prevU.items.push({ ex, exIdx, ss });
+                  } else {
+                    units.push({
+                      supersetGroup: ss ? ss.group : null,
+                      supersetLabel: ss ? ss.label : null,
+                      items: [{ ex, exIdx, ss }],
+                    });
+                  }
+                });
 
-        {openRequestsForSelectedMember.length > 0 && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
-            <label className="flex items-start gap-2.5 text-xs font-bold text-amber-900 cursor-pointer">
+                const renderDayExCard = (ex, exIdx, ss) => {
+                  const nextEx = exIdx < dayExList.length - 1 ? dayExList[exIdx + 1] : null;
+                  const isLinkedWithNext = Boolean(
+                    ex?.supersetGroup &&
+                      nextEx?.supersetGroup &&
+                      String(ex.supersetGroup) === String(nextEx.supersetGroup)
+                  );
+                  return (
+                    <div key={ex.uid} className="space-y-1.5">
+                      <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                            <span className="h-7 w-7 rounded-xl bg-white/10 font-mono text-xs font-black text-white flex items-center justify-center shrink-0">
+                              {ss
+                                ? ss.position === 1
+                                  ? 'A'
+                                  : ss.position === 2
+                                  ? 'B'
+                                  : 'C'
+                                : exIdx + 1}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <input
+                                type="text"
+                                value={ex.name}
+                                onChange={(e) => handleUpdateExercise(ex.uid, { name: e.target.value })}
+                                className="w-full rounded-lg border border-transparent focus:border-white/25 bg-transparent focus:bg-black/40 px-1.5 py-0.5 text-sm font-black text-white focus:outline-none"
+                              />
+                              <div className="text-[10px] text-zinc-400 px-1.5">
+                                {ex.muscle_group || ex.category || 'General'}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={exIdx === 0}
+                              onClick={() =>
+                                setDays((prev) =>
+                                  prev.map((d, idx) => {
+                                    if (idx !== activeDayIdx || exIdx === 0) return d;
+                                    const copy = [...(d.exercises || [])];
+                                    [copy[exIdx - 1], copy[exIdx]] = [copy[exIdx], copy[exIdx - 1]];
+                                    return { ...d, exercises: normalizeSupersetGroups(copy) };
+                                  })
+                                )
+                              }
+                              className="h-8 w-8 rounded-xl border border-white/10 bg-black/40 flex items-center justify-center text-zinc-300 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={exIdx === dayExList.length - 1}
+                              onClick={() =>
+                                setDays((prev) =>
+                                  prev.map((d, idx) => {
+                                    if (idx !== activeDayIdx || exIdx >= (d.exercises?.length || 1) - 1) {
+                                      return d;
+                                    }
+                                    const copy = [...(d.exercises || [])];
+                                    [copy[exIdx + 1], copy[exIdx]] = [copy[exIdx], copy[exIdx + 1]];
+                                    return { ...d, exercises: normalizeSupersetGroups(copy) };
+                                  })
+                                )
+                              }
+                              className="h-8 w-8 rounded-xl border border-white/10 bg-black/40 flex items-center justify-center text-zinc-300 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveExercise(ex.uid)}
+                              aria-label="Quitar ejercicio"
+                              className="h-8 w-8 rounded-xl border border-red-500/30 bg-red-500/15 flex items-center justify-center text-red-300 hover:bg-red-500/25 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Filas limpias y táctiles (sin columnas apretadas) */}
+                        <div className="space-y-2 pt-1 border-t border-white/[0.06]">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-bold uppercase text-zinc-400">
+                              Series
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {SERIES_QUICK_OPTIONS.map((sVal) => (
+                                <button
+                                  key={sVal}
+                                  type="button"
+                                  onClick={() => handleUpdateExercise(ex.uid, { series: sVal })}
+                                  className={`rounded-xl border px-3 py-1.5 font-mono text-xs font-black cursor-pointer ${
+                                    String(ex.series) === sVal
+                                      ? 'border-white bg-white text-black'
+                                      : 'border-white/10 bg-black/40 text-zinc-200'
+                                  }`}
+                                >
+                                  {sVal}
+                                </button>
+                              ))}
+                              <input
+                                type="text"
+                                aria-label="Series personalizadas"
+                                value={ex.series}
+                                onChange={(e) => handleUpdateExercise(ex.uid, { series: e.target.value })}
+                                className="w-12 rounded-xl border border-white/12 bg-black/50 py-1.5 text-center font-mono text-xs font-bold text-white focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-bold uppercase text-zinc-400">
+                              Reps
+                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                              {REPS_QUICK_OPTIONS.map((rVal) => (
+                                <button
+                                  key={rVal}
+                                  type="button"
+                                  onClick={() => handleUpdateExercise(ex.uid, { reps: rVal })}
+                                  className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                                    String(ex.reps) === rVal
+                                      ? 'border-white bg-white text-black font-black'
+                                      : 'border-white/10 bg-black/40 text-zinc-200'
+                                  }`}
+                                >
+                                  {rVal}
+                                </button>
+                              ))}
+                              <input
+                                type="text"
+                                aria-label="Repeticiones personalizadas"
+                                value={ex.reps}
+                                onChange={(e) => handleUpdateExercise(ex.uid, { reps: e.target.value })}
+                                className="w-16 rounded-xl border border-white/12 bg-black/50 py-1.5 text-center font-mono text-xs font-bold text-white focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-bold uppercase text-zinc-400">
+                              Descanso
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {REST_QUICK_OPTIONS.map((restVal) => (
+                                <button
+                                  key={restVal}
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateExercise(ex.uid, {
+                                      rest: restVal,
+                                      rest_seconds: parseInt(restVal, 10) || 60,
+                                      descansoSeg: parseInt(restVal, 10) || 60,
+                                    })
+                                  }
+                                  className={`rounded-xl border px-2.5 py-1.5 font-mono text-[11px] font-bold cursor-pointer ${
+                                    String(ex.rest || '60s') === restVal
+                                      ? 'border-white bg-white text-black font-black'
+                                      : 'border-white/10 bg-black/40 text-zinc-200'
+                                  }`}
+                                >
+                                  {restVal}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={ex.notes || ''}
+                            onChange={(e) =>
+                              handleUpdateExercise(ex.uid, {
+                                notes: e.target.value,
+                                notas: e.target.value,
+                              })
+                            }
+                            placeholder="Nota técnica opcional (ej. 2 pesos 8 y 8, drop set...)"
+                            className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-white/30 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      {exIdx < dayExList.length - 1 && (
+                        <div className="flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDays((prev) =>
+                                prev.map((d, idx) =>
+                                  idx === activeDayIdx
+                                    ? {
+                                        ...d,
+                                        exercises: toggleLinkNextSuperset(d.exercises || [], exIdx),
+                                      }
+                                    : d
+                                )
+                              )
+                            }
+                            className={`rounded-full border px-3 py-1 text-[10px] font-bold transition cursor-pointer ${
+                              isLinkedWithNext
+                                ? 'border-[var(--bh-accent,#ef4444)] bg-[rgba(var(--bh-accent-rgb,220,38,38),0.2)] text-white'
+                                : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {isLinkedWithNext
+                              ? `Separar ${ss?.label === 'TRISERIE' ? 'triserie' : 'biserie'} ${ss?.group}`
+                              : '🔗 Biserie con el siguiente'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                };
+
+                return (
+                  <div className="space-y-3">
+                    {units.map((u, uIdx) =>
+                      u.items.length >= 2 && u.supersetGroup ? (
+                        <div
+                          key={`day-ss-${u.supersetGroup}-${uIdx}`}
+                          className="rounded-3xl border border-white/10 border-l-4 border-l-[var(--bh-accent,#ef4444)] bg-white/[0.02] p-2.5 space-y-2"
+                        >
+                          <div className="text-[10px] font-black uppercase tracking-wider text-white px-1">
+                            ⚡ {u.supersetLabel || 'BISERIE'} ·{' '}
+                            {u.items.map((_, pI) => (pI === 0 ? 'A' : pI === 1 ? 'B' : 'C')).join(' + ')}
+                          </div>
+                          {u.items.map(({ ex, exIdx, ss }) => renderDayExCard(ex, exIdx, ss))}
+                        </div>
+                      ) : (
+                        u.items.map(({ ex, exIdx, ss }) => renderDayExCard(ex, exIdx, ss))
+                      )
+                    )}
+                  </div>
+                );
+              })()
+            )}
+          </div>
+        )}
+
+        {/* Notas generales del plan + Solicitud abierta + Botón Guardar */}
+        <div className="space-y-3 pt-3 border-t border-white/10">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+              Notas generales del plan
+            </label>
+            <textarea
+              rows={2}
+              value={routineNotes}
+              onChange={(e) => setRoutineNotes(e.target.value)}
+              placeholder="Indicaciones generales de progresión, RIR o cuidados..."
+              className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none resize-y"
+            />
+          </div>
+
+          {openRequestsForSelectedMember.length > 0 && (
+            <label className="flex items-start gap-2.5 rounded-2xl border border-amber-400/35 bg-amber-500/10 p-3 text-xs font-bold text-amber-200 cursor-pointer">
               <input
                 type="checkbox"
                 checked={resolveOpenRequests}
                 onChange={(e) => setResolveOpenRequests(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-[#E10600] cursor-pointer"
+                className="mt-0.5 h-4 w-4 accent-[var(--bh-accent,#ef4444)]"
               />
               <div>
                 <div className="flex items-center gap-1.5">
-                  <BellRing className="h-3.5 w-3.5 text-amber-600" />
-                  Marcar solicitud abierta del socio como &ldquo;Atendida&rdquo; al guardar
+                  <BellRing className="h-3.5 w-3.5 shrink-0" />
+                  <span>Marcar solicitud abierta del socio como &ldquo;Atendida&rdquo;</span>
                 </div>
-                <div className="text-[11px] font-normal text-amber-800 mt-0.5">
+                <div className="text-[11px] font-normal text-amber-100/80 mt-0.5">
                   {openRequestsForSelectedMember
                     .map((r) => r.request_type || r.requestType || 'Solicitud al coach')
                     .join(' · ')}
                 </div>
               </div>
             </label>
-          </div>
-        )}
+          )}
 
-        {feedback && (
-          <div
-            role={feedback.ok ? 'status' : 'alert'}
-            className={`rounded-xl border px-4 py-2.5 text-xs font-bold flex items-center gap-2 ${
-              feedback.ok
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-red-200 bg-red-50 text-red-700'
-            }`}
-          >
-            {feedback.ok && <Check className="h-4 w-4 shrink-0" />}
-            <span>{feedback.message}</span>
-          </div>
-        )}
-
-        {/* Pie: Firma + Guardar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-zinc-200">
-          <div className="text-xs font-semibold text-zinc-600">
-            Firma visible en /mi-gym:{' '}
-            <strong className="text-zinc-900">
-              {targetType === 'general'
-                ? 'Rutina General del Gimnasio · Puedes pedir tu rutina personalizada al Coach'
-                : resolvedAssignee.role === 'Admin'
-                ? 'Rutina personalizada · Asignada por Admin'
-                : `Rutina personalizada · Asignada por Coach ${resolvedAssignee.name}`}
-            </strong>
-          </div>
+          {feedback && (
+            <div
+              role={feedback.ok ? 'status' : 'alert'}
+              className={`rounded-2xl border px-4 py-2.5 text-xs font-bold flex items-center gap-2 ${
+                feedback.ok
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                  : 'border-red-500/40 bg-red-500/15 text-red-200'
+              }`}
+            >
+              {feedback.ok && <Check className="h-4 w-4 shrink-0" />}
+              <span>{feedback.message}</span>
+            </div>
+          )}
 
           <button
             type="button"
             disabled={isSaving}
             onClick={handleSave}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#E10600] px-5 py-2.5 text-sm font-extrabold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer shadow-sm"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[var(--bh-accent,#ef4444)] px-5 py-3.5 text-sm font-black text-white hover:brightness-110 disabled:opacity-50 cursor-pointer shadow-lg transition"
           >
             <Check className="h-4 w-4" />
-            {isSaving
-              ? 'Guardando...'
-              : targetType === 'general'
-              ? 'Guardar Rutina General'
-              : 'Guardar Rutina del Socio'}
+            <span>
+              {isSaving
+                ? 'Guardando...'
+                : targetType === 'general'
+                ? 'Guardar Rutina General'
+                : 'Guardar Rutina del Socio'}
+            </span>
           </button>
         </div>
       </section>

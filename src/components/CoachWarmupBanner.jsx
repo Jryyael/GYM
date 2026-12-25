@@ -1,6 +1,8 @@
-import React from 'react';
-import { Flame, Play, RotateCcw, Timer } from 'lucide-react';
-import { COACH_OSVALDO_WARMUP_NOTICE } from '../utils/exerciseCatalog';
+import React, { useState } from 'react';
+import { ChevronDown, Flame, Play, RotateCcw, Timer } from 'lucide-react';
+
+const GENERIC_WARMUP_NOTICE =
+  'Calienta articulaciones 3–5 min antes de entrenar y realiza 1–2 series ligeras de aproximación.';
 
 function resolveContextualWarmupText(
   focusLabel = '',
@@ -15,7 +17,7 @@ function resolveContextualWarmupText(
     .toLowerCase();
 
   if (!raw.trim()) {
-    return COACH_OSVALDO_WARMUP_NOTICE;
+    return GENERIC_WARMUP_NOTICE;
   }
 
   let baseText =
@@ -75,12 +77,15 @@ export default function CoachWarmupBanner({
   age = null,
   injuryZone = 'none',
   injurySeverity = 'none',
+  coachName = '',
   onStartWarmupTimer = null,
   onStopWarmupTimer = null,
   warmupTimerActive = false,
   timerMode = null,
   timerRemainingDiffMs = null,
 }) {
+  const [expanded, setExpanded] = useState(false);
+
   if (dark) {
     const { titleSuffix, subtitle } = resolveCompactWarmupMeta(focusLabel, grupos);
     const isWarmupRunning = timerMode === 'warmup' && timerRemainingDiffMs !== null;
@@ -182,21 +187,37 @@ export default function CoachWarmupBanner({
     injuryZone,
     injurySeverity,
   });
+  const cleanCoachLabel = String(coachName || '').trim();
 
   return (
     <div
       role="note"
-      className="rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-zinc-800 flex items-start gap-2.5 shadow-sm"
+      className="rounded-2xl border border-white/10 bg-[#0e0f14] px-3.5 py-2.5 text-xs text-zinc-200 shadow-sm"
     >
-      <span className="h-7 w-7 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0 mt-0.5">
-        <Flame className="h-4 w-4 text-[#E10600]" />
-      </span>
-      <div className="min-w-0 leading-relaxed">
-        <div className="text-[10px] font-black uppercase tracking-widest text-amber-800 mb-0.5">
-          Aviso del Coach Osvaldo Sánchez · Calentamiento y Seguridad
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="h-7 w-7 rounded-xl bg-[rgba(var(--bh-accent-rgb,220,38,38),0.15)] border border-[rgba(var(--bh-accent-rgb,220,38,38),0.4)] flex items-center justify-center shrink-0">
+            <Flame className="h-3.5 w-3.5 text-[var(--bh-accent,#ef4444)]" />
+          </span>
+          <span className="text-[11px] font-black uppercase tracking-wider text-zinc-200 truncate">
+            {cleanCoachLabel
+              ? `Calentamiento y Seguridad · Coach ${cleanCoachLabel}`
+              : 'Calentamiento y Seguridad'}
+          </span>
         </div>
-        <p className="text-zinc-700 font-medium">{warmupText}</p>
-      </div>
+        <ChevronDown
+          className={`h-4 w-4 text-zinc-400 shrink-0 transition-transform ${
+            expanded ? 'rotate-180 text-white' : ''
+          }`}
+        />
+      </button>
+      {expanded && (
+        <p className="mt-2 pl-9 text-xs text-zinc-400 leading-relaxed">{warmupText}</p>
+      )}
     </div>
   );
 }

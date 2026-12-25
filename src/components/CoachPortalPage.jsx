@@ -37,6 +37,7 @@ import { filterCollectionByGymId } from '../services/gymApi';
 import {
   authenticateCoachPortalInSupabase,
   computeCoachTutorialVisibility,
+  createCoachRequestInCloud,
   ensureValidUuid,
   fetchCoachRequestsFromCloud,
   fetchCoachesFromCloud,
@@ -47,6 +48,7 @@ import {
   getSupabaseClient,
   isGymSubscriptionBlocked,
   isSupabaseConfigured,
+  markMachineRepairedInCloud,
   pullGymDataFromCloud,
   recordPosSaleAtomicInCloud,
   reportMachineFaultInCloud,
@@ -168,6 +170,10 @@ export default function CoachPortalPage({
   const [coachAvatarMsg, setCoachAvatarMsg] = useState('');
   const [showCoachProfileMenu, setShowCoachProfileMenu] = useState(false);
   const [remoteGymRecord, setRemoteGymRecord] = useState(null);
+  const [alumnosSubTab, setAlumnosSubTab] = useState('mine'); // 'mine' | 'all'
+  const [machineSearchQuery, setMachineSearchQuery] = useState('');
+  const [invitingMemberId, setInvitingMemberId] = useState('');
+  const [repairingMachineId, setRepairingMachineId] = useState('');
 
   useEffect(() => {
     if (!isSupabaseConfigured()) return undefined;
@@ -330,6 +336,32 @@ export default function CoachPortalPage({
             .catch(() => {});
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'members', filter: gymFilter },
+        () => {
+          pullGymDataFromCloud(gymId, { slug: tenantSlug })
+            .then((pullRes) => {
+              if (active && pullRes?.ok && Array.isArray(pullRes.members)) {
+                setRemoteMembers(pullRes.members);
+              }
+            })
+            .catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'gym_machines', filter: gymFilter },
+        () => {
+          fetchGymMachinesFromCloud(gymId)
+            .then((machinesRes) => {
+              if (active && machinesRes?.ok && Array.isArray(machinesRes.machines)) {
+                setRemoteMachines(machinesRes.machines);
+              }
+            })
+            .catch(() => {});
+        }
+      )
       .subscribe();
 
     return () => {
@@ -360,6 +392,7 @@ export default function CoachPortalPage({
     if (!coachSession?.id) return [];
     const coachNameNorm = normalizeText(coachSession.name || '');
     return combinedRequests.filter((r) => {
+      if (String(r?.direction || 'member_to_coach') === 'coach_to_member') return false;
       const targetId = String(r.coach_id || r.coachId || '').trim();
       const targetName = normalizeText(r.coach_name || r.coachName || r.coachAsignado || '');
       if (!targetId && (!targetName || targetName === 'coach general')) return true;
@@ -376,6 +409,20 @@ export default function CoachPortalPage({
       return false;
     });
   }, [combinedRequests, coachSession]);
+
+  const sentPendingInvitationsByMemberId = useMemo(() => {
+    const map = new Map();
+    combinedRequests.forEach((r) => {
+      if (String(r?.direction || '') !== 'coach_to_member') return;
+      const st = String(r?.status || r?.estado || 'pendiente').toLowerCase();
+      if (st !== 'pendiente' && st !== 'pending') return;
+      const mid = String(r?.member_id || r?.memberId || '').trim();
+      if (mid && !map.has(mid)) {
+        map.set(mid, r);
+      }
+    });
+    return map;
+  }, [combinedRequests]);
 
   const pendingRequests = useMemo(
     () =>
@@ -430,21 +477,28 @@ export default function CoachPortalPage({
     });
   }, [matchingCoachMember, accessLogsList, gymConfig?.diasApertura]);
 
+  const myCoachStudentsList = useMemo(() => {
+    if (!coachSession?.id) return [];
+    const cid = String(coachSession.id).trim();
+    return membersList.filter((m) => String(m?.coach_id || '').trim() === cid);
+  }, [membersList, coachSession?.id]);
+
   const filteredMembers = useMemo(() => {
+    const pool = alumnosSubTab === 'mine' ? myCoachStudentsList : membersList;
     const q = String(memberSearch || '').trim().toLowerCase();
-    if (!q) return membersList.slice(0, 40);
-    return membersList
+    if (!q) return pool.slice(0, 60);
+    return pool
       .filter((m) =>
         `${m.nombre || ''} ${m.name || ''} ${m.id || ''} ${m.telefono || ''} ${m.phone || ''}`
           .toLowerCase()
           .includes(q)
       )
-      .slice(0, 40);
-  }, [membersList, memberSearch]);
+      .slice(0, 60);
+  }, [alumnosSubTab, myCoachStudentsList, membersList, memberSearch]);
 
   const selectedMember = useMemo(
-    () => membersList.find((m) => m.id === selectedMemberId) || filteredMembers[0] || null,
-    [membersList, selectedMemberId, filteredMembers]
+    () => membersList.find((m) => m.id === selectedMemberId) || null,
+    [membersList, selectedMemberId]
   );
 
   const [coachMemberGender, setCoachMemberGender] = useState('hombre');
@@ -822,6 +876,58 @@ export default function CoachPortalPage({
     );
   };
 
+  const handleInviteMember = async (targetMember) => {
+    if (!targetMember?.id || !coachSession?.id || invitingMemberId) return;
+    setInvitingMemberId(targetMember.id);
+    setActionFeedback('');
+    try {
+      const res = await createCoachRequestInCloud({
+        gymId,
+        memberId: targetMember.id,
+        memberName: targetMember.nombre || targetMember.name || 'Socio',
+        memberPhone: targetMember.telefono || targetMember.phone || '',
+        coachId: coachSession.id,
+        coachName: coachSession.name || 'Coach',
+        requestType: 'Invitación de Coach',
+        notes: `Coach ${coachSession.name || ''} quiere gestionar tus rutinas.`,
+        direction: 'coach_to_member',
+      });
+      if (res?.ok && res.request) {
+        setRemoteRequests((prev) => [res.request, ...prev.filter((r) => r.id !== res.request.id)]);
+        setActionFeedback(
+          `✓ Invitación enviada a ${targetMember.nombre || targetMember.name}.`
+        );
+      } else {
+        setActionFeedback(res?.message || 'No se pudo enviar la invitación.');
+      }
+    } finally {
+      setInvitingMemberId('');
+    }
+  };
+
+  const handleMarkMachineOperational = async (machineObj) => {
+    if (!machineObj?.id || repairingMachineId) return;
+    setRepairingMachineId(machineObj.id);
+    setFaultErrorMsg('');
+    setFaultSuccessMsg('');
+    try {
+      const res = await markMachineRepairedInCloud({ machine: machineObj, gymId });
+      if (res?.machine) {
+        setRemoteMachines((prev) => {
+          const baseList = prev.length > 0 ? prev : allMachines;
+          return baseList.map((m) => (m.id === res.machine.id ? res.machine : m));
+        });
+      }
+      setFaultSuccessMsg(
+        `✓ "${machineObj.name || machineObj.nombre}" marcada como operativa.`
+      );
+    } catch (err) {
+      setFaultErrorMsg(err?.message || 'No se pudo actualizar la máquina.');
+    } finally {
+      setRepairingMachineId('');
+    }
+  };
+
   const handleSaveCoachMemberRoutine = async (payload, options = {}) => {
     const resolveIds = Array.isArray(options?.resolveRequestIds)
       ? options.resolveRequestIds.filter(Boolean)
@@ -1097,8 +1203,8 @@ export default function CoachPortalPage({
       gymState?.gymConfig?.nombreGym
     );
     return (
-      <div className="min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex items-center justify-center p-6">
-        <div className="w-full max-w-md rounded-2xl border border-red-300 bg-white p-6 sm:p-8 text-center space-y-4 shadow-lg">
+      <div className="min-h-screen w-full bg-[#050507] text-white flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-3xl border border-red-500/35 bg-[#0e0f14] p-6 sm:p-8 text-center space-y-4 shadow-2xl">
           <div className="flex justify-center">
             <BlackHorseLogo
               variant="horizontal"
@@ -1106,22 +1212,22 @@ export default function CoachPortalPage({
               slogan={gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
               logoUrl={gymConfig?.logoUrl || gymConfig?.logoMobileUrl || ''}
               accentColor={gymConfig?.brandAccent || '#E10600'}
-              lightText={false}
+              lightText={true}
               size="md"
             />
           </div>
-          <h1 className="text-xl font-extrabold text-red-700">
+          <h1 className="text-xl font-extrabold text-red-300">
             Suscripción suspendida o vencida · Contacta a soporte
           </h1>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            El panel de coaches para <strong>{blockedGymName}</strong> se encuentra temporalmente
+          <p className="text-xs text-zinc-400 leading-relaxed">
+            El panel de coaches para <strong className="text-white">{blockedGymName}</strong> se encuentra temporalmente
             suspendido. Comunícate con la administración de la plataforma.
           </p>
           {coachSession && (
             <button
               type="button"
               onClick={handleLogout}
-              className="w-full rounded-xl bg-zinc-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-zinc-700 cursor-pointer"
+              className="w-full rounded-xl bg-white/10 border border-white/15 px-4 py-2.5 text-sm font-bold text-white hover:bg-white/15 cursor-pointer"
             >
               Cerrar sesión
             </button>
@@ -1137,35 +1243,35 @@ export default function CoachPortalPage({
     const coachHref = tenantSlug && tenantSlug !== 'default' ? `/gym/${tenantSlug}/coach` : '/coach';
 
     return (
-      <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col justify-between">
+      <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col justify-between">
         <MobileOfflineBanner />
-        <header className="w-full bg-[#09090B] border-b border-[#27272A] px-4 sm:px-6 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <header className="w-full bg-[#09090B]/90 backdrop-blur-xl border-b border-white/10 px-4 sm:px-6 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
           <div className="w-full max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
             <BlackHorseLogo
               variant="horizontal"
               brandName={gymConfig?.nombreGym || 'BLACK HORSE'}
               slogan={gymConfig?.eslogan ?? 'WE MAKE PRO ATHLETES'}
               logoUrl={gymConfig?.logoMobileUrl || gymConfig?.logoUrl || ''}
-              primaryColor={gymConfig?.brandPrimary || '#E10600'}
+              primaryColor={gymConfig?.brandAccent || '#E10600'}
               accentColor={gymConfig?.brandAccent || '#FFFFFF'}
               lightText={true}
               size="sm"
             />
-            <nav aria-label="Selector de paneles" className="inline-flex rounded-xl border border-[#27272A] bg-[#18181B] p-1 gap-1 shadow-2xs">
+            <nav aria-label="Selector de paneles" className="inline-flex rounded-xl border border-white/10 bg-[#121216] p-1 gap-1">
               <a
                 href={adminHref}
                 onClick={(e) => {
                   e.preventDefault();
                   navigatePanel(adminHref);
                 }}
-                className="rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white transition"
+                className="rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-300 hover:bg-white/10 hover:text-white transition"
               >
                 Admin
               </a>
               <a
                 href={coachHref}
                 onClick={(e) => e.preventDefault()}
-                className="rounded-lg bg-[#E10600] px-3 py-1.5 text-xs font-extrabold text-white"
+                className="rounded-lg bg-[var(--bh-accent,#ef4444)] px-3 py-1.5 text-xs font-extrabold text-white"
               >
                 Coach
               </a>
@@ -1175,7 +1281,7 @@ export default function CoachPortalPage({
                   e.preventDefault();
                   navigatePanel(portalHref);
                 }}
-                className="rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 hover:text-white transition"
+                className="rounded-lg px-3 py-1.5 text-xs font-bold text-zinc-300 hover:bg-white/10 hover:text-white transition"
               >
                 Portal Socios
               </a>
@@ -1184,16 +1290,16 @@ export default function CoachPortalPage({
         </header>
 
         <main className="w-full max-w-md mx-auto my-8 px-4">
-          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 sm:p-7 shadow-sm space-y-5">
+          <div className="rounded-3xl border border-white/10 bg-[#0e0f14] p-6 sm:p-7 shadow-2xl space-y-5">
             <div className="text-center space-y-1.5">
-              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E10600] text-white">
+              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bh-accent,#ef4444)] text-white shadow-lg">
                 <Dumbbell className="h-6 w-6" />
               </div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-center gap-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 flex items-center justify-center gap-1">
                 <ShieldCheck className="h-3.5 w-3.5" /> Portal del Coach (/coach)
               </div>
-              <h1 className="text-2xl font-extrabold text-[#0F172A]">Acceso de Entrenadores</h1>
-              <p className="text-xs text-slate-500">
+              <h1 className="text-2xl font-black text-white">Acceso de Entrenadores</h1>
+              <p className="text-xs text-zinc-400">
                 Ingresa tu WhatsApp a 10 dígitos y tu PIN asignado por Admin.
               </p>
             </div>
@@ -1201,7 +1307,7 @@ export default function CoachPortalPage({
             {authError && (
               <div
                 role="alert"
-                className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700"
+                className="rounded-2xl border border-red-500/40 bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-200"
               >
                 {authError}
               </div>
@@ -1209,11 +1315,11 @@ export default function CoachPortalPage({
 
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
                   Teléfono (10 dígitos)
                 </label>
                 <div className="relative">
-                  <Phone className="h-4 w-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Phone className="h-4 w-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="tel"
                     inputMode="numeric"
@@ -1221,17 +1327,17 @@ export default function CoachPortalPage({
                     value={phoneInput}
                     onChange={(e) => setPhoneInput(e.target.value.replace(/[^\d\s+-]/g, ''))}
                     placeholder="9711000003"
-                    className="w-full rounded-xl border border-neutral-300 bg-white pl-10 pr-3.5 py-2.5 text-sm font-mono font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                    className="w-full rounded-xl border border-white/15 bg-black/50 pl-10 pr-3.5 py-2.5 text-sm font-mono font-bold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
                   PIN (4 dígitos)
                 </label>
                 <div className="relative">
-                  <KeyRound className="h-4 w-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <KeyRound className="h-4 w-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="password"
                     inputMode="numeric"
@@ -1239,7 +1345,7 @@ export default function CoachPortalPage({
                     value={pinInput}
                     onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
                     placeholder="••••"
-                    className="w-full rounded-xl border border-neutral-300 bg-white pl-10 pr-3.5 py-2.5 text-sm font-mono tracking-widest font-bold text-neutral-950 focus:border-neutral-950 focus:outline-none"
+                    className="w-full rounded-xl border border-white/15 bg-black/50 pl-10 pr-3.5 py-2.5 text-sm font-mono tracking-widest font-bold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
                   />
                 </div>
               </div>
@@ -1247,7 +1353,7 @@ export default function CoachPortalPage({
               <button
                 type="submit"
                 disabled={isLoggingIn}
-                className="w-full rounded-xl bg-neutral-950 text-white py-3 text-sm font-extrabold hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+                className="w-full rounded-2xl bg-[var(--bh-accent,#ef4444)] text-white py-3 text-sm font-black hover:brightness-110 disabled:opacity-50 transition cursor-pointer shadow-lg"
               >
                 {isLoggingIn ? 'Validando acceso...' : 'Entrar a mi panel de Coach'}
               </button>
@@ -1255,15 +1361,15 @@ export default function CoachPortalPage({
           </div>
         </main>
 
-        <footer className="text-center text-xs font-mono font-semibold text-neutral-500">
-          Portal Coach · Solo Rutinas y Solicitudes
+        <footer className="text-center text-[11px] font-mono font-semibold text-zinc-500 pb-4">
+          Portal Coach · Rutinas, Alumnos y Seguimiento
         </footer>
       </div>
     );
   }
 
   return (
-    <div className="bh-light-shell min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col">
+    <div className="min-h-screen w-full bg-[#050507] text-white flex flex-col">
       <MobileOfflineBanner />
       <input
         ref={coachAvatarInputRef}
@@ -1411,15 +1517,15 @@ export default function CoachPortalPage({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-5xl flex-1 px-3 sm:px-4 pt-4 pb-28 space-y-4">
+      <main className="mx-auto w-full max-w-4xl flex-1 px-3 sm:px-4 pt-4 pb-28 space-y-4">
         {coachAvatarMsg && (
-          <div className="rounded-xl border border-[#E10600]/30 bg-red-50 px-3.5 py-2 text-xs font-bold text-[#E10600]">
+          <div className="rounded-2xl border border-red-500/35 bg-red-500/15 px-3.5 py-2 text-xs font-bold text-red-200">
             {coachAvatarMsg}
           </div>
         )}
 
         {actionFeedback && (
-          <div className="rounded-xl border border-[#DC2626]/40 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-900">
+          <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/15 px-4 py-2.5 text-xs font-semibold text-emerald-200">
             {actionFeedback}
           </div>
         )}
@@ -1427,8 +1533,8 @@ export default function CoachPortalPage({
         <div key={activeTab} className="animate-bh-tab">
         {activeTab === 'requests' && isCoachRoleType ? (
           <div className="space-y-4">
-            {/* Tarjeta de identidad del Coach + KPIs compactos (solo visible en Inicio) */}
-            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-3.5 sm:p-4 shadow-2xs space-y-3">
+            {/* Tarjeta compacta de identidad del Coach + 3 KPIs */}
+            <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-3.5 shadow-xl">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-3 min-w-0">
                   <button
@@ -1436,7 +1542,7 @@ export default function CoachPortalPage({
                     disabled={isUploadingCoachAvatar}
                     onClick={() => coachAvatarInputRef.current?.click()}
                     title="Cambiar foto de perfil"
-                    className="relative h-12 w-12 rounded-2xl bg-[#E10600] text-white flex items-center justify-center shrink-0 shadow-xs overflow-hidden cursor-pointer group disabled:opacity-60"
+                    className="relative h-12 w-12 rounded-2xl bg-[var(--bh-accent,#ef4444)] text-white flex items-center justify-center shrink-0 overflow-hidden cursor-pointer disabled:opacity-60"
                   >
                     {(coachSession.photo_url || coachSession.avatar_url) ? (
                       <img
@@ -1447,7 +1553,7 @@ export default function CoachPortalPage({
                     ) : (
                       <Award className="h-5 w-5" />
                     )}
-                    <span className="absolute bottom-0 right-0 h-5 w-5 rounded-tl-lg bg-[#09090B]/90 text-white flex items-center justify-center border-t border-l border-white/20">
+                    <span className="absolute bottom-0 right-0 h-5 w-5 rounded-tl-lg bg-black/85 text-white flex items-center justify-center border-t border-l border-white/20">
                       {isUploadingCoachAvatar ? (
                         <RefreshCw className="h-2.5 w-2.5 animate-spin" />
                       ) : (
@@ -1456,12 +1562,12 @@ export default function CoachPortalPage({
                     </span>
                   </button>
                   <div className="min-w-0">
-                    <div className="text-sm font-black text-[#0F172A] truncate">
+                    <div className="text-sm font-black text-white truncate">
                       {coachSession.name}
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate">
+                    <div className="text-[11px] text-zinc-400 truncate">
                       {coachSession.specialty ||
-                        `Entrenamiento ${resolveTenantBrandName(
+                        `Coach · ${resolveTenantBrandName(
                           gymConfig?.nombreGym,
                           gymState?.gymConfig?.nombreGym
                         )}`}
@@ -1476,64 +1582,67 @@ export default function CoachPortalPage({
                       setTutorialStep(0);
                       setShowTutorialModal(true);
                     }}
-                    className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-[#E10600]/40 bg-red-50 px-3 py-1.5 text-xs font-extrabold text-[#E10600] hover:bg-red-100 transition cursor-pointer"
+                    className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-white/[0.12] transition cursor-pointer"
                   >
-                    <HelpCircle className="h-3.5 w-3.5" />
-                    <span>¿Cómo usar?</span>
+                    <HelpCircle className="h-3.5 w-3.5 text-[var(--bh-accent,#ef4444)]" />
+                    <span>Guía</span>
                   </button>
                 )}
               </div>
 
               <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-xl border border-red-200 bg-red-50/60 px-2 py-2 text-center">
-                  <div className="font-mono text-lg font-black text-[#E10600] leading-tight">
+                <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-2 py-2.5 text-center">
+                  <div className="font-mono text-lg font-black text-red-300 leading-tight">
                     {pendingCount}
                   </div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-red-900 mt-0.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mt-0.5">
                     Solicitudes
                   </div>
                 </div>
-                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-2 text-center">
-                  <div className="font-mono text-lg font-black text-[#0F172A] leading-tight">
-                    {attendedRequests.length + coachAssignedRoutinesCount}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAlumnosSubTab('mine');
+                    setSelectedMemberId('');
+                    setActiveTab('routines');
+                  }}
+                  className="rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] px-2 py-2.5 text-center cursor-pointer transition"
+                >
+                  <div className="font-mono text-lg font-black text-white leading-tight">
+                    {myCoachStudentsList.length}
                   </div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mt-0.5">
-                    Rutinas
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mt-0.5">
+                    Mis alumnos
                   </div>
-                </div>
-                <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-2 text-center">
-                  <div className="font-mono text-lg font-black text-[#0F172A] leading-tight">
-                    {coachMemberStats ? `${coachMemberStats.rachaActual}d` : `${membersList.length}`}
+                </button>
+                <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-2 py-2.5 text-center">
+                  <div className="font-mono text-lg font-black text-emerald-300 leading-tight">
+                    {todayFloorActivity.length}
                   </div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 mt-0.5">
-                    {coachMemberStats ? 'Racha mes' : 'Alumnos'}
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mt-0.5">
+                    En piso hoy
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* Bloque Destacado de Notificaciones / Solicitudes Pendientes */}
+            {/* Solicitudes entrantes (member_to_coach) */}
             {pendingRequests.length === 0 ? (
-              <div className="rounded-full border border-emerald-200 bg-emerald-50/80 px-4 py-2 text-xs font-bold text-emerald-800 flex items-center justify-center gap-2 shadow-2xs">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                <span>✓ Todo al día · Sin solicitudes pendientes</span>
+              <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-200 flex items-center justify-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span>Todo al día · Sin solicitudes pendientes</span>
               </div>
             ) : (
-            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h1 className="text-lg font-black text-[#0F172A] flex items-center gap-2">
-                    <BellRing className="h-5 w-5 text-[#E10600]" />
-                    Notificaciones Pendientes
-                    <span className="inline-flex h-5 min-w-[22px] items-center justify-center rounded-full bg-[#E10600] px-1.5 font-mono text-xs font-extrabold text-white">
-                      {pendingRequests.length}
-                    </span>
+              <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-3 shadow-xl">
+                <div className="flex items-center justify-between gap-2">
+                  <h1 className="text-base font-black text-white flex items-center gap-2">
+                    <BellRing className="h-4 w-4 text-[var(--bh-accent,#ef4444)]" />
+                    <span>Solicitudes entrantes</span>
                   </h1>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Solicitudes nuevas de asesoría o cambio de objetivo asignadas a {coachSession.name}.
-                  </p>
+                  <span className="inline-flex h-5 min-w-[22px] items-center justify-center rounded-full bg-[var(--bh-accent,#ef4444)] px-2 font-mono text-xs font-black text-white">
+                    {pendingRequests.length}
+                  </span>
                 </div>
-              </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {pendingRequests.map((req) => {
@@ -1560,28 +1669,28 @@ export default function CoachPortalPage({
                     return (
                       <div
                         key={req.id}
-                        className="rounded-2xl border-2 border-[#E10600]/35 bg-red-50/30 p-4 space-y-3"
+                        className="rounded-2xl border border-red-500/35 bg-white/[0.03] p-4 space-y-3"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="text-base font-black text-[#0F172A] truncate">
+                            <div className="text-base font-black text-white truncate">
                               {memberName}
                             </div>
-                            <div className="inline-flex items-center rounded-lg bg-white border border-red-200 px-2.5 py-0.5 text-xs font-extrabold text-[#E10600] mt-1">
+                            <div className="inline-flex items-center rounded-lg bg-red-500/15 border border-red-500/30 px-2.5 py-0.5 text-[11px] font-bold text-red-200 mt-1">
                               {reqType}
                             </div>
                             {phoneDigits && (
-                              <div className="text-xs font-mono text-slate-500 mt-1">
+                              <div className="text-xs font-mono text-zinc-400 mt-1">
                                 Tel. {phoneDigits}
                               </div>
                             )}
                             {notes && (
-                              <div className="rounded-xl bg-white border border-[#E2E8F0] px-3 py-2 text-xs text-slate-700 mt-2 italic">
+                              <div className="rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-xs text-zinc-300 mt-2 italic">
                                 &ldquo;{notes}&rdquo;
                               </div>
                             )}
                           </div>
-                          <span className="shrink-0 rounded-full bg-[#E10600] px-2.5 py-0.5 text-[10px] font-black uppercase text-white">
+                          <span className="shrink-0 rounded-full bg-[var(--bh-accent,#ef4444)] px-2.5 py-0.5 text-[10px] font-black uppercase text-white">
                             Pendiente
                           </span>
                         </div>
@@ -1593,20 +1702,19 @@ export default function CoachPortalPage({
                               setAssignMemberId(matchedMember?.id || req.member_id || req.memberId || '');
                               setActiveTab('assign');
                             }}
-                            style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-extrabold hover:brightness-110 cursor-pointer"
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--bh-accent,#ef4444)] px-3 py-2.5 text-xs font-black text-white hover:brightness-110 cursor-pointer"
                           >
                             <Dumbbell className="h-3.5 w-3.5" />
-                            Atender y Asignar Rutina
+                            <span>Atender y Asignar</span>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => handleUpdateRequestStatus(req, 'atendida')}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] px-3 py-2.5 text-xs font-bold text-white hover:opacity-90 cursor-pointer"
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2.5 text-xs font-bold text-white hover:bg-white/[0.12] cursor-pointer"
                           >
                             <Check className="h-3.5 w-3.5" />
-                            Marcar Atendida
+                            <span>Marcar Atendida</span>
                           </button>
 
                           {waHref && (
@@ -1614,10 +1722,10 @@ export default function CoachPortalPage({
                               href={waHref}
                               target="_blank"
                               rel="noreferrer"
-                              className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DC2626] bg-[#DC2626] px-3 py-2 text-xs font-extrabold text-white hover:bg-red-700"
+                              className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs font-extrabold text-emerald-200 hover:bg-emerald-500/25"
                             >
                               <ExternalLink className="h-3.5 w-3.5" />
-                              WhatsApp directo a {memberName}
+                              <span>WhatsApp directo a {memberName}</span>
                             </a>
                           )}
                         </div>
@@ -1625,32 +1733,32 @@ export default function CoachPortalPage({
                     );
                   })}
                 </div>
-            </section>
+              </section>
             )}
 
-            {/* Actividad de hoy en piso (últimos 5 accesos únicos de todayISO) */}
-            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-3 shadow-2xs">
+            {/* Socios en piso hoy */}
+            <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-3 shadow-xl">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm sm:text-base font-black text-[#0F172A] flex items-center gap-2">
-                    <Users className="h-4 w-4 text-[#E10600]" />
-                    Actividad de hoy en piso
+                  <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
+                    <Users className="h-4 w-4 text-[var(--bh-accent,#ef4444)]" />
+                    <span>Socios en piso hoy</span>
                   </h2>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Últimos socios registrados hoy · Toca uno para ver o editar su rutina.
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Toca un socio para abrir su ficha y rutina.
                   </p>
                 </div>
-                <span className="rounded-full bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-0.5 font-mono text-[11px] font-bold text-slate-600 shrink-0">
+                <span className="rounded-full bg-white/[0.05] border border-white/10 px-2.5 py-0.5 font-mono text-[11px] font-bold text-zinc-300 shrink-0">
                   {todayFloorActivity.length} hoy
                 </span>
               </div>
 
               {todayFloorActivity.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-3 text-xs font-medium text-slate-500 text-center">
+                <div className="rounded-2xl border border-dashed border-white/12 bg-white/[0.02] px-3.5 py-4 text-xs font-medium text-zinc-400 text-center">
                   Aún no hay entradas registradas hoy en recepción.
                 </div>
               ) : (
-                <div className="divide-y divide-[#E2E8F0]/80 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 overflow-hidden">
+                <div className="divide-y divide-white/[0.06] rounded-2xl border border-white/10 bg-black/30 overflow-hidden">
                   {todayFloorActivity.map((entry) => (
                     <button
                       key={entry.key}
@@ -1659,37 +1767,38 @@ export default function CoachPortalPage({
                         if (entry.memberId) {
                           setSelectedMemberId(entry.memberId);
                         } else {
+                          setAlumnosSubTab('all');
                           setMemberSearch(entry.displayName);
                         }
                         setActiveTab('routines');
                       }}
-                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-white transition cursor-pointer"
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.05] transition cursor-pointer"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         {entry.photoUrl ? (
                           <img
                             src={entry.photoUrl}
                             alt={entry.displayName}
-                            className="h-8 w-8 rounded-full object-cover border border-slate-200 shrink-0 bg-slate-100"
+                            className="h-8 w-8 rounded-full object-cover border border-white/20 shrink-0 bg-zinc-900"
                           />
                         ) : (
-                          <span className="h-8 w-8 rounded-full bg-[#09090B] text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                          <span className="h-8 w-8 rounded-full bg-white/10 text-white text-[11px] font-black flex items-center justify-center shrink-0">
                             {entry.initials}
                           </span>
                         )}
-                        <span className="text-xs sm:text-sm font-bold text-[#0F172A] truncate">
+                        <span className="text-xs sm:text-sm font-bold text-white truncate">
                           {entry.displayName}
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono font-semibold text-slate-500">
+                      <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono font-semibold text-zinc-400">
                         {entry.hora && (
                           <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3 w-3 text-slate-400" />
+                            <Clock className="h-3 w-3 text-zinc-500" />
                             {entry.hora}
                           </span>
                         )}
-                        <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                        <ChevronRight className="h-3.5 w-3.5 text-zinc-500" />
                       </div>
                     </button>
                   ))}
@@ -1697,55 +1806,32 @@ export default function CoachPortalPage({
               )}
             </section>
 
-            {/* Accesos Rápidos + Estado de Máquinas */}
-            <section className="space-y-2.5">
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('assign')}
-                  className="rounded-2xl bg-[#E10600] text-white p-3.5 shadow-sm hover:brightness-110 active:scale-[0.98] transition flex items-center justify-center gap-2 text-xs sm:text-sm font-black cursor-pointer"
-                >
-                  <Plus className="h-4 w-4 shrink-0" />
-                  <span>Crear Rutina</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('machines')}
-                  className="rounded-2xl border border-[#E2E8F0] bg-white text-[#0F172A] p-3.5 shadow-2xs hover:border-slate-400 active:scale-[0.98] transition flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold cursor-pointer"
-                >
-                  <Wrench className="h-4 w-4 text-[#E10600] shrink-0" />
-                  <span>Reportar Máquina</span>
-                </button>
-              </div>
-
-              {reportedMachinesActive.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('machines')}
-                  className="w-full rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-amber-100/80 transition cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2 text-xs font-extrabold text-amber-950">
-                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-                    <span>
-                      {reportedMachinesActive.length}{' '}
-                      {reportedMachinesActive.length === 1
-                        ? 'máquina con reporte activo'
-                        : 'máquinas con reporte activo'}
-                    </span>
+            {reportedMachinesActive.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('machines')}
+                className="w-full rounded-2xl border border-amber-400/35 bg-amber-500/15 px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-amber-500/20 transition cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-extrabold text-amber-200">
+                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                  <span>
+                    {reportedMachinesActive.length}{' '}
+                    {reportedMachinesActive.length === 1
+                      ? 'máquina con reporte activo'
+                      : 'máquinas con reporte activo'}
                   </span>
-                  <ChevronRight className="h-4 w-4 text-amber-700 shrink-0" />
-                </button>
-              )}
-            </section>
+                </span>
+                <ChevronRight className="h-4 w-4 text-amber-300 shrink-0" />
+              </button>
+            )}
 
-            {/* Historial de Solicitudes Atendidas */}
             {attendedRequests.length > 0 && (
-              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-3 shadow-2xs">
-                <h2 className="text-sm font-black uppercase tracking-wider text-slate-600">
-                  Solicitudes Atendidas ({attendedRequests.length})
+              <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-2.5 shadow-xl">
+                <h2 className="text-xs font-black uppercase tracking-wider text-zinc-400">
+                  Historial atendido ({attendedRequests.length})
                 </h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {attendedRequests.map((req) => {
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {attendedRequests.slice(0, 8).map((req) => {
                     const matchedMember = findMemberForRequest(req);
                     const memberName =
                       req.member_name || req.memberNombre || matchedMember?.nombre || 'Socio';
@@ -1758,15 +1844,15 @@ export default function CoachPortalPage({
                     return (
                       <div
                         key={req.id}
-                        className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 flex items-center justify-between gap-2"
+                        className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-extrabold text-[#0F172A] truncate">
+                          <div className="text-xs font-bold text-white truncate">
                             {memberName}
                           </div>
-                          <div className="text-[11px] text-slate-500 truncate">{reqType}</div>
+                          <div className="text-[11px] text-zinc-400 truncate">{reqType}</div>
                         </div>
-                        <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-[#E10600] shrink-0">
+                        <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase text-emerald-300 shrink-0">
                           {statusStr}
                         </span>
                       </div>
@@ -1795,274 +1881,372 @@ export default function CoachPortalPage({
           />
         ) : activeTab === 'routines' && isCoachRoleType ? (
           <div className="space-y-4">
-            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h1 className="text-lg font-extrabold text-[#0F172A]">Alumnos y Rutinas</h1>
-                  <p className="text-xs text-slate-500">
-                    Revisa su rutina asignada, envíala por WhatsApp o descárgala en PDF.
-                  </p>
+            {!selectedMember ? (
+              <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-4 shadow-xl">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h1 className="text-lg font-black text-white">Alumnos</h1>
+                    <p className="text-xs text-zinc-400">
+                      Gestiona tus alumnos vinculados o invita socios del gimnasio.
+                    </p>
+                  </div>
                 </div>
-                <div className="relative w-full sm:w-72">
-                  <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+
+                {/* 2 Sub-pestañas limpias: Mis alumnos (N) | Todos los socios */}
+                <div className="grid grid-cols-2 gap-1 rounded-2xl border border-white/10 bg-black/40 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setAlumnosSubTab('mine')}
+                    className={`rounded-xl py-2 px-2 text-xs font-black transition cursor-pointer ${
+                      alumnosSubTab === 'mine'
+                        ? 'bg-[var(--bh-accent,#ef4444)] text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Mis alumnos ({myCoachStudentsList.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlumnosSubTab('all')}
+                    className={`rounded-xl py-2 px-2 text-xs font-black transition cursor-pointer ${
+                      alumnosSubTab === 'all'
+                        ? 'bg-white text-black'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Todos los socios ({membersList.length})
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={memberSearch}
                     onChange={(e) => setMemberSearch(e.target.value)}
-                    placeholder="Buscar alumno por nombre o teléfono..."
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] pl-9 pr-3 py-2 text-xs text-[#0F172A] focus:bg-white focus:border-[#E10600] focus:outline-none"
+                    placeholder="Buscar por nombre o teléfono..."
+                    className="w-full rounded-2xl border border-white/12 bg-black/50 pl-9 pr-3 py-2.5 text-xs text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
                   />
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto pr-1">
-                {filteredMembers.map((m) => {
-                  const prog = analyzeWorkoutProgressAndStaleSessions({
-                    member: m,
-                    accessLogs: accessLogsList,
-                  });
-                  const isSel = selectedMember?.id === m.id;
-                  const hasCustomRoutine = combinedMemberRoutines.some(
-                    (r) => !r.is_general && r.member_id === m.id
-                  );
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setSelectedMemberId(m.id)}
-                      className={`text-left rounded-xl border p-3 transition cursor-pointer ${
-                        isSel
-                          ? 'border-[#E10600] bg-red-50/40 ring-1 ring-[#E10600]'
-                          : 'border-[#E2E8F0] bg-white hover:border-slate-400'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold text-[#0F172A] truncate">
-                          {m.nombre || m.name}
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[9px] font-black uppercase ${
-                            hasCustomRoutine || m.rutinaManual
-                              ? 'bg-[#DC2626] text-white'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}
+                {filteredMembers.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-6 text-center space-y-2">
+                    <p className="text-xs text-zinc-400">
+                      {alumnosSubTab === 'mine'
+                        ? 'Aún no tienes alumnos vinculados a tu perfil.'
+                        : 'Sin socios que coincidan con tu búsqueda.'}
+                    </p>
+                    {alumnosSubTab === 'mine' && (
+                      <button
+                        type="button"
+                        onClick={() => setAlumnosSubTab('all')}
+                        className="rounded-full bg-white text-black px-4 py-1.5 text-xs font-black cursor-pointer"
+                      >
+                        Explorar todos los socios →
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {filteredMembers.map((m) => {
+                      const prog = analyzeWorkoutProgressAndStaleSessions({
+                        member: m,
+                        accessLogs: accessLogsList,
+                      });
+                      const hasCustomRoutine = combinedMemberRoutines.some(
+                        (r) => !r.is_general && r.member_id === m.id
+                      );
+                      const isMyStudent = String(m?.coach_id || '').trim() === String(coachSession.id).trim();
+                      const pendingInvite = sentPendingInvitationsByMemberId.get(String(m.id));
+                      const hasInjury =
+                        Boolean(m?.injury_zone && m.injury_zone !== 'none' && m.injury_severity !== 'none');
+
+                      return (
+                        <div
+                          key={m.id}
+                          className="rounded-2xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-3.5 flex items-center justify-between gap-3 transition"
                         >
-                          {hasCustomRoutine || m.rutinaManual ? 'Personalizada' : 'General'}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        {m.objetivo || 'Hipertrofia'} · {m.diasPorSemana || 5}d/sem
-                      </div>
-                      {prog.daysWithoutProgress >= 1 && (
-                        <div className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                          <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600" />
-                          {prog.daysWithoutProgress}{' '}
-                          {prog.daysWithoutProgress === 1 ? 'día' : 'días'} sin registrar progreso
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
-            {selectedMember && selectedMemberExportBundle && (
-              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-3 shadow-2xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="text-sm sm:text-base font-black text-[#0F172A] truncate">
-                      {selectedMember.nombre || selectedMember.name}
-                    </h2>
-                    <div className="text-xs text-slate-500">
-                      {selectedMemberCloudRoutine?.title ||
-                        selectedMemberManualResolved?.titulo ||
-                        'Rutina General del Gimnasio'}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAssignMemberId(selectedMember.id);
-                        setActiveTab('assign');
-                      }}
-                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-3 py-2 text-xs font-extrabold text-white hover:brightness-110 cursor-pointer"
-                    >
-                      <Dumbbell className="h-3.5 w-3.5" /> Editar Rutina
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const { fileName } = downloadWeeklyRoutinePdf(
-                          selectedMemberExportBundle.planData
-                        );
-                        setActionFeedback(`PDF generado: ${fileName}`);
-                      }}
-                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-[#0F172A] bg-white px-3 py-2 text-xs font-extrabold text-[#0F172A] hover:bg-[#0F172A] hover:text-white transition cursor-pointer"
-                    >
-                      <FileDown className="h-3.5 w-3.5" /> PDF
-                    </button>
-                    <a
-                      href={selectedMemberExportBundle.waBundle.waLink}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-xl border border-[#DC2626] bg-[#DC2626] px-3 py-2 text-xs font-extrabold text-white hover:bg-red-700 transition"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" /> WhatsApp
-                    </a>
-                  </div>
-                </div>
-
-                {/* Bloque compacto para ajustar Enfoque, Nivel y Objetivo del alumno */}
-                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">
-                      Perfil de Entrenamiento del Alumno
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isSavingCoachMemberProfile}
-                      onClick={handleSaveSelectedMemberAthletic}
-                      className="whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-[#E10600] disabled:opacity-50 transition cursor-pointer"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      {isSavingCoachMemberProfile ? 'Guardando...' : 'Guardar Enfoque / Nivel'}
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                        Enfoque
-                      </label>
-                      <select
-                        value={coachMemberGender}
-                        onChange={(e) =>
-                          setCoachMemberGender(e.target.value === 'mujer' ? 'mujer' : 'hombre')
-                        }
-                        className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
-                      >
-                        <option value="hombre">Hombre</option>
-                        <option value="mujer">Mujer</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                        Nivel
-                      </label>
-                      <select
-                        value={coachMemberExpLevel}
-                        onChange={(e) => setCoachMemberExpLevel(e.target.value)}
-                        className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
-                      >
-                        {EXPERIENCE_LEVEL_OPTIONS.map((lv) => (
-                          <option key={lv.id} value={lv.id}>
-                            {lv.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                        Objetivo
-                      </label>
-                      <select
-                        value={`${coachMemberDiscipline}:${coachMemberSubGoal}`}
-                        onChange={(e) => {
-                          const [dId, sgId] = String(e.target.value || '').split(':');
-                          if (dId) setCoachMemberDiscipline(dId);
-                          if (sgId) setCoachMemberSubGoal(sgId);
-                        }}
-                        className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
-                      >
-                        {DISCIPLINE_OPTIONS.flatMap((disc) =>
-                          disc.subGoals.map((sg) => (
-                            <option key={`${disc.id}:${sg.id}`} value={`${disc.id}:${sg.id}`}>
-                              {sg.label} ({disc.label.split(' ')[0]})
-                            </option>
-                          ))
-                        )}
-                      </select>
-                    </div>
-                  </div>
-                  {coachMemberProfileMsg && (
-                    <div
-                      className={`text-[11px] font-bold ${
-                        coachMemberProfileMsg.startsWith('✓')
-                          ? 'text-emerald-700'
-                          : 'text-red-600'
-                      }`}
-                    >
-                      {coachMemberProfileMsg}
-                    </div>
-                  )}
-                </div>
-
-                {selectedMemberCloudRoutine?.days?.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                    {selectedMemberCloudRoutine.days.map((day, dIdx) => (
-                      <div
-                        key={`day-prev-${dIdx}`}
-                        className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-1.5"
-                      >
-                        {(() => {
-                          const rawLabel = String(day.label || `Día ${dIdx + 1}`).trim();
-                          const rawFocus = String(day.focus || '').trim();
-                          const focusAlreadyInLabel =
-                            rawFocus && rawLabel.toLowerCase().includes(rawFocus.toLowerCase());
-                          return (
-                            <div className="text-xs font-black text-[#0F172A]">
-                              {rawLabel}
-                              {rawFocus && !focusAlreadyInLabel ? ` · ${rawFocus}` : ''}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedMemberId(m.id)}
+                            className="min-w-0 flex-1 text-left space-y-1 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-black text-white truncate">
+                                {m.nombre || m.name}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[9px] font-black uppercase ${
+                                  hasCustomRoutine || m.rutinaManual
+                                    ? 'bg-[var(--bh-accent,#ef4444)] text-white'
+                                    : 'bg-white/10 text-zinc-300'
+                                }`}
+                              >
+                                {hasCustomRoutine || m.rutinaManual ? 'Personalizada' : 'General'}
+                              </span>
                             </div>
-                          );
-                        })()}
-                        <ul className="space-y-1 text-[11px] text-slate-700">
-                          {(day.exercises || []).map((ex, eIdx) => (
-                            <li key={ex.uid || eIdx} className="flex justify-between gap-2">
-                              <span className="truncate font-semibold">
-                                • {ex.name || ex.ejercicio}
-                              </span>
-                              <span className="font-mono text-slate-500 shrink-0">
-                                {ex.series}×{ex.reps}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
+
+                            <div className="text-[11px] text-zinc-400">
+                              {m.objetivo || 'Hipertrofia'} · {m.diasPorSemana || 5}d/sem
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {hasInjury && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+                                  🩹 Cuidar: {m.injury_zone}
+                                </span>
+                              )}
+                              {prog.daysWithoutProgress >= 2 && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                                  {prog.daysWithoutProgress}d sin progreso
+                                </span>
+                              )}
+                            </div>
+                          </button>
+
+                          <div className="shrink-0 flex items-center gap-2">
+                            {alumnosSubTab === 'all' && !isMyStudent && (
+                              pendingInvite ? (
+                                <span className="rounded-xl border border-amber-400/35 bg-amber-500/15 px-2.5 py-1.5 text-[10px] font-black text-amber-200">
+                                  Invitación enviada
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={invitingMemberId === m.id}
+                                  onClick={() => handleInviteMember(m)}
+                                  className="rounded-xl bg-white text-black px-3 py-1.5 text-[11px] font-black hover:bg-zinc-200 disabled:opacity-50 cursor-pointer"
+                                >
+                                  {invitingMemberId === m.id ? 'Enviando...' : 'Invitar a entrenar'}
+                                </button>
+                              )
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedMemberId(m.id)}
+                              aria-label={`Ver ficha de ${m.nombre || m.name}`}
+                              className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.06] text-zinc-200 flex items-center justify-center cursor-pointer"
+                            >
+                              <ChevronRight className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </section>
-            )}
-
-            {selectedMemberManualResolved && (
-              <section className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-3">
-                <h2 className="text-sm font-extrabold text-neutral-950">
-                  Rutina manual previa asignada a {selectedMember?.nombre}: {selectedMemberManualResolved.titulo}
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {selectedMemberManualResolved.exercises.map((ex) => (
-                    <div
-                      key={ex.uid}
-                      className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 flex items-center justify-between gap-2 text-xs"
+            ) : (
+              /* Ficha limpia a pantalla completa del alumno seleccionado */
+              selectedMemberExportBundle && (
+                <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 sm:p-5 space-y-4 shadow-xl animate-bh-pop">
+                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMemberId('')}
+                      className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-black text-white hover:bg-white/[0.12] cursor-pointer"
                     >
-                      <div className="min-w-0">
-                        <div className="font-bold text-neutral-950 truncate">
-                          {ex.ordenFinal}. {ex.ejercicio}
-                        </div>
-                        <div className="text-neutral-600">
-                          {ex.series} × {ex.reps}
-                        </div>
+                      <ChevronLeft className="h-4 w-4" />
+                      <span>Atrás</span>
+                    </button>
+                    <span className="text-[11px] font-bold text-zinc-400 truncate">
+                      {selectedMember.id}
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div>
+                      <h2 className="text-lg font-black text-white truncate">
+                        {selectedMember.nombre || selectedMember.name}
+                      </h2>
+                      <div className="text-xs text-zinc-400">
+                        {selectedMemberCloudRoutine?.title ||
+                          selectedMemberManualResolved?.titulo ||
+                          'Rutina General del Gimnasio'}
                       </div>
-                      {ex.enMantenimiento && (
-                        <span className="shrink-0 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
-                          Equipo en mantenimiento
-                        </span>
-                      )}
                     </div>
-                  ))}
-                </div>
-              </section>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssignMemberId(selectedMember.id);
+                          setActiveTab('assign');
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--bh-accent,#ef4444)] px-3 py-2.5 text-xs font-black text-white hover:brightness-110 cursor-pointer"
+                      >
+                        <Dumbbell className="h-3.5 w-3.5 shrink-0" />
+                        <span>Editar Rutina</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const { fileName } = downloadWeeklyRoutinePdf(
+                            selectedMemberExportBundle.planData
+                          );
+                          setActionFeedback(`PDF generado: ${fileName}`);
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2.5 text-xs font-black text-white hover:bg-white/[0.12] cursor-pointer"
+                      >
+                        <FileDown className="h-3.5 w-3.5 shrink-0" />
+                        <span>PDF</span>
+                      </button>
+                      <a
+                        href={selectedMemberExportBundle.waBundle.waLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2.5 text-xs font-black text-emerald-200 hover:bg-emerald-500/25"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                        <span>WhatsApp</span>
+                      </a>
+                    </div>
+                  </div>
+
+                  {/* Perfil deportivo */}
+                  <div className="rounded-2xl border border-white/10 bg-black/40 p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
+                        Perfil deportivo
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isSavingCoachMemberProfile}
+                        onClick={handleSaveSelectedMemberAthletic}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-white text-black px-3 py-1.5 text-[11px] font-black hover:bg-zinc-200 disabled:opacity-50 transition cursor-pointer"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>{isSavingCoachMemberProfile ? 'Guardando...' : 'Guardar perfil'}</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-zinc-400 mb-1">
+                          Enfoque
+                        </label>
+                        <select
+                          value={coachMemberGender}
+                          onChange={(e) =>
+                            setCoachMemberGender(e.target.value === 'mujer' ? 'mujer' : 'hombre')
+                          }
+                          className="w-full rounded-xl border border-white/12 bg-[#0e0f14] px-2.5 py-2 text-xs font-bold text-white focus:outline-none"
+                        >
+                          <option value="hombre">Hombre</option>
+                          <option value="mujer">Mujer</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-zinc-400 mb-1">
+                          Nivel
+                        </label>
+                        <select
+                          value={coachMemberExpLevel}
+                          onChange={(e) => setCoachMemberExpLevel(e.target.value)}
+                          className="w-full rounded-xl border border-white/12 bg-[#0e0f14] px-2.5 py-2 text-xs font-bold text-white focus:outline-none"
+                        >
+                          {EXPERIENCE_LEVEL_OPTIONS.map((lv) => (
+                            <option key={lv.id} value={lv.id}>
+                              {lv.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-zinc-400 mb-1">
+                          Objetivo
+                        </label>
+                        <select
+                          value={`${coachMemberDiscipline}:${coachMemberSubGoal}`}
+                          onChange={(e) => {
+                            const [dId, sgId] = String(e.target.value || '').split(':');
+                            if (dId) setCoachMemberDiscipline(dId);
+                            if (sgId) setCoachMemberSubGoal(sgId);
+                          }}
+                          className="w-full rounded-xl border border-white/12 bg-[#0e0f14] px-2.5 py-2 text-xs font-bold text-white focus:outline-none"
+                        >
+                          {DISCIPLINE_OPTIONS.flatMap((disc) =>
+                            disc.subGoals.map((sg) => (
+                              <option key={`${disc.id}:${sg.id}`} value={`${disc.id}:${sg.id}`}>
+                                {sg.label} ({disc.label.split(' ')[0]})
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </div>
+                    </div>
+                    {coachMemberProfileMsg && (
+                      <div
+                        className={`text-[11px] font-bold ${
+                          coachMemberProfileMsg.startsWith('✓')
+                            ? 'text-emerald-300'
+                            : 'text-red-300'
+                        }`}
+                      >
+                        {coachMemberProfileMsg}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Plan semanal */}
+                  {selectedMemberCloudRoutine?.days?.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {selectedMemberCloudRoutine.days.map((day, dIdx) => {
+                        const rawLabel = String(day.label || `Día ${dIdx + 1}`).trim();
+                        const rawFocus = String(day.focus || '').trim();
+                        const focusAlreadyInLabel =
+                          rawFocus && rawLabel.toLowerCase().includes(rawFocus.toLowerCase());
+                        return (
+                          <div
+                            key={`day-prev-${dIdx}`}
+                            className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2"
+                          >
+                            <div className="text-xs font-black text-white">
+                              {rawLabel}
+                              {rawFocus && !focusAlreadyInLabel ? ` · ${rawFocus}` : ''}
+                            </div>
+                            <ul className="space-y-1 text-[11px] text-zinc-300">
+                              {(day.exercises || []).map((ex, eIdx) => (
+                                <li key={ex.uid || eIdx} className="flex justify-between gap-2">
+                                  <span className="truncate font-semibold">
+                                    • {ex.name || ex.ejercicio}
+                                  </span>
+                                  <span className="font-mono text-zinc-400 shrink-0">
+                                    {ex.series}×{ex.reps}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {selectedMemberManualResolved && (
+                    <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 space-y-2.5">
+                      <h3 className="text-xs font-black text-zinc-300 uppercase tracking-wider">
+                        Rutina previa: {selectedMemberManualResolved.titulo}
+                      </h3>
+                      <div className="space-y-1.5">
+                        {selectedMemberManualResolved.exercises.map((ex) => (
+                          <div
+                            key={ex.uid}
+                            className="rounded-xl border border-white/10 bg-black/40 p-2.5 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="font-bold text-white truncate">
+                              {ex.ordenFinal}. {ex.ejercicio}
+                            </span>
+                            <span className="text-zinc-400 font-mono shrink-0">
+                              {ex.series} × {ex.reps}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )
             )}
           </div>
         ) : activeTab === 'pos' && hasPosOrStockAccess ? (
@@ -2279,58 +2463,133 @@ export default function CoachPortalPage({
         ) : (
           /* ==================== TAB 4: REPORTAR MÁQUINA ==================== */
           <div className="space-y-4">
-            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-4 shadow-2xs">
-              <div>
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-900">
-                  <Wrench className="h-3 w-3" />{' '}
-                  {isCoachRoleType
-                    ? 'Exclusivo Coaches'
-                    : `Staff ${resolveTenantBrandName(
-                        gymConfig?.nombreGym,
-                        gymState?.gymConfig?.nombreGym
-                      )}`}
+            {reportedMachinesActive.length > 0 && (
+              <section className="rounded-3xl border border-amber-400/30 bg-[#0e0f14] p-4 space-y-3 shadow-xl">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-black text-amber-200 flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                    <span>Máquinas con reporte activo ({reportedMachinesActive.length})</span>
+                  </h2>
                 </div>
-                <h1 className="text-lg font-black text-[#0F172A] mt-1">
-                  Reportar falla o mantenimiento de máquina
+                <div className="space-y-2.5">
+                  {reportedMachinesActive.map((m) => {
+                    const isOut =
+                      m.is_active === false || /fuera/i.test(String(m.status || ''));
+                    return (
+                      <div
+                        key={`rep-${m.id}`}
+                        className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-black text-white truncate">
+                            {m.name || m.nombre}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-black uppercase shrink-0 ${
+                              isOut
+                                ? 'bg-red-500/20 border border-red-500/40 text-red-200'
+                                : 'bg-amber-500/20 border border-amber-400/40 text-amber-200'
+                            }`}
+                          >
+                            {isOut ? 'Fuera de servicio' : 'Mantenimiento'}
+                          </span>
+                        </div>
+                        {m.issue_note && <p className="text-zinc-300">{m.issue_note}</p>}
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <span className="text-[10px] font-semibold text-zinc-500">
+                            {m.reported_by ? `Reportó: ${m.reported_by}` : 'Reporte abierto'}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={repairingMachineId === m.id}
+                            onClick={() => handleMarkMachineOperational(m)}
+                            className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-3 py-1.5 text-[11px] font-black text-emerald-200 disabled:opacity-50 cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            <span>
+                              {repairingMachineId === m.id ? 'Actualizando...' : 'Marcar operativa'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <section className="rounded-3xl border border-white/10 bg-[#0e0f14] p-4 space-y-4 shadow-xl">
+              <div>
+                <h1 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
+                  <Wrench className="h-4 w-4 text-[var(--bh-accent,#ef4444)]" />
+                  <span>Reportar falla</span>
                 </h1>
-                <p className="text-xs text-slate-500">
-                  El aviso actualiza el equipo y llega directo a <strong>Atención Inmediata</strong> en Administración.
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Llega en directo a <strong className="text-zinc-200">Atención Inmediata</strong> en Admin.
                 </p>
               </div>
 
               {faultSuccessMsg && (
-                <div className="rounded-xl border border-[#DC2626]/40 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-900 flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-[#DC2626] shrink-0" />
+                <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-bold text-emerald-200 flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>{faultSuccessMsg}</span>
                 </div>
               )}
               {faultErrorMsg && (
-                <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700">
+                <div className="rounded-2xl border border-red-500/35 bg-red-500/15 px-3.5 py-2.5 text-xs font-bold text-red-200">
                   {faultErrorMsg}
                 </div>
               )}
 
               <form onSubmit={handleSubmitMachineFault} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    1. Selecciona la máquina o aparato
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-zinc-300">
+                    1. Busca y elige la máquina
                   </label>
-                  <select
-                    value={selectedReportMachine?.id || ''}
-                    onChange={(e) => setReportMachineId(e.target.value)}
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-sm font-bold text-[#0F172A] focus:border-[#E10600] focus:outline-none"
-                  >
-                    {reportableMachines.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name || m.nombre} · {m.category || 'Equipo'}
-                        {m.is_active === false ? ' (Fuera de servicio)' : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <Search className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={machineSearchQuery}
+                      onChange={(e) => setMachineSearchQuery(e.target.value)}
+                      placeholder="Buscar por nombre (ej. Polea, Prensa, Smith)..."
+                      className="w-full rounded-xl border border-white/12 bg-black/50 pl-9 pr-3 py-2 text-xs font-semibold text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-0.5">
+                    {reportableMachines
+                      .filter((m) => {
+                        const q = normalizeText(machineSearchQuery);
+                        if (!q) return true;
+                        return normalizeText(`${m.name || m.nombre || ''} ${m.category || ''}`).includes(q);
+                      })
+                      .map((m) => {
+                        const isSel = selectedReportMachine?.id === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setReportMachineId(m.id)}
+                            className={`text-left rounded-xl border px-3 py-2 text-xs transition cursor-pointer flex items-center justify-between gap-2 ${
+                              isSel
+                                ? 'border-white bg-white text-black font-black'
+                                : 'border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            <span className="truncate">{m.name || m.nombre}</span>
+                            {m.is_active === false && (
+                              <span className="text-[9px] font-black uppercase text-red-400 shrink-0">
+                                Fuera
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                  </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  <label className="block text-xs font-bold text-zinc-300 mb-1.5">
                     2. Gravedad del reporte
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2350,16 +2609,16 @@ export default function CoachPortalPage({
                           key={opt.id}
                           type="button"
                           onClick={() => setReportSeverity(opt.id)}
-                          className={`text-left rounded-xl border-2 p-3 transition cursor-pointer ${
+                          className={`text-left rounded-2xl border-2 p-3 transition cursor-pointer ${
                             active
                               ? opt.id === 'Fuera de servicio'
-                                ? 'border-[#E10600] bg-red-50/70'
-                                : 'border-amber-500 bg-amber-50/70'
-                              : 'border-[#E2E8F0] bg-[#F8FAFC] hover:bg-white'
+                                ? 'border-red-500 bg-red-500/15'
+                                : 'border-amber-400 bg-amber-500/15'
+                              : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'
                           }`}
                         >
-                          <div className="text-xs font-black text-[#0F172A]">{opt.id}</div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+                          <div className="text-xs font-black text-white">{opt.id}</div>
+                          <div className="text-[11px] text-zinc-400 mt-0.5">{opt.desc}</div>
                         </button>
                       );
                     })}
@@ -2367,66 +2626,28 @@ export default function CoachPortalPage({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    3. Describe la falla detectada
+                  <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                    3. Describe la falla
                   </label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={reportIssueNote}
                     onChange={(e) => setReportIssueNote(e.target.value)}
-                    placeholder="Ej. Cable deshilachado en polea derecha, hace ruido el balero, falta pasador de placas..."
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-sm text-[#0F172A] focus:border-[#E10600] focus:outline-none"
+                    placeholder="Ej. Cable deshilachado, falta pasador de placas..."
+                    className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2.5 text-xs text-white placeholder-zinc-500 focus:border-[var(--bh-accent,#ef4444)] focus:outline-none"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={isSubmittingFault || !selectedReportMachine}
-                  style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
-                  className="w-full sm:w-auto rounded-xl px-5 py-3 text-xs sm:text-sm font-black hover:brightness-110 disabled:opacity-50 transition cursor-pointer shadow-sm inline-flex items-center justify-center gap-2"
+                  className="w-full rounded-2xl bg-[var(--bh-accent,#ef4444)] px-5 py-3 text-xs sm:text-sm font-black text-white hover:brightness-110 disabled:opacity-50 transition cursor-pointer shadow-lg inline-flex items-center justify-center gap-2"
                 >
                   <Wrench className="h-4 w-4" />
-                  {isSubmittingFault ? 'Enviando reporte...' : 'Enviar reporte de máquina'}
+                  <span>{isSubmittingFault ? 'Enviando reporte...' : 'Enviar reporte de máquina'}</span>
                 </button>
               </form>
             </section>
-
-            {reportedMachinesActive.length > 0 && (
-              <section className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 space-y-3 shadow-2xs">
-                <h2 className="text-sm font-black text-[#0F172A]">
-                  Equipos con reporte abierto ({reportedMachinesActive.length})
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {reportedMachinesActive.map((m) => (
-                    <div
-                      key={`rep-${m.id}`}
-                      className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 space-y-1 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-black text-[#0F172A] truncate">
-                          {m.name || m.nombre}
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
-                            m.is_active === false || /fuera/i.test(m.status || '')
-                              ? 'bg-[#E10600] text-white'
-                              : 'bg-amber-200 text-amber-950'
-                          }`}
-                        >
-                          {m.status || 'Mantenimiento'}
-                        </span>
-                      </div>
-                      {m.issue_note && <p className="text-slate-700">{m.issue_note}</p>}
-                      {m.reported_by && (
-                        <div className="text-[10px] font-bold text-slate-500">
-                          Reportó: {m.reported_by}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
           </div>
         )}
         </div>
@@ -2434,16 +2655,16 @@ export default function CoachPortalPage({
 
       {/* Modal Tutorial Guiado de 4 pasos (auto-ocultado a los 30 días desde first_login_at) */}
       {showTutorialModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl border border-[#E2E8F0] bg-white p-5 sm:p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#0e0f14] p-5 sm:p-6 shadow-2xl space-y-4 text-white">
             <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-red-50 border border-red-200 px-2.5 py-0.5 text-[10px] font-black uppercase text-[#E10600]">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 border border-red-500/35 px-2.5 py-0.5 text-[10px] font-black uppercase text-red-200">
                 Guía Rápida Coach · Paso {tutorialStep + 1} de 4
               </div>
               <button
                 type="button"
                 onClick={() => setShowTutorialModal(false)}
-                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
                 aria-label="Cerrar tutorial"
               >
                 <X className="h-4 w-4" />
@@ -2455,43 +2676,43 @@ export default function CoachPortalPage({
                 {
                   title: '1. Bandeja de Solicitudes',
                   icon: BellRing,
-                  body: 'En el botón Solicitudes ves en tiempo real cuando un socio pide rutina o cambio de objetivo. Puedes abrir su WhatsApp en 1 toque o pasar directo a armar su rutina.',
+                  body: 'En Inicio ves en tiempo real cuando un socio pide rutina o cambio de objetivo. Puedes abrir su WhatsApp en 1 toque o pasar directo a armar su rutina.',
                 },
                 {
-                  title: '2. Crear Rutina (Plantillas y Voz)',
+                  title: '2. Crear Rutina y Pegar Texto',
                   icon: Dumbbell,
-                  body: 'Usa el botón rojo central Crear Rutina. Elige una plantilla de 1 clic (Push/Pull/Legs, Weider, Torso/Pierna) o presiona el micrófono para dictar ejercicios por voz en español.',
+                  body: 'En Crear Rutina puedes elegir ejercicios del catálogo, pegar rutinas de WhatsApp con biseries automáticas o usar el Copiloto IA.',
                 },
                 {
-                  title: '3. Alumnos, WhatsApp y PDF',
+                  title: '3. Alumnos e Invitaciones',
                   icon: Users,
-                  body: 'En Alumnos puedes consultar cualquier socio, ver si lleva días sin registrar su progreso, descargar su rutina semanal en PDF o mandársela lista por WhatsApp.',
+                  body: 'En Alumnos puedes ver tus alumnos vinculados, enviar invitaciones a socios del gym, descargar su rutina en PDF o mandarla por WhatsApp.',
                 },
                 {
                   title: '4. Reportar Máquina',
                   icon: Wrench,
-                  body: 'Si detectas cables dañados, poleas o aparatos fallando, repórtalo en Reportar Máquina como preventivo o fuera de servicio para avisar de inmediato a Admin.',
+                  body: 'Reporta máquinas preventivamente o fuera de servicio y márcalas como operativas cuando queden reparadas.',
                 },
               ];
               const curr = stepsInfo[tutorialStep] || stepsInfo[0];
               const StepIcon = curr.icon;
               return (
                 <div className="space-y-3">
-                  <div className="h-12 w-12 rounded-2xl bg-[#09090B] text-white flex items-center justify-center">
-                    <StepIcon className="h-6 w-6 text-[#E10600]" />
+                  <div className="h-12 w-12 rounded-2xl bg-white/10 border border-white/10 flex items-center justify-center">
+                    <StepIcon className="h-6 w-6 text-[var(--bh-accent,#ef4444)]" />
                   </div>
-                  <h2 className="text-lg font-black text-[#0F172A]">{curr.title}</h2>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{curr.body}</p>
+                  <h2 className="text-lg font-black text-white">{curr.title}</h2>
+                  <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">{curr.body}</p>
                 </div>
               );
             })()}
 
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
               <button
                 type="button"
                 disabled={tutorialStep === 0}
                 onClick={() => setTutorialStep((s) => Math.max(0, s - 1))}
-                className="inline-flex items-center gap-1 rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs font-bold text-[#0F172A] disabled:opacity-40 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-2 text-xs font-bold text-white disabled:opacity-40 cursor-pointer"
               >
                 <ChevronLeft className="h-3.5 w-3.5" /> Anterior
               </button>
@@ -2500,7 +2721,7 @@ export default function CoachPortalPage({
                   <span
                     key={idx}
                     className={`h-1.5 rounded-full transition-all ${
-                      idx === tutorialStep ? 'w-5 bg-[#E10600]' : 'w-1.5 bg-slate-300'
+                      idx === tutorialStep ? 'w-5 bg-[var(--bh-accent,#ef4444)]' : 'w-1.5 bg-zinc-600'
                     }`}
                   />
                 ))}
@@ -2509,8 +2730,7 @@ export default function CoachPortalPage({
                 <button
                   type="button"
                   onClick={() => setTutorialStep((s) => Math.min(3, s + 1))}
-                  style={{ backgroundColor: '#E10600', color: '#FFFFFF' }}
-                  className="inline-flex items-center gap-1 rounded-xl px-4 py-2 text-xs font-extrabold cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl bg-[var(--bh-accent,#ef4444)] px-4 py-2 text-xs font-extrabold text-white cursor-pointer"
                 >
                   Siguiente <ChevronRight className="h-3.5 w-3.5" />
                 </button>
@@ -2518,7 +2738,7 @@ export default function CoachPortalPage({
                 <button
                   type="button"
                   onClick={() => setShowTutorialModal(false)}
-                  className="inline-flex items-center gap-1 rounded-xl bg-[#09090B] px-4 py-2 text-xs font-extrabold text-white cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl bg-white px-4 py-2 text-xs font-black text-black cursor-pointer"
                 >
                   ¡Entendido!
                 </button>
