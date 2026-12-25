@@ -12314,3 +12314,38 @@ export async function fetchMemberOwnPostsFromCloud({
     };
   }
 }
+
+export async function removeWorkoutSessionPhotoInCloud({
+  sessionId,
+  memberId,
+  gymId,
+}: {
+  sessionId: string;
+  memberId: string;
+  gymId?: string | null;
+}): Promise<{ ok: boolean; message?: string }> {
+  const client = getSupabaseClient();
+  const cleanSessionId = String(sessionId || '').trim();
+  const cleanMemberId = String(memberId || '').trim();
+  if (!client || !cleanSessionId || !cleanMemberId) {
+    return { ok: false, message: 'Datos incompletos para eliminar la foto del Muro.' };
+  }
+  const effectiveGymId = resolveCloudGymFilterId(gymId || 'default');
+  try {
+    const { error } = await client
+      .from('workout_sessions')
+      .update({ photo_url: null })
+      .eq('id', cleanSessionId)
+      .eq('member_id', cleanMemberId)
+      .eq('gym_id', effectiveGymId);
+    if (error) {
+      return { ok: false, message: error.message || 'No se pudo eliminar la foto del Muro.' };
+    }
+    return { ok: true, message: 'Foto eliminada del Muro ✓' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Error eliminando foto del Muro.',
+    };
+  }
+}

@@ -30,6 +30,7 @@ import {
   Heart,
   HeartPulse,
   Home,
+  Image as ImageIcon,
   Info,
   Layers,
   List,
@@ -111,6 +112,7 @@ import {
   normalizeExerciseLogKey,
   publishSharedRoutineInCloud,
   registerMemberQrCheckinInCloud,
+  removeWorkoutSessionPhotoInCloud,
   reportCommunityPostInCloud,
   resolveBrandingGymId,
   saveCoachAssignedRoutineToCloud,
@@ -1615,6 +1617,10 @@ export default function MemberPortalPage({
   const [postComposerPhotoFile, setPostComposerPhotoFile] = useState(null);
   const [postComposerPhotoPreview, setPostComposerPhotoPreview] = useState('');
   const [postComposerIsAnonymous, setPostComposerIsAnonymous] = useState(false);
+  const [postComposerTag, setPostComposerTag] = useState('');
+  const [postComposerShowTags, setPostComposerShowTags] = useState(false);
+  const [postComposerAttachWorkout, setPostComposerAttachWorkout] = useState(false);
+  const [removingWorkoutPhotoId, setRemovingWorkoutPhotoId] = useState('');
   const [postComposerError, setPostComposerError] = useState('');
   const [isSubmittingCommunityPost, setIsSubmittingCommunityPost] = useState(false);
   const [sharedRoutines, setSharedRoutines] = useState([]);
@@ -2007,6 +2013,32 @@ export default function MemberPortalPage({
     }
   };
 
+  const handleRemoveWorkoutSessionPhoto = async (sessionItem) => {
+    const sid = String(sessionItem?.id || '').trim();
+    if (!sid || removingWorkoutPhotoId) return;
+    const confirmed =
+      typeof window === 'undefined' ||
+      window.confirm('¿Seguro que quieres eliminar esta foto del Muro?');
+    if (!confirmed) return;
+
+    const mid = String(rawMember?.id || sessionMemberId || '').trim();
+    const currentGymId = remoteMember?.gym_id || gymId || 'black-horse';
+    setRemovingWorkoutPhotoId(sid);
+    try {
+      const res = await removeWorkoutSessionPhotoInCloud({
+        sessionId: sid,
+        memberId: mid,
+        gymId: currentGymId,
+      });
+      if (res?.ok) {
+        setWorkoutWallSessions((prev) => prev.filter((row) => String(row?.id || '') !== sid));
+        setPostMenuOpenId(null);
+      }
+    } finally {
+      setRemovingWorkoutPhotoId('');
+    }
+  };
+
   const handleReportCommunityPost = async (postItem) => {
     const pid = String(postItem?.id || '');
     if (!pid || reportedCommunityPostIds.includes(pid)) return;
@@ -2063,6 +2095,9 @@ export default function MemberPortalPage({
     setPostComposerPhotoFile(null);
     setPostComposerError('');
     setPostComposerIsAnonymous(false);
+    setPostComposerTag('');
+    setPostComposerShowTags(false);
+    setPostComposerAttachWorkout(false);
     setPostComposerPhotoPreview((prev) => {
       if (prev) {
         try {
@@ -2079,14 +2114,22 @@ export default function MemberPortalPage({
     if (e?.preventDefault) e.preventDefault();
     if (isSubmittingCommunityPost) return;
     const rawText = String(postComposerText || '');
+    const canAttachTodayWorkout = Boolean(isTodayWorkoutDoneGlobal || isTodayRoutineCompleted);
+    const attachedWorkout = canAttachTodayWorkout && Boolean(postComposerAttachWorkout);
+    const cleanTag = String(postComposerTag || '').trim();
+    const hasMetaOrPhoto = Boolean(postComposerPhotoFile || cleanTag || attachedWorkout);
     const validation = validateCommunityText(rawText, {
-      allowEmpty: Boolean(postComposerPhotoFile),
+      allowEmpty: hasMetaOrPhoto,
     });
     if (!validation.ok) {
       setPostComposerError(
         validation.reason ||
           'Mantengamos el Muro positivo y respetuoso. Evita insultos, nombres o datos personales.'
       );
+      return;
+    }
+    if (!rawText.trim() && !postComposerPhotoFile) {
+      setPostComposerError('Escribe algo o agrega una foto para publicar.');
       return;
     }
     setPostComposerError('');
@@ -2108,14 +2151,31 @@ export default function MemberPortalPage({
         uploadedPhotoUrl = upRes.publicUrl;
       }
 
+      const metaLines = [];
+      if (cleanTag) {
+        metaLines.push(`🏷️ ${cleanTag}`);
+      }
+      if (attachedWorkout) {
+        const todayLabel = String(
+          activeDayPlan?.focusLabel || activeDayPlan?.dayLabel || 'Rutina de hoy'
+        ).trim();
+        metaLines.push(`✓ Entreno de hoy · ${todayLabel}`);
+      }
+      const composedContent =
+        metaLines.length > 0 && rawText.trim()
+          ? `${metaLines.join('\n')}\n\n${rawText.trim()}`
+          : metaLines.length > 0
+          ? metaLines.join('\n')
+          : rawText.trim();
+
       const res = await createCommunityPostInCloud({
         gymId: currentGymId,
         memberId: rawMember?.id || sessionMemberId || null,
         authorName: rawMember?.nombre || rawMember?.name || 'Socio',
         authorPhotoUrl: rawMember?.fotoUrl || rawMember?.photo_url || '',
         isAnonymous: Boolean(postComposerIsAnonymous),
-        postType: uploadedPhotoUrl ? (rawText.trim() ? 'mixed' : 'photo') : 'text',
-        content: rawText.trim(),
+        postType: uploadedPhotoUrl ? (composedContent ? 'mixed' : 'photo') : 'text',
+        content: composedContent,
         photoUrl: uploadedPhotoUrl,
       });
       if (!res?.ok) {
@@ -2130,6 +2190,9 @@ export default function MemberPortalPage({
       setPostComposerText('');
       setPostComposerPhotoFile(null);
       setPostComposerIsAnonymous(false);
+      setPostComposerTag('');
+      setPostComposerShowTags(false);
+      setPostComposerAttachWorkout(false);
       setPostComposerPhotoPreview((prev) => {
         if (prev) {
           try {
@@ -2140,8 +2203,8 @@ export default function MemberPortalPage({
         }
         return '';
       });
-      setWorkoutPhotoStatusMsg('¡Publicación compartida en el Muro! ✓');
-      setTimeout(() => setWorkoutPhotoStatusMsg(''), 3500);
+      loadWorkoutWall().catch(() => {});
+      loadMemberOwnPosts().catch(() => {});
     } finally {
       setIsSubmittingCommunityPost(false);
     }
@@ -9401,6 +9464,38 @@ export default function MemberPortalPage({
       ? Math.max(Number(post?.streak_after || 0), liveStreak)
       : Number(post?.streak_after || 0);
 
+    // Extraer pills opcionales si fueron adjuntados desde el compositor unificado
+    let postTagLabel = '';
+    let postWorkoutBadge = '';
+    let cleanPostContent = String(post?.content || '');
+    if (post?._wallKind === 'community_post' && cleanPostContent) {
+      const contentLines = cleanPostContent.split('\n');
+      let consumeIdx = 0;
+      while (consumeIdx < contentLines.length && consumeIdx < 3) {
+        const line = contentLines[consumeIdx].trim();
+        if (!line && consumeIdx > 0) {
+          consumeIdx += 1;
+          break;
+        }
+        const tagMatch = /^🏷️\s*(.+)$/.exec(line);
+        const workoutMatch = /^✓\s*(Entreno de hoy(?:\s*·\s*.+)?)$/.exec(line);
+        if (tagMatch && !postTagLabel) {
+          postTagLabel = tagMatch[1].trim();
+          consumeIdx += 1;
+          continue;
+        }
+        if (workoutMatch && !postWorkoutBadge) {
+          postWorkoutBadge = workoutMatch[1].trim();
+          consumeIdx += 1;
+          continue;
+        }
+        break;
+      }
+      if (postTagLabel || postWorkoutBadge) {
+        cleanPostContent = contentLines.slice(consumeIdx).join('\n').trim();
+      }
+    }
+
     return {
       viewerId,
       pid,
@@ -9420,10 +9515,15 @@ export default function MemberPortalPage({
       activeReactionEmojis,
       postComments,
       displayPostStreak,
+      postTagLabel,
+      postWorkoutBadge,
+      cleanPostContent,
     };
   };
 
   const renderCommunityPostMenu = (post, meta, menuKey) => {
+    const isWorkoutSession = post?._wallKind === 'workout_session';
+    if (isWorkoutSession && !meta.isOwnPost) return null;
     const isMenuOpen = postMenuOpenId === menuKey;
     return (
       <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -9440,8 +9540,20 @@ export default function MemberPortalPage({
           <MoreVertical className="h-4 w-4" />
         </button>
         {isMenuOpen && (
-          <div className="absolute right-0 top-9 z-30 w-40 rounded-2xl border border-white/15 bg-[#121216] p-1 shadow-2xl space-y-0.5">
-            {meta.isOwnPost ? (
+          <div className="absolute right-0 top-9 z-30 w-44 rounded-2xl border border-white/15 bg-[#121216] p-1 shadow-2xl space-y-0.5">
+            {isWorkoutSession ? (
+              <button
+                type="button"
+                disabled={removingWorkoutPhotoId === meta.pid}
+                onClick={() => handleRemoveWorkoutSessionPhoto(post)}
+                className="w-full rounded-xl px-3 py-2 text-left text-xs font-semibold text-red-300 hover:bg-red-500/15 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5 text-red-400" />
+                <span>
+                  {removingWorkoutPhotoId === meta.pid ? 'Eliminando...' : 'Eliminar foto del Muro'}
+                </span>
+              </button>
+            ) : meta.isOwnPost ? (
               <>
                 <button
                   type="button"
@@ -9642,21 +9754,22 @@ export default function MemberPortalPage({
         }, 0)
       : 0;
 
+    const memberAvatarUrl = String(member?.fotoUrl || member?.photo_url || '').trim();
+    const memberDisplayInitials = String(member?.nombre || member?.name || 'AT')
+      .trim()
+      .slice(0, 2)
+      .toUpperCase();
+
+    const openComposerWithPhotoPicker = () => {
+      setPostComposerError('');
+      setPostComposerOpen(true);
+      setTimeout(() => {
+        document.getElementById('bh-composer-photo-input')?.click();
+      }, 60);
+    };
+
     return (
       <section key={isMiMuro ? 'mi-muro' : 'muro-gym'} className="space-y-3.5 animate-bh-tab">
-        <input
-          id="bh-muro-photo-input"
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (file) handleDirectWorkoutPhotoSelect(file);
-          }}
-        />
-
         {/* Cabecera limpia que nunca se trunca con '...' */}
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2 shrink-0">
@@ -9666,28 +9779,53 @@ export default function MemberPortalPage({
             </h2>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setPostComposerError('');
-                setPostComposerOpen(true);
-              }}
-              className="bh-cta-skin bh-press inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="h-3 w-3 shrink-0 stroke-[2.75]" />
-              <span>Publicar</span>
-            </button>
-            <button
-              type="button"
-              disabled={isUploadingWorkoutPhoto}
-              onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
-              className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-2.5 py-1.5 text-[11px] font-bold text-zinc-100 bh-press cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <Camera className="h-3 w-3 shrink-0" />
-              <span>{isUploadingWorkoutPhoto ? 'Subiendo...' : 'Foto'}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setPostComposerError('');
+              setPostComposerOpen(true);
+            }}
+            style={{ backgroundColor: 'var(--bh-accent, #ef4444)' }}
+            className="bh-press inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[11px] font-bold text-white cursor-pointer whitespace-nowrap shadow-md"
+          >
+            <Plus className="h-3 w-3 shrink-0 stroke-[2.75]" />
+            <span>Publicar</span>
+          </button>
+        </div>
+
+        {/* Barra rápida estilo Facebook: [Avatar] ¿Qué estás pensando? [Galería] */}
+        <div className="bh-glass rounded-3xl px-3.5 py-2.5 flex items-center gap-2.5">
+          {memberAvatarUrl ? (
+            <SafeImage
+              src={memberAvatarUrl}
+              fallbackLabel={member?.nombre || 'Atleta'}
+              className="h-9 w-9 rounded-full ring-1 ring-white/20 object-cover shrink-0"
+            />
+          ) : (
+            <div className="h-9 w-9 rounded-full ring-1 ring-white/20 bg-zinc-900 flex items-center justify-center text-xs font-black text-white shrink-0">
+              {memberDisplayInitials}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setPostComposerError('');
+              setPostComposerOpen(true);
+            }}
+            className="flex-1 min-w-0 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] px-4 py-2 text-left text-xs sm:text-sm text-zinc-400 hover:text-zinc-200 transition cursor-pointer truncate"
+          >
+            ¿Qué estás pensando?
+          </button>
+
+          <button
+            type="button"
+            aria-label="Subir foto desde galería"
+            onClick={openComposerWithPhotoPicker}
+            className="h-9 w-9 rounded-full border border-white/10 bg-white/[0.05] hover:bg-white/[0.12] flex items-center justify-center text-emerald-400 hover:text-emerald-300 bh-press shrink-0 cursor-pointer"
+          >
+            <ImageIcon className="h-4 w-4" />
+          </button>
         </div>
 
         {/* Resumen discreto de actividad propia en Mi Muro */}
@@ -9698,12 +9836,6 @@ export default function MemberPortalPage({
               {allFeedPosts.length} {allFeedPosts.length === 1 ? 'publicación' : 'publicaciones'} ·{' '}
               <span className="text-rose-300">❤️ {ownReactionsTotal} reacciones</span>
             </span>
-          </div>
-        )}
-
-        {workoutPhotoStatusMsg && (
-          <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 text-center">
-            {workoutPhotoStatusMsg}
           </div>
         )}
 
@@ -9718,14 +9850,14 @@ export default function MemberPortalPage({
               className="pointer-events-none absolute -top-10 left-1/2 -translate-x-1/2 h-24 w-44 rounded-full bg-[rgba(var(--bh-accent-rgb),0.22)] blur-2xl bh-pulse-glow"
             />
             <div className="relative h-12 w-12 rounded-2xl border border-white/10 bg-white/[0.05] mx-auto flex items-center justify-center">
-              <Camera className="h-6 w-6 text-zinc-200" />
+              <ImageIcon className="h-6 w-6 text-zinc-200" />
             </div>
             <div className="relative space-y-1">
               <div className="text-sm font-black text-white">
                 {isMiMuro ? 'Aún no has publicado en el Muro' : 'Sé el primero en publicar en el Muro'}
               </div>
               <p className="text-xs text-zinc-400">
-                Comparte una frase, reflexión anónima o tu foto post-entreno en {effectiveGymName || 'tu gimnasio'}.
+                Comparte una frase, reflexión anónima o tu foto en {effectiveGymName || 'tu gimnasio'}.
               </p>
             </div>
             <div className="relative flex items-center justify-center gap-2 flex-wrap">
@@ -9735,19 +9867,19 @@ export default function MemberPortalPage({
                   setPostComposerError('');
                   setPostComposerOpen(true);
                 }}
-                className="bh-cta-skin bh-press relative inline-flex items-center justify-center gap-1.5 rounded-2xl px-4 py-3 text-xs font-black text-white cursor-pointer"
+                style={{ backgroundColor: 'var(--bh-accent, #ef4444)' }}
+                className="bh-press relative inline-flex items-center justify-center gap-1.5 rounded-2xl px-4 py-3 text-xs font-black text-white cursor-pointer shadow-md"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0 stroke-[2.75]" />
                 <span>Publicar</span>
               </button>
               <button
                 type="button"
-                disabled={isUploadingWorkoutPhoto}
-                onClick={() => document.getElementById('bh-muro-photo-input')?.click()}
-                className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-4 py-3 text-xs font-bold text-white bh-press cursor-pointer disabled:opacity-50"
+                onClick={openComposerWithPhotoPicker}
+                className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] px-4 py-3 text-xs font-bold text-white bh-press cursor-pointer"
               >
-                <Camera className="h-3.5 w-3.5 shrink-0" />
-                <span>{isUploadingWorkoutPhoto ? 'Subiendo foto...' : 'Subir foto'}</span>
+                <ImageIcon className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span>Subir foto</span>
               </button>
             </div>
           </div>
@@ -9827,7 +9959,8 @@ export default function MemberPortalPage({
                             type="button"
                             disabled={isSavingPostEdit}
                             onClick={handleSaveEditedPost}
-                            className="bh-cta-skin rounded-xl px-3.5 py-1.5 text-xs font-black text-white cursor-pointer disabled:opacity-50"
+                            style={{ backgroundColor: 'var(--bh-accent, #ef4444)' }}
+                            className="rounded-xl px-3.5 py-1.5 text-xs font-black text-white cursor-pointer disabled:opacity-50"
                           >
                             {isSavingPostEdit ? 'Guardando...' : 'Guardar'}
                           </button>
@@ -9846,10 +9979,25 @@ export default function MemberPortalPage({
                         }}
                         className="cursor-pointer focus:outline-none"
                       >
-                        {post.content && (
+                        {(meta.postTagLabel || meta.postWorkoutBadge) && (
+                          <div className="px-4 pb-2 flex flex-wrap items-center gap-1.5">
+                            {meta.postTagLabel && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200">
+                                <span>🏷️ {meta.postTagLabel}</span>
+                              </span>
+                            )}
+                            {meta.postWorkoutBadge && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                                <span>✓ {meta.postWorkoutBadge}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {meta.cleanPostContent && (
                           <div className="px-4 pb-3">
                             <p className="text-[13px] sm:text-sm text-zinc-100 leading-relaxed whitespace-pre-wrap break-words">
-                              {post.content}
+                              {meta.cleanPostContent}
                             </p>
                           </div>
                         )}
@@ -9860,7 +10008,7 @@ export default function MemberPortalPage({
                               src={post.photo_url}
                               alt="Publicación del Muro"
                               loading="lazy"
-                              className="w-full max-h-[380px] object-cover rounded-2xl border border-white/10 bg-black"
+                              className="w-full max-h-[380px] object-cover rounded-2xl border border-white/10 bg-zinc-900"
                             />
                           </div>
                         )}
@@ -9876,7 +10024,7 @@ export default function MemberPortalPage({
                 );
               }
 
-              // Tarjeta compacta para registro automático de sesión de entreno (workout_session)
+              // Tarjeta compacta para registro legacy de sesión de entreno (workout_session)
               const fireActors = Array.isArray(post.fireActors) ? post.fireActors : [];
               const reactedByMe = fireActors.includes(meta.viewerId);
               const fireTotal = Number(post.fireCount ?? fireActors.length) || 0;
@@ -9884,7 +10032,7 @@ export default function MemberPortalPage({
               return (
                 <article
                   key={`ws-${meta.pid}`}
-                  className="bh-glass rounded-3xl overflow-hidden"
+                  className="bh-glass rounded-3xl overflow-visible"
                 >
                   <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between gap-2.5">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -9909,11 +10057,14 @@ export default function MemberPortalPage({
                       </div>
                     </div>
 
-                    {meta.displayPostStreak > 0 && (
-                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-black text-zinc-100 bh-tabular">
-                        🔥 {meta.displayPostStreak}d
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {meta.displayPostStreak > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-black text-zinc-100 bh-tabular">
+                          🔥 {meta.displayPostStreak}d
+                        </span>
+                      )}
+                      {renderCommunityPostMenu(post, meta, `${resolvedMode}-ws-${meta.pid}`)}
+                    </div>
                   </div>
 
                   {post.photo_url ? (
@@ -9928,7 +10079,7 @@ export default function MemberPortalPage({
                         src={post.photo_url}
                         alt={`Entreno de ${meta.authorDisplayName}`}
                         loading="lazy"
-                        className="w-full max-h-[380px] object-cover rounded-2xl border border-white/10 bg-black"
+                        className="w-full max-h-[380px] object-cover rounded-2xl border border-white/10 bg-zinc-900"
                       />
                     </div>
                   ) : (
@@ -19218,36 +19369,51 @@ export default function MemberPortalPage({
                         >
                           Cancelar
                         </button>
-                        <button
-                          type="button"
-                          disabled={isSavingPostEdit}
-                          onClick={handleSaveEditedPost}
-                          className="bh-cta-skin rounded-xl px-4 py-1.5 text-xs font-black text-white cursor-pointer disabled:opacity-50"
-                        >
-                          {isSavingPostEdit ? 'Guardando...' : 'Guardar'}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        disabled={isSavingPostEdit}
+                        onClick={handleSaveEditedPost}
+                        style={{ backgroundColor: 'var(--bh-accent, #ef4444)' }}
+                        className="rounded-xl px-4 py-1.5 text-xs font-black text-white cursor-pointer disabled:opacity-50"
+                      >
+                        {isSavingPostEdit ? 'Guardando...' : 'Guardar'}
+                      </button>
                     </div>
-                  ) : (
-                    <>
-                      {detailPost.content && (
-                        <div className="px-4 py-3.5">
-                          <p className="text-sm text-zinc-100 leading-relaxed whitespace-pre-wrap break-words">
-                            {detailPost.content}
-                          </p>
-                        </div>
-                      )}
-                      {detailPost.photo_url && (
-                        <div className="px-4 pb-3.5">
-                          <img
-                            src={detailPost.photo_url}
-                            alt="Publicación del Muro"
-                            className="w-full max-h-[460px] object-cover rounded-2xl border border-white/10 bg-black"
-                          />
-                        </div>
-                      )}
-                    </>
-                  )}
+                  </div>
+                ) : (
+                  <>
+                    {(meta.postTagLabel || meta.postWorkoutBadge) && (
+                      <div className="px-4 pt-3 flex flex-wrap items-center gap-1.5">
+                        {meta.postTagLabel && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-bold text-zinc-200">
+                            <span>🏷️ {meta.postTagLabel}</span>
+                          </span>
+                        )}
+                        {meta.postWorkoutBadge && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                            <span>✓ {meta.postWorkoutBadge}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {meta.cleanPostContent && (
+                      <div className="px-4 py-3.5">
+                        <p className="text-sm text-zinc-100 leading-relaxed whitespace-pre-wrap break-words">
+                          {meta.cleanPostContent}
+                        </p>
+                      </div>
+                    )}
+                    {detailPost.photo_url && (
+                      <div className="px-4 pb-3.5">
+                        <img
+                          src={detailPost.photo_url}
+                          alt="Publicación del Muro"
+                          className="w-full max-h-[460px] object-cover rounded-2xl border border-white/10 bg-zinc-900"
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
 
                   {renderCommunityReactionRow(detailPost, meta, {
                     inDetail: true,
@@ -23126,167 +23292,285 @@ export default function MemberPortalPage({
         return typeof document !== 'undefined' ? createPortal(tplModalNode, document.body) : tplModalNode;
       })()}
 
-      {/* Modal Compositor Rápido del Muro Social (+ Publicar) */}
+      {/* Vista a Pantalla Completa: Compositor Unificado "Nueva publicación" (Estilo Facebook Oscuro) */}
       {postComposerOpen &&
         (() => {
-          const anonPreviewName = 'Socio Anónimo 🥷';
-          const trimmedLen = postComposerText.length;
+          const canAttachTodayWorkout = Boolean(isTodayWorkoutDoneGlobal || isTodayRoutineCompleted);
+          const canPublishPost = Boolean(
+            (postComposerText.trim().length > 0 || postComposerPhotoFile) && !isSubmittingCommunityPost
+          );
+          const authorDisplay = postComposerIsAnonymous
+            ? 'Socio Anónimo 🥷'
+            : String(member?.nombre || member?.name || 'Socio').trim();
+          const authorAvatar = postComposerIsAnonymous
+            ? ''
+            : String(member?.fotoUrl || member?.photo_url || '').trim();
+          const composerTagOptions = ['Entreno', 'PR / Logro', 'Pregunta', 'Motivación'];
+
           const composerModalNode = (
-            <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 animate-bh-pop">
-              <form
-                onSubmit={handleSubmitCommunityPost}
-                className="bh-glass rounded-[28px] w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-2xl"
+            <form
+              onSubmit={handleSubmitCommunityPost}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Nueva publicación"
+              className="fixed inset-0 z-[120] bg-[#09090b] flex flex-col animate-bh-pop"
+            >
+              <input
+                id="bh-composer-photo-input"
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) handleSelectComposerPhoto(file);
+                }}
+              />
+              <input
+                id="bh-composer-camera-input"
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) handleSelectComposerPhoto(file);
+                }}
+              />
+
+              {/* Header fijo arriba */}
+              <header
+                style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 12px)' }}
+                className="shrink-0 border-b border-white/10 bg-[#09090b] px-3 pb-3 flex items-center justify-between gap-2"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="bh-kicker text-[var(--bh-accent-bright)]">Muro del Día</div>
-                    <h3 className="text-base font-black text-white">Publicar en la comunidad</h3>
+                <button
+                  type="button"
+                  disabled={isSubmittingCommunityPost}
+                  onClick={closePostComposerModal}
+                  aria-label="Cerrar compositor"
+                  className="h-9 w-9 rounded-full hover:bg-white/[0.08] text-zinc-200 hover:text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+
+                <h3 className="text-sm font-black text-white tracking-tight truncate">
+                  Nueva publicación
+                </h3>
+
+                <button
+                  type="submit"
+                  disabled={!canPublishPost}
+                  style={canPublishPost ? { backgroundColor: 'var(--bh-accent, #ef4444)' } : undefined}
+                  className={`rounded-full px-4 py-1.5 text-xs font-black transition shrink-0 ${
+                    canPublishPost
+                      ? 'text-white cursor-pointer shadow-md hover:brightness-110 active:scale-95'
+                      : 'bg-white/10 text-zinc-500 cursor-not-allowed'
+                  }`}
+                >
+                  {isSubmittingCommunityPost ? 'Publicando...' : 'Publicar'}
+                </button>
+              </header>
+
+              {/* Cuerpo central amplio scrolleable */}
+              <div className="flex-1 overflow-y-auto px-4 py-3.5">
+                <div className="max-w-md mx-auto space-y-4">
+                  {/* Cabecera de autor + pills horizontales */}
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-3">
+                      {postComposerIsAnonymous ? (
+                        <div className="h-11 w-11 rounded-full bg-zinc-900 ring-1 ring-white/20 flex items-center justify-center text-xl shrink-0">
+                          🥷
+                        </div>
+                      ) : authorAvatar ? (
+                        <SafeImage
+                          src={authorAvatar}
+                          fallbackLabel={authorDisplay}
+                          className="h-11 w-11 rounded-full object-cover ring-1 ring-white/20 shrink-0"
+                        />
+                      ) : (
+                        <div className="h-11 w-11 rounded-full bg-zinc-900 ring-1 ring-white/20 flex items-center justify-center text-sm font-black text-white shrink-0">
+                          {authorDisplay.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-white truncate">
+                          {authorDisplay}
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          {effectiveGymName || tenantBrandName}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Pills horizontales scrolleables */}
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                      <button
+                        type="button"
+                        onClick={() => setPostComposerIsAnonymous((v) => !v)}
+                        className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                          postComposerIsAnonymous
+                            ? 'border-white/35 bg-white/15 text-white'
+                            : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        <span>{postComposerIsAnonymous ? '🥷 Anónimo' : '🌐 Público'}</span>
+                      </button>
+
+                      {canAttachTodayWorkout && (
+                        <button
+                          type="button"
+                          onClick={() => setPostComposerAttachWorkout((v) => !v)}
+                          className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                            postComposerAttachWorkout
+                              ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                              : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          <span>✓ Adjuntar entreno de hoy</span>
+                        </button>
+                      )}
+
+                      {(postComposerShowTags || postComposerTag) ? (
+                        composerTagOptions.map((tagName) => {
+                          const selected = postComposerTag === tagName;
+                          return (
+                            <button
+                              key={`tag-${tagName}`}
+                              type="button"
+                              onClick={() =>
+                                setPostComposerTag((prev) => (prev === tagName ? '' : tagName))
+                              }
+                              className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                                selected
+                                  ? 'border-[var(--bh-accent,#ef4444)] bg-[rgba(var(--bh-accent-rgb,220,38,38),0.18)] text-white'
+                                  : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
+                              }`}
+                            >
+                              <span>🏷️ {tagName}</span>
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setPostComposerShowTags(true)}
+                          className="shrink-0 inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-3 py-1 text-[11px] font-bold text-zinc-300 hover:text-white transition cursor-pointer"
+                        >
+                          <span>🏷️ Tipo / Estado</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={closePostComposerModal}
-                    className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.06] flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
-                    aria-label="Cerrar"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
 
-                <input
-                  id="bh-composer-photo-input"
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    if (file) handleSelectComposerPhoto(file);
-                  }}
-                />
-
-                <div className="space-y-1.5">
+                  {/* Textarea amplio sin bordes recargados */}
                   <textarea
-                    rows={4}
-                    maxLength={280}
+                    rows={5}
+                    maxLength={500}
+                    autoFocus
                     value={postComposerText}
                     onChange={(e) => {
                       setPostComposerText(e.target.value);
                       if (postComposerError) setPostComposerError('');
                     }}
-                    placeholder="Comparte una frase motivacional, cómo te fue hoy o un logro del entreno..."
-                    className="w-full rounded-2xl border border-white/12 bg-[#07070A] px-3.5 py-3 text-sm text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none resize-none"
+                    placeholder="¿Qué estás pensando?"
+                    className="w-full bg-transparent border-0 p-0 text-lg leading-relaxed text-white placeholder:text-zinc-500 focus:outline-none resize-none"
                   />
-                  <div className="flex items-center justify-between text-[11px] font-semibold">
-                    <span className="text-zinc-500">Muro positivo · sin insultos ni funas</span>
-                    <span
-                      className={`bh-tabular ${
-                        trimmedLen > 280 ? 'text-amber-300 font-bold' : 'text-zinc-400'
-                      }`}
-                    >
-                      {trimmedLen}/280
-                    </span>
-                  </div>
-                </div>
 
-                {postComposerPhotoPreview ? (
-                  <div className="relative rounded-2xl overflow-hidden border border-white/12 bg-black">
-                    <img
-                      src={postComposerPhotoPreview}
-                      alt="Vista previa"
-                      className="w-full max-h-52 object-cover"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPostComposerPhotoFile(null);
-                        setPostComposerPhotoPreview((prev) => {
-                          if (prev) {
-                            try {
-                              URL.revokeObjectURL(prev);
-                            } catch {
-                              // ignore
+                  {/* Vista previa real de la foto seleccionada */}
+                  {postComposerPhotoPreview && (
+                    <div className="relative rounded-2xl overflow-hidden border border-white/12 bg-zinc-900">
+                      <img
+                        src={postComposerPhotoPreview}
+                        alt="Vista previa de publicación"
+                        className="aspect-auto max-h-80 w-full object-cover rounded-2xl"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPostComposerPhotoFile(null);
+                          setPostComposerPhotoPreview((prev) => {
+                            if (prev) {
+                              try {
+                                URL.revokeObjectURL(prev);
+                              } catch {
+                                // ignore
+                              }
                             }
-                          }
-                          return '';
-                        });
-                      }}
-                      className="absolute top-2 right-2 h-8 w-8 rounded-full bg-black/75 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-                      aria-label="Quitar foto"
+                            return '';
+                          });
+                        }}
+                        aria-label="Quitar foto"
+                        className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full bg-black/80 border border-white/25 text-white flex items-center justify-center cursor-pointer hover:bg-black"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  {postComposerError && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2.5 text-xs font-bold text-amber-200"
                     >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                ) : (
+                      ⚠️ {postComposerError}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Bandeja inferior fija estilo Facebook */}
+              <div
+                style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 14px)' }}
+                className="shrink-0 border-t border-white/10 bg-[#09090b] px-4 pt-3"
+              >
+                <div className="max-w-md mx-auto grid grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => document.getElementById('bh-composer-photo-input')?.click()}
-                    className="w-full rounded-2xl border border-dashed border-white/15 bg-white/[0.03] hover:bg-white/[0.06] py-2.5 px-3 text-xs font-bold text-zinc-300 inline-flex items-center justify-center gap-2 bh-press cursor-pointer"
+                    className="rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] py-2.5 px-1.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold text-zinc-200 bh-press cursor-pointer"
                   >
-                    <Camera className="h-4 w-4 text-zinc-400" />
-                    <span>Adjuntar foto (opcional)</span>
+                    <span className="text-base leading-none">🖼️</span>
+                    <span>Galería</span>
                   </button>
-                )}
 
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <EyeOff className="h-4 w-4 text-zinc-300 shrink-0" />
-                      <span className="text-xs font-bold text-white">
-                        Publicar en modo Anónimo
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={postComposerIsAnonymous}
-                      onClick={() => setPostComposerIsAnonymous((v) => !v)}
-                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                        postComposerIsAnonymous ? 'bg-[var(--bh-accent)]' : 'bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                          postComposerIsAnonymous ? 'translate-x-4.5' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                  <div className="text-[11px] font-semibold text-zinc-400">
-                    {postComposerIsAnonymous
-                      ? `Publicado como: ${anonPreviewName}`
-                      : `Publicado como: ${member?.nombre || member?.name || 'Socio'}`}
-                  </div>
-                </div>
-
-                {postComposerError && (
-                  <div
-                    role="alert"
-                    className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2.5 text-xs font-bold text-amber-200"
-                  >
-                    ⚠️ {postComposerError}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-2.5 pt-1">
                   <button
                     type="button"
-                    disabled={isSubmittingCommunityPost}
-                    onClick={closePostComposerModal}
-                    className="rounded-2xl border border-white/15 bg-white/[0.05] py-3 text-xs font-bold text-zinc-300 hover:text-white bh-press cursor-pointer"
+                    onClick={() => document.getElementById('bh-composer-camera-input')?.click()}
+                    className="rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] py-2.5 px-1.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold text-zinc-200 bh-press cursor-pointer"
                   >
-                    Cancelar
+                    <span className="text-base leading-none">📸</span>
+                    <span>Cámara</span>
                   </button>
+
                   <button
-                    type="submit"
-                    disabled={isSubmittingCommunityPost}
-                    className="bh-cta-skin bh-press rounded-2xl py-3 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    type="button"
+                    onClick={() => setPostComposerShowTags((v) => !v)}
+                    className={`rounded-2xl border py-2.5 px-1.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold bh-press cursor-pointer ${
+                      postComposerShowTags || postComposerTag
+                        ? 'border-white/30 bg-white/12 text-white'
+                        : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200'
+                    }`}
                   >
-                    <Send className="h-3.5 w-3.5 shrink-0" />
-                    <span>{isSubmittingCommunityPost ? 'Publicando...' : 'Publicar'}</span>
+                    <span className="text-base leading-none">🏷️</span>
+                    <span>Estado</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPostComposerIsAnonymous((v) => !v)}
+                    className={`rounded-2xl border py-2.5 px-1.5 flex flex-col items-center justify-center gap-1 text-[11px] font-bold bh-press cursor-pointer ${
+                      postComposerIsAnonymous
+                        ? 'border-white/30 bg-white/12 text-white'
+                        : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200'
+                    }`}
+                  >
+                    <span className="text-base leading-none">🥷</span>
+                    <span>Anónimo</span>
                   </button>
                 </div>
-              </form>
-            </div>
+              </div>
+            </form>
           );
           return typeof document !== 'undefined'
             ? createPortal(composerModalNode, document.body)
