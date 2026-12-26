@@ -12,8 +12,129 @@ import process from 'node:process';
 import { parse } from '@babel/parser';
 
 const ROOT_DIR = process.cwd();
-const DEFAULT_SCAN_DIR = path.join(ROOT_DIR, 'src', 'components');
+const DEFAULT_SCAN_DIR = path.join(ROOT_DIR, 'src');
 const TARGET_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.ts', '.tsx']);
+const ALLOWED_GLOBALS = new Set([
+  'window',
+  'document',
+  'navigator',
+  'localStorage',
+  'sessionStorage',
+  'indexedDB',
+  'fetch',
+  'console',
+  'setTimeout',
+  'clearTimeout',
+  'setInterval',
+  'clearInterval',
+  'queueMicrotask',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'URL',
+  'URLSearchParams',
+  'Blob',
+  'File',
+  'FileReader',
+  'FormData',
+  'AudioContext',
+  'webkitAudioContext',
+  'Intl',
+  'Math',
+  'Date',
+  'JSON',
+  'Object',
+  'Array',
+  'String',
+  'Number',
+  'Boolean',
+  'Map',
+  'Set',
+  'WeakMap',
+  'WeakSet',
+  'Promise',
+  'Error',
+  'TypeError',
+  'RangeError',
+  'SyntaxError',
+  'RegExp',
+  'Symbol',
+  'BigInt',
+  'Uint8Array',
+  'Int8Array',
+  'Uint16Array',
+  'Int16Array',
+  'Uint32Array',
+  'Int32Array',
+  'Float32Array',
+  'Float64Array',
+  'ArrayBuffer',
+  'DataView',
+  'TextEncoder',
+  'TextDecoder',
+  'crypto',
+  'performance',
+  'location',
+  'history',
+  'screen',
+  'alert',
+  'confirm',
+  'prompt',
+  'atob',
+  'btoa',
+  'structuredClone',
+  'CustomEvent',
+  'Event',
+  'MessageChannel',
+  'IntersectionObserver',
+  'ResizeObserver',
+  'MutationObserver',
+  'Notification',
+  'AbortController',
+  'AbortSignal',
+  'PopStateEvent',
+  'EventSource',
+  'DecompressionStream',
+  'Headers',
+  'Request',
+  'Response',
+  'Image',
+  'Audio',
+  'HTMLCanvasElement',
+  'HTMLElement',
+  'Element',
+  'Node',
+  'FileList',
+  'CanvasRenderingContext2D',
+  'WebSocket',
+  'BroadcastChannel',
+  'Worker',
+  'ServiceWorker',
+  'caches',
+  'getComputedStyle',
+  'matchMedia',
+  'scrollTo',
+  'scrollBy',
+  'open',
+  'close',
+  'print',
+  'process',
+  'import',
+  'undefined',
+  'NaN',
+  'Infinity',
+  'isNaN',
+  'isFinite',
+  'parseInt',
+  'parseFloat',
+  'encodeURIComponent',
+  'decodeURIComponent',
+  'encodeURI',
+  'decodeURI',
+  'escape',
+  'unescape',
+  'globalThis',
+  'React',
+]);
 const SYNC_HOOK_FACTORIES = new Set(['useMemo', 'useState']);
 const HOOK_WITH_SYNC_ARGS = new Set([
   'useEffect',
@@ -178,9 +299,13 @@ function buildScopes(ast) {
         declare(blockScope, stmt.id, 'function');
       } else if (stmt.type === 'ClassDeclaration' && stmt.id) {
         declare(blockScope, stmt.id, 'class');
+      } else if (stmt.type === 'TSEnumDeclaration' && stmt.id) {
+        declare(blockScope, stmt.id, 'const');
       } else if (stmt.type === 'ImportDeclaration') {
-        for (const spec of stmt.specifiers || []) {
-          if (spec.local) declare(blockScope, spec.local, 'import');
+        if (stmt.importKind !== 'type') {
+          for (const spec of stmt.specifiers || []) {
+            if (spec.importKind !== 'type' && spec.local) declare(blockScope, spec.local, 'import');
+          }
         }
       } else if (stmt.type === 'ExportNamedDeclaration' && stmt.declaration) {
         scanStatementsForHoistedAndLexical([stmt.declaration], blockScope);
@@ -218,11 +343,21 @@ function buildScopes(ast) {
       node.type === 'ClassPrivateMethod'
     ) {
       const fnScope = createScope(node, currentScope);
-      if (node.type === 'FunctionExpression' && node.id) {
+      if (node.id && (node.type === 'FunctionExpression' || node.type === 'FunctionDeclaration')) {
         declare(fnScope, node.id, 'function');
       }
+      if (node.type !== 'ArrowFunctionExpression') {
+        fnScope.bindings.set('arguments', {
+          name: 'arguments',
+          kind: 'param',
+          declIdNode: node,
+          isTdzKind: false,
+          initialized: true,
+        });
+      }
       for (const p of node.params || []) {
-        for (const idNode of extractPatternNames(p)) {
+        const paramPattern = p.type === 'TSParameterProperty' ? p.parameter : p;
+        for (const idNode of extractPatternNames(paramPattern)) {
           declare(fnScope, idNode, 'param');
         }
       }
@@ -940,7 +1075,296 @@ function analyzeFile(filePath, code) {
   }
 
   walkNode(ast, null, 1);
-  return { tdzErrors: errors, hookErrors };
+  const undefErrors = analyzeNoUndef(ast, scopeByNode, filePath);
+  return { tdzErrors: errors, hookErrors, undefErrors };
+}
+
+/**
+ * Pass 4: AST undeclared-identifier validator (`no-undef`) across all scopes (sync + deferred).
+ */
+function analyzeNoUndef(ast, scopeByNode, filePath) {
+  const undefErrors = [];
+  const reported = new Set();
+
+  function recordUndef(idNode, nameOverride) {
+    const name = nameOverride || idNode?.name;
+    if (!name || ALLOWED_GLOBALS.has(name)) return;
+    const line = idNode?.loc?.start?.line ?? 0;
+    const col = (idNode?.loc?.start?.column ?? 0) + 1;
+    const key = `${line}:${col}:${name}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    undefErrors.push({ filePath, line, col, name });
+  }
+
+  function walkPatternDefaultsAndComputed(pattern, scope) {
+    if (!pattern) return;
+    switch (pattern.type) {
+      case 'AssignmentPattern':
+        walkPatternDefaultsAndComputed(pattern.left, scope);
+        walk(pattern.right, scope);
+        break;
+      case 'RestElement':
+        walkPatternDefaultsAndComputed(pattern.argument, scope);
+        break;
+      case 'TSParameterProperty':
+        walkPatternDefaultsAndComputed(pattern.parameter, scope);
+        break;
+      case 'ArrayPattern':
+        for (const el of pattern.elements || []) {
+          if (el) walkPatternDefaultsAndComputed(el, scope);
+        }
+        break;
+      case 'ObjectPattern':
+        for (const prop of pattern.properties || []) {
+          if (prop.type === 'RestElement') {
+            walkPatternDefaultsAndComputed(prop.argument, scope);
+          } else if (prop.type === 'ObjectProperty') {
+            if (prop.computed) walk(prop.key, scope);
+            walkPatternDefaultsAndComputed(prop.value, scope);
+          }
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  function walkAssignmentLeft(pattern, scope) {
+    if (!pattern) return;
+    switch (pattern.type) {
+      case 'Identifier':
+        walk(pattern, scope);
+        break;
+      case 'AssignmentPattern':
+        walkAssignmentLeft(pattern.left, scope);
+        walk(pattern.right, scope);
+        break;
+      case 'RestElement':
+        walkAssignmentLeft(pattern.argument, scope);
+        break;
+      case 'ArrayPattern':
+        for (const el of pattern.elements || []) {
+          if (el) walkAssignmentLeft(el, scope);
+        }
+        break;
+      case 'ObjectPattern':
+        for (const prop of pattern.properties || []) {
+          if (prop.type === 'RestElement') {
+            walkAssignmentLeft(prop.argument, scope);
+          } else if (prop.type === 'ObjectProperty') {
+            if (prop.computed) walk(prop.key, scope);
+            walkAssignmentLeft(prop.value, scope);
+          }
+        }
+        break;
+      default:
+        walk(pattern, scope);
+        break;
+    }
+  }
+
+  function walk(node, scope) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, scope);
+      return;
+    }
+    if (!node.type) return;
+
+    const t = node.type;
+    if (
+      t.startsWith('TS') &&
+      t !== 'TSAsExpression' &&
+      t !== 'TSTypeAssertion' &&
+      t !== 'TSNonNullExpression' &&
+      t !== 'TSSatisfiesExpression'
+    ) {
+      return;
+    }
+
+    switch (t) {
+      case 'Program': {
+        const rootScope = scopeByNode.get(node) || scope;
+        for (const stmt of node.body || []) walk(stmt, rootScope);
+        break;
+      }
+      case 'BlockStatement': {
+        const blockScope = scopeByNode.get(node) || scope;
+        for (const stmt of node.body || []) walk(stmt, blockScope);
+        break;
+      }
+      case 'CatchClause': {
+        const catchScope = scopeByNode.get(node) || scope;
+        if (node.param) walkPatternDefaultsAndComputed(node.param, catchScope);
+        if (node.body) walk(node.body, catchScope);
+        break;
+      }
+      case 'ForStatement':
+      case 'ForInStatement':
+      case 'ForOfStatement': {
+        const loopScope = scopeByNode.get(node) || scope;
+        if (t === 'ForStatement') {
+          if (node.init) walk(node.init, loopScope);
+          if (node.test) walk(node.test, loopScope);
+          if (node.update) walk(node.update, loopScope);
+        } else {
+          if (node.right) walk(node.right, loopScope);
+          if (node.left?.type === 'VariableDeclaration') {
+            walk(node.left, loopScope);
+          } else if (node.left) {
+            walkAssignmentLeft(node.left, loopScope);
+          }
+        }
+        if (node.body) walk(node.body, loopScope);
+        break;
+      }
+      case 'SwitchStatement': {
+        walk(node.discriminant, scope);
+        const switchScope = scopeByNode.get(node) || scope;
+        for (const c of node.cases || []) {
+          if (c.test) walk(c.test, switchScope);
+          for (const st of c.consequent || []) walk(st, switchScope);
+        }
+        break;
+      }
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+      case 'ObjectMethod':
+      case 'ClassMethod':
+      case 'ClassPrivateMethod': {
+        if ((t === 'ObjectMethod' || t === 'ClassMethod') && node.computed && node.key) {
+          walk(node.key, scope);
+        }
+        const fnScope = scopeByNode.get(node) || scope;
+        for (const p of node.params || []) {
+          walkPatternDefaultsAndComputed(p, fnScope);
+        }
+        if (node.body) walk(node.body, fnScope);
+        break;
+      }
+      case 'ClassDeclaration':
+      case 'ClassExpression': {
+        if (node.superClass) walk(node.superClass, scope);
+        if (node.body) walk(node.body, scope);
+        break;
+      }
+      case 'ClassProperty':
+      case 'ClassPrivateProperty':
+      case 'PropertyDefinition': {
+        if (node.computed && node.key) walk(node.key, scope);
+        if (node.value) walk(node.value, scope);
+        break;
+      }
+      case 'VariableDeclaration': {
+        for (const decl of node.declarations || []) {
+          walkPatternDefaultsAndComputed(decl.id, scope);
+          if (decl.init) walk(decl.init, scope);
+        }
+        break;
+      }
+      case 'AssignmentExpression': {
+        walkAssignmentLeft(node.left, scope);
+        walk(node.right, scope);
+        break;
+      }
+      case 'UnaryExpression': {
+        if (node.operator === 'typeof' && node.argument?.type === 'Identifier') {
+          break;
+        }
+        walk(node.argument, scope);
+        break;
+      }
+      case 'MemberExpression':
+      case 'OptionalMemberExpression': {
+        walk(node.object, scope);
+        if (node.computed) walk(node.property, scope);
+        break;
+      }
+      case 'ObjectProperty': {
+        if (node.computed) walk(node.key, scope);
+        walk(node.value, scope);
+        break;
+      }
+      case 'ImportDeclaration':
+      case 'ExportAllDeclaration':
+      case 'MetaProperty':
+      case 'BreakStatement':
+      case 'ContinueStatement':
+      case 'JSXClosingElement':
+      case 'JSXText':
+      case 'Literal':
+      case 'NumericLiteral':
+      case 'StringLiteral':
+      case 'BooleanLiteral':
+      case 'NullLiteral':
+      case 'RegExpLiteral':
+      case 'BigIntLiteral':
+        break;
+      case 'ExportNamedDeclaration': {
+        if (node.declaration) {
+          walk(node.declaration, scope);
+        } else if (!node.source && Array.isArray(node.specifiers)) {
+          for (const spec of node.specifiers) {
+            if (spec.local?.type === 'Identifier') walk(spec.local, scope);
+          }
+        }
+        break;
+      }
+      case 'ExportDefaultDeclaration': {
+        if (node.declaration) walk(node.declaration, scope);
+        break;
+      }
+      case 'LabeledStatement': {
+        if (node.body) walk(node.body, scope);
+        break;
+      }
+      case 'JSXOpeningElement': {
+        if (node.name?.type === 'JSXIdentifier') {
+          const jsxName = node.name.name;
+          if (/^[A-Z]/.test(jsxName) && !resolveBinding(scope, jsxName)) {
+            recordUndef(node.name, jsxName);
+          }
+        } else if (node.name?.type === 'JSXMemberExpression') {
+          let root = node.name;
+          while (root && root.type === 'JSXMemberExpression') root = root.object;
+          if (root?.type === 'JSXIdentifier' && !resolveBinding(scope, root.name)) {
+            recordUndef(root, root.name);
+          }
+        }
+        for (const attr of node.attributes || []) walk(attr, scope);
+        break;
+      }
+      case 'JSXAttribute': {
+        if (node.value) walk(node.value, scope);
+        break;
+      }
+      case 'TSAsExpression':
+      case 'TSTypeAssertion':
+      case 'TSNonNullExpression':
+      case 'TSSatisfiesExpression': {
+        walk(node.expression, scope);
+        break;
+      }
+      case 'Identifier': {
+        if (!resolveBinding(scope, node.name)) {
+          recordUndef(node);
+        }
+        break;
+      }
+      default: {
+        for (const k of Object.keys(node)) {
+          if (k === 'loc' || k === 'start' || k === 'end' || k === 'type') continue;
+          walk(node[k], scope);
+        }
+        break;
+      }
+    }
+  }
+
+  walk(ast, null);
+  return undefErrors;
 }
 
 const cliArgs = process.argv.slice(2);
@@ -950,9 +1374,10 @@ for (const r of scanRoots) collectFiles(r, files);
 
 let totalTdzErrors = 0;
 let totalHookErrors = 0;
+let totalUndefErrors = 0;
 for (const f of files) {
   const code = fs.readFileSync(f, 'utf8');
-  let result = { tdzErrors: [], hookErrors: [] };
+  let result = { tdzErrors: [], hookErrors: [], undefErrors: [] };
   try {
     result = analyzeFile(f, code);
   } catch (err) {
@@ -972,13 +1397,21 @@ for (const f of files) {
       `[HOOKS ERROR #310] ${rel}:${err.line}:${err.col} — Hook '${err.hookName}' ${err.reason}.`
     );
   }
+  for (const err of result.undefErrors) {
+    totalUndefErrors += 1;
+    console.error(
+      `[UNDEF ERROR (no-undef)] ${rel}:${err.line}:${err.col} — Identificador no declarado '${err.name}'.`
+    );
+  }
 }
 
-if (totalTdzErrors > 0 || totalHookErrors > 0) {
+if (totalTdzErrors > 0 || totalHookErrors > 0 || totalUndefErrors > 0) {
   console.error(
-    `\n[check-tdz] Falló: ${totalTdzErrors} error(es) TDZ y ${totalHookErrors} error(es) de Rules of Hooks detectado(s).`
+    `\n[check-tdz] Falló: ${totalTdzErrors} error(es) TDZ, ${totalHookErrors} error(es) de Rules of Hooks y ${totalUndefErrors} error(es) no-undef detectado(s).`
   );
   process.exit(1);
 }
 
-console.log(`[check-tdz] OK: ${files.length} archivo(s) analizados con 0 errores TDZ y 0 errores de Hooks.`);
+console.log(
+  `[check-tdz] OK: ${files.length} archivo(s) analizados con 0 errores TDZ, 0 errores de Hooks y 0 errores no-undef.`
+);

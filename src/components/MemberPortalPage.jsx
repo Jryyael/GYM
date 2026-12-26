@@ -19928,7 +19928,9 @@ export default function MemberPortalPage({
         }}
         mode="day"
         headerEyebrow="Modo Vista · Solo Lectura"
-        headerTitle={`${activeDayPlan?.dayLabel || 'Día'} · ${activeDayPlan?.focusLabel || heroTitle}`}
+        headerTitle={`${activeDayPlan?.dayLabel || 'Día'} · ${
+          activeDayPlan?.focusLabel || activeDayPlan?.dayLabel || 'Entrenamiento'
+        }`}
         exercises={Array.isArray(activeExercises) ? activeExercises : []}
         initialIndex={readOnlyDayIdx}
         onIndexChange={setReadOnlyDayIdx}
@@ -19951,7 +19953,7 @@ export default function MemberPortalPage({
         const previewEx = readOnlyPreviewEx?.exercise || null;
         const previewIdx = Number(readOnlyPreviewEx?.idx || 0);
         const previewGroupKey = String(previewEx?.supersetGroup || '').trim().toUpperCase();
-        const previewListSource = Array.isArray(visiblePreviewExercises) ? visiblePreviewExercises : [];
+        const previewListSource = Array.isArray(activeExercises) ? activeExercises : [];
         const groupPeers =
           previewEx && previewGroupKey
             ? previewListSource.filter(

@@ -1131,7 +1131,7 @@ export default function CoachPortalPage({
         member_id: posSelectedMember.id,
         member_name: posSelectedMember.nombre || posSelectedMember.name || 'Socio',
         collected_by_name: coachSession?.name || coachSession?.nombre || 'Staff',
-        collected_by_role: roleType === 'receptionist' ? 'receptionist' : 'coach',
+        collected_by_role: staffRoleType === 'receptionist' ? 'receptionist' : 'coach',
       });
       if (!txRes.ok) {
         setPosNotice(`Membresía actualizada pero error registrando cobro: ${txRes.message}`);
@@ -1180,7 +1180,7 @@ export default function CoachPortalPage({
         member_id: posSelectedMember?.id || null,
         member_name: posSelectedMember?.nombre || posSelectedMember?.name || null,
         collected_by_name: coachSession?.name || coachSession?.nombre || 'Staff',
-        collected_by_role: roleType === 'receptionist' ? 'receptionist' : 'coach',
+        collected_by_role: staffRoleType === 'receptionist' ? 'receptionist' : 'coach',
         items: posCart,
       });
       if (!txRes.ok) {

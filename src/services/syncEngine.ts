@@ -1223,10 +1223,10 @@ export async function updateMemberPhoneInCloud({
     gym_id: effectiveGymId,
     phone: cleanPhone,
     telefono: cleanPhone,
-    raw_phone: digits,
+    raw_phone: cleanPhone,
     pin: cleanPin,
     pinPortal: cleanPin,
-    raw_pin: rawPin,
+    raw_pin: cleanPin,
     updated_at: nowIso,
   };
 
