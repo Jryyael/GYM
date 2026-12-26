@@ -14,10 +14,10 @@ function resolveTierVisualSpec(tierId = 'unranked') {
       family: 'diamond',
       marks: 3,
       c1: '#F5D0FE',
-      c2: '#A855F7',
+      c2: '#C084FC',
       c3: '#38BDF8',
-      stroke: '#F3E8FF',
-      glow: 'rgba(192, 132, 252, 0.55)',
+      stroke: '#E9D5FF',
+      glow: 'rgba(192, 132, 252, 0.38)',
     };
   }
   if (id.startsWith('platinum')) {
@@ -25,10 +25,10 @@ function resolveTierVisualSpec(tierId = 'unranked') {
       family: 'platinum',
       marks: 2,
       c1: '#E0F2FE',
-      c2: '#38BDF8',
-      c3: '#0369A1',
+      c2: '#7DD3FC',
+      c3: '#0284C7',
       stroke: '#BAE6FD',
-      glow: 'rgba(56, 189, 248, 0.5)',
+      glow: 'rgba(56, 189, 248, 0.34)',
     };
   }
   if (id.startsWith('gold')) {
@@ -38,9 +38,9 @@ function resolveTierVisualSpec(tierId = 'unranked') {
       marks,
       c1: '#FEF08A',
       c2: '#F59E0B',
-      c3: '#92400E',
+      c3: '#B45309',
       stroke: '#FDE68A',
-      glow: 'rgba(250, 204, 21, 0.48)',
+      glow: 'rgba(250, 204, 21, 0.32)',
     };
   }
   if (id.startsWith('silver')) {
@@ -49,10 +49,10 @@ function resolveTierVisualSpec(tierId = 'unranked') {
       family: 'silver',
       marks,
       c1: '#F8FAFC',
-      c2: '#94A3B8',
-      c3: '#475569',
+      c2: '#CBD5E1',
+      c3: '#64748B',
       stroke: '#E2E8F0',
-      glow: 'rgba(203, 213, 225, 0.4)',
+      glow: 'rgba(203, 213, 225, 0.28)',
     };
   }
   if (id.startsWith('bronze')) {
@@ -62,24 +62,24 @@ function resolveTierVisualSpec(tierId = 'unranked') {
       marks,
       c1: '#FED7AA',
       c2: '#EA580C',
-      c3: '#7C2D12',
+      c3: '#9A3412',
       stroke: '#FDBA74',
-      glow: 'rgba(249, 115, 22, 0.45)',
+      glow: 'rgba(249, 115, 22, 0.30)',
     };
   }
   return {
     family: 'unranked',
     marks: 0,
-    c1: '#52525B',
-    c2: '#27272A',
-    c3: '#18181B',
+    c1: '#A1A1AA',
+    c2: '#52525B',
+    c3: '#27272A',
     stroke: '#71717A',
-    glow: 'rgba(113, 113, 122, 0.25)',
+    glow: 'rgba(113, 113, 122, 0.20)',
   };
 }
 
 /**
- * Emblema metálico vectorial SVG exclusivo por liga de fuerza.
+ * Emblema espacial minimalista SVG exclusivo por liga de fuerza (Apple Spatial UI / Whoop).
  */
 export default function RankEmblemSVG({
   tierId = 'unranked',
@@ -90,8 +90,9 @@ export default function RankEmblemSVG({
   const uid = useId().replace(/:/g, '');
   const spec = resolveTierVisualSpec(tierId);
   const sizeCls = SIZE_CLASSES[size] || SIZE_CLASSES.md;
-  const gradMain = `bh-rank-main-${uid}`;
-  const gradDark = `bh-rank-dark-${uid}`;
+  const gradStroke = `bh-rank-stroke-${uid}`;
+  const gradGlass = `bh-rank-glass-${uid}`;
+  const gradCore = `bh-rank-core-${uid}`;
 
   return (
     <div
@@ -100,7 +101,7 @@ export default function RankEmblemSVG({
     >
       {animated && (
         <span
-          className="pointer-events-none absolute -inset-1.5 rounded-full blur-md bh-pulse-glow-soft"
+          className="pointer-events-none absolute -inset-1 rounded-full blur-md bh-pulse-glow-soft"
           style={{ backgroundColor: spec.glow }}
         />
       )}
@@ -108,60 +109,73 @@ export default function RankEmblemSVG({
       <svg
         viewBox="0 0 64 64"
         className="relative z-10 w-full h-full overflow-visible"
-        style={animated ? { filter: `drop-shadow(0 0 10px ${spec.glow})` } : undefined}
+        style={animated ? { filter: `drop-shadow(0 0 8px ${spec.glow})` } : undefined}
       >
         <defs>
-          <linearGradient id={gradMain} x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id={gradStroke} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor={spec.c1} />
-            <stop offset="52%" stopColor={spec.c2} />
+            <stop offset="55%" stopColor={spec.c2} />
             <stop offset="100%" stopColor={spec.c3} />
           </linearGradient>
-          <linearGradient id={gradDark} x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#1E2028" />
-            <stop offset="100%" stopColor="#090A0E" />
+          <linearGradient id={gradGlass} x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="rgba(255,255,255,0.08)" />
+            <stop offset="100%" stopColor="rgba(10,11,16,0.90)" />
           </linearGradient>
+          <radialGradient id={gradCore} cx="50%" cy="35%" r="65%">
+            <stop offset="0%" stopColor={spec.c1} stopOpacity="0.22" />
+            <stop offset="100%" stopColor={spec.c3} stopOpacity="0.02" />
+          </radialGradient>
         </defs>
 
         {spec.family === 'unranked' && (
           <g>
             <polygon
-              points="32,7 53,18 53,42 32,57 11,42 11,18"
-              fill={`url(#${gradDark})`}
-              stroke={spec.stroke}
-              strokeWidth="2.2"
+              points="32,8 49,15 56,32 49,49 32,56 15,49 8,32 15,15"
+              fill={`url(#${gradGlass})`}
+              stroke={`url(#${gradStroke})`}
+              strokeWidth="1.35"
               strokeLinejoin="round"
             />
-            <polygon
-              points="32,14 46,22 46,39 32,49 18,39 18,22"
-              fill={`url(#${gradMain})`}
-              opacity="0.35"
+            <circle
+              cx="32"
+              cy="32"
+              r="14"
+              fill="none"
+              stroke={spec.stroke}
+              strokeWidth="1.1"
+              strokeOpacity="0.45"
             />
-            <circle cx="32" cy="31" r="4.5" fill={spec.stroke} opacity="0.7" />
+            <circle cx="32" cy="32" r="3" fill={spec.c1} opacity="0.7" />
           </g>
         )}
 
         {spec.family === 'bronze' && (
           <g>
-            <path
-              d="M32 6L52 14V31C52 44 43 53 32 58C21 53 12 44 12 31V14L32 6Z"
-              fill={`url(#${gradMain})`}
-              stroke={spec.stroke}
-              strokeWidth="2"
+            <polygon
+              points="32,7 53,19 53,45 32,57 11,45 11,19"
+              fill={`url(#${gradGlass})`}
+              stroke={`url(#${gradStroke})`}
+              strokeWidth="1.4"
               strokeLinejoin="round"
             />
-            <path
-              d="M32 12L46 18V31C46 40 40 47 32 51C24 47 18 40 18 31V18L32 12Z"
-              fill={`url(#${gradDark})`}
+            <polygon
+              points="32,12 48,21 48,43 32,52 16,43 16,21"
+              fill={`url(#${gradCore})`}
+              stroke={spec.stroke}
+              strokeWidth="0.8"
+              strokeOpacity="0.35"
+              strokeLinejoin="round"
             />
             {[0, 1, 2].slice(0, spec.marks).map((i) => {
-              const y = 26 + i * 7;
+              const offset = (i - (spec.marks - 1) / 2) * 6.5;
+              const y = 30 + offset;
               return (
                 <path
                   key={i}
-                  d={`M23 ${y}L32 ${y + 5}L41 ${y}`}
+                  d={`M22 ${y - 2.5}L32 ${y + 3}L42 ${y - 2.5}`}
                   fill="none"
-                  stroke={spec.c1}
-                  strokeWidth="2.8"
+                  stroke={`url(#${gradStroke})`}
+                  strokeWidth="1.65"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -172,60 +186,81 @@ export default function RankEmblemSVG({
 
         {spec.family === 'silver' && (
           <g>
-            {/* Alas laterales estilizadas */}
             <path
-              d="M7 20L17 24V37L9 33L7 20ZM57 20L47 24V37L55 33L57 20Z"
-              fill={`url(#${gradMain})`}
-              opacity="0.85"
-            />
-            <path
-              d="M32 6L50 14V31C50 43 42 52 32 58C22 52 14 43 14 31V14L32 6Z"
-              fill={`url(#${gradMain})`}
-              stroke={spec.stroke}
-              strokeWidth="2"
+              d="M32 7L53 16V33C53 45 43.5 53 32 57C20.5 53 11 45 11 33V16L32 7Z"
+              fill={`url(#${gradGlass})`}
+              stroke={`url(#${gradStroke})`}
+              strokeWidth="1.4"
               strokeLinejoin="round"
             />
             <path
-              d="M32 12L44 18V31C44 40 39 46 32 50C25 46 20 40 20 31V18L32 12Z"
-              fill={`url(#${gradDark})`}
+              d="M32 12L48 19V33C48 42.5 40.5 48.5 32 52C23.5 48.5 16 42.5 16 33V19L32 12Z"
+              fill={`url(#${gradCore})`}
+              stroke={spec.stroke}
+              strokeWidth="0.9"
+              strokeOpacity="0.4"
+              strokeLinejoin="round"
             />
-            <g fill={spec.c1}>
-              {Array.from({ length: spec.marks }).map((_, idx) => {
-                const offset = (idx - (spec.marks - 1) / 2) * 8.5;
-                return <polygon key={idx} points={`${32 + offset},24 ${35 + offset},31 ${32 + offset},38 ${29 + offset},31`} />;
-              })}
-            </g>
+            <path
+              d="M19 25L32 19L45 25"
+              fill="none"
+              stroke={spec.c1}
+              strokeWidth="1.2"
+              strokeLinecap="round"
+              strokeOpacity="0.8"
+            />
+            {Array.from({ length: spec.marks }).map((_, idx) => {
+              const x = 32 + (idx - (spec.marks - 1) / 2) * 8;
+              return (
+                <line
+                  key={idx}
+                  x1={x}
+                  y1="27"
+                  x2={x}
+                  y2="41"
+                  stroke={`url(#${gradStroke})`}
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                />
+              );
+            })}
           </g>
         )}
 
         {spec.family === 'gold' && (
           <g>
-            {/* Corona superior */}
-            <path
-              d="M21 15L24 7L32 12L40 7L43 15H21Z"
-              fill={`url(#${gradMain})`}
-              stroke="#FEF9C3"
-              strokeWidth="1.2"
-              strokeLinejoin="round"
+            <circle
+              cx="32"
+              cy="33"
+              r="22"
+              fill={`url(#${gradGlass})`}
+              stroke={`url(#${gradStroke})`}
+              strokeWidth="1.35"
             />
-            <path
-              d="M32 13L52 20V34C52 45 43 53 32 58C21 53 12 45 12 34V20L32 13Z"
-              fill={`url(#${gradMain})`}
-              stroke="#FEF08A"
-              strokeWidth="2"
-              strokeLinejoin="round"
+            <circle
+              cx="32"
+              cy="33"
+              r="18"
+              fill={`url(#${gradCore})`}
+              stroke={spec.c1}
+              strokeWidth="0.75"
+              strokeOpacity="0.35"
             />
+            {/* Corona geométrica minimalista */}
             <path
-              d="M32 18L46 23V34C46 42 40 48 32 52C24 48 18 42 18 34V23L32 18Z"
-              fill={`url(#${gradDark})`}
+              d="M20 28L23.5 17L32 23.5L40.5 17L44 28Z"
+              fill={`url(#${gradCore})`}
+              stroke={`url(#${gradStroke})`}
+              strokeWidth="1.35"
+              strokeLinejoin="round"
             />
             {Array.from({ length: spec.marks }).map((_, idx) => {
-              const offset = (idx - (spec.marks - 1) / 2) * 9;
+              const offset = (idx - (spec.marks - 1) / 2) * 8.5;
               return (
                 <polygon
                   key={idx}
-                  points={`${32 + offset},27 ${35.5 + offset},34 ${32 + offset},41 ${28.5 + offset},34`}
-                  fill="#FEF08A"
+                  points={`${32 + offset},32 ${35 + offset},37 ${32 + offset},42 ${29 + offset},37`}
+                  fill={`url(#${gradStroke})`}
                 />
               );
             })}
@@ -235,21 +270,33 @@ export default function RankEmblemSVG({
         {spec.family === 'platinum' && (
           <g>
             <polygon
-              points="32,5 56,22 48,53 16,53 8,22"
-              fill={`url(#${gradMain})`}
-              stroke={spec.stroke}
-              strokeWidth="2"
+              points="32,6 54,19 50,48 32,58 14,48 10,19"
+              fill={`url(#${gradGlass})`}
+              stroke={`url(#${gradStroke})`}
+              strokeWidth="1.4"
+              strokeLinejoin="round"
+            />
+            {/* Prisma hueco facetado */}
+            <polygon
+              points="32,14 44,30 32,49 20,30"
+              fill={`url(#${gradCore})`}
+              stroke={spec.c1}
+              strokeWidth="1.35"
               strokeLinejoin="round"
             />
             <polygon
-              points="32,12 48,25 42,47 22,47 16,25"
-              fill={`url(#${gradDark})`}
+              points="32,20 38,30 32,42 26,30"
+              fill="none"
+              stroke={spec.stroke}
+              strokeWidth="1"
+              strokeOpacity="0.75"
+              strokeLinejoin="round"
             />
-            <polygon
-              points="32,17 41,29 32,43 23,29"
-              fill={`url(#${gradMain})`}
-              stroke="#E0F2FE"
-              strokeWidth="1.2"
+            <path
+              d="M20 30H44"
+              stroke={spec.c1}
+              strokeWidth="0.9"
+              strokeOpacity="0.55"
             />
           </g>
         )}
@@ -257,24 +304,34 @@ export default function RankEmblemSVG({
         {spec.family === 'diamond' && (
           <g>
             <polygon
-              points="32,4 56,24 32,60 8,24"
-              fill={`url(#${gradMain})`}
-              stroke="#FAF5FF"
-              strokeWidth="2"
+              points="32,5 55,25 32,59 9,25"
+              fill={`url(#${gradGlass})`}
+              stroke={`url(#${gradStroke})`}
+              strokeWidth="1.4"
               strokeLinejoin="round"
             />
             <polygon
-              points="32,11 46,25 32,50 18,25"
-              fill={`url(#${gradDark})`}
-              opacity="0.82"
+              points="32,11 47,26 32,51 17,26"
+              fill={`url(#${gradCore})`}
+              stroke={spec.c1}
+              strokeWidth="1"
+              strokeOpacity="0.65"
+              strokeLinejoin="round"
             />
             <polygon
-              points="32,15 41,26 32,43 23,26"
-              fill={`url(#${gradMain})`}
+              points="32,17 40,26 32,42 24,26"
+              fill="none"
+              stroke="#FFFFFF"
+              strokeWidth="1.15"
+              strokeOpacity="0.85"
+              strokeLinejoin="round"
             />
-            <path d="M18 25H46M32 11V50" stroke="#F5D0FE" strokeWidth="1.2" opacity="0.7" />
-            <circle cx="48" cy="14" r="2.2" fill="#FFFFFF" />
-            <circle cx="15" cy="16" r="1.5" fill="#E0F2FE" />
+            <path
+              d="M17 26H47M32 11V51"
+              stroke={spec.c1}
+              strokeWidth="0.85"
+              strokeOpacity="0.5"
+            />
           </g>
         )}
       </svg>

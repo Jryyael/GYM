@@ -190,6 +190,7 @@ import MuscleRankMapSVG from './MuscleRankMapSVG';
 import RankEmblemSVG from './RankEmblemSVG';
 import RankLadderModal from './RankLadderModal';
 import ExerciseViewerModal from './ExerciseViewerModal';
+import AdaptivePromoImage from './AdaptivePromoImage';
 import ProGymTimerModal from './ProGymTimerModal';
 import SimpleRoutineBuilderModal from './SimpleRoutineBuilderModal';
 import { EXERCISE_RANK_TIERS, computeExerciseRank } from '../utils/exerciseRanks';
@@ -2521,6 +2522,7 @@ export default function MemberPortalPage({
   const [coachTipsModalOpen, setCoachTipsModalOpen] = useState(false);
   const [selectedNoticeModal, setSelectedNoticeModal] = useState(null);
   const [selectedNoticePhotoIdx, setSelectedNoticePhotoIdx] = useState(0);
+  const [fullscreenPromoImage, setFullscreenPromoImage] = useState(null);
   const noticeSwipeStartXRef = useRef(null);
   const [selectedTechniqueExercise, setSelectedTechniqueExercise] = useState(null);
   const [techniquePrepCountdown, setTechniquePrepCountdown] = useState(null);
@@ -8482,6 +8484,128 @@ export default function MemberPortalPage({
         (member?.lastWorkoutCompletedAt &&
           getMexicoDateString(member.lastWorkoutCompletedAt) === todayISO))
   );
+
+  const weeklySmartBars = useMemo(() => {
+    const letters = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+    const baseNoon = new Date(`${todayISO}T18:00:00.000Z`);
+    const jsDay = Number.isFinite(baseNoon.getTime()) ? baseNoon.getUTCDay() : 1;
+    const mondayOffset = jsDay === 0 ? -6 : 1 - jsDay;
+
+    const checkedSet = new Set(attendanceStats?.checkedInDates || []);
+    const closedSet = new Set(attendanceStats?.closedDates || []);
+    const restSet = new Set(Array.isArray(member?.diasDescanso) ? member.diasDescanso : []);
+    const completedDaysMap =
+      member?.routine?.completedDays && typeof member.routine.completedDays === 'object'
+        ? member.routine.completedDays
+        : {};
+
+    const sessionByDate = new Map();
+    (Array.isArray(memberRecentWorkoutSessions) ? memberRecentWorkoutSessions : []).forEach((s) => {
+      if (!s) return;
+      const iso = getMexicoDateString(s.completed_at || s.created_at);
+      if (!iso) return;
+      const exCount = Array.isArray(s.exercises_completed)
+        ? s.exercises_completed.length
+        : Number(s.exercises_completed) || 0;
+      const prev = sessionByDate.get(iso) || 0;
+      if (exCount >= prev) sessionByDate.set(iso, exCount);
+    });
+
+    const volumeByDate = new Map();
+    (Array.isArray(strengthHistoryRows) ? strengthHistoryRows : []).forEach((row) => {
+      if (!row) return;
+      const rawDate = row.logged_date || row.created_at;
+      const iso = /^\d{4}-\d{2}-\d{2}$/.test(String(rawDate || '').trim())
+        ? String(rawDate).trim()
+        : getMexicoDateString(rawDate);
+      if (!iso) return;
+      const sets = Math.max(1, Number(row.sets_done) || 1);
+      const weight = Math.max(0, Number(row.weight_kg ?? row.weight ?? 0) || 0);
+      const reps = Math.max(1, Number(row.reps) || 1);
+      const rowVol = weight > 0 ? sets * weight * reps : sets;
+      volumeByDate.set(iso, (volumeByDate.get(iso) || 0) + rowVol);
+    });
+
+    const weekItems = letters.map((letter, idx) => {
+      const d = new Date(baseNoon.getTime() + (mondayOffset + idx) * 86400000);
+      const iso = getMexicoDateString(d);
+      const isFuture = iso > todayISO;
+      const isToday = iso === todayISO;
+      const dayVol = volumeByDate.get(iso) || 0;
+      const completedEntry = completedDaysMap?.[iso];
+      const hasRoutineToday =
+        isToday &&
+        (Boolean(isTodayRoutineCompleted) ||
+          (Array.isArray(completedDayKeysToday) && completedDayKeysToday.length > 0));
+      const hasAppSession =
+        sessionByDate.has(iso) ||
+        completedEntry?.status === 'completed' ||
+        hasRoutineToday;
+      const exCompletedCount =
+        sessionByDate.get(iso) ||
+        (Array.isArray(completedEntry?.exercises) ? completedEntry.exercises.length : 4);
+      const hasCheckin =
+        checkedSet.has(iso) ||
+        completedEntry?.status === 'external' ||
+        (isToday && Boolean(isTodayWorkoutDoneGlobal));
+      const isProtected = closedSet.has(iso) || restSet.has(iso);
+
+      return {
+        iso,
+        letter,
+        isFuture,
+        isToday,
+        dayVol,
+        hasAppSession,
+        exCompletedCount,
+        hasCheckin,
+        isProtected,
+      };
+    });
+
+    const maxWeekVol = weekItems.reduce(
+      (maxV, it) => (!it.isFuture && it.dayVol > maxV ? it.dayVol : maxV),
+      0
+    );
+
+    let activeDaysCount = 0;
+    const days = weekItems.map((it) => {
+      if (it.isFuture) {
+        return { ...it, kind: 'empty', pct: 0 };
+      }
+      if (it.dayVol > 0 && maxWeekVol > 0) {
+        activeDaysCount += 1;
+        const pct = Math.min(100, Math.max(82, Math.round(82 + 18 * (it.dayVol / maxWeekVol))));
+        return { ...it, kind: 'weights', pct };
+      }
+      if (it.hasAppSession) {
+        activeDaysCount += 1;
+        const pct = Math.min(82, Math.max(72, 70 + Math.min(6, Number(it.exCompletedCount) || 4) * 2));
+        return { ...it, kind: 'routine', pct };
+      }
+      if (it.hasCheckin) {
+        activeDaysCount += 1;
+        return { ...it, kind: 'checkin', pct: 48 };
+      }
+      if (it.isProtected) {
+        activeDaysCount += 1;
+        return { ...it, kind: 'protected', pct: 30 };
+      }
+      return { ...it, kind: 'empty', pct: 0 };
+    });
+
+    return { days, activeDaysCount };
+  }, [
+    todayISO,
+    attendanceStats,
+    member?.diasDescanso,
+    member?.routine?.completedDays,
+    memberRecentWorkoutSessions,
+    completedDayKeysToday,
+    isTodayRoutineCompleted,
+    isTodayWorkoutDoneGlobal,
+    strengthHistoryRows,
+  ]);
   const isFloatingWorkoutBarVisible = Boolean(
     activeWorkoutContext && !isFocusWorkoutMode && !isTodayWorkoutDoneGlobal
   );
@@ -11254,24 +11378,24 @@ export default function MemberPortalPage({
                 </span>
               )}
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 space-y-1">
               {avatarUploadMsg && (
                 <div className="text-[10px] font-semibold text-zinc-300 truncate">{avatarUploadMsg}</div>
               )}
               <span
-                className={`text-sm font-black tracking-tight truncate block ${
+                className={`text-sm font-black tracking-tight truncate block leading-tight ${
                   activeVipSkinTheme ? activeVipSkinTheme.nameClass : 'text-white'
                 }`}
               >
                 Hola, {firstName}
               </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.14)] border border-[rgba(var(--bh-accent-rgb),0.36)] px-2 py-0.5 text-[10px] font-black text-white bh-tabular">
+                🔥 {currentStreak} {currentStreak === 1 ? 'día' : 'días'}
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.14)] border border-[rgba(var(--bh-accent-rgb),0.36)] px-2.5 py-1 text-[11px] font-black text-white bh-tabular">
-              🔥 {currentStreak}d
-            </span>
+          <div className="flex items-center shrink-0">
             <BlackHorseLogo
               variant="compact"
               brandName={effectiveGymName}
@@ -11526,172 +11650,61 @@ export default function MemberPortalPage({
                 isTodayWorkoutDoneGlobal || isTodayRoutineCompleted || isExternalClosedDone
               );
 
+              const membershipDotClass = isExpired
+                ? 'bg-red-400 shadow-[0_0_8px_rgba(248,113,113,0.7)]'
+                : isLowDaysWarning
+                ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.7)]'
+                : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]';
+              const membershipCompactVal =
+                resolvedDaysLeft < 0
+                  ? 'Vencida'
+                  : resolvedDaysLeft === 0
+                  ? 'Hoy'
+                  : `${resolvedDaysLeft}d`;
+
               return (
                 <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
-                  {/* Tarjeta 1: Estado de Membresía y Pulso del Gym */}
-                  <section className="rounded-[26px] border border-white/10 bg-[#0D0E12]/95 p-4 sm:p-5 shadow-[0_14px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.06)] space-y-3.5">
-                    <div className="flex items-center justify-between gap-2.5">
-                      <div className="inline-flex items-center gap-2 min-w-0">
-                        <span
-                          className={`h-2.5 w-2.5 rounded-full shrink-0 animate-pulse ${
-                            isExpired
-                              ? 'bg-red-400 shadow-[0_0_10px_rgba(248,113,113,0.7)]'
-                              : isLowDaysWarning
-                              ? 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.7)]'
-                              : 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.7)]'
-                          }`}
-                        />
-                        <span
-                          className={`text-sm font-bold truncate bh-tabular ${
-                            isExpired
-                              ? 'text-red-200'
-                              : isLowDaysWarning
-                              ? 'text-amber-200'
-                              : 'text-white'
-                          }`}
-                        >
-                          {membershipStatusLabel}
-                        </span>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab('rutinas');
-                          setRoutineSubTab('rangos');
-                        }}
-                        className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] hover:bg-white/[0.1] px-2.5 py-1 text-xs font-bold text-zinc-100 bh-press cursor-pointer"
-                      >
-                        <RankEmblemSVG tierId={globalStrengthTier?.id || 'unranked'} size="sm" className="!w-5 !h-5" />
-                        <span className="truncate max-w-[110px]">
-                          {globalStrengthTier?.name || 'Sin rango'}
-                        </span>
-                      </button>
-                    </div>
-
-                    <div className="border-t border-white/[0.06]" />
-
-                    <div className="grid grid-cols-2 gap-3">
-                      {/* Aforo en vivo */}
-                      <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-3 space-y-1">
-                        <div className="text-[11px] font-semibold text-zinc-400">
-                          Aforo en vivo
-                        </div>
-                        <div className="flex items-baseline gap-1.5 flex-wrap">
-                          <span className={`inline-block h-2 w-2 rounded-full self-center ${occupancyStatusMeta.dotClass}`} />
-                          <span className="text-xl sm:text-2xl font-black text-white bh-tabular leading-none">
-                            {currentOccupancyCount}
-                            <span className="text-sm font-bold text-zinc-500"> / {maxGymCapacity}</span>
-                          </span>
-                        </div>
-                        <div className={`text-xs font-bold ${occupancyStatusMeta.textClass}`}>
-                          {occupancyStatusMeta.label}
-                        </div>
-                      </div>
-
-                      {/* Tu mes */}
-                      <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-3 space-y-1">
-                        <div className="text-[11px] font-semibold text-zinc-400">
-                          Tu mes
-                        </div>
-                        <div className="text-xl sm:text-2xl font-black text-white bh-tabular leading-none">
-                          {diasEntrenadosMes}{' '}
-                          <span className="text-sm font-bold text-zinc-300">
-                            {diasEntrenadosMes === 1 ? 'entreno' : 'entrenos'}
-                          </span>
-                        </div>
-                        <div className="text-xs font-medium text-zinc-400 truncate">
-                          Visitas registradas
-                        </div>
-                      </div>
-                    </div>
-
-                    {todayClosedAnnouncement && !isExternalClosedDone ? (
-                      <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.07] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0 flex-1 text-xs text-amber-100 leading-snug">
-                          <span className="font-bold text-amber-200">
-                            {todayClosedAnnouncement.title || 'Horario especial hoy'}
-                          </span>
-                          {todayClosedAnnouncement.description
-                            ? ` · ${todayClosedAnnouncement.description}`
-                            : ' · Racha protegida'}
-                        </div>
-                        <button
-                          type="button"
-                          disabled={isSavingExternalWorkout}
-                          onClick={handleLogExternalHomeWorkout}
-                          className="shrink-0 inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1 text-[11px] font-bold text-amber-100 disabled:opacity-50 bh-press cursor-pointer"
-                        >
-                          <Dumbbell className="h-3 w-3 text-amber-300" />
-                          <span>{isSavingExternalWorkout ? 'Guardando...' : 'Entrené por mi cuenta'}</span>
-                        </button>
-                        {externalWorkoutMsg && (
-                          <div className="w-full text-[11px] font-semibold text-red-200">
-                            {externalWorkoutMsg}
-                          </div>
-                        )}
-                      </div>
-                    ) : todayProtectedAnnouncement && !todayClosedAnnouncement ? (
-                      <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.07] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0 flex-1 text-xs text-zinc-100 leading-snug">
-                          <span className="font-bold text-amber-200">
-                            {todayProtectedAnnouncement.title || 'Horario especial hoy'}
-                          </span>
-                          {todayProtectedAnnouncement.description
-                            ? ` · ${todayProtectedAnnouncement.description}`
-                            : ''}
-                        </div>
-                        {isTodayStreakProtected && (
-                          <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
-                            ✓ Racha protegida
-                          </span>
-                        )}
-                      </div>
-                    ) : null}
-                  </section>
-
-                  {/* Tarjeta 2: Protagonista "Entrenamiento de Hoy" */}
-                  <section className="relative overflow-hidden rounded-[26px] border border-[rgba(var(--bh-accent-rgb),0.34)] bg-gradient-to-br from-[rgba(var(--bh-accent-rgb),0.16)] via-[#0D0E12] to-[#08090C] p-5 shadow-[0_18px_45px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.08)] space-y-4">
+                  {/* A) Tarjeta protagonista "Tu Rutina de Hoy" (TODO CENTRADO) */}
+                  <section className="relative overflow-hidden rounded-[26px] border border-white/10 bg-[#0D0E12] p-5 sm:p-6 shadow-[0_18px_45px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.06)]">
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute -top-14 -right-10 h-40 w-48 rounded-full bg-[rgba(var(--bh-accent-rgb),0.26)] blur-3xl bh-pulse-glow"
+                      className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-44 w-64 rounded-full bg-[rgba(var(--bh-accent-rgb),0.18)] blur-3xl bh-pulse-glow"
                     />
-
-                    <div className="relative flex items-center justify-between gap-2">
-                      <span className="bh-kicker text-zinc-300">
-                        {activeDayPlan?.dayLabel
-                          ? `ENTRENAMIENTO DE HOY · ${String(activeDayPlan.dayLabel).toUpperCase()}`
-                          : 'ENTRENAMIENTO DE HOY'}
-                      </span>
-
-                      {todayClosedAnnouncement ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200 shrink-0">
-                          ✓ Día cerrado · Racha protegida
-                        </span>
-                      ) : isTodayStreakProtected ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200 shrink-0">
-                          ✓ Racha protegida
-                        </span>
-                      ) : isTodayLogged ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200 shrink-0">
-                          ✓ Entreno registrado
-                        </span>
-                      ) : null}
-                    </div>
 
                     {isTodayRoutineHydrating ? (
                       <div
                         aria-busy="true"
                         aria-label="Cargando entrenamiento de hoy"
-                        className="relative space-y-3 animate-pulse"
+                        className="relative flex flex-col items-center text-center space-y-3 animate-pulse py-2"
                       >
-                        <div className="h-6 w-48 rounded-lg bg-white/10" />
+                        <div className="h-3 w-28 rounded-full bg-white/10" />
+                        <div className="h-7 w-48 rounded-lg bg-white/10" />
                         <div className="h-4 w-36 rounded-lg bg-white/10" />
-                        <div className="h-12 w-full rounded-2xl bg-white/10" />
+                        <div className="h-12 w-full max-w-[260px] rounded-2xl bg-white/10" />
                       </div>
                     ) : (
-                      <div className="relative space-y-3.5">
-                        <div className="space-y-1">
+                      <div className="relative flex flex-col items-center text-center space-y-3.5">
+                        <span className="bh-kicker text-[10px] text-zinc-400">
+                          {activeDayPlan?.dayLabel
+                            ? `TU RUTINA DE HOY · ${String(activeDayPlan.dayLabel).toUpperCase()}`
+                            : 'TU RUTINA DE HOY'}
+                        </span>
+
+                        {todayClosedAnnouncement ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-0.5 text-[11px] font-bold text-emerald-200">
+                            ✓ Día cerrado · Racha protegida
+                          </span>
+                        ) : isTodayStreakProtected ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-0.5 text-[11px] font-bold text-emerald-200">
+                            ✓ Racha protegida
+                          </span>
+                        ) : isTodayLogged ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-0.5 text-[11px] font-bold text-emerald-200">
+                            ✓ Entreno registrado
+                          </span>
+                        ) : null}
+
+                        <div className="space-y-1 max-w-xs">
                           <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white leading-snug">
                             {heroFocusTitle}
                           </h2>
@@ -11708,7 +11721,7 @@ export default function MemberPortalPage({
                             setActiveTab('rutinas');
                             setRoutineSubTab('entrenar');
                           }}
-                          className="bh-cta-skin bh-press w-full rounded-2xl py-3.5 px-4 font-black tracking-wide text-white relative overflow-hidden inline-flex items-center justify-center gap-2 cursor-pointer"
+                          className="bh-cta-skin bh-press w-full max-w-[260px] rounded-2xl py-3.5 px-5 font-black tracking-wide text-white relative overflow-hidden inline-flex items-center justify-center gap-2 cursor-pointer shadow-[0_8px_24px_rgba(var(--bh-accent-rgb),0.32),inset_0_1px_0_rgba(255,255,255,0.28)]"
                         >
                           <span
                             aria-hidden="true"
@@ -11716,11 +11729,178 @@ export default function MemberPortalPage({
                           />
                           <Play className="relative h-4 w-4 fill-white shrink-0" />
                           <span className="relative text-sm sm:text-base">
-                            {totalTodayEx > 0 ? 'Entrenar hoy' : 'Elegir rutina de hoy'}
+                            {totalTodayEx > 0 ? 'Iniciar rutina' : 'Elegir rutina de hoy'}
                           </span>
                         </button>
+
+                        {todayClosedAnnouncement && !isExternalClosedDone ? (
+                          <div className="pt-1 flex flex-col items-center gap-1.5">
+                            <p className="text-[11px] text-amber-200/90 max-w-xs leading-snug">
+                              {todayClosedAnnouncement.title || 'Horario especial hoy'}
+                              {todayClosedAnnouncement.description
+                                ? ` · ${todayClosedAnnouncement.description}`
+                                : ''}
+                            </p>
+                            <button
+                              type="button"
+                              disabled={isSavingExternalWorkout}
+                              onClick={handleLogExternalHomeWorkout}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.1] px-3.5 py-1.5 text-[11px] font-bold text-zinc-200 disabled:opacity-50 bh-press cursor-pointer"
+                            >
+                              <Dumbbell className="h-3 w-3 text-amber-300" />
+                              <span>
+                                {isSavingExternalWorkout ? 'Guardando...' : 'Entrené por mi cuenta'}
+                              </span>
+                            </button>
+                            {externalWorkoutMsg && (
+                              <span className="text-[11px] font-semibold text-red-200">
+                                {externalWorkoutMsg}
+                              </span>
+                            )}
+                          </div>
+                        ) : todayProtectedAnnouncement && !todayClosedAnnouncement ? (
+                          <p className="pt-0.5 text-[11px] text-zinc-300 max-w-xs leading-snug">
+                            <span className="font-bold text-amber-200">
+                              {todayProtectedAnnouncement.title || 'Horario especial hoy'}
+                            </span>
+                            {todayProtectedAnnouncement.description
+                              ? ` · ${todayProtectedAnnouncement.description}`
+                              : ''}
+                          </p>
+                        ) : null}
                       </div>
                     )}
+                  </section>
+
+                  {/* B) Gráfica Semanal — "Tu semana · Esfuerzo y registro" */}
+                  <section className="rounded-[24px] border border-white/10 bg-[#0D0E12]/95 px-4 py-3.5 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-black tracking-tight text-white">
+                          Tu semana
+                        </div>
+                        <div className="text-[10px] font-medium text-zinc-400">
+                          Esfuerzo y registro
+                        </div>
+                      </div>
+                      <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-300 bh-tabular shrink-0">
+                        {weeklySmartBars.activeDaysCount}/7
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-2 items-end">
+                      {weeklySmartBars.days.map((bar) => {
+                        const barColorClass =
+                          bar.kind === 'weights'
+                            ? 'bg-gradient-to-t from-[var(--bh-accent)] to-[var(--bh-accent-bright)] shadow-[0_0_12px_rgba(var(--bh-accent-rgb),0.45)]'
+                            : bar.kind === 'routine'
+                            ? 'bg-[var(--bh-accent)]/85 shadow-[0_0_10px_rgba(var(--bh-accent-rgb),0.3)]'
+                            : bar.kind === 'checkin'
+                            ? 'bg-zinc-300/85'
+                            : bar.kind === 'protected'
+                            ? 'bg-emerald-500/85'
+                            : '';
+                        return (
+                          <div key={bar.iso} className="flex flex-col items-center gap-1.5">
+                            <div className="relative w-full max-w-[26px] h-[68px] rounded-full bg-white/[0.04] border border-white/[0.05] overflow-hidden flex items-end justify-center p-[2px]">
+                              {bar.pct > 0 && (
+                                <div
+                                  style={{ height: `${bar.pct}%` }}
+                                  className={`w-full rounded-full transition-all duration-500 ease-out flex items-start justify-center ${barColorClass}`}
+                                >
+                                  {bar.kind === 'protected' && (
+                                    <span className="text-[9px] font-black text-black leading-none mt-0.5">
+                                      ✓
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            <span
+                              className={`text-[10px] bh-tabular leading-none ${
+                                bar.isToday
+                                  ? 'font-black text-white'
+                                  : 'font-semibold text-zinc-500'
+                              }`}
+                            >
+                              {bar.letter}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  {/* C) Tablero Unificado de 4 Columnas */}
+                  <section className="rounded-[22px] border border-white/10 bg-[#0D0E12]/95 shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.05)] grid grid-cols-4 divide-x divide-white/[0.06] overflow-hidden">
+                    {/* Col 1: Membresía */}
+                    <div className="px-1.5 py-3 flex flex-col items-center justify-center text-center min-w-0">
+                      <span
+                        className={`text-sm font-black bh-tabular leading-tight truncate max-w-full ${
+                          isExpired
+                            ? 'text-red-300'
+                            : isLowDaysWarning
+                            ? 'text-amber-200'
+                            : 'text-white'
+                        }`}
+                      >
+                        {membershipCompactVal}
+                      </span>
+                      <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-400 whitespace-nowrap">
+                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${membershipDotClass}`} />
+                        <span>Membresía</span>
+                      </span>
+                    </div>
+
+                    {/* Col 2: En el gym */}
+                    <div className="px-1.5 py-3 flex flex-col items-center justify-center text-center min-w-0">
+                      <span className="text-sm font-black text-white bh-tabular leading-tight whitespace-nowrap">
+                        {currentOccupancyCount}
+                        <span className="text-[11px] font-semibold text-zinc-500">
+                          /{maxGymCapacity}
+                        </span>
+                      </span>
+                      <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-400 whitespace-nowrap">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${occupancyStatusMeta.dotClass}`}
+                        />
+                        <span>En el gym</span>
+                      </span>
+                    </div>
+
+                    {/* Col 3: Entrenos */}
+                    <div className="px-1.5 py-3 flex flex-col items-center justify-center text-center min-w-0">
+                      <span className="text-sm font-black text-white bh-tabular leading-tight">
+                        {diasEntrenadosMes}
+                      </span>
+                      <span className="mt-1 text-[10px] font-semibold text-zinc-400 whitespace-nowrap">
+                        Entrenos
+                      </span>
+                    </div>
+
+                    {/* Col 4: Rango */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('rutinas');
+                        setRoutineSubTab('rangos');
+                      }}
+                      className="px-1.5 py-2.5 flex flex-col items-center justify-center text-center min-w-0 hover:bg-white/[0.04] transition bh-press cursor-pointer"
+                    >
+                      <div className="inline-flex items-center gap-1 min-w-0 max-w-full">
+                        <RankEmblemSVG
+                          tierId={globalStrengthTier?.id || 'unranked'}
+                          size="sm"
+                          className="!w-4 !h-4 shrink-0"
+                        />
+                        <span className="text-[11px] font-black text-white truncate leading-tight">
+                          {globalStrengthTier?.name || 'Sin rango'}
+                        </span>
+                      </div>
+                      <span className="mt-0.5 text-[10px] font-semibold text-zinc-400 whitespace-nowrap">
+                        Rango
+                      </span>
+                    </button>
                   </section>
 
                   {/* Aviso de renovación compacto */}
@@ -12017,14 +12197,13 @@ export default function MemberPortalPage({
                         </div>
 
                         {ad.image_url && (
-                          <div className="rounded-2xl overflow-hidden bg-black/75 border border-white/[0.08]">
-                            <img
-                              src={ad.image_url}
-                              alt={ad.title || ad.sponsor_name || 'Promoción'}
-                              loading="lazy"
-                              className="w-full max-h-[260px] object-cover"
-                            />
-                          </div>
+                          <AdaptivePromoImage
+                            src={ad.image_url}
+                            alt={ad.title || ad.sponsor_name || 'Promoción'}
+                            onExpand={({ url, title }) =>
+                              setFullscreenPromoImage({ url, title })
+                            }
+                          />
                         )}
 
                         <div className="space-y-1">
@@ -12109,15 +12288,16 @@ export default function MemberPortalPage({
                         </div>
 
                         {coverUrl && (
-                          <div className="relative rounded-2xl overflow-hidden bg-black/75 border border-white/[0.08]">
-                            <img
+                          <div className="relative">
+                            <AdaptivePromoImage
                               src={coverUrl}
-                              alt={noticeItem.titulo}
-                              loading="lazy"
-                              className="w-full max-h-[260px] object-contain bg-black/75"
+                              alt={noticeItem.titulo || 'Aviso del gimnasio'}
+                              onExpand={({ url, title }) =>
+                                setFullscreenPromoImage({ url, title })
+                              }
                             />
                             {extraCount > 0 && (
-                              <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/80 border border-white/15 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-md">
+                              <span className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 rounded-full bg-black/80 border border-white/15 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-md">
                                 +{extraCount} {extraCount === 1 ? 'foto' : 'fotos'}
                               </span>
                             )}
@@ -20827,20 +21007,33 @@ export default function MemberPortalPage({
                         }
                       }}
                     >
-                      <img
-                        src={activePhoto}
-                        alt={`${selectedNoticeModal.titulo} (${safeIdx + 1}/${noticeImgs.length})`}
-                        className="w-full max-h-72 object-contain bg-black"
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFullscreenPromoImage({
+                            url: activePhoto,
+                            title: selectedNoticeModal.titulo || 'Aviso del gimnasio',
+                          })
+                        }
+                        aria-label="Ver imagen completa"
+                        className="w-full block cursor-zoom-in focus:outline-none"
+                      >
+                        <img
+                          src={activePhoto}
+                          alt={`${selectedNoticeModal.titulo} (${safeIdx + 1}/${noticeImgs.length})`}
+                          className="w-full max-h-[380px] object-contain bg-black"
+                        />
+                      </button>
                       {noticeImgs.length > 1 && (
                         <>
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setSelectedNoticePhotoIdx(
                                 (safeIdx - 1 + noticeImgs.length) % noticeImgs.length
-                              )
-                            }
+                              );
+                            }}
                             className="absolute left-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-black/75 border border-zinc-700 text-white flex items-center justify-center hover:bg-[#DC2626] transition cursor-pointer"
                             aria-label="Foto anterior"
                           >
@@ -20848,9 +21041,10 @@ export default function MemberPortalPage({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              setSelectedNoticePhotoIdx((safeIdx + 1) % noticeImgs.length)
-                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedNoticePhotoIdx((safeIdx + 1) % noticeImgs.length);
+                            }}
                             className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-black/75 border border-zinc-700 text-white flex items-center justify-center hover:bg-[#DC2626] transition cursor-pointer"
                             aria-label="Siguiente foto"
                           >
@@ -20898,6 +21092,50 @@ export default function MemberPortalPage({
           </div>
         );
       })()}
+
+      {/* Lightbox a pantalla completa para flyers y promociones */}
+      {fullscreenPromoImage?.url &&
+        (() => {
+          const lightboxNode = (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={fullscreenPromoImage.title || 'Imagen ampliada'}
+              onClick={() => setFullscreenPromoImage(null)}
+              style={{
+                paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
+                paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
+              }}
+              className="fixed inset-0 z-[140] bg-black/95 backdrop-blur-md flex items-center justify-center p-3 animate-bh-pop"
+            >
+              <button
+                type="button"
+                aria-label="Cerrar imagen"
+                onClick={() => setFullscreenPromoImage(null)}
+                style={{
+                  top: 'max(1rem, env(safe-area-inset-top, 0px))',
+                }}
+                className="fixed right-4 z-[141] h-10 w-10 rounded-full border border-white/25 bg-black/75 hover:bg-white/15 text-white flex items-center justify-center shadow-xl bh-press cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-full max-h-[88dvh] flex flex-col items-center justify-center gap-2"
+              >
+                <img
+                  src={fullscreenPromoImage.url}
+                  alt={fullscreenPromoImage.title || 'Anuncio'}
+                  className="max-w-full max-h-[88dvh] object-contain rounded-xl shadow-2xl"
+                />
+              </div>
+            </div>
+          );
+          return typeof document !== 'undefined'
+            ? createPortal(lightboxNode, document.body)
+            : lightboxNode;
+        })()}
 
       {/* Modal ⓘ Consejos y Nutrición según Objetivo */}
       {coachTipsModalOpen && (
