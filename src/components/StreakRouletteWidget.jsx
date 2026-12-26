@@ -534,6 +534,13 @@ export default function StreakRouletteWidget({
     0,
     Number(currentMemberStreak ?? currentMember?.streak ?? currentMember?.rachaActual ?? 0) || 0
   );
+  const targetScheduleDate = new Date(
+    activeRoulette?.scheduled_at || displayRoulette?.scheduled_at || defaultDec21TargetIso
+  );
+  const isDrawToday =
+    !Number.isNaN(targetScheduleDate.getTime()) &&
+    targetScheduleDate.toDateString() === new Date(nowMs).toDateString();
+  const isDrawLiveNow = Boolean(isSpinningLive || countdown.expired || isDrawToday);
 
   const modalNode =
     canOpenRouletteModal && isModalOpen ? (
@@ -541,7 +548,11 @@ export default function StreakRouletteWidget({
         role="dialog"
         aria-modal="true"
         aria-label={seasonTitle}
-        className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md"
+        style={{
+          paddingTop: 'max(env(safe-area-inset-top, 0px), 0.75rem)',
+          paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 0.75rem)',
+        }}
+        className="fixed inset-0 z-[90] flex items-center justify-center px-3 sm:px-4 bg-black/85 backdrop-blur-md"
         onClick={() => {
           if (!isSpinningLive) setIsModalOpen(false);
         }}
@@ -555,7 +566,7 @@ export default function StreakRouletteWidget({
 
         <div
           onClick={(e) => e.stopPropagation()}
-          className="relative w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-3xl border border-amber-500/25 bg-[#0b0b0e] text-white shadow-2xl"
+          className="relative w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-3xl border border-amber-400/25 bg-[#0b0b0e] text-white shadow-2xl"
         >
           {showConfetti && (
             <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-30 overflow-hidden rounded-3xl">
@@ -575,19 +586,29 @@ export default function StreakRouletteWidget({
             </div>
           )}
 
-          <div className="p-4 sm:p-5 pb-8 space-y-4">
-            {/* Encabezado del Modal */}
+          <div
+            className="p-4 sm:p-5 space-y-4"
+            style={{ paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 1.5rem)' }}
+          >
+            {/* Encabezado limpio del Modal */}
             <div className="flex items-start justify-between gap-2.5">
-              <div className="min-w-0 space-y-1">
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-red-500/45 bg-red-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest text-red-300">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626] animate-ping" />
-                  LIVE DRAW
-                </div>
-                <h3 className="text-sm sm:text-base font-black tracking-tight text-white leading-snug">
-                  PASE DE TEMPORADA {seasonCodeNum} · GRAN SORTEO TOP 100
+              <div className="min-w-0 space-y-1.5">
+                {isDrawLiveNow ? (
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-red-500/45 bg-red-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest text-red-300">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626] animate-ping" />
+                    EN VIVO
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest text-amber-300">
+                    <Sparkles className="h-3 w-3 text-amber-400" />
+                    TEMPORADA {seasonCodeNum} · EN CURSO
+                  </div>
+                )}
+                <h3 className="text-base font-black tracking-tight text-white leading-snug">
+                  Gran Sorteo Top 100
                 </h3>
-                <p className="text-[11px] text-zinc-400 font-semibold truncate">
-                  Temporada {seasonCodeNum} · #1 gana Mes Gratis + Corona Dorada
+                <p className="text-xs text-zinc-400 font-medium truncate">
+                  #1 gana Mes Gratis + Corona Dorada
                 </p>
               </div>
               <button
@@ -645,176 +666,95 @@ export default function StreakRouletteWidget({
                 {renderHorizontalRouletteTrack()}
               </div>
             ) : (
-              /* Escenario Espacial V3.5 del Premio + Carrusel de Clasificados */
-              <div className="relative overflow-hidden rounded-[28px] border border-amber-500/25 bg-[#050507] px-3 pt-7 pb-5 space-y-5">
-                {/* Destello metálico diagonal periódico */}
+              /* Vitrina animada 60 FPS como protagonista superior (sin carrusel duplicado) */
+              <div className="relative overflow-hidden rounded-[26px] border border-amber-400/20 bg-gradient-to-b from-[#13110A] via-[#08090C] to-[#070709] px-4 py-6 text-center">
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-amber-200/15 to-transparent bh-sheen"
+                  className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 h-40 w-56 rounded-full bg-amber-400/18 blur-3xl bh-pulse-glow-soft"
                 />
 
-                {/* Halo radial dorado difuminado */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 h-44 w-64 rounded-full bg-amber-400/20 blur-3xl"
-                />
+                {/* 5 destellos sutiles en CSS puro */}
+                {[
+                  { left: '24%', bottom: '46px', delay: '0s', duration: '3.2s' },
+                  { left: '36%', bottom: '34px', delay: '0.9s', duration: '3.6s' },
+                  { left: '64%', bottom: '36px', delay: '0.5s', duration: '3.0s' },
+                  { left: '75%', bottom: '48px', delay: '1.4s', duration: '3.5s' },
+                  { left: '50%', bottom: '28px', delay: '1.8s', duration: '3.3s' },
+                ].map((pt, ptIdx) => (
+                  <span
+                    key={`prize-pt-${ptIdx}`}
+                    aria-hidden="true"
+                    style={{
+                      left: pt.left,
+                      bottom: pt.bottom,
+                      animationDelay: pt.delay,
+                      animationDuration: pt.duration,
+                    }}
+                    className="pointer-events-none absolute h-1 w-1 rounded-full bg-amber-200/90 shadow-[0_0_8px_rgba(251,191,36,0.85)] animate-prize-particle"
+                  />
+                ))}
 
-                {/* Escenario flotante con aros orbitales 3D dorados y micro-partículas */}
-                <div className="relative flex flex-col items-center justify-center text-center pt-1">
-                  {/* Micro-partículas doradas sutiles */}
-                  {[
-                    { left: '22%', bottom: '38px', delay: '0s', duration: '3.1s' },
-                    { left: '34%', bottom: '28px', delay: '0.8s', duration: '3.5s' },
-                    { left: '66%', bottom: '30px', delay: '0.4s', duration: '2.9s' },
-                    { left: '78%', bottom: '42px', delay: '1.3s', duration: '3.4s' },
-                    { left: '48%', bottom: '22px', delay: '1.7s', duration: '3.2s' },
-                    { left: '56%', bottom: '46px', delay: '2.1s', duration: '3.7s' },
-                  ].map((pt, ptIdx) => (
-                    <span
-                      key={`prize-pt-${ptIdx}`}
-                      aria-hidden="true"
-                      style={{
-                        left: pt.left,
-                        bottom: pt.bottom,
-                        animationDelay: pt.delay,
-                        animationDuration: pt.duration,
-                      }}
-                      className="pointer-events-none absolute h-1 w-1 rounded-full bg-amber-300/90 shadow-[0_0_8px_rgba(251,191,36,0.9)] animate-prize-particle"
-                    />
-                  ))}
-
-                  {/* Aros orbitales 3D dorados rodeando el premio */}
+                {/* Anillo dorado giratorio lento detrás del premio */}
+                <div className="relative mx-auto flex h-36 w-36 items-center justify-center">
                   <div
-                    className="relative flex items-center justify-center py-2"
-                    style={{ perspective: '700px' }}
-                  >
-                    <div
-                      aria-hidden="true"
-                      className="bh-orbital-ring pointer-events-none absolute -inset-6 rounded-full border border-amber-400/45 shadow-[0_0_24px_rgba(251,191,36,0.25)]"
-                    />
-                    <div
-                      aria-hidden="true"
-                      style={{ animationDirection: 'reverse', animationDuration: '12s' }}
-                      className="bh-orbital-ring pointer-events-none absolute -inset-3 rounded-full border border-amber-200/35"
-                    />
+                    aria-hidden="true"
+                    className="bh-spin-slow pointer-events-none absolute inset-0 rounded-full border border-dashed border-amber-400/35"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="bh-spin-slow pointer-events-none absolute inset-2.5 rounded-full border border-amber-300/20"
+                    style={{ animationDirection: 'reverse', animationDuration: '22s' }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-5 rounded-full bg-amber-400/15 blur-xl"
+                  />
 
-                    {/* Premio levitando al centro a 60fps */}
-                    <div className="animate-prize-float relative z-10 flex flex-col items-center">
-                      <div className="relative h-28 w-28 rounded-2xl border border-amber-400/65 bg-black/95 p-1 shadow-[0_0_38px_rgba(251,191,36,0.36)]">
-                        <img
-                          src={prizeImageSrc}
-                          alt={displayRoulette?.prize_name || 'Premio Temporada'}
-                          className="h-full w-full rounded-xl object-cover"
-                        />
-                        <span className="absolute -top-2 -right-2 rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[9px] font-black text-zinc-950 shadow bh-tabular">
-                          {seasonLabel}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Sombra elíptica respirando al mismo ritmo + Pedestal */}
-                  <div className="mt-3 h-3 w-28 rounded-[100%] bg-black/90 blur-[3px] animate-prize-shadow" />
-                  <div className="-mt-1.5 h-2.5 w-36 rounded-[100%] border border-amber-400/45 bg-gradient-to-r from-zinc-950 via-amber-500/20 to-zinc-950 shadow-[0_4px_22px_rgba(251,191,36,0.32)]" />
-                  <div className="mt-3 bh-kicker text-amber-300/80">PREMIO OFICIAL</div>
-                  <div className="mt-1 text-sm sm:text-base font-black tracking-tight text-amber-100 truncate max-w-[280px]">
-                    {displayRoulette?.prize_name || `Bote de Proteína ${resolvedGymBrand}`}
+                  <div className="bh-float-slow relative z-10 h-28 w-28 rounded-2xl border border-amber-400/55 bg-black/95 p-1 shadow-[0_14px_34px_rgba(245,158,11,0.34)]">
+                    <img
+                      src={prizeImageSrc}
+                      alt={displayRoulette?.prize_name || 'Premio Temporada'}
+                      className="h-full w-full rounded-xl object-cover"
+                    />
+                    <span className="absolute -top-2 -right-2 rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[9px] font-black text-zinc-950 shadow bh-tabular">
+                      {seasonLabel}
+                    </span>
                   </div>
                 </div>
 
-                {/* Carrusel de Clasificados */}
-                {top100Pool.length > 0 ? (
-                  <div className="space-y-2 relative z-10">
-                    <div className="flex items-center justify-between px-1">
-                      <span className="bh-kicker text-zinc-400">CLASIFICADOS TOP 100</span>
-                      <span className="font-mono text-[11px] font-bold text-amber-300 bh-tabular">
-                        {top100Pool.length} / 100
-                      </span>
-                    </div>
-                    <div
-                      style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-                      className="flex gap-2.5 overflow-x-auto snap-x px-1 pb-1 [&::-webkit-scrollbar]:hidden"
-                    >
-                      {top100Pool.slice(0, 24).map((p, idx) => {
-                        const pFirstName = String(p.nombre || 'Socio').trim().split(' ')[0];
-                        const isMe = currentMember?.id && String(currentMember.id) === String(p.id);
-                        const rankNum = p.rank || idx + 1;
-                        return (
-                          <div
-                            key={`carousel-${p.id || idx}`}
-                            className={`shrink-0 min-w-[94px] w-[94px] snap-start rounded-2xl px-2 py-2.5 flex flex-col items-center text-center transition ${
-                              isMe
-                                ? 'bh-glass-gold border-amber-300/75'
-                                : rankNum <= 3
-                                ? 'bh-glass-gold'
-                                : 'bh-glass'
-                            }`}
-                          >
-                            <div className="relative mb-1.5">
-                              {p.fotoUrl ? (
-                                <img
-                                  src={p.fotoUrl}
-                                  alt={pFirstName}
-                                  className="h-10 w-10 rounded-full object-cover border border-amber-300/60"
-                                />
-                              ) : (
-                                <span className="h-10 w-10 rounded-full bg-zinc-900 border border-amber-300/40 text-xs font-black text-white flex items-center justify-center">
-                                  {pFirstName.slice(0, 2).toUpperCase()}
-                                </span>
-                              )}
-                              <span className="absolute -top-1 -right-2 rounded-full bg-amber-400 px-1.5 py-0.2 text-[9px] font-black text-zinc-950 font-mono shadow bh-tabular">
-                                #{rankNum}
-                              </span>
-                            </div>
-                            <div className="text-[11px] font-extrabold text-white truncate w-full leading-tight">
-                              {isMe ? `${pFirstName} (Tú)` : pFirstName}
-                            </div>
-                            <div className="mt-0.5 rounded-full border border-amber-400/30 bg-amber-500/12 px-2 py-0.5 text-[10px] font-bold text-amber-300 bh-tabular">
-                              🔥 {p.streak || 0}d
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <p className="text-center text-[11px] font-semibold text-zinc-300 px-2 bh-tabular">
-                      {isExcludedStaff
-                        ? 'Modo supervisión Staff / Admin activo'
-                        : memberInTop100
-                        ? `Tu posición actual: #${resolvedRank} · Boleto activo en tómbola`
-                        : resolvedRank > 0
-                        ? `Tu posición actual: #${resolvedRank} · Suma racha para entrar al Top 100`
-                        : 'Registra tu racha con huella para entrar al Top 100'}
-                    </p>
+                <div className="mt-3 relative z-10 space-y-1">
+                  <div className="text-lg font-black tracking-tight text-white truncate max-w-[290px] mx-auto">
+                    {displayRoulette?.prize_name || `Proteína ISO ${resolvedGymBrand}`}
                   </div>
-                ) : (
-                  <p className="text-center text-[11px] text-zinc-400 px-4">
-                    Aún no hay clasificados en la tómbola Top 100. Pasa tu huella hoy para entrar.
+                  <p className="text-xs font-medium text-zinc-400 truncate max-w-[300px] mx-auto">
+                    {displayRoulette?.prize_description ||
+                      'Sorteo exclusivo entre atletas clasificados en el Top 100'}
                   </p>
-                )}
+                </div>
               </div>
             )}
 
-            {/* Contador Regresivo HUD (4 bloques tabulares grandes) */}
+            {/* Reloj en 4 pastillas minimalistas y compactas */}
             <div className="space-y-2">
-              <div className="flex items-center justify-center gap-1.5 bh-kicker text-amber-300/90">
+              <div className="flex items-center justify-center gap-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-amber-300/90">
                 <Clock className="h-3.5 w-3.5 text-amber-400" />
-                <span>CIERRE Y SORTEO EN VIVO</span>
+                <span>{isDrawToday ? 'SORTEO HOY' : 'CUENTA REGRESIVA'}</span>
               </div>
               <div className="grid grid-cols-4 gap-2">
                 {[
                   { val: pad2(countdown.days), lbl: 'DÍAS' },
-                  { val: pad2(countdown.hours), lbl: 'HORAS' },
-                  { val: pad2(countdown.minutes), lbl: 'MINS' },
-                  { val: pad2(countdown.seconds), lbl: 'SEGS' },
+                  { val: pad2(countdown.hours), lbl: 'HRS' },
+                  { val: pad2(countdown.minutes), lbl: 'MIN' },
+                  { val: pad2(countdown.seconds), lbl: 'SEG' },
                 ].map((unit) => (
                   <div
                     key={unit.lbl}
-                    className="bh-glass rounded-2xl py-3 text-center"
+                    className="rounded-2xl border border-white/10 bg-white/[0.04] py-2.5 text-center"
                   >
-                    <div className="font-mono text-2xl font-black text-white bh-tabular leading-none">
+                    <div className="font-mono text-xl sm:text-2xl font-black text-white bh-tabular leading-none">
                       {unit.val}
                     </div>
-                    <div className="bh-kicker text-amber-300/80 mt-1.5">
+                    <div className="text-[10px] font-bold tracking-wider text-amber-300/80 mt-1">
                       {unit.lbl}
                     </div>
                   </div>
@@ -822,60 +762,43 @@ export default function StreakRouletteWidget({
               </div>
             </div>
 
-            {/* Boleto Dorado VIP (oro 24k cepillado .bh-gold-ticket) */}
+            {/* Boleto Dorado con shimmer metálico sutil */}
             {isExcludedStaff ? (
-              <div className="relative overflow-hidden bh-glass-gold rounded-[24px] p-4 text-white">
-                <div className="flex items-center justify-between gap-3 px-1">
+              <div className="relative overflow-hidden bh-glass-gold rounded-[22px] p-4 text-white">
+                <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     {memberPhotoUrl ? (
                       <img
                         src={memberPhotoUrl}
                         alt={memberFirstName || 'Staff'}
-                        className="h-12 w-12 rounded-full object-cover border-2 border-amber-400/60 shrink-0"
+                        className="h-11 w-11 rounded-full object-cover border-2 border-amber-400/60 shrink-0"
                       />
                     ) : (
-                      <span className="h-12 w-12 rounded-full bg-amber-400/15 border border-amber-400/60 text-amber-200 font-black text-sm flex items-center justify-center shrink-0">
+                      <span className="h-11 w-11 rounded-full bg-amber-400/15 border border-amber-400/60 text-amber-200 font-black text-sm flex items-center justify-center shrink-0">
                         {(memberFirstName || 'A').slice(0, 2).toUpperCase()}
                       </span>
                     )}
                     <div className="min-w-0">
-                      <div className="bh-kicker text-amber-300 flex items-center gap-1">
+                      <div className="text-[10px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1">
                         <Ticket className="h-3 w-3 shrink-0 text-amber-400" />
                         <span>BOLETO DORADO VIP</span>
                       </div>
-                      <div className="mt-1 inline-flex items-center rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-sky-200">
-                        PREMIO DEL MES
-                      </div>
-                      <div className="mt-1 text-[11px] font-semibold text-zinc-200 truncate">
-                        {displayRoulette?.prize_name || `Premio ${resolvedGymBrand}`}
+                      <div className="text-xs font-bold text-white truncate mt-0.5">
+                        Vista de supervisión · {displayRoulette?.prize_name || `Premio ${resolvedGymBrand}`}
                       </div>
                     </div>
                   </div>
-
-                  <div className="border-l border-dashed border-amber-400/35 pl-3 text-center shrink-0">
-                    <div className="rounded-xl border border-sky-400/45 bg-sky-500/10 px-2.5 py-1.5 text-[9px] font-black uppercase tracking-wider leading-tight text-sky-200">
-                      MODO
-                      <br />
-                      ADMIN
-                    </div>
-                  </div>
+                  <span className="rounded-xl border border-sky-400/45 bg-sky-500/10 px-2.5 py-1 text-[10px] font-black uppercase text-sky-200 shrink-0">
+                    Staff
+                  </span>
                 </div>
               </div>
             ) : memberInTop100 ? (
-              <div className="bh-gold-ticket rounded-[24px] p-5 relative overflow-hidden text-black/90">
+              <div className="bh-gold-ticket rounded-[22px] p-4 relative overflow-hidden text-black/90">
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-0 w-28 bg-gradient-to-r from-transparent via-white/40 to-transparent bh-sheen"
+                  className="pointer-events-none absolute inset-y-0 left-0 w-28 bg-gradient-to-r from-transparent via-white/45 to-transparent bh-shimmer-sweep"
                 />
-                <span
-                  aria-hidden="true"
-                  className="absolute -left-2.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded-full bg-[#0b0b0e] border border-amber-400/60"
-                />
-                <span
-                  aria-hidden="true"
-                  className="absolute -right-2.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded-full bg-[#0b0b0e] border border-amber-400/60"
-                />
-
                 <div className="relative flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     {memberPhotoUrl ? (
@@ -890,126 +813,143 @@ export default function StreakRouletteWidget({
                       </span>
                     )}
                     <div className="min-w-0">
-                      <div className="bh-kicker text-black/75 flex items-center gap-1">
+                      <div className="text-[10px] font-black uppercase tracking-wider text-black/75 flex items-center gap-1">
                         <Ticket className="h-3 w-3 shrink-0" />
-                        <span>BOLETO DORADO VIP</span>
+                        <span>BOLETO DORADO · ACTIVO</span>
                       </div>
-                      <div className="mt-1 text-sm font-black uppercase tracking-tight text-black truncate">
+                      <div className="mt-0.5 text-sm font-black uppercase tracking-tight text-black truncate">
                         {String(currentMember?.nombre || currentMember?.name || memberFirstName || 'SOCIO').toUpperCase()}
                       </div>
-                      <div className="text-[11px] font-extrabold text-black/80 flex items-center gap-1.5 bh-tabular">
-                        <span className="font-mono font-black">
-                          N° {String(resolvedRank).padStart(3, '0')}
-                        </span>
-                        <span>·</span>
-                        <span>
-                          🔥 {memberStreakDisplay} {memberStreakDisplay === 1 ? 'día' : 'días'}
-                        </span>
+                      <div className="text-xs font-extrabold text-black/85 bh-tabular">
+                        ¡Estás participando! Posición #{resolvedRank} en el Top 100
                       </div>
                     </div>
                   </div>
 
-                  {/* Sello holográfico derecho */}
                   <div className="border-l border-dashed border-black/25 pl-3 text-center shrink-0">
-                    <div className="h-14 w-14 rounded-full border-2 border-black/35 bg-gradient-to-br from-white/55 via-amber-200/50 to-amber-500/40 flex flex-col items-center justify-center text-[8px] font-black uppercase tracking-wider leading-tight text-black shadow-inner">
+                    <div className="h-12 w-12 rounded-full border-2 border-black/35 bg-white/40 flex flex-col items-center justify-center text-[8px] font-black uppercase leading-tight text-black">
                       <span>TOP 100</span>
                       <span className="text-[10px]">★ VIP</span>
-                      <span>{seasonLabel}</span>
                     </div>
                   </div>
-                </div>
-
-                <div className="relative mt-3 pt-2 border-t border-black/15 text-center text-[10px] font-black uppercase tracking-wider text-black/85">
-                  ✓ CLASIFICADO · BOLETO ASEGURADO EN TÓMBOLA
                 </div>
               </div>
             ) : (
-              <div className="relative overflow-hidden bh-glass rounded-[24px] border border-red-500/35 p-4 space-y-2">
+              <div className="relative overflow-hidden rounded-[22px] border border-white/12 bg-white/[0.04] p-4">
                 <div className="flex items-center gap-3">
                   {memberPhotoUrl ? (
                     <img
                       src={memberPhotoUrl}
                       alt={memberFirstName || 'Socio'}
-                      className="h-11 w-11 rounded-full object-cover border border-red-500/50 shrink-0"
+                      className="h-11 w-11 rounded-full object-cover border border-amber-400/40 shrink-0"
                     />
                   ) : (
-                    <span className="h-11 w-11 rounded-full bg-red-950 border border-red-500/40 text-red-200 font-black text-sm flex items-center justify-center shrink-0">
+                    <span className="h-11 w-11 rounded-full bg-zinc-900 border border-white/15 text-white font-black text-sm flex items-center justify-center shrink-0">
                       {(memberFirstName || 'S').slice(0, 2).toUpperCase()}
                     </span>
                   )}
-                  <div className="min-w-0 flex-1">
-                    <div className="bh-kicker text-red-400">
-                      BOLETO PENDIENTE DE ACTIVACIÓN
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                      BOLETO POR ACTIVAR
                     </div>
-                    <div className="text-xs font-bold text-white mt-1 bh-tabular">
+                    <div className="text-xs font-bold text-white bh-tabular">
                       {resolvedRank > 0
-                        ? `Estás en puesto #${resolvedRank} (${memberStreakDisplay}d racha)`
-                        : `Tu racha actual: ${memberStreakDisplay}d`}
+                        ? `Puesto #${resolvedRank} · Te falta entrar al Top 100`
+                        : `Racha actual: ${memberStreakDisplay}d`}
                     </div>
-                    <p className="text-[11px] text-zinc-300 leading-snug mt-0.5">
-                      Registra tu racha con huella en recepción para entrar al Top 100 y activar tu boleto en tómbola.
+                    <p className="text-xs text-zinc-400 leading-snug">
+                      {memberStreakDisplay <= 0
+                        ? 'Registra tu visita con huella en recepción para activar tu boleto en el sorteo.'
+                        : 'Sigue sumando días seguidos de entreno para entrar al Top 100.'}
                     </p>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* Pie del Modal: Clasificados del Sorteo */}
-            <div className="bh-glass rounded-2xl p-3 space-y-2">
+            {/* Lista desplegable limpia y ordenada de clasificados */}
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowAllParticipants((prev) => !prev)}
-                className="w-full flex items-center justify-between gap-2 text-xs font-bold text-zinc-200 bh-press cursor-pointer"
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-xs font-bold text-zinc-100 hover:bg-white/[0.04] bh-press cursor-pointer"
               >
-                <span className="inline-flex items-center gap-1.5">
-                  <Users className="h-3.5 w-3.5 text-amber-400" />
-                  Clasificados del Sorteo: <strong className="text-white bh-tabular">{top100Pool.length} de 100</strong>
+                <span className="inline-flex items-center gap-2">
+                  <Users className="h-4 w-4 text-amber-400 shrink-0" />
+                  <span>
+                    {showAllParticipants
+                      ? `Ocultar clasificados (${top100Pool.length})`
+                      : `Ver los ${top100Pool.length} clasificados`}
+                  </span>
                 </span>
                 {top100Pool.length > 0 && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-                    {showAllParticipants ? 'Ocultar' : 'Ver lista'}
-                    {showAllParticipants ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                  </span>
+                  showAllParticipants ? (
+                    <ChevronUp className="h-4 w-4 text-zinc-400 shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                  )
                 )}
               </button>
 
-              {showAllParticipants && top100Pool.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pt-1 border-t border-white/[0.06]">
-                  {top100Pool.map((p, idx) => (
-                    <span
-                      key={`modal-list-${p.id || idx}`}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold bh-tabular ${
-                        currentMember?.id === p.id
-                          ? 'border-[#DC2626]/70 bg-[#DC2626]/20 text-red-200'
-                          : p.rank === 1
-                          ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                          : 'border-white/10 bg-zinc-950 text-zinc-200'
-                      }`}
-                    >
-                      <span className="font-mono text-zinc-400">#{p.rank || idx + 1}</span>
-                      <span className="truncate max-w-[90px]">
-                        {String(p.nombre || 'Socio').split(' ')[0]}
-                      </span>
-                      <span className="font-mono text-amber-400">{p.streak}d</span>
-                    </span>
-                  ))}
-                </div>
+              {showAllParticipants && (
+                top100Pool.length === 0 ? (
+                  <div className="px-4 pb-3.5 text-xs text-zinc-400">
+                    Aún no hay atletas clasificados en el Top 100 este mes.
+                  </div>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto divide-y divide-white/[0.06] border-t border-white/[0.08]">
+                    {top100Pool.map((p, idx) => {
+                      const pName = String(p.nombre || 'Socio').trim();
+                      const pShort = pName.split(/\s+/)[0] || 'Socio';
+                      const isMe = currentMember?.id && String(currentMember.id) === String(p.id);
+                      const rankNum = p.rank || idx + 1;
+                      return (
+                        <div
+                          key={`modal-list-${p.id || idx}`}
+                          className={`px-4 py-2.5 flex items-center justify-between gap-3 text-xs ${
+                            isMe ? 'bg-amber-500/[0.09]' : ''
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="font-mono font-bold text-zinc-400 w-7 shrink-0 bh-tabular">
+                              #{rankNum}
+                            </span>
+                            {p.fotoUrl ? (
+                              <img
+                                src={p.fotoUrl}
+                                alt={pShort}
+                                className="h-7 w-7 rounded-full object-cover border border-white/15 shrink-0"
+                              />
+                            ) : (
+                              <span className="h-7 w-7 rounded-full bg-zinc-800 border border-white/15 text-[10px] font-bold text-white flex items-center justify-center shrink-0">
+                                {pShort.slice(0, 2).toUpperCase()}
+                              </span>
+                            )}
+                            <span className={`truncate font-semibold ${isMe ? 'text-amber-300 font-bold' : 'text-white'}`}>
+                              {pName}
+                              {isMe ? ' (Tú)' : ''}
+                            </span>
+                          </div>
+                          <span className="shrink-0 font-bold text-amber-300 bh-tabular">
+                            🔥 {p.streak || 0}d
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
               )}
             </div>
 
             {showNextPreview && nextRoulette && (
-              <div className="bh-glass rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 text-white">
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 flex items-center gap-2.5 text-white">
                 <img
                   src={resolveSeasonPrizeImage(nextRoulette.prize_image_url)}
                   alt={nextRoulette.prize_name || 'Próxima temporada'}
                   className="h-9 w-9 rounded-lg border border-amber-500/40 object-cover shrink-0"
                 />
                 <div className="min-w-0">
-                  <div className="bh-kicker text-amber-400 inline-flex items-center gap-1">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-400 inline-flex items-center gap-1">
                     <Lock className="h-3 w-3" /> Siguiente Temporada {normalizeSeasonLabel(nextRoulette.season_label, 2)}
                   </div>
                   <div className="text-xs font-bold text-zinc-200 truncate mt-0.5">

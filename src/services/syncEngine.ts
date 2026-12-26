@@ -2187,6 +2187,10 @@ export function hydrateAnnouncementRow(row: Record<string, any>) {
   const rawStatus = String(row?.day_status || 'normal').trim().toLowerCase();
   const dayStatus =
     rawStatus === 'closed' || rawStatus === 'special_hours' ? rawStatus : 'normal';
+  const protectStreak =
+    typeof row?.protect_streak === 'boolean'
+      ? row.protect_streak
+      : dayStatus === 'closed';
   const rawImages = Array.isArray(row?.images)
     ? row.images
     : typeof row?.images === 'string' && row.images.trim().startsWith('[')
@@ -2211,6 +2215,7 @@ export function hydrateAnnouncementRow(row: Record<string, any>) {
     active: row?.active !== false,
     gym_id: row?.gym_id ?? null,
     day_status: dayStatus,
+    protect_streak: protectStreak,
     images,
     created_at: row?.created_at ? String(row.created_at) : '',
   };
@@ -2876,13 +2881,18 @@ export async function fetchAnnouncementsFromCloud(
   const client = getSupabaseClient();
   if (!client) return { ok: false, announcements: [], errorMessage: 'Supabase no configurado.' };
   const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const gymOrFilter = effectiveGymId
+    ? effectiveGymId === 'default'
+      ? `gym_id.eq.default,gym_id.eq.${DEFAULT_GYM_ID},gym_id.is.null`
+      : `gym_id.eq.${effectiveGymId},gym_id.is.null`
+    : '';
   try {
     let query = client
       .from('announcements')
-      .select('id, title, description, event_date, active, gym_id, day_status, images, created_at');
+      .select('id, title, description, event_date, active, gym_id, day_status, protect_streak, images, created_at');
 
-    if (effectiveGymId) {
-      query = query.or(`gym_id.eq.${effectiveGymId},gym_id.is.null`);
+    if (gymOrFilter) {
+      query = query.or(gymOrFilter);
     }
     if (options.activeOnly) {
       query = query.eq('active', true);
@@ -2895,16 +2905,31 @@ export async function fetchAnnouncementsFromCloud(
     if (error && (error.code === 'PGRST204' || error.code === '42703')) {
       let fallbackQuery = client
         .from('announcements')
-        .select('id, title, description, event_date, active, gym_id, day_status, images');
-      if (effectiveGymId) {
-        fallbackQuery = fallbackQuery.or(`gym_id.eq.${effectiveGymId},gym_id.is.null`);
+        .select('id, title, description, event_date, active, gym_id, day_status, images, created_at');
+      if (gymOrFilter) {
+        fallbackQuery = fallbackQuery.or(gymOrFilter);
       }
       if (options.activeOnly) {
         fallbackQuery = fallbackQuery.eq('active', true);
       }
-      const retry = await fallbackQuery
+      let retry = await fallbackQuery
+        .order('created_at', { ascending: false, nullsFirst: false })
         .order('event_date', { ascending: false, nullsFirst: false })
         .limit(100);
+      if (retry.error && (retry.error.code === 'PGRST204' || retry.error.code === '42703')) {
+        let minQuery = client
+          .from('announcements')
+          .select('id, title, description, event_date, active, gym_id, day_status, images');
+        if (gymOrFilter) {
+          minQuery = minQuery.or(gymOrFilter);
+        }
+        if (options.activeOnly) {
+          minQuery = minQuery.eq('active', true);
+        }
+        retry = await minQuery
+          .order('event_date', { ascending: false, nullsFirst: false })
+          .limit(100);
+      }
       data = retry.data;
       error = retry.error;
     }
@@ -2943,11 +2968,15 @@ export async function upsertAnnouncementToCloud(
   const rawStatus = String(announcement?.day_status || 'normal').trim().toLowerCase();
   const dayStatus =
     rawStatus === 'closed' || rawStatus === 'special_hours' ? rawStatus : 'normal';
+  const protectStreak =
+    typeof announcement?.protect_streak === 'boolean'
+      ? announcement.protect_streak
+      : dayStatus === 'closed';
   const rawEventDate = String(announcement?.event_date || getMexicoDateString()).trim();
   const images = Array.isArray(announcement?.images)
     ? announcement.images.map((u: any) => String(u || '').trim()).filter(Boolean)
     : [];
-  const row = {
+  const baseRow = {
     id: ensureValidUuid(announcement?.id),
     title: String(announcement?.title || 'Aviso del gimnasio').trim(),
     description: String(announcement?.description || '').trim(),
@@ -2960,13 +2989,26 @@ export async function upsertAnnouncementToCloud(
     day_status: dayStatus,
     images,
   };
+  const rowWithProtect = {
+    ...baseRow,
+    protect_streak: protectStreak,
+  };
 
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('announcements')
-      .upsert(row, { onConflict: 'id' })
-      .select('id, title, description, event_date, active, gym_id, day_status, images')
+      .upsert(rowWithProtect, { onConflict: 'id' })
+      .select('id, title, description, event_date, active, gym_id, day_status, protect_streak, images, created_at')
       .single();
+    if (error && (error.code === 'PGRST204' || error.code === '42703')) {
+      const retry = await client
+        .from('announcements')
+        .upsert(baseRow, { onConflict: 'id' })
+        .select('id, title, description, event_date, active, gym_id, day_status, images')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) {
       const code = error.code || 'ANNOUNCEMENT_ERROR';
       lastCloudSyncError = `[${code}] ${error.message}`;
@@ -2979,7 +3021,7 @@ export async function upsertAnnouncementToCloud(
     }
     return {
       ok: true,
-      announcement: hydrateAnnouncementRow(data || row),
+      announcement: hydrateAnnouncementRow({ ...(data || baseRow), protect_streak: data?.protect_streak ?? protectStreak }),
       message: 'Aviso guardado en Supabase.',
     };
   } catch (err: any) {

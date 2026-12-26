@@ -249,16 +249,23 @@ export function resolveGymPortalNotices(gymConfig = {}, cloudAnnouncements = [])
     .filter((a) => a && a.active !== false)
     .map((a, idx) => {
       const dayStatus = String(a.day_status || 'normal').toLowerCase();
+      const protectStreak =
+        typeof a.protect_streak === 'boolean' ? a.protect_streak : dayStatus === 'closed';
       const tipoLabel =
         dayStatus === 'closed'
           ? 'DÍA CERRADO · RACHA PROTEGIDA'
           : dayStatus === 'special_hours'
-          ? 'HORARIO ESPECIAL'
-          : 'EVENTO';
+          ? protectStreak
+            ? 'HORARIO ESPECIAL · RACHA PROTEGIDA'
+            : 'HORARIO ESPECIAL'
+          : protectStreak
+          ? 'AVISO · RACHA PROTEGIDA'
+          : 'AVISO OFICIAL';
       return {
         id: a.id || `ANN-${idx + 1}`,
         tipo: tipoLabel,
         day_status: dayStatus,
+        protect_streak: protectStreak,
         titulo: a.title || 'Comunicado del gimnasio',
         detalle: a.description || '',
         fecha: a.event_date || 'Vigente',

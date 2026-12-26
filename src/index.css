@@ -520,6 +520,95 @@
   will-change: transform, opacity;
 }
 
+@keyframes bh-float-slow {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes bh-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bh-shimmer-sweep {
+  0%,
+  60% {
+    transform: translate3d(-160%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  72% {
+    opacity: 0.75;
+  }
+  92% {
+    transform: translate3d(260%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes bh-pulse-glow {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: scale(0.97);
+  }
+  50% {
+    opacity: 0.56;
+    transform: scale(1.05);
+  }
+}
+
+.bh-float-slow {
+  animation: bh-float-slow 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.bh-spin-slow {
+  animation: bh-spin-slow 16s linear infinite;
+  will-change: transform;
+}
+
+.bh-shimmer-sweep {
+  animation: bh-shimmer-sweep 4.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.bh-pulse-glow-soft {
+  animation: bh-pulse-glow 4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bh-float-slow,
+  .bh-spin-slow,
+  .bh-shimmer-sweep,
+  .bh-pulse-glow,
+  .bh-pulse-glow-soft,
+  .bh-sheen,
+  .bh-orbital-ring,
+  .animate-prize-float,
+  .animate-prize-shadow,
+  .animate-spin-slow,
+  .animate-sheen-sweep,
+  .animate-prize-particle,
+  .animate-float,
+  .animate-bh-podium {
+    animation: none !important;
+  }
+}
+
 @media print {
   @page {
     margin: 0 !important;

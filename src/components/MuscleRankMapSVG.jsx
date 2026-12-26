@@ -1,59 +1,86 @@
-import React from 'react';
+import React, { useId } from 'react';
 
 function resolveRankMetalPalette(tierId = 'unranked') {
   const id = String(tierId || 'unranked').toLowerCase();
   if (id.startsWith('diamond')) {
     return {
-      fill: '#A855F7',
-      stroke: '#E9D5FF',
+      key: 'diamond',
+      c1: '#E9D5FF',
+      c2: '#A855F7',
+      c3: '#38BDF8',
+      stroke: '#F3E8FF',
       glow: 'rgba(168, 85, 247, 0.55)',
       ranked: true,
     };
   }
   if (id.startsWith('platinum')) {
     return {
-      fill: '#38BDF8',
+      key: 'platinum',
+      c1: '#E0F2FE',
+      c2: '#38BDF8',
+      c3: '#0284C7',
       stroke: '#BAE6FD',
-      glow: 'rgba(56, 189, 248, 0.55)',
+      glow: 'rgba(56, 189, 248, 0.5)',
       ranked: true,
     };
   }
   if (id.startsWith('gold')) {
     return {
-      fill: '#FACC15',
-      stroke: '#FEF08A',
-      glow: 'rgba(250, 204, 21, 0.55)',
+      key: 'gold',
+      c1: '#FEF08A',
+      c2: '#FACC15',
+      c3: '#B45309',
+      stroke: '#FEF9C3',
+      glow: 'rgba(250, 204, 21, 0.52)',
       ranked: true,
     };
   }
   if (id.startsWith('silver')) {
     return {
-      fill: '#CBD5E1',
-      stroke: '#F8FAFC',
-      glow: 'rgba(226, 232, 240, 0.45)',
+      key: 'silver',
+      c1: '#F8FAFC',
+      c2: '#CBD5E1',
+      c3: '#64748B',
+      stroke: '#F1F5F9',
+      glow: 'rgba(226, 232, 240, 0.42)',
       ranked: true,
     };
   }
   if (id.startsWith('bronze')) {
     return {
-      fill: '#F97316',
-      stroke: '#FED7AA',
-      glow: 'rgba(249, 115, 22, 0.52)',
+      key: 'bronze',
+      c1: '#FED7AA',
+      c2: '#F97316',
+      c3: '#9A3412',
+      stroke: '#FFEDD5',
+      glow: 'rgba(249, 115, 22, 0.48)',
       ranked: true,
     };
   }
   return {
-    fill: '#1D1F2A',
-    stroke: 'rgba(255,255,255,0.12)',
-    glow: 'rgba(255,255,255,0.28)',
+    key: 'unranked',
+    c1: '#2A2D39',
+    c2: '#1D1F28',
+    c3: '#14151C',
+    stroke: 'rgba(255,255,255,0.16)',
+    glow: 'rgba(255,255,255,0.22)',
     ranked: false,
   };
 }
 
+const PALETTE_GRADIENT_SPECS = [
+  { key: 'diamond', c1: '#E9D5FF', c2: '#A855F7', c3: '#38BDF8' },
+  { key: 'platinum', c1: '#E0F2FE', c2: '#38BDF8', c3: '#0284C7' },
+  { key: 'gold', c1: '#FEF08A', c2: '#FACC15', c3: '#B45309' },
+  { key: 'silver', c1: '#F8FAFC', c2: '#CBD5E1', c3: '#64748B' },
+  { key: 'bronze', c1: '#FED7AA', c2: '#F97316', c3: '#9A3412' },
+  { key: 'unranked', c1: '#2A2D39', c2: '#1D1F28', c3: '#14151C' },
+];
+
 /**
- * Mapa anatómico atlético minimalista (`frontal` | `posterior`) sobre `viewBox="0 0 240 420"`.
- * Colorea cada grupo muscular (`Pecho`, `Espalda`, `Hombros`, `Brazos`, `Piernas`, `Core`)
- * según su tier metálico actual y permite seleccionarlo con un toque.
+ * Escáner biomecánico 2D de rangos musculares (`frontal` | `posterior`).
+ * Usa `<svg key={view}>` y `<g key={view}>` independientes para eliminar por completo
+ * polígonos fantasma al alternar de cara.
  */
 export default function MuscleRankMapSVG({
   view = 'frontal',
@@ -61,37 +88,71 @@ export default function MuscleRankMapSVG({
   selectedZone = 'Pecho',
   onSelectMuscle,
 }) {
+  const uid = useId().replace(/:/g, '');
+  const isFrontal = view !== 'posterior';
+  const viewKey = isFrontal ? 'frontal' : 'posterior';
+
   const getMuscleProps = (zoneKey) => {
     const info = zoneRanks?.[zoneKey];
     const pal = resolveRankMetalPalette(info?.tierId || 'unranked');
     const isSelected = selectedZone === zoneKey;
+
     return {
-      fill: pal.fill,
-      fillOpacity: pal.ranked ? 0.9 : 0.78,
-      stroke: isSelected ? '#FFFFFF' : pal.stroke,
-      strokeWidth: isSelected ? 2 : 0.95,
+      fill: `url(#bh-mgrad-${uid}-${viewKey}-${pal.key})`,
+      fillOpacity: isSelected ? 1 : pal.ranked ? 0.86 : 0.72,
+      stroke: isSelected ? (pal.ranked ? pal.stroke : 'rgba(255,255,255,0.65)') : pal.stroke,
+      strokeWidth: isSelected ? 1.45 : 0.75,
       strokeLinejoin: 'round',
       style: {
-        filter:
-          pal.ranked || isSelected
-            ? `drop-shadow(0 0 ${isSelected ? '8px' : '5px'} ${pal.glow})`
-            : undefined,
+        filter: isSelected
+          ? `drop-shadow(0 0 9px ${pal.glow})`
+          : pal.ranked
+          ? `drop-shadow(0 0 4px ${pal.glow})`
+          : undefined,
       },
-      className: 'cursor-pointer transition-all duration-200 hover:brightness-125',
+      className: 'cursor-pointer transition-[fill-opacity] duration-150 hover:brightness-115',
       onClick: () => onSelectMuscle?.(zoneKey),
     };
   };
 
-  const isFrontal = view !== 'posterior';
-
   return (
     <svg
+      key={`muscle-scanner-${viewKey}`}
       viewBox="0 0 240 420"
-      className="relative z-10 w-full max-w-[235px] h-auto select-none mx-auto"
+      className="relative z-10 w-full max-w-[218px] h-auto select-none mx-auto"
       role="img"
-      aria-label={`Mapa anatómico ${isFrontal ? 'frontal' : 'posterior'}`}
+      aria-label={`Escáner muscular ${isFrontal ? 'frontal' : 'posterior'}`}
     >
-      {/* Silueta base atlética sutil */}
+      <defs>
+        <linearGradient id={`bh-body-shell-${uid}-${viewKey}`} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#161822" />
+          <stop offset="55%" stopColor="#10121A" />
+          <stop offset="100%" stopColor="#090A0F" />
+        </linearGradient>
+        {PALETTE_GRADIENT_SPECS.map((g) => (
+          <linearGradient
+            key={g.key}
+            id={`bh-mgrad-${uid}-${viewKey}-${g.key}`}
+            x1="0%"
+            y1="0%"
+            x2="100%"
+            y2="100%"
+          >
+            <stop offset="0%" stopColor={g.c1} />
+            <stop offset="50%" stopColor={g.c2} />
+            <stop offset="100%" stopColor={g.c3} />
+          </linearGradient>
+        ))}
+      </defs>
+
+      {/* Rejilla sutil biomecánica de fondo */}
+      <g opacity="0.16" stroke="rgba(255,255,255,0.22)" strokeWidth="0.6" strokeDasharray="3 5">
+        <line x1="120" y1="8" x2="120" y2="412" />
+        <line x1="28" y1="92" x2="212" y2="92" />
+        <line x1="36" y1="212" x2="204" y2="212" />
+      </g>
+
+      {/* Silueta atlética estilizada */}
       <path
         d="M120 14
            C108 14 100 24 100 37
@@ -130,15 +191,24 @@ export default function MuscleRankMapSVG({
            L129 60
            C134 56 140 47 140 37
            C140 24 132 14 120 14 Z"
-        fill="#12131a"
-        stroke="rgba(255,255,255,0.08)"
-        strokeWidth="1.4"
+        fill={`url(#bh-body-shell-${uid}-${viewKey})`}
+        stroke="rgba(255,255,255,0.12)"
+        strokeWidth="1.15"
         strokeLinejoin="round"
       />
 
       {isFrontal ? (
-        <g>
-          {/* Hombros: Deltoides definidos */}
+        <g key="frontal-muscle-paths">
+          {/* Clavícula / cuello anatómico sutil */}
+          <path
+            d="M95 79 Q120 85 145 79"
+            fill="none"
+            stroke="rgba(255,255,255,0.12)"
+            strokeWidth="1"
+            strokeLinecap="round"
+          />
+
+          {/* Hombros: Deltoides anterior y lateral */}
           <path
             d="M78 82 C66 84 56 94 54 111 C61 115 71 113 77 102 C80 95 81 88 78 82 Z"
             {...getMuscleProps('Hombros')}
@@ -148,7 +218,7 @@ export default function MuscleRankMapSVG({
             {...getMuscleProps('Hombros')}
           />
 
-          {/* Pecho: Pectorales angulados atléticos */}
+          {/* Pecho: Pectorales */}
           <path
             d="M80 87 C92 83 110 87 118 96 L118 128 C100 133 83 127 77 114 C75 105 76 95 80 87 Z"
             {...getMuscleProps('Pecho')}
@@ -176,7 +246,7 @@ export default function MuscleRankMapSVG({
             {...getMuscleProps('Brazos')}
           />
 
-          {/* Core: Abdominales segmentados + oblicuos */}
+          {/* Core: Recto abdominal + oblicuos */}
           <path
             d="M101 135 L118 135 L118 154 L102 154 Z M122 135 L139 135 L138 154 L122 154 Z
                M102 157 L118 157 L118 176 L103 176 Z M122 157 L138 157 L137 176 L122 176 Z
@@ -192,7 +262,7 @@ export default function MuscleRankMapSVG({
             {...getMuscleProps('Core')}
           />
 
-          {/* Piernas: Cuádriceps + Pantorrillas frontales */}
+          {/* Piernas: Cuádriceps + Tibial/Pantorrilla */}
           <path
             d="M77 222 C89 220 105 227 113 243 L103 314 C91 318 79 311 74 295 C70 272 71 245 77 222 Z"
             {...getMuscleProps('Piernas')}
@@ -211,7 +281,7 @@ export default function MuscleRankMapSVG({
           />
         </g>
       ) : (
-        <g>
+        <g key="posterior-muscle-paths">
           {/* Hombros posteriores + Trapecio superior */}
           <path
             d="M104 70 C113 66 127 66 136 70 L150 88 C134 95 106 95 90 88 Z"
@@ -226,7 +296,7 @@ export default function MuscleRankMapSVG({
             {...getMuscleProps('Hombros')}
           />
 
-          {/* Espalda: Dorsales en V + espalda media/baja */}
+          {/* Espalda: Dorsales en V */}
           <path
             d="M80 96 C94 94 111 98 118 106 L118 178 C102 174 89 161 81 139 C75 123 76 107 80 96 Z"
             {...getMuscleProps('Espalda')}
@@ -254,7 +324,7 @@ export default function MuscleRankMapSVG({
             {...getMuscleProps('Brazos')}
           />
 
-          {/* Piernas: Glúteos, Isquios y Gemelos */}
+          {/* Piernas: Glúteos, Femorales y Gemelos */}
           <path
             d="M79 199 C91 193 108 196 117 211 C114 233 98 243 80 237 C72 228 72 211 79 199 Z"
             {...getMuscleProps('Piernas')}

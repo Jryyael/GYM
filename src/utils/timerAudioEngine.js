@@ -1,89 +1,53 @@
-/**
- * Motor Web Audio + presets de gimnasio para Temporizador Pro (0 MP3 / 0 Storage).
- * Configura `navigator.audioSession.type = 'ambient'` cuando está disponible para
- * no pausar Spotify/Apple Music en iOS Safari y PWA standalone.
- */
+// Motor Web Audio API ligero (sin MP3 externos, no pausa Spotify en iOS cuando solo se usan osciladores)
+
+export const PRO_TIMER_SOUNDS = [
+  { id: 'bell', label: 'Campana suave', hint: 'Campana limpia de gym', icon: '🔔' },
+  { id: 'beep', label: 'Pitido digital', hint: 'Pitido técnico preciso', icon: '🔊' },
+  { id: 'chime', label: 'Acorde Zen', hint: 'Tono cálido armónico', icon: '✨' },
+  { id: 'pulse', label: 'Pulso rítmico', hint: 'Doble pulso enérgico', icon: '⚡' },
+  { id: 'silent', label: 'Silencio (solo visual)', hint: 'Sin audio', icon: '🔕' },
+];
 
 export const TIMER_TONES = [
-  { id: 'pitido_pro', label: 'Pitido Pro', desc: '3 pitidos cortos deportivos' },
-  { id: 'pulso_radial', label: 'Pulso Radial', desc: 'Acorde limpio estilo reloj' },
-  { id: 'alarma_gym', label: 'Alarma Gym', desc: 'Doble pulso de alta claridad' },
-  { id: 'campana_ring', label: 'Campana', desc: 'Timbre metálico fuerte' },
-  { id: 'silbato_coach', label: 'Silbato', desc: 'Silbatazo corto de intervalo' },
-  { id: 'suave_zen', label: 'Suave', desc: 'Tono relajado para estiramiento' },
-  { id: 'silencio', label: 'Silencio', desc: 'Solo alerta visual / vibración' },
+  { id: 'bell', label: 'Campana suave', icon: '🔔' },
+  { id: 'beep', label: 'Pitido digital', icon: '🔊' },
+  { id: 'chime', label: 'Acorde Zen', icon: '✨' },
+  { id: 'pulse', label: 'Pulso rítmico', icon: '⚡' },
+  { id: 'silent', label: 'Silencio (solo visual)', icon: '🔕' },
+  // Compatibilidad con IDs anteriores
+  { id: 'pitido_pro', label: 'Pitido digital', icon: '🔊', hidden: true },
+  { id: 'pulso_radial', label: 'Pulso rítmico', icon: '⚡', hidden: true },
+  { id: 'alarma_gym', label: 'Pitido digital', icon: '🔊', hidden: true },
+  { id: 'campana_ring', label: 'Campana suave', icon: '🔔', hidden: true },
+  { id: 'silbato_coach', label: 'Campana suave', icon: '🔔', hidden: true },
+  { id: 'suave_zen', label: 'Acorde Zen', icon: '✨', hidden: true },
+  { id: 'silencio', label: 'Silencio (solo visual)', icon: '🔕', hidden: true },
 ];
 
 export const DEFAULT_SAVED_TIMERS = [
-  {
-    id: 'preset-hipertrofia',
-    label: 'Descanso Hipertrofia',
-    workSec: 90,
-    restSec: 0,
-    rounds: 1,
-    tone: 'pitido_pro',
-    vibrate: true,
-  },
-  {
-    id: 'preset-fuerza',
-    label: 'Fuerza Pesada',
-    workSec: 180,
-    restSec: 0,
-    rounds: 1,
-    tone: 'pulso_radial',
-    vibrate: true,
-  },
-  {
-    id: 'preset-aislamiento',
-    label: 'Aislamiento / Bombeo',
-    workSec: 60,
-    restSec: 0,
-    rounds: 1,
-    tone: 'alarma_gym',
-    vibrate: true,
-  },
-  {
-    id: 'preset-plancha',
-    label: 'Plancha / Core',
-    workSec: 45,
-    restSec: 0,
-    rounds: 1,
-    tone: 'suave_zen',
-    vibrate: true,
-  },
-  {
-    id: 'preset-hiit',
-    label: 'HIIT / Intervalos',
-    workSec: 30,
-    restSec: 15,
-    rounds: 6,
-    tone: 'silbato_coach',
-    vibrate: true,
-  },
+  { id: 'preset-descanso-90', label: 'Descanso', totalSecs: 90, workSec: 90, restSec: 0, rounds: 1, soundId: 'bell', tone: 'bell', vibrate: true },
+  { id: 'preset-plancha-60', label: 'Plancha', totalSecs: 60, workSec: 60, restSec: 0, rounds: 1, soundId: 'beep', tone: 'beep', vibrate: true },
+  { id: 'preset-hiit-45', label: 'HIIT', totalSecs: 45, workSec: 45, restSec: 0, rounds: 1, soundId: 'pulse', tone: 'pulse', vibrate: true },
 ];
+
+export function normalizeTimerSoundId(rawSoundId = 'bell') {
+  const s = String(rawSoundId || 'bell').trim().toLowerCase();
+  if (s === 'bell' || s === 'campana_ring' || s === 'silbato_coach') return 'bell';
+  if (s === 'beep' || s === 'pitido_pro' || s === 'alarma_gym') return 'beep';
+  if (s === 'chime' || s === 'suave_zen') return 'chime';
+  if (s === 'pulse' || s === 'pulso_radial') return 'pulse';
+  if (s === 'silent' || s === 'silencio') return 'silent';
+  return 'bell';
+}
 
 let sharedAudioCtx = null;
 
-function ensureAmbientSession() {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.audioSession) {
-      navigator.audioSession.type = 'ambient';
-    }
-  } catch {
-    // ignore unsupported audioSession
-  }
-}
-
 function getAudioContext() {
   if (typeof window === 'undefined') return null;
-  ensureAmbientSession();
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   if (!AudioCtx) return null;
   if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
     sharedAudioCtx = new AudioCtx();
-  }
-  if (sharedAudioCtx.state === 'suspended') {
-    sharedAudioCtx.resume().catch(() => {});
   }
   return sharedAudioCtx;
 }
@@ -92,130 +56,126 @@ export function unlockTimerAudio() {
   try {
     const ctx = getAudioContext();
     if (!ctx) return false;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    osc.frequency.setValueAtTime(440, ctx.currentTime);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + 0.02);
+    osc.stop(ctx.currentTime + 0.015);
     return true;
   } catch {
     return false;
   }
 }
 
-function scheduleOsc(ctx, { type = 'sine', freq = 880, freqEnd = null, start = 0, duration = 0.12, peak = 0.18 }) {
-  const t0 = ctx.currentTime + start;
+function playOscBurst(ctx, startAt, { freq = 880, endFreq = null, dur = 0.14, type = 'sine', vol = 0.18 }) {
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = type;
-  osc.frequency.setValueAtTime(freq, t0);
-  if (freqEnd && freqEnd !== freq) {
-    osc.frequency.exponentialRampToValueAtTime(freqEnd, t0 + duration);
+  osc.frequency.setValueAtTime(freq, startAt);
+  if (endFreq && endFreq > 0) {
+    osc.frequency.exponentialRampToValueAtTime(endFreq, startAt + dur);
   }
-  gain.gain.setValueAtTime(0.001, t0);
-  gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.014);
-  gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+  gain.gain.setValueAtTime(0.0001, startAt);
+  gain.gain.linearRampToValueAtTime(vol, startAt + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
   osc.connect(gain);
   gain.connect(ctx.destination);
-  osc.start(t0);
-  osc.stop(t0 + duration + 0.015);
+  osc.start(startAt);
+  osc.stop(startAt + dur + 0.02);
 }
 
-export function playTimerTone(toneId = 'pitido_pro') {
-  if (!toneId || toneId === 'silencio') return;
+export function playTimerTone(toneId = 'bell') {
+  const normalized = normalizeTimerSoundId(toneId);
+  if (normalized === 'silent') return;
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime + 0.01;
 
-    switch (toneId) {
-      case 'pitido_pro':
-        scheduleOsc(ctx, { type: 'sine', freq: 1175, start: 0.01, duration: 0.09, peak: 0.18 });
-        scheduleOsc(ctx, { type: 'sine', freq: 1175, start: 0.14, duration: 0.09, peak: 0.18 });
-        scheduleOsc(ctx, { type: 'sine', freq: 1568, start: 0.27, duration: 0.16, peak: 0.22 });
+    switch (normalized) {
+      case 'beep':
+        playOscBurst(ctx, now, { freq: 987.77, dur: 0.12, type: 'triangle', vol: 0.2 });
+        playOscBurst(ctx, now + 0.16, { freq: 987.77, dur: 0.12, type: 'triangle', vol: 0.2 });
+        playOscBurst(ctx, now + 0.32, { freq: 1318.51, dur: 0.22, type: 'triangle', vol: 0.22 });
         break;
-
-      case 'pulso_radial':
-        scheduleOsc(ctx, { type: 'triangle', freq: 587, start: 0.01, duration: 0.24, peak: 0.14 });
-        scheduleOsc(ctx, { type: 'sine', freq: 880, start: 0.05, duration: 0.26, peak: 0.16 });
-        scheduleOsc(ctx, { type: 'sine', freq: 1175, start: 0.12, duration: 0.3, peak: 0.14 });
+      case 'pulse':
+        playOscBurst(ctx, now, { freq: 523.25, dur: 0.11, type: 'sine', vol: 0.2 });
+        playOscBurst(ctx, now + 0.14, { freq: 783.99, dur: 0.11, type: 'sine', vol: 0.22 });
+        playOscBurst(ctx, now + 0.28, { freq: 1046.5, dur: 0.18, type: 'sine', vol: 0.24 });
         break;
-
-      case 'alarma_gym':
-        scheduleOsc(ctx, { type: 'square', freq: 988, start: 0.01, duration: 0.11, peak: 0.1 });
-        scheduleOsc(ctx, { type: 'square', freq: 1318, start: 0.15, duration: 0.16, peak: 0.11 });
-        scheduleOsc(ctx, { type: 'square', freq: 1318, start: 0.36, duration: 0.18, peak: 0.1 });
+      case 'chime':
+        playOscBurst(ctx, now, { freq: 523.25, dur: 0.34, type: 'sine', vol: 0.14 });
+        playOscBurst(ctx, now + 0.08, { freq: 659.25, dur: 0.38, type: 'sine', vol: 0.14 });
+        playOscBurst(ctx, now + 0.16, { freq: 783.99, dur: 0.48, type: 'sine', vol: 0.15 });
         break;
-
-      case 'campana_ring':
-        scheduleOsc(ctx, { type: 'sine', freq: 1568, start: 0.01, duration: 0.55, peak: 0.22 });
-        scheduleOsc(ctx, { type: 'triangle', freq: 2349, start: 0.01, duration: 0.36, peak: 0.1 });
-        scheduleOsc(ctx, { type: 'sine', freq: 3136, start: 0.01, duration: 0.22, peak: 0.06 });
-        break;
-
-      case 'silbato_coach':
-        scheduleOsc(ctx, { type: 'triangle', freq: 2600, freqEnd: 2950, start: 0.01, duration: 0.16, peak: 0.15 });
-        scheduleOsc(ctx, { type: 'sine', freq: 2820, freqEnd: 2520, start: 0.18, duration: 0.18, peak: 0.14 });
-        break;
-
-      case 'suave_zen':
-        scheduleOsc(ctx, { type: 'sine', freq: 528, start: 0.01, duration: 0.42, peak: 0.14 });
-        scheduleOsc(ctx, { type: 'sine', freq: 792, start: 0.14, duration: 0.45, peak: 0.1 });
-        break;
-
+      case 'bell':
       default:
-        scheduleOsc(ctx, { type: 'sine', freq: 880, start: 0.01, duration: 0.14, peak: 0.16 });
-        scheduleOsc(ctx, { type: 'sine', freq: 1174, start: 0.2, duration: 0.22, peak: 0.16 });
+        playOscBurst(ctx, now, { freq: 1046.5, endFreq: 987.77, dur: 0.46, type: 'sine', vol: 0.2 });
+        playOscBurst(ctx, now, { freq: 2093.0, dur: 0.24, type: 'sine', vol: 0.08 });
+        playOscBurst(ctx, now + 0.24, { freq: 1318.51, dur: 0.44, type: 'sine', vol: 0.16 });
         break;
     }
   } catch {
-    // ignore Web Audio synthesis failures
+    // ignore Web Audio failure safely
   }
+}
+
+export function previewTimerSound(soundId = 'bell') {
+  unlockTimerAudio();
+  playTimerTone(soundId);
 }
 
 export function playCountdownBeep(isFinal = false) {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
-    if (isFinal) {
-      scheduleOsc(ctx, { type: 'sine', freq: 1318, start: 0.01, duration: 0.18, peak: 0.18 });
-    } else {
-      scheduleOsc(ctx, { type: 'sine', freq: 920, start: 0.01, duration: 0.08, peak: 0.12 });
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
     }
+    const now = ctx.currentTime + 0.005;
+    playOscBurst(ctx, now, {
+      freq: isFinal ? 1318.51 : 740,
+      dur: isFinal ? 0.24 : 0.085,
+      type: isFinal ? 'triangle' : 'sine',
+      vol: isFinal ? 0.22 : 0.14,
+    });
   } catch {
-    // ignore beep failures
+    // ignore
   }
 }
 
 export function supportsVibration() {
-  try {
-    return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
-  } catch {
-    return false;
-  }
+  return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
 }
 
 export function isLikelyIosDevice() {
-  try {
-    if (typeof navigator === 'undefined') return false;
-    const ua = String(navigator.userAgent || '');
-    return /iPhone|iPad|iPod/i.test(ua);
-  } catch {
-    return false;
-  }
+  if (typeof navigator === 'undefined') return false;
+  const ua = String(navigator.userAgent || '');
+  return (
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1)
+  );
 }
 
-export function triggerTimerVibration(kind = 'finish') {
+export function triggerTimerVibration(pattern = 'finish') {
   try {
     if (!supportsVibration()) return false;
-    if (kind === 'tick') {
-      return navigator.vibrate(35);
+    if (pattern === 'tick') {
+      return navigator.vibrate(45);
     }
-    if (kind === 'round') {
-      return navigator.vibrate([100, 60, 100]);
+    if (pattern === 'round') {
+      return navigator.vibrate([90, 60, 120]);
     }
-    return navigator.vibrate([180, 90, 180, 90, 220]);
+    return navigator.vibrate([180, 90, 180, 90, 260]);
   } catch {
     return false;
   }

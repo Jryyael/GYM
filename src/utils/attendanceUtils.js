@@ -76,7 +76,9 @@ export function extractClosedDatesFromAnnouncements(announcements = []) {
     if (item.active === false || item.activo === false) continue;
     const status = String(item.day_status || '').trim().toLowerCase();
     const eventDate = String(item.event_date || '').trim();
-    if (status === 'closed' && /^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+    const isProtected =
+      item.protect_streak === true || (status === 'closed' && item.protect_streak !== false);
+    if (isProtected && /^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
       set.add(eventDate);
     }
   }

@@ -65,6 +65,7 @@ export default function AnnouncementsAdminSection({
   const [description, setDescription] = useState('');
   const [eventDate, setEventDate] = useState(() => getMexicoDateString());
   const [dayStatus, setDayStatus] = useState('normal');
+  const [protectStreak, setProtectStreak] = useState(false);
   const [images, setImages] = useState([]);
   const fileInputRef = useRef(null);
 
@@ -94,6 +95,7 @@ export default function AnnouncementsAdminSection({
     setDescription('');
     setEventDate(getMexicoDateString());
     setDayStatus('normal');
+    setProtectStreak(false);
     setImages([]);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -131,13 +133,22 @@ export default function AnnouncementsAdminSection({
 
   const handleStartEdit = (item) => {
     if (!item) return;
+    const itemStatus = item.day_status || 'normal';
     setEditingId(item.id);
     setTitle(item.title || '');
     setDescription(item.description || '');
     setEventDate(item.event_date || getMexicoDateString());
-    setDayStatus(item.day_status || 'normal');
+    setDayStatus(itemStatus);
+    setProtectStreak(
+      typeof item.protect_streak === 'boolean' ? item.protect_streak : itemStatus === 'closed'
+    );
     setImages(Array.isArray(item.images) ? item.images : []);
     setFeedback(null);
+  };
+
+  const handleDayStatusChange = (nextStatus) => {
+    setDayStatus(nextStatus);
+    setProtectStreak(nextStatus === 'closed' || nextStatus === 'special_hours');
   };
 
   const handleSubmit = async (e) => {
@@ -160,6 +171,7 @@ export default function AnnouncementsAdminSection({
       active: existingItem ? existingItem.active !== false : true,
       gym_id: effectiveGymId,
       day_status: dayStatus,
+      protect_streak: Boolean(protectStreak),
       images: Array.isArray(images) ? images.filter(Boolean) : [],
     };
 
@@ -181,13 +193,14 @@ export default function AnnouncementsAdminSection({
         return next;
       });
       const wasEditing = Boolean(editingId);
+      const savedProtected = Boolean(protectStreak);
       resetForm();
       setFeedback({
         ok: true,
         text: wasEditing
           ? 'Aviso actualizado en la nube ✓'
-          : dayStatus === 'closed'
-          ? 'Día cerrado guardado. La racha de todos los socios queda protegida automáticamente.'
+          : dayStatus === 'closed' || savedProtected
+          ? 'Guardado ✓ La racha de los socios queda protegida este día.'
           : 'Aviso publicado en la nube para /mi-gym ✓',
       });
     } finally {
@@ -305,7 +318,7 @@ export default function AnnouncementsAdminSection({
             </label>
             <select
               value={dayStatus}
-              onChange={(e) => setDayStatus(e.target.value)}
+              onChange={(e) => handleDayStatusChange(e.target.value)}
               className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-900 focus:border-[#E10600] focus:outline-none"
             >
               {DAY_STATUS_OPTIONS.map((opt) => (
@@ -314,6 +327,33 @@ export default function AnnouncementsAdminSection({
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="sm:col-span-12 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                <span>Proteger rachas este día</span>
+              </div>
+              <p className="text-[11px] text-zinc-600 leading-snug mt-0.5">
+                Si el gym cierra antes, quienes no alcancen a venir no pierden su racha; quienes sí vengan suman +1 normal.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={protectStreak}
+              onClick={() => setProtectStreak((v) => !v)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
+                protectStreak ? 'bg-emerald-600' : 'bg-zinc-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  protectStreak ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
           </div>
 
           <div className="sm:col-span-12">
@@ -444,6 +484,12 @@ export default function AnnouncementsAdminSection({
                         {item.day_status === 'closed' && <Lock className="h-3 w-3" />}
                         {opt.badge}
                       </span>
+                      {(item.protect_streak || item.day_status === 'closed') &&
+                        item.day_status !== 'closed' && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                            ✓ Racha protegida
+                          </span>
+                        )}
                       <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-zinc-700">
                         <Calendar className="h-3 w-3" />
                         {item.event_date || 'Sin fecha'}

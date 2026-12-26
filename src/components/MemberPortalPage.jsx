@@ -147,7 +147,6 @@ import {
   upsertMemberRoutineInCloud,
 } from '../services/syncEngine';
 import { validateCommunityText } from '../utils/communityModeration';
-import { parseRoutineText } from '../utils/routineTextParser';
 import {
   analyzeWorkoutProgressAndStaleSessions,
   applyMissedWorkoutAdjustment,
@@ -172,29 +171,32 @@ import {
   pickActiveNextAndLastRoulettes,
 } from '../utils/streakRoulette';
 import StreakRouletteWidget from './StreakRouletteWidget';
+import { LeaguePodiumShowcase, RaffleShowcaseBanner } from './PortalCommunityShowcase';
 import ExerciseAnimationStage from './ExerciseAnimationStage';
 import ExerciseMotionSVG from './ExerciseMotionSVG';
 import {
   WEEKLY_PLANS_CATALOG,
   buildWeeklyPlanApplicationPayload,
-  matchesExerciseQuery,
   normalizeExerciseText,
   resolveExerciseWithAliases,
 } from '../data/weeklyPlansCatalog';
 import {
-  analyzeRoutineBalance,
   buildSmartWarmupAndStretch,
   normalizeSupersetGroups,
   resolveSupersetSequenceMeta,
-  toggleLinkNextSuperset,
 } from '../utils/routineAnalyzer';
 import { MUSCLE_RANK_ZONES } from './MuscleRankBodyMap';
 import MuscleRankMapSVG from './MuscleRankMapSVG';
+import RankEmblemSVG from './RankEmblemSVG';
+import RankLadderModal from './RankLadderModal';
+import ExerciseViewerModal from './ExerciseViewerModal';
+import ProGymTimerModal from './ProGymTimerModal';
+import SimpleRoutineBuilderModal from './SimpleRoutineBuilderModal';
 import { EXERCISE_RANK_TIERS, computeExerciseRank } from '../utils/exerciseRanks';
 import {
   DEFAULT_SAVED_TIMERS,
-  TIMER_TONES,
   isLikelyIosDevice,
+  normalizeTimerSoundId,
   playCountdownBeep,
   playTimerTone,
   supportsVibration,
@@ -296,6 +298,43 @@ const BH_REST_DURATION_KEY = 'bh_rest_timer_duration_sec';
 const COMBO_PART_LETTERS = ['A', 'B', 'C', 'D'];
 
 export function splitComboExerciseParts(exercise = {}) {
+  const subList = Array.isArray(exercise?.subExercises) ? exercise.subExercises.filter(Boolean) : [];
+  if (subList.length >= 2) {
+    const parts = subList.map((sub, idx) => {
+      const cleanPartName = String(sub?.name || sub?.ejercicio || `Parte ${idx + 1}`).trim();
+      const shortName =
+        cleanPartName.length > 22 ? `${cleanPartName.slice(0, 21).trim()}…` : cleanPartName;
+      const partReps = String(sub?.reps || exercise?.reps || '10–12 reps').trim();
+      const inferred = normalizeCanonicalMuscleGroup('', cleanPartName);
+      const partMuscle =
+        inferred && !/^general$/i.test(inferred)
+          ? inferred
+          : normalizeCanonicalMuscleGroup(
+              sub?.muscle_group || exercise?.muscle_group || exercise?.grupoMuscular || '',
+              cleanPartName
+            );
+      const partEquipment = normalizeExerciseEquipmentLabel(
+        sub?.equipment_type || exercise?.equipment_type || exercise?.patronMovimiento || '',
+        cleanPartName
+      );
+      return {
+        index: idx,
+        letter: COMBO_PART_LETTERS[idx] || `P${idx + 1}`,
+        name: cleanPartName,
+        shortName,
+        reps: partReps,
+        muscle: partMuscle,
+        equipment: partEquipment,
+      };
+    });
+    return {
+      isCombo: true,
+      kindLabel: parts.length >= 3 ? 'Triserie' : 'Biserie',
+      parts,
+      generalNote: String(exercise?.notas || exercise?.notes || exercise?.techNote || '').trim(),
+    };
+  }
+
   const rawName = String(
     exercise?.name || exercise?.ejercicio || exercise?.exercise_name || exercise?.machine?.nombre || ''
   ).trim();
@@ -303,7 +342,7 @@ export function splitComboExerciseParts(exercise = {}) {
   const isExplicitTriserie = /^(?:triserie)\s*:/i.test(rawName);
   const isExplicitBiserie = /^(?:biserie|superserie|superset)\s*:/i.test(rawName);
   const cleanBody = rawName.replace(/^(?:triserie|biserie|superserie|superset)\s*:\s*/i, '').trim();
-  const sepRegex = /\s*(?:🆚|\bvs\.?\b)\s*/i;
+  const sepRegex = /\s*(?:🆚|\bvs\.?\b|\s\+\s|\|)\s*/i;
   const rawParts = sepRegex.test(cleanBody)
     ? cleanBody
         .split(sepRegex)
@@ -323,10 +362,14 @@ export function splitComboExerciseParts(exercise = {}) {
     const shortName =
       cleanPartName.length > 22 ? `${cleanPartName.slice(0, 21).trim()}…` : cleanPartName;
     const partReps = repParts[idx] || repParts[0] || rawReps || '10–12 reps';
-    const partMuscle = normalizeCanonicalMuscleGroup(
-      exercise?.muscle_group || exercise?.grupoMuscular || exercise?.machine?.zonaMuscular || '',
-      cleanPartName
-    );
+    const inferred = isCombo ? normalizeCanonicalMuscleGroup('', cleanPartName) : '';
+    const partMuscle =
+      inferred && !/^general$/i.test(inferred)
+        ? inferred
+        : normalizeCanonicalMuscleGroup(
+            exercise?.muscle_group || exercise?.grupoMuscular || exercise?.machine?.zonaMuscular || '',
+            cleanPartName
+          );
     const partEquipment = normalizeExerciseEquipmentLabel(
       exercise?.equipment_type || exercise?.machine?.zona || exercise?.patronMovimiento || '',
       cleanPartName
@@ -1113,6 +1156,28 @@ function buildExerciseTechniqueGuide(exName = '', muscle = '', equipment = '') {
           avoid: 'Levantar la cadera del banco o usar impulso lumbar en la salida.',
         };
   }
+  if (/(tricep|copa|frances|fondo|extension de cuerda|extension con cuerda|patada de tricep|patada para tricep)/.test(nNorm)) {
+    return {
+      cues: [
+        'Fija los brazos/codos pegados al torso o apuntando arriba para aislar el tríceps.',
+        'Extiende por completo los codos apretando 1 segundo al final de cada repetición.',
+        'Flexiona lentamente en 2–3 segundos manteniendo los codos inmóviles en su punto.',
+      ],
+      breath: 'Exhala al extender los codos e inhala al flexionar controladamente.',
+      avoid: 'Abrir los codos hacia los lados o usar el peso del cuerpo para empujar abajo.',
+    };
+  }
+  if (/(curl|predicador|martillo|bicep)/.test(nNorm)) {
+    return {
+      cues: [
+        'Mantén los codos pegados a los costados o firmes sobre el banco predicador sin moverlos.',
+        'Flexiona llevando la carga arriba con muñecas neutras y 1 segundo de contracción pico.',
+        'Baja en 2–3 segundos hasta casi extender por completo sin balancear la espalda.',
+      ],
+      breath: 'Exhala al flexionar el brazo e inhala al controlar la bajada.',
+      avoid: 'Adelantar los codos en exceso o impulsar el peso con la cadera.',
+    };
+  }
   if (/(gluteo|hip thrust|elevacion de pelvis|patada|sumo)/.test(nNorm)) {
     return {
       cues: [
@@ -1188,28 +1253,6 @@ function buildExerciseTechniqueGuide(exName = '', muscle = '', equipment = '') {
       ],
       breath: 'Exhala al elevar la carga e inhala durante el descenso controlado.',
       avoid: 'Usar impulso de rodillas/espalda o elevar los trapecios en elevaciones laterales.',
-    };
-  }
-  if (/(curl|predicador|martillo|bicep)/.test(nNorm)) {
-    return {
-      cues: [
-        'Mantén los codos pegados a los costados o firmes sobre el banco predicador sin moverlos.',
-        'Flexiona llevando la carga arriba con muñecas neutras y 1 segundo de contracción pico.',
-        'Baja en 2–3 segundos hasta casi extender por completo sin balancear la espalda.',
-      ],
-      breath: 'Exhala al flexionar el brazo e inhala al controlar la bajada.',
-      avoid: 'Adelantar los codos en exceso o impulsar el peso con la cadera.',
-    };
-  }
-  if (/(tricep|copa|frances|fondo|extension de cuerda|extension con cuerda|patada de tricep|patada para tricep)/.test(nNorm)) {
-    return {
-      cues: [
-        'Fija los brazos/codos pegados al torso o apuntando arriba para aislar el tríceps.',
-        'Extiende por completo los codos apretando 1 segundo al final de cada repetición.',
-        'Flexiona lentamente en 2–3 segundos manteniendo los codos inmóviles en su punto.',
-      ],
-      breath: 'Exhala al extender los codos e inhala al flexionar controladamente.',
-      avoid: 'Abrir los codos hacia los lados o usar el peso del cuerpo para empujar abajo.',
     };
   }
 
@@ -2569,7 +2612,7 @@ export default function MemberPortalPage({
     [activeTimerState, startRestTimer]
   );
 
-  // Temporizador Pro independiente (cuenta regresiva circular + intervalos/rondas + cronómetro + presets)
+  // Temporizador Pro independiente (cuenta regresiva circular + cronómetro + recientes)
   const [proTimerOpen, setProTimerOpen] = useState(false);
   const [proTimerMode, setProTimerMode] = useState('timer'); // 'timer' | 'stopwatch'
   const [proTimerTotalSecs, setProTimerTotalSecs] = useState(90);
@@ -2577,26 +2620,20 @@ export default function MemberPortalPage({
   const [proTimerPausedMs, setProTimerPausedMs] = useState(90 * 1000);
   const [proTimerDoneAlert, setProTimerDoneAlert] = useState(false);
   const [proTimerFlashAlert, setProTimerFlashAlert] = useState(false);
-  const [proTimerCustomEditOpen, setProTimerCustomEditOpen] = useState(false);
-  const [proTimerEditMin, setProTimerEditMin] = useState('1');
-  const [proTimerEditSec, setProTimerEditSec] = useState('30');
   const [proStopwatchStartTs, setProStopwatchStartTs] = useState(null);
   const [proStopwatchAccumMs, setProStopwatchAccumMs] = useState(0);
   const [proClockNowTs, setProClockNowTs] = useState(() => Date.now());
   const proTimerAlertedEndRef = useRef(null);
   const proTimerLastBeepKeyRef = useRef(null);
 
-  const [proTimerSelectedTone, setProTimerSelectedTone] = useState('pitido_pro');
+  const [proTimerSelectedTone, setProTimerSelectedTone] = useState('bell');
   const [proTimerVibrateEnabled, setProTimerVibrateEnabled] = useState(true);
-  const [proTimerToneSheetOpen, setProTimerToneSheetOpen] = useState(false);
   const [proTimerRoundsTotal, setProTimerRoundsTotal] = useState(1);
   const [proTimerCurrentRound, setProTimerCurrentRound] = useState(1);
   const [proTimerWorkSecs, setProTimerWorkSecs] = useState(90);
   const [proTimerRestSecs, setProTimerRestSecs] = useState(0);
   const [proTimerPhase, setProTimerPhase] = useState('work'); // 'work' | 'rest'
-  const [proTimerActivePresetLabel, setProTimerActivePresetLabel] = useState('');
-  const [proTimerEditingList, setProTimerEditingList] = useState(false);
-  const [proTimerPresetDraft, setProTimerPresetDraft] = useState(null);
+  const [proTimerActivePresetLabel, setProTimerActivePresetLabel] = useState('Descanso');
 
   const savedTimersStorageKey = `bh_saved_timers_${
     String(remoteGym?.id || gymId || 'default').trim() || 'default'
@@ -2617,7 +2654,7 @@ export default function MemberPortalPage({
       }
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        setSavedTimersList(parsed);
+        setSavedTimersList(parsed.slice(0, 6));
       } else {
         setSavedTimersList([...DEFAULT_SAVED_TIMERS]);
       }
@@ -2628,14 +2665,51 @@ export default function MemberPortalPage({
 
   const persistSavedTimers = useCallback(
     (nextList) => {
-      setSavedTimersList(nextList);
+      const capped = Array.isArray(nextList) ? nextList.slice(0, 6) : [];
+      setSavedTimersList(capped);
       try {
         if (typeof window !== 'undefined' && window.localStorage) {
-          window.localStorage.setItem(savedTimersStorageKey, JSON.stringify(nextList));
+          window.localStorage.setItem(savedTimersStorageKey, JSON.stringify(capped));
         }
       } catch {
         // ignore storage quota errors
       }
+    },
+    [savedTimersStorageKey]
+  );
+
+  const recordRecentProTimer = useCallback(
+    (secs, rawLabel, rawSoundId) => {
+      const totalSecs = Math.max(10, Math.min(3600, Math.round(Number(secs) || 90)));
+      const cleanLabel = String(rawLabel || '').trim() || 'Descanso';
+      const soundId = normalizeTimerSoundId(rawSoundId);
+      setSavedTimersList((prev) => {
+        const entry = {
+          id: `recent-${totalSecs}-${cleanLabel.toLowerCase().replace(/\s+/g, '-')}-${soundId}`,
+          label: cleanLabel,
+          totalSecs,
+          workSec: totalSecs,
+          restSec: 0,
+          rounds: 1,
+          soundId,
+          tone: soundId,
+          vibrate: true,
+        };
+        const deduped = (Array.isArray(prev) ? prev : []).filter((t) => {
+          const tSecs = Math.max(10, Number(t?.totalSecs ?? t?.workSec) || 0);
+          const tLabel = String(t?.label || 'Descanso').trim().toLowerCase();
+          return !(tSecs === totalSecs && tLabel === cleanLabel.toLowerCase());
+        });
+        const nextList = [entry, ...deduped].slice(0, 6);
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(savedTimersStorageKey, JSON.stringify(nextList));
+          }
+        } catch {
+          // ignore
+        }
+        return nextList;
+      });
     },
     [savedTimersStorageKey]
   );
@@ -2751,8 +2825,6 @@ export default function MemberPortalPage({
   const openProTimerModal = useCallback(
     (seedFromRest = false) => {
       setRestBarPresetMenuOpen(false);
-      setProTimerCustomEditOpen(false);
-      setProTimerToneSheetOpen(false);
       if (seedFromRest && activeTimerState && activeTimerState.mode !== 'warmup') {
         const now = Date.now();
         const remMs = Math.max(0, Number(activeTimerState.endTs || 0) - now);
@@ -2790,90 +2862,48 @@ export default function MemberPortalPage({
     setProTimerRoundsTotal(1);
     setProTimerCurrentRound(1);
     setProTimerPhase('work');
-    setProTimerActivePresetLabel('');
     setProTimerEndTs(null);
     setProTimerPausedMs(cleanSecs * 1000);
     setProTimerDoneAlert(false);
     setProTimerFlashAlert(false);
-    setProTimerCustomEditOpen(false);
     proTimerAlertedEndRef.current = null;
     proTimerLastBeepKeyRef.current = null;
   }, []);
 
-  const handleStartSavedTimerPreset = useCallback((preset) => {
-    if (!preset) return;
-    unlockTimerAudio();
-    const workSec = Math.max(5, Math.min(3600, Math.round(Number(preset.workSec) || 60)));
-    const restSec = Math.max(0, Math.min(1800, Math.round(Number(preset.restSec) || 0)));
-    const rounds = Math.max(1, Math.min(30, Math.round(Number(preset.rounds) || 1)));
-    const toneId = preset.tone || 'pitido_pro';
-    const vib = preset.vibrate !== false;
-    const now = Date.now();
-    setProTimerMode('timer');
-    setProTimerCustomEditOpen(false);
-    setProTimerToneSheetOpen(false);
-    setProTimerWorkSecs(workSec);
-    setProTimerRestSecs(restSec);
-    setProTimerRoundsTotal(rounds);
-    setProTimerCurrentRound(1);
-    setProTimerPhase('work');
-    setProTimerTotalSecs(workSec);
-    setProTimerPausedMs(workSec * 1000);
-    setProTimerSelectedTone(toneId);
-    setProTimerVibrateEnabled(vib);
-    setProTimerActivePresetLabel(String(preset.label || '').trim());
-    setProTimerDoneAlert(false);
-    setProTimerFlashAlert(false);
-    proTimerAlertedEndRef.current = null;
-    proTimerLastBeepKeyRef.current = null;
-    setProTimerEndTs(now + workSec * 1000);
-    setProClockNowTs(now);
-  }, []);
-
-  const handleSaveTimerPresetDraft = useCallback(
-    (e) => {
-      if (e?.preventDefault) e.preventDefault();
-      if (!proTimerPresetDraft) return;
-      const cleanLabel = String(proTimerPresetDraft.label || '').trim() || 'Mi temporizador';
-      const wMin = Math.max(0, Math.min(60, parseInt(proTimerPresetDraft.workMin || '0', 10) || 0));
-      const wSec = Math.max(0, Math.min(59, parseInt(proTimerPresetDraft.workSec || '0', 10) || 0));
-      const workSec = Math.max(5, Math.min(3600, wMin * 60 + wSec));
-      const hasInt = Boolean(proTimerPresetDraft.hasIntervals);
-      const rMin = Math.max(0, Math.min(30, parseInt(proTimerPresetDraft.restMin || '0', 10) || 0));
-      const rSec = Math.max(0, Math.min(59, parseInt(proTimerPresetDraft.restSec || '0', 10) || 0));
-      const restSec = hasInt ? Math.max(0, Math.min(1800, rMin * 60 + rSec)) : 0;
-      const rounds = hasInt
-        ? Math.max(1, Math.min(30, parseInt(proTimerPresetDraft.rounds || '1', 10) || 1))
-        : 1;
-      const entry = {
-        id: proTimerPresetDraft.id || `custom-timer-${Date.now()}`,
-        label: cleanLabel,
-        workSec,
-        restSec,
-        rounds,
-        tone: proTimerPresetDraft.tone || 'pitido_pro',
-        vibrate: proTimerPresetDraft.vibrate !== false,
-      };
-      const existsIdx = savedTimersList.findIndex((t) => String(t.id) === String(entry.id));
-      const nextList =
-        existsIdx >= 0
-          ? savedTimersList.map((t, i) => (i === existsIdx ? entry : t))
-          : [...savedTimersList, entry];
-      persistSavedTimers(nextList);
-      setProTimerPresetDraft(null);
+  const handleStartSavedTimerPreset = useCallback(
+    (preset) => {
+      if (!preset) return;
+      unlockTimerAudio();
+      const workSec = Math.max(
+        10,
+        Math.min(3600, Math.round(Number(preset.totalSecs ?? preset.workSec) || 60))
+      );
+      const restSec = Math.max(0, Math.min(1800, Math.round(Number(preset.restSec) || 0)));
+      const rounds = Math.max(1, Math.min(30, Math.round(Number(preset.rounds) || 1)));
+      const toneId = normalizeTimerSoundId(preset.soundId || preset.tone || 'bell');
+      const vib = preset.vibrate !== false;
+      const presetLbl = String(preset.label || 'Descanso').trim() || 'Descanso';
+      const now = Date.now();
+      setProTimerMode('timer');
+      setProTimerWorkSecs(workSec);
+      setProTimerRestSecs(restSec);
+      setProTimerRoundsTotal(rounds);
+      setProTimerCurrentRound(1);
+      setProTimerPhase('work');
+      setProTimerTotalSecs(workSec);
+      setProTimerPausedMs(workSec * 1000);
+      setProTimerSelectedTone(toneId);
+      setProTimerVibrateEnabled(vib);
+      setProTimerActivePresetLabel(presetLbl);
+      setProTimerDoneAlert(false);
+      setProTimerFlashAlert(false);
+      proTimerAlertedEndRef.current = null;
+      proTimerLastBeepKeyRef.current = null;
+      setProTimerEndTs(now + workSec * 1000);
+      setProClockNowTs(now);
+      recordRecentProTimer(workSec, presetLbl, toneId);
     },
-    [proTimerPresetDraft, savedTimersList, persistSavedTimers]
-  );
-
-  const handleDeleteSavedTimerPreset = useCallback(
-    (presetId) => {
-      const nextList = savedTimersList.filter((t) => String(t.id) !== String(presetId));
-      persistSavedTimers(nextList);
-      if (proTimerPresetDraft?.id === presetId) {
-        setProTimerPresetDraft(null);
-      }
-    },
-    [savedTimersList, persistSavedTimers, proTimerPresetDraft]
+    [recordRecentProTimer]
   );
 
   const handleProTimerAdjustSecs = useCallback(
@@ -2882,7 +2912,6 @@ export default function MemberPortalPage({
       const now = Date.now();
       setProTimerDoneAlert(false);
       setProTimerFlashAlert(false);
-      setProTimerCustomEditOpen(false);
       if (proTimerEndTs !== null) {
         const remMs = Math.max(0, proTimerEndTs - now);
         const nextRemMs = Math.max(1000, Math.min(3600 * 1000, remMs + deltaMs));
@@ -2919,19 +2948,27 @@ export default function MemberPortalPage({
       }
       return;
     }
-    setProTimerCustomEditOpen(false);
     if (proTimerEndTs !== null) {
       const rem = Math.max(0, proTimerEndTs - now);
       setProTimerPausedMs(rem);
       setProTimerEndTs(null);
     } else {
       const restarting = proTimerDoneAlert || proTimerPausedMs <= 0;
-      const startSecs = restarting ? Math.max(5, proTimerWorkSecs) : Math.ceil(proTimerPausedMs / 1000);
+      const startSecs = restarting
+        ? Math.max(10, proTimerWorkSecs)
+        : Math.ceil(proTimerPausedMs / 1000);
       const startMs = restarting ? startSecs * 1000 : proTimerPausedMs;
       if (restarting) {
         setProTimerCurrentRound(1);
         setProTimerPhase('work');
         setProTimerTotalSecs(startSecs);
+      }
+      if (restarting || proTimerPausedMs >= proTimerTotalSecs * 1000) {
+        recordRecentProTimer(
+          proTimerTotalSecs,
+          proTimerActivePresetLabel,
+          proTimerSelectedTone
+        );
       }
       proTimerAlertedEndRef.current = null;
       proTimerLastBeepKeyRef.current = null;
@@ -2948,10 +2985,13 @@ export default function MemberPortalPage({
     proTimerDoneAlert,
     proTimerPausedMs,
     proTimerWorkSecs,
+    proTimerTotalSecs,
+    proTimerActivePresetLabel,
+    proTimerSelectedTone,
+    recordRecentProTimer,
   ]);
 
   const handleProTimerReset = useCallback(() => {
-    setProTimerCustomEditOpen(false);
     if (proTimerMode === 'stopwatch') {
       setProStopwatchStartTs(null);
       setProStopwatchAccumMs(0);
@@ -2968,17 +3008,6 @@ export default function MemberPortalPage({
     setProTimerDoneAlert(false);
     setProTimerFlashAlert(false);
   }, [proTimerMode, proTimerWorkSecs, proTimerTotalSecs]);
-
-  const handleProTimerApplyManualEdit = useCallback(
-    (e) => {
-      if (e) e.preventDefault();
-      const mins = Math.max(0, Math.min(99, parseInt(proTimerEditMin || '0', 10) || 0));
-      const secs = Math.max(0, Math.min(59, parseInt(proTimerEditSec || '0', 10) || 0));
-      const total = Math.max(10, Math.min(3600, mins * 60 + secs));
-      handleProTimerSetDuration(total);
-    },
-    [proTimerEditMin, proTimerEditSec, handleProTimerSetDuration]
-  );
 
   useEffect(() => {
     if (restTimerEndTs === null) return undefined;
@@ -3159,6 +3188,19 @@ export default function MemberPortalPage({
     });
     return { byId, byName };
   }, [remoteExercises]);
+  const builderCatalogList = useMemo(
+    () =>
+      Array.isArray(remoteExercises) && remoteExercises.length > 0
+        ? remoteExercises
+        : machinesList.map((mc, idx) => ({
+            id: mc.id || `MC-${idx}`,
+            name: mc.name || mc.nombre || 'Ejercicio',
+            muscle_group: mc.zonaMuscular || mc.grupoMuscular || 'General',
+            equipment_type: mc.zona || 'Máquina',
+            animation_url: '',
+          })),
+    [remoteExercises, machinesList]
+  );
 
   useEffect(() => {
     if (!sessionStartedAt) return undefined;
@@ -3201,7 +3243,6 @@ export default function MemberPortalPage({
   const [workoutViewState, setWorkoutViewState] = useState('preview'); // 'preview' | 'active'
   const [warmupExpandedInFocus, setWarmupExpandedInFocus] = useState(false);
   const [stretchExpandedInFocus, setStretchExpandedInFocus] = useState(false);
-  const [balanceExpandedInCreator, setBalanceExpandedInCreator] = useState(true);
   const [supersetNoticeMsg, setSupersetNoticeMsg] = useState('');
   const [rankBodyView, setRankBodyView] = useState('frontal'); // 'frontal' | 'posterior'
   const [activeWorkoutContext, setActiveWorkoutContext] = useState(null);
@@ -6329,6 +6370,24 @@ export default function MemberPortalPage({
     [remoteAnnouncements, todayISO]
   );
 
+  const todayProtectedAnnouncement = useMemo(() => {
+    const todayMatches = (remoteAnnouncements || []).filter(
+      (a) => a && a.active !== false && String(a.event_date || '') === todayISO
+    );
+    return (
+      todayMatches.find((a) => String(a.day_status || '').toLowerCase() === 'closed') ||
+      todayMatches.find((a) => a.protect_streak === true) ||
+      todayMatches.find((a) => String(a.day_status || '').toLowerCase() === 'special_hours') ||
+      null
+    );
+  }, [remoteAnnouncements, todayISO]);
+
+  const isTodayStreakProtected = Boolean(
+    todayProtectedAnnouncement &&
+      (String(todayProtectedAnnouncement.day_status || '').toLowerCase() === 'closed' ||
+        todayProtectedAnnouncement.protect_streak === true)
+  );
+
   useEffect(() => {
     if (typeof window === 'undefined' || !member?.id) return undefined;
     const ua = window.navigator?.userAgent || '';
@@ -7576,6 +7635,45 @@ export default function MemberPortalPage({
       if (saveRes?.ok) {
         setPlantillasToastMsg(`✓ "${cleanName}" guardada en la nube`);
         setTimeout(() => setPlantillasToastMsg(''), 3500);
+      }
+      setTemplateModalState(null);
+    } finally {
+      setIsSavingTemplate(false);
+    }
+  };
+
+  const handleSaveMultipleImportedTemplates = async (
+    parsedBlocksRaw = [],
+    parsedNotesRaw = [],
+    mapRowToTemplateExercise
+  ) => {
+    if (isSavingTemplate || !Array.isArray(parsedBlocksRaw) || parsedBlocksRaw.length < 2) return;
+    setIsSavingTemplate(true);
+    try {
+      const notesText = (Array.isArray(parsedNotesRaw) ? parsedNotesRaw : []).join('\n').trim();
+      const createdTemplates = parsedBlocksRaw
+        .map((blk, bIdx) => {
+          const incRows = (blk.items || []).filter((r) => r.included);
+          if (incRows.length === 0) return null;
+          const exs = normalizeSupersetGroups(
+            incRows.map((row, idx) => mapRowToTemplateExercise(row, idx, bIdx * 100))
+          );
+          return {
+            id: `tpl-${Date.now()}-${bIdx}`,
+            name: String(blk.title || `Día ${bIdx + 1}`).trim(),
+            includeWarmupStretch: templateModalState?.includeWarmupStretch !== false,
+            ...(notesText ? { notes: notesText } : {}),
+            updatedAt: new Date().toISOString(),
+            exercises: exs,
+          };
+        })
+        .filter(Boolean);
+
+      if (createdTemplates.length === 0) return;
+      const saveRes = await persistCustomTemplates([...createdTemplates, ...customTemplates]);
+      if (saveRes?.ok) {
+        setPlantillasToastMsg(`✓ ${createdTemplates.length} plantillas guardadas en la nube`);
+        setTimeout(() => setPlantillasToastMsg(''), 3800);
       }
       setTemplateModalState(null);
     } finally {
@@ -10549,7 +10647,7 @@ export default function MemberPortalPage({
         }, 0)
       : 0;
 
-    const visibleSponsoredAds = !isMiMuro && Array.isArray(sponsoredPosts) ? sponsoredPosts : [];
+    const visibleSponsoredAds = [];
 
     const renderSponsoredPostCard = (ad, adIdx = 0) => {
       if (!ad?.id) return null;
@@ -11351,7 +11449,7 @@ export default function MemberPortalPage({
         {activeTab === 'inicio' && (
           <div className={`space-y-5 ${isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'}`}>
             {renderCoachInvitationCard()}
-            {/* 1. Centro de Mando (Pill inteligente + Bento HUD + CTA magnético) */}
+            {/* 1. Centro de Mando Unificado (2 Tarjetas Limpias) */}
             {(() => {
               const expIso = String(member?.fechaVencimiento || '').slice(0, 10);
               const hasValidExp = /^\d{4}-\d{2}-\d{2}$/.test(expIso);
@@ -11368,16 +11466,18 @@ export default function MemberPortalPage({
                   ? -(member?.diasVencido ?? 1)
                   : Number(member?.diasRestantes ?? 0);
 
-              const membershipBadgeText =
+              const membershipStatusLabel =
                 resolvedDaysLeft < 0
-                  ? `VENCIDA · Hace ${Math.abs(resolvedDaysLeft)} días`
+                  ? `Vencida · Hace ${Math.abs(resolvedDaysLeft)} días`
                   : resolvedDaysLeft === 0
-                  ? 'ACTIVO · Vence hoy'
+                  ? 'Por vencer · Vence hoy'
                   : resolvedDaysLeft === 1
-                  ? 'ACTIVO · Queda 1 día'
-                  : `ACTIVO · Quedan ${resolvedDaysLeft} días`;
+                  ? 'Por vencer · 1 día'
+                  : isExpiring || resolvedDaysLeft <= 5
+                  ? `Por vencer · ${resolvedDaysLeft} días`
+                  : `Activo · ${resolvedDaysLeft} días`;
 
-              const isLowDaysWarning = !isExpired && resolvedDaysLeft <= 5;
+              const isLowDaysWarning = !isExpired && (isExpiring || resolvedDaysLeft <= 5);
               const shouldShowRenewCta =
                 isExpired ||
                 resolvedDaysLeft <= 7 ||
@@ -11387,8 +11487,32 @@ export default function MemberPortalPage({
                 Boolean(noticeMessage);
 
               const globalStrengthTier = muscleRankOverview?.globalTier || EXERCISE_RANK_TIERS[0];
+              const gTierKey = String(globalStrengthTier?.id || 'unranked').toLowerCase();
+              const globalTierDotColor = gTierKey.startsWith('diamond')
+                ? '#C084FC'
+                : gTierKey.startsWith('platinum')
+                ? '#38BDF8'
+                : gTierKey.startsWith('gold')
+                ? '#FACC15'
+                : gTierKey.startsWith('silver')
+                ? '#CBD5E1'
+                : gTierKey.startsWith('bronze')
+                ? '#F97316'
+                : '#A1A1AA';
               const diasEntrenadosMes = Number(attendanceStats?.diasEntrenadosMes ?? 0);
               const totalTodayEx = Math.max(0, activeExercises.length);
+              const estimatedTodayMins =
+                totalTodayEx > 0
+                  ? Math.max(
+                      15,
+                      Math.round(
+                        activeExercises.reduce(
+                          (acc, ex) => acc + Math.max(2, Number(ex?.series ?? ex?.sets ?? 3) || 3) * 2.5,
+                          0
+                        )
+                      )
+                    )
+                  : 0;
               const heroFocusTitle =
                 String(
                   activeDayPlan?.focusLabel ||
@@ -11396,96 +11520,188 @@ export default function MemberPortalPage({
                     activeDayPlan?.dayLabel ||
                     ''
                 ).trim() || 'Tu entreno de hoy';
+              const isExternalClosedDone =
+                member?.routine?.completedDays?.[todayISO]?.status === 'external';
+              const isTodayLogged = Boolean(
+                isTodayWorkoutDoneGlobal || isTodayRoutineCompleted || isExternalClosedDone
+              );
 
               return (
                 <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
-                  {/* Pill de Membresía Inteligente (centrada) */}
-                  <div className="flex flex-col items-center gap-1.5 text-center">
-                    <span
-                      className={`bh-glass rounded-full px-4 py-1.5 inline-flex items-center gap-2 text-[11px] font-black uppercase tracking-[0.14em] bh-tabular transition-colors ${
-                        isExpired
-                          ? 'border-red-500/45 bg-red-500/15 text-red-200'
-                          : isExpiring || isLowDaysWarning
-                          ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
-                          : 'text-emerald-300'
-                      }`}
-                    >
-                      <span
-                        className={`h-2 w-2 rounded-full animate-pulse ${
-                          isExpired
-                            ? 'bg-red-400'
-                            : isExpiring || isLowDaysWarning
-                            ? 'bg-amber-400'
-                            : 'bg-emerald-400'
-                        }`}
-                      />
-                      <span>{membershipBadgeText}</span>
-                    </span>
-                    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs sm:text-sm font-semibold text-zinc-200 bh-tabular">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className={`h-2 w-2 rounded-full ${occupancyStatusMeta.dotClass} animate-pulse`} />
-                        <span>
-                          En el gym ahora:{' '}
-                          <strong className="text-white font-black">{currentOccupancyCount}</strong> / {maxGymCapacity}
+                  {/* Tarjeta 1: Estado de Membresía y Pulso del Gym */}
+                  <section className="rounded-[26px] border border-white/10 bg-[#0D0E12]/95 p-4 sm:p-5 shadow-[0_14px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.06)] space-y-3.5">
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="inline-flex items-center gap-2 min-w-0">
+                        <span
+                          className={`h-2.5 w-2.5 rounded-full shrink-0 animate-pulse ${
+                            isExpired
+                              ? 'bg-red-400 shadow-[0_0_10px_rgba(248,113,113,0.7)]'
+                              : isLowDaysWarning
+                              ? 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.7)]'
+                              : 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.7)]'
+                          }`}
+                        />
+                        <span
+                          className={`text-sm font-bold truncate bh-tabular ${
+                            isExpired
+                              ? 'text-red-200'
+                              : isLowDaysWarning
+                              ? 'text-amber-200'
+                              : 'text-white'
+                          }`}
+                        >
+                          {membershipStatusLabel}
                         </span>
-                        <span className={`text-[11px] font-bold ${occupancyStatusMeta.textClass}`}>
-                          · {occupancyStatusMeta.label}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('rutinas');
+                          setRoutineSubTab('rangos');
+                        }}
+                        className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] hover:bg-white/[0.1] px-2.5 py-1 text-xs font-bold text-zinc-100 bh-press cursor-pointer"
+                      >
+                        <RankEmblemSVG tierId={globalStrengthTier?.id || 'unranked'} size="sm" className="!w-5 !h-5" />
+                        <span className="truncate max-w-[110px]">
+                          {globalStrengthTier?.name || 'Sin rango'}
                         </span>
+                      </button>
+                    </div>
+
+                    <div className="border-t border-white/[0.06]" />
+
+                    <div className="grid grid-cols-2 gap-3">
+                      {/* Aforo en vivo */}
+                      <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-3 space-y-1">
+                        <div className="text-[11px] font-semibold text-zinc-400">
+                          Aforo en vivo
+                        </div>
+                        <div className="flex items-baseline gap-1.5 flex-wrap">
+                          <span className={`inline-block h-2 w-2 rounded-full self-center ${occupancyStatusMeta.dotClass}`} />
+                          <span className="text-xl sm:text-2xl font-black text-white bh-tabular leading-none">
+                            {currentOccupancyCount}
+                            <span className="text-sm font-bold text-zinc-500"> / {maxGymCapacity}</span>
+                          </span>
+                        </div>
+                        <div className={`text-xs font-bold ${occupancyStatusMeta.textClass}`}>
+                          {occupancyStatusMeta.label}
+                        </div>
+                      </div>
+
+                      {/* Tu mes */}
+                      <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-3 space-y-1">
+                        <div className="text-[11px] font-semibold text-zinc-400">
+                          Tu mes
+                        </div>
+                        <div className="text-xl sm:text-2xl font-black text-white bh-tabular leading-none">
+                          {diasEntrenadosMes}{' '}
+                          <span className="text-sm font-bold text-zinc-300">
+                            {diasEntrenadosMes === 1 ? 'entreno' : 'entrenos'}
+                          </span>
+                        </div>
+                        <div className="text-xs font-medium text-zinc-400 truncate">
+                          Visitas registradas
+                        </div>
+                      </div>
+                    </div>
+
+                    {todayClosedAnnouncement && !isExternalClosedDone ? (
+                      <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.07] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1 text-xs text-amber-100 leading-snug">
+                          <span className="font-bold text-amber-200">
+                            {todayClosedAnnouncement.title || 'Horario especial hoy'}
+                          </span>
+                          {todayClosedAnnouncement.description
+                            ? ` · ${todayClosedAnnouncement.description}`
+                            : ' · Racha protegida'}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isSavingExternalWorkout}
+                          onClick={handleLogExternalHomeWorkout}
+                          className="shrink-0 inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 px-3 py-1 text-[11px] font-bold text-amber-100 disabled:opacity-50 bh-press cursor-pointer"
+                        >
+                          <Dumbbell className="h-3 w-3 text-amber-300" />
+                          <span>{isSavingExternalWorkout ? 'Guardando...' : 'Entrené por mi cuenta'}</span>
+                        </button>
+                        {externalWorkoutMsg && (
+                          <div className="w-full text-[11px] font-semibold text-red-200">
+                            {externalWorkoutMsg}
+                          </div>
+                        )}
+                      </div>
+                    ) : todayProtectedAnnouncement && !todayClosedAnnouncement ? (
+                      <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.07] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1 text-xs text-zinc-100 leading-snug">
+                          <span className="font-bold text-amber-200">
+                            {todayProtectedAnnouncement.title || 'Horario especial hoy'}
+                          </span>
+                          {todayProtectedAnnouncement.description
+                            ? ` · ${todayProtectedAnnouncement.description}`
+                            : ''}
+                        </div>
+                        {isTodayStreakProtected && (
+                          <span className="shrink-0 inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
+                            ✓ Racha protegida
+                          </span>
+                        )}
+                      </div>
+                    ) : null}
+                  </section>
+
+                  {/* Tarjeta 2: Protagonista "Entrenamiento de Hoy" */}
+                  <section className="relative overflow-hidden rounded-[26px] border border-[rgba(var(--bh-accent-rgb),0.34)] bg-gradient-to-br from-[rgba(var(--bh-accent-rgb),0.16)] via-[#0D0E12] to-[#08090C] p-5 shadow-[0_18px_45px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.08)] space-y-4">
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-14 -right-10 h-40 w-48 rounded-full bg-[rgba(var(--bh-accent-rgb),0.26)] blur-3xl bh-pulse-glow"
+                    />
+
+                    <div className="relative flex items-center justify-between gap-2">
+                      <span className="bh-kicker text-zinc-300">
+                        {activeDayPlan?.dayLabel
+                          ? `ENTRENAMIENTO DE HOY · ${String(activeDayPlan.dayLabel).toUpperCase()}`
+                          : 'ENTRENAMIENTO DE HOY'}
                       </span>
-                      <span className="text-zinc-600 hidden sm:inline">•</span>
-                      <span className="text-zinc-300">
-                        Visitas este mes: <strong className="text-white font-bold">{diasEntrenadosMes}</strong>
-                      </span>
-                    </div>
-                  </div>
 
-                  {/* Hero Bento HUD (3 KPIs simétricos) */}
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div className="bh-glass rounded-[24px] p-3.5 text-center flex flex-col items-center justify-between gap-1.5 min-h-[96px]">
-                      <Flame className="h-3.5 w-3.5 text-[var(--bh-accent-bright)] shrink-0" />
-                      <div className="bh-tabular text-xl font-black text-white leading-none">
-                        🔥 {currentStreak}d
-                      </div>
-                      <div className="bh-kicker text-zinc-400">RACHA</div>
-                    </div>
-
-                    <div className="bh-glass rounded-[24px] p-3.5 text-center flex flex-col items-center justify-between gap-1.5 min-h-[96px]">
-                      <Dumbbell className="h-3.5 w-3.5 text-zinc-300 shrink-0" />
-                      <div className="bh-tabular text-xl font-black text-white leading-none">
-                        {diasEntrenadosMes}
-                      </div>
-                      <div className="bh-kicker text-zinc-400">ENTRENOS</div>
+                      {todayClosedAnnouncement ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200 shrink-0">
+                          ✓ Día cerrado · Racha protegida
+                        </span>
+                      ) : isTodayStreakProtected ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200 shrink-0">
+                          ✓ Racha protegida
+                        </span>
+                      ) : isTodayLogged ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200 shrink-0">
+                          ✓ Entreno registrado
+                        </span>
+                      ) : null}
                     </div>
 
-                    <div className="bh-glass rounded-[24px] p-3.5 text-center flex flex-col items-center justify-between gap-1.5 min-h-[96px]">
-                      <Award className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-                      <div className="bh-tabular text-lg font-black text-amber-300 leading-none truncate max-w-full">
-                        {globalStrengthTier?.name || 'Novato'}
-                      </div>
-                      <div className="bh-kicker text-zinc-400">RANGO</div>
-                    </div>
-                  </div>
-
-                  {/* CTA Principal Magnético (responde a la Skin activa) */}
-                  <div className="space-y-2 text-center">
                     {isTodayRoutineHydrating ? (
                       <div
                         aria-busy="true"
                         aria-label="Cargando entrenamiento de hoy"
-                        className="space-y-2 animate-pulse"
+                        className="relative space-y-3 animate-pulse"
                       >
-                        <div className="h-3.5 w-44 rounded-full bg-white/10 mx-auto" />
+                        <div className="h-6 w-48 rounded-lg bg-white/10" />
+                        <div className="h-4 w-36 rounded-lg bg-white/10" />
                         <div className="h-12 w-full rounded-2xl bg-white/10" />
                       </div>
                     ) : (
-                      <>
-                        <div className="text-xs font-medium text-zinc-300 truncate px-2">
-                          Hoy:{' '}
-                          <strong className="text-white font-bold">{heroFocusTitle}</strong>
-                          {totalTodayEx > 0 ? (
-                            <span className="text-zinc-400 bh-tabular"> · {totalTodayEx} ejercicios</span>
-                          ) : null}
+                      <div className="relative space-y-3.5">
+                        <div className="space-y-1">
+                          <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white leading-snug">
+                            {heroFocusTitle}
+                          </h2>
+                          <p className="text-xs sm:text-sm font-medium text-zinc-300 bh-tabular">
+                            {totalTodayEx > 0
+                              ? `${totalTodayEx} ${totalTodayEx === 1 ? 'ejercicio' : 'ejercicios'} · ~${estimatedTodayMins} min`
+                              : 'Elige o personaliza tu rutina en segundos'}
+                          </p>
                         </div>
+
                         <button
                           type="button"
                           onClick={() => {
@@ -11499,11 +11715,13 @@ export default function MemberPortalPage({
                             className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-white/25 to-transparent bh-sheen"
                           />
                           <Play className="relative h-4 w-4 fill-white shrink-0" />
-                          <span className="relative text-sm uppercase">ENTRENAR HOY</span>
+                          <span className="relative text-sm sm:text-base">
+                            {totalTodayEx > 0 ? 'Entrenar hoy' : 'Elegir rutina de hoy'}
+                          </span>
                         </button>
-                      </>
+                      </div>
                     )}
-                  </div>
+                  </section>
 
                   {/* Aviso de renovación compacto */}
                   {shouldShowRenewCta && (
@@ -11683,55 +11901,6 @@ export default function MemberPortalPage({
               );
             })()}
 
-            {/* Pill/Banner único de Día Cerrado o Horario Especial (colapsado a 1 línea si ya registró entreno externo) */}
-            {todayClosedAnnouncement && (
-              member?.routine?.completedDays?.[todayISO]?.status === 'external' ? (
-                <div
-                  role="status"
-                  className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-center text-xs font-bold text-emerald-200"
-                >
-                  ✓ Día cerrado · Racha protegida y entreno registrado hoy
-                </div>
-              ) : (
-                <section
-                  role="status"
-                  className="rounded-3xl border border-amber-500/35 bg-gradient-to-br from-amber-950/45 via-[#0B0B0F] to-[#0B0B0F] p-5 text-center space-y-2.5 shadow-[inset_0_1px_0_rgba(251,191,36,0.2)]"
-                >
-                  <div className="inline-flex items-center justify-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-200">
-                    <Lock className="h-3 w-3 text-amber-300" />
-                    <span>Horario Especial / Día Cerrado</span>
-                  </div>
-                  <p className="text-xs font-bold text-amber-100 leading-relaxed">
-                    Hoy {effectiveGymName || 'Black Horse'} permanece cerrado — Tu racha está protegida automáticamente.
-                  </p>
-                  {todayClosedAnnouncement.title && (
-                    <p className="text-[11px] text-zinc-300">
-                      {todayClosedAnnouncement.title}
-                      {todayClosedAnnouncement.description
-                        ? ` · ${todayClosedAnnouncement.description}`
-                        : ''}
-                    </p>
-                  )}
-                  <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      disabled={isSavingExternalWorkout}
-                      onClick={handleLogExternalHomeWorkout}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-amber-400/60 hover:text-white disabled:opacity-50 cursor-pointer transition"
-                    >
-                      <Dumbbell className="h-3.5 w-3.5 text-amber-400" />
-                      {isSavingExternalWorkout ? 'Guardando...' : 'Entrené por mi cuenta hoy'}
-                    </button>
-                    {externalWorkoutMsg && (
-                      <span className="text-[11px] font-semibold text-red-200">
-                        {externalWorkoutMsg}
-                      </span>
-                    )}
-                  </div>
-                </section>
-              )
-            )}
-
             {/* Banner compacto de Notificaciones Push (si aún no está suscrito) */}
             {pushUiState.checked && pushUiState.supported && !pushUiState.isSubscribed && (
               <section className="rounded-3xl border border-white/10 bg-[#0B0B0F]/95 p-5 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
@@ -11790,103 +11959,218 @@ export default function MemberPortalPage({
               </section>
             )}
 
-            {/* 1. Avisos oficiales del gym (filtrados reales, sin genéricos ni vacíos) */}
+            {/* 1. Anuncios oficiales del gym y Publicidad / Promociones (directamente encima de Muro del gym) */}
             {(() => {
-              const closedId = todayClosedAnnouncement?.id
-                ? String(todayClosedAnnouncement.id)
-                : '';
-              const filteredRealNotices = gymNotices.filter((n) => {
+              const filteredRealNotices = (gymNotices || []).filter((n) => {
                 if (!n || n.isFallback) return false;
-                if (closedId && String(n.id || '') === closedId) return false;
-                const hasText = Boolean(String(n.titulo || n.detalle || '').trim());
-                return hasText;
+                const hasContent = Boolean(
+                  String(n.titulo || n.detalle || '').trim() ||
+                    (Array.isArray(n.images) && n.images.length > 0)
+                );
+                return hasContent;
               });
+              const activePromos = Array.isArray(sponsoredPosts)
+                ? sponsoredPosts.filter((ad) => ad && ad.id)
+                : [];
 
-              if (filteredRealNotices.length === 0) return null;
+              const showcaseItems = [
+                ...filteredRealNotices.map((n, idx) => ({
+                  kind: 'announcement',
+                  key: `ann-${n.id || idx}`,
+                  raw: n,
+                })),
+                ...activePromos.map((ad, idx) => ({
+                  kind: 'sponsored',
+                  key: `ad-${ad.id || idx}`,
+                  raw: ad,
+                })),
+              ];
+
+              if (showcaseItems.length === 0) return null;
+
+              const renderShowcaseCard = (entry, idx) => {
+                if (entry.kind === 'sponsored') {
+                  const ad = entry.raw;
+                  const rawUrl = String(ad.cta_url || '').trim();
+                  const safeCtaUrl = /^https?:\/\//i.test(rawUrl)
+                    ? rawUrl
+                    : rawUrl && !/^javascript:/i.test(rawUrl)
+                    ? `https://${rawUrl}`
+                    : '';
+                  return (
+                    <article
+                      key={entry.key}
+                      className={`bh-glass rounded-[28px] border border-amber-400/25 overflow-hidden flex flex-col justify-between ${
+                        showcaseItems.length > 1
+                          ? 'w-[88%] max-w-[340px] shrink-0 snap-center'
+                          : 'w-full'
+                      }`}
+                    >
+                      <div className="p-5 space-y-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                            Patrocinado
+                          </span>
+                          <span className="text-[11px] font-bold text-zinc-300 truncate max-w-[160px]">
+                            {ad.sponsor_name || 'Aliado Black Horse'}
+                          </span>
+                        </div>
+
+                        {ad.image_url && (
+                          <div className="rounded-2xl overflow-hidden bg-black/75 border border-white/[0.08]">
+                            <img
+                              src={ad.image_url}
+                              alt={ad.title || ad.sponsor_name || 'Promoción'}
+                              loading="lazy"
+                              className="w-full max-h-[260px] object-cover"
+                            />
+                          </div>
+                        )}
+
+                        <div className="space-y-1">
+                          {ad.title && (
+                            <h3 className="text-base font-black tracking-tight text-white leading-snug">
+                              {ad.title}
+                            </h3>
+                          )}
+                          {ad.description && (
+                            <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed whitespace-pre-line line-clamp-4">
+                              {ad.description}
+                            </p>
+                          )}
+                        </div>
+
+                        {safeCtaUrl && (
+                          <a
+                            href={safeCtaUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              setSponsoredPosts((prev) =>
+                                (Array.isArray(prev) ? prev : []).map((it) =>
+                                  it.id === ad.id
+                                    ? { ...it, clicks_count: (Number(it.clicks_count) || 0) + 1 }
+                                    : it
+                                )
+                              );
+                              incrementSponsoredPostClickInCloud(ad.id).catch(() => {});
+                            }}
+                            className="bh-cta-skin bh-press w-full rounded-2xl py-2.5 px-4 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <span>{ad.cta_label || 'Ver promoción'}</span>
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                          </a>
+                        )}
+                      </div>
+                    </article>
+                  );
+                }
+
+                const noticeItem = entry.raw;
+                const coverUrl = noticeItem?.images?.[0] || '';
+                const extraCount = Math.max(0, (noticeItem?.images?.length || 0) - 1);
+                const noticeDateText = /^\d{4}-\d{2}-\d{2}/.test(String(noticeItem?.fecha || ''))
+                  ? formatReadableDateEs(noticeItem.fecha)
+                  : noticeItem?.fecha;
+
+                return (
+                  <article
+                    key={entry.key}
+                    className={`bh-glass rounded-[28px] overflow-hidden ${
+                      showcaseItems.length > 1
+                        ? 'w-[88%] max-w-[340px] shrink-0 snap-center'
+                        : 'w-full'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedNoticeModal(noticeItem);
+                        setSelectedNoticePhotoIdx(0);
+                      }}
+                      className="w-full h-full flex flex-col justify-between p-5 space-y-3.5 text-left transition hover:bg-white/[0.025] bh-press cursor-pointer"
+                    >
+                      <div className="space-y-3.5 w-full">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span
+                            className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                              noticeItem?.day_status === 'closed'
+                                ? 'bg-red-500/15 border-red-500/40 text-red-200'
+                                : noticeItem?.day_status === 'special_hours'
+                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                                : 'bg-white/[0.06] border-white/10 text-zinc-200'
+                            }`}
+                          >
+                            {noticeItem?.tipo || 'Aviso oficial'}
+                          </span>
+                          <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-mono text-zinc-300 bh-tabular">
+                            {noticeDateText}
+                          </span>
+                        </div>
+
+                        {coverUrl && (
+                          <div className="relative rounded-2xl overflow-hidden bg-black/75 border border-white/[0.08]">
+                            <img
+                              src={coverUrl}
+                              alt={noticeItem.titulo}
+                              loading="lazy"
+                              className="w-full max-h-[260px] object-contain bg-black/75"
+                            />
+                            {extraCount > 0 && (
+                              <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/80 border border-white/15 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-md">
+                                +{extraCount} {extraCount === 1 ? 'foto' : 'fotos'}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="space-y-1">
+                          <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-snug">
+                            {noticeItem?.titulo}
+                          </h3>
+                          {noticeItem?.detalle && (
+                            <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed whitespace-pre-line line-clamp-4">
+                              {noticeItem.detalle}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  </article>
+                );
+              };
 
               return (
-                <section className="space-y-3.5 pt-1">
+                <section className="space-y-3 pt-1">
                   <div className="flex items-center justify-between px-1">
                     <h2 className="bh-kicker text-zinc-200 flex items-center gap-1.5">
                       <Calendar className="h-3.5 w-3.5 text-[var(--bh-accent-bright)]" />
-                      <span>Avisos del gym</span>
+                      <span>Anuncios y promociones</span>
                     </h2>
                     <span className="rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] font-bold text-zinc-300 bh-tabular">
-                      {filteredRealNotices.length}
+                      {showcaseItems.length}
                     </span>
                   </div>
 
-                  <div className={isFocusWorkoutMode ? 'space-y-3' : 'space-y-4'}>
-                    {filteredRealNotices.map((noticeItem, nIdx) => {
-                      const coverUrl = noticeItem?.images?.[0] || '';
-                      const extraCount = Math.max(0, (noticeItem?.images?.length || 0) - 1);
-                      const noticeDateText = /^\d{4}-\d{2}-\d{2}/.test(
-                        String(noticeItem?.fecha || '')
-                      )
-                        ? formatReadableDateEs(noticeItem.fecha)
-                        : noticeItem?.fecha;
-
-                      return (
-                        <article
-                          key={noticeItem?.id || `feed-notice-${nIdx}`}
-                          className="bh-glass rounded-[28px] overflow-hidden"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedNoticeModal(noticeItem);
-                              setSelectedNoticePhotoIdx(0);
-                            }}
-                            className="w-full block p-5 space-y-4 text-left transition hover:bg-white/[0.025] bh-press cursor-pointer"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span
-                                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                                  noticeItem?.day_status === 'closed'
-                                    ? 'bg-red-500/15 border-red-500/40 text-red-200'
-                                    : noticeItem?.day_status === 'special_hours'
-                                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-                                    : 'bg-white/[0.06] border-white/10 text-zinc-200'
-                                }`}
-                              >
-                                {noticeItem?.tipo || 'Aviso'}
-                              </span>
-                              <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-mono text-zinc-300 bh-tabular">
-                                {noticeDateText}
-                              </span>
-                            </div>
-
-                            <div className="space-y-1.5 text-center px-1">
-                              <h3 className="text-base sm:text-lg font-black tracking-tight text-white leading-snug">
-                                {noticeItem?.titulo}
-                              </h3>
-                              {noticeItem?.detalle && (
-                                <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed whitespace-pre-line">
-                                  {noticeItem.detalle}
-                                </p>
-                              )}
-                            </div>
-
-                            {coverUrl && (
-                              <div className="relative rounded-2xl overflow-hidden bg-black/70 border border-white/[0.08]">
-                                <img
-                                  src={coverUrl}
-                                  alt={noticeItem.titulo}
-                                  loading="lazy"
-                                  className="w-full max-h-[420px] object-contain bg-black/70"
-                                />
-                                {extraCount > 0 && (
-                                  <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/80 border border-white/15 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-md">
-                                    +{extraCount} {extraCount === 1 ? 'foto' : 'fotos'}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </button>
-                        </article>
-                      );
-                    })}
-                  </div>
+                  {showcaseItems.length === 1 ? (
+                    renderShowcaseCard(showcaseItems[0], 0)
+                  ) : (
+                    <>
+                      <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-1.5 -mx-1 px-1 no-scrollbar">
+                        {showcaseItems.map((entry, idx) => renderShowcaseCard(entry, idx))}
+                      </div>
+                      <div className="flex items-center justify-center gap-1.5">
+                        {showcaseItems.slice(0, 8).map((entry, dIdx) => (
+                          <span
+                            key={`dot-${entry.key}-${dIdx}`}
+                            className={`h-1.5 rounded-full transition-all ${
+                              dIdx === 0 ? 'w-4 bg-white/80' : 'w-1.5 bg-white/25'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </section>
               );
             })()}
@@ -16088,14 +16372,14 @@ export default function MemberPortalPage({
                 <div
                   key="rangos"
                   className={`space-y-4 ${
-                    isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-32'
+                    isFloatingWorkoutBarVisible ? 'pb-48' : 'pb-36'
                   } animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]`}
                 >
                   {/* Hero Rango Global Atlético */}
                   <section className="relative overflow-hidden bh-glass rounded-[28px] p-5 space-y-4">
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute -top-14 -right-8 h-40 w-56 rounded-full blur-3xl opacity-25 bh-pulse-glow"
+                      className="pointer-events-none absolute -top-14 -right-8 h-44 w-60 rounded-full blur-3xl opacity-30 bh-pulse-glow"
                       style={{ backgroundColor: globalGlowColor }}
                     />
                     <div className="relative flex items-center justify-between gap-3">
@@ -16108,39 +16392,33 @@ export default function MemberPortalPage({
                             {gTier.name}
                           </h2>
                           <span
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-black ${gTier.colorClasses.badge}`}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-black bh-tabular ${gTier.colorClasses.badge}`}
                           >
-                            ◆ {muscleRankOverview.rankedExerciseCount} ej. · {globalAvg1RM} kg 1RM
+                            {muscleRankOverview.rankedExerciseCount} ej. · {globalAvg1RM} kg 1RM
                           </span>
                         </div>
                       </div>
-                      <div
-                        className="relative h-14 w-14 rounded-2xl border flex items-center justify-center shrink-0"
-                        style={{
-                          borderColor: `${globalGlowColor}55`,
-                          backgroundColor: `${globalGlowColor}18`,
-                          boxShadow: `0 0 26px ${globalGlowColor}33`,
-                        }}
-                      >
-                        <Trophy className="h-7 w-7" style={{ color: globalGlowColor }} />
-                      </div>
+                      <RankEmblemSVG tierId={gTier.id} size="xl" animated />
                     </div>
 
                     <div className="relative rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3 space-y-2">
                       <div className="flex items-center justify-between gap-2 text-xs font-bold bh-tabular">
                         <span className="text-zinc-200 truncate">
                           {nextGlobalTier
-                            ? `Meta: ${nextGlobalTier.name}`
+                            ? `Siguiente liga: ${nextGlobalTier.name}`
                             : '◆ Máximo rango global'}
                         </span>
-                        <span className="text-zinc-400 shrink-0">
+                        <span className="shrink-0" style={{ color: globalGlowColor }}>
                           {nextGlobalTier ? `+${globalMissingKg} kg 1RM` : `${globalAvg1RM} kg`}
                         </span>
                       </div>
                       <div className="h-2.5 w-full rounded-full bg-white/[0.08] overflow-hidden p-[1px]">
                         <div
                           className={`h-full rounded-full transition-all duration-500 ${gTier.colorClasses.bar}`}
-                          style={{ width: `${globalRankPct}%` }}
+                          style={{
+                            width: `${globalRankPct}%`,
+                            boxShadow: `0 0 10px ${globalGlowColor}88`,
+                          }}
                         />
                       </div>
                     </div>
@@ -16158,54 +16436,59 @@ export default function MemberPortalPage({
                   </section>
 
                   {/* Escenario Silueta Anatómica SVG */}
-                  <section className="relative overflow-hidden bh-glass rounded-[28px] p-5 space-y-4">
-                    <div className="relative grid grid-cols-2 max-w-[230px] mx-auto rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1">
-                      <div
-                        aria-hidden="true"
-                        className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-xl bg-white shadow-sm transition-transform duration-300 ease-out pointer-events-none ${
-                          rankBodyView === 'posterior' ? 'translate-x-full' : 'translate-x-0'
-                        }`}
-                      />
+                  <section className="relative overflow-hidden bh-glass rounded-[28px] p-4 sm:p-5 space-y-3.5">
+                    {/* Toggle Frontal | Posterior sin pastilla flotante descuadrada */}
+                    <div className="grid grid-cols-2 max-w-[230px] mx-auto gap-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1">
                       {[
                         { id: 'frontal', label: 'Frontal' },
                         { id: 'posterior', label: 'Posterior' },
-                      ].map((v) => (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => {
-                            setRankBodyView(v.id);
-                            if (v.id === 'posterior' && selectedRankZone === 'Pecho') {
-                              setSelectedRankZone('Espalda');
-                            } else if (v.id === 'frontal' && selectedRankZone === 'Espalda') {
-                              setSelectedRankZone('Pecho');
-                            }
-                          }}
-                          className={`relative z-10 rounded-xl py-1.5 text-xs transition-colors bh-press cursor-pointer ${
-                            rankBodyView === v.id
-                              ? 'text-zinc-950 font-black'
-                              : 'text-zinc-400 hover:text-white font-semibold'
-                          }`}
-                        >
-                          {v.label}
-                        </button>
-                      ))}
+                      ].map((v) => {
+                        const isActiveView = rankBodyView === v.id;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => {
+                              setRankBodyView(v.id);
+                              if (v.id === 'posterior' && (selectedRankZone === 'Pecho' || selectedRankZone === 'Core')) {
+                                setSelectedRankZone('Espalda');
+                              } else if (v.id === 'frontal' && selectedRankZone === 'Espalda') {
+                                setSelectedRankZone('Pecho');
+                              }
+                            }}
+                            className={`rounded-xl py-1.5 text-xs transition-colors bh-press cursor-pointer ${
+                              isActiveView
+                                ? 'bg-white text-zinc-950 font-black shadow-sm'
+                                : 'text-zinc-400 hover:text-white font-semibold'
+                            }`}
+                          >
+                            {v.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
-                    <div className="relative flex justify-center py-1">
+                    <div className="relative flex justify-center py-0.5">
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-10 top-6 bottom-6 rounded-full bg-radial from-white/[0.06] to-transparent blur-2xl"
+                        className="pointer-events-none absolute inset-x-10 top-6 bottom-6 rounded-full bg-radial from-white/[0.05] to-transparent blur-2xl"
                       />
                       <MuscleRankMapSVG
                         view={rankBodyView}
                         zoneRanks={muscleRankOverview.zoneRanks}
                         selectedZone={selectedRankZone}
-                        onSelectMuscle={(zoneId) => setSelectedRankZone(zoneId)}
+                        onSelectMuscle={(zoneId) => {
+                          setSelectedRankZone(zoneId);
+                          if (zoneId === 'Espalda') {
+                            setRankBodyView('posterior');
+                          } else if (zoneId === 'Pecho' || zoneId === 'Core') {
+                            setRankBodyView('frontal');
+                          }
+                        }}
                       />
                     </div>
 
-                    {/* Grid compacto de 6 músculos */}
+                    {/* Grid compacto de 6 músculos con auto-giro inteligente */}
                     <div className="grid grid-cols-3 gap-2">
                       {MUSCLE_RANK_ZONES.map((mz) => {
                         const isSel = selectedRankZone === mz.id;
@@ -16217,12 +16500,15 @@ export default function MemberPortalPage({
                             type="button"
                             onClick={() => {
                               setSelectedRankZone(mz.id);
-                              if (mz.id === 'Espalda') setRankBodyView('posterior');
-                              else if (['Pecho', 'Core'].includes(mz.id)) setRankBodyView('frontal');
+                              if (mz.id === 'Espalda') {
+                                setRankBodyView('posterior');
+                              } else if (['Pecho', 'Core', 'Hombros', 'Brazos'].includes(mz.id)) {
+                                setRankBodyView('frontal');
+                              }
                             }}
-                            className={`rounded-2xl border py-2 px-2 text-left bh-press cursor-pointer ${
+                            className={`rounded-2xl border py-2 px-2.5 text-left bh-press cursor-pointer ${
                               isSel
-                                ? 'border-white bg-white text-black font-bold shadow-[0_0_18px_rgba(255,255,255,0.22)]'
+                                ? 'border-white bg-white text-black font-bold shadow-[0_0_18px_rgba(255,255,255,0.2)]'
                                 : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
                             }`}
                           >
@@ -17765,40 +18051,27 @@ export default function MemberPortalPage({
                   <StreakRouletteWidget {...streakRouletteWidgetProps} />
                 </div>
 
-                {/* Barra horizontal compacta 1-línea del Sorteo del mes */}
+                {/* Escaparate del Sorteo del mes */}
                 {(() => {
                   const targetRoulette =
                     rouletteSelection?.activeRoulette ||
                     rouletteSelection?.nextRoulette ||
                     rouletteSelection?.lastFinishedRoulette ||
                     null;
-                  const rafflePrize =
-                    targetRoulette?.prize_name || 'Premio de Temporada';
                   const isQualified = Boolean(seasonTop100?.currentMemberInTop100);
+                  const qualifiedCount = Array.isArray(rouletteEligibleParticipants)
+                    ? rouletteEligibleParticipants.length
+                    : 0;
                   return (
-                    <button
-                      type="button"
-                      onClick={() => {
+                    <RaffleShowcaseBanner
+                      targetRoulette={targetRoulette}
+                      gymName={tenantBrandName}
+                      participantsCount={qualifiedCount}
+                      isQualified={isQualified}
+                      onOpenRaffle={() => {
                         rouletteTriggerHostRef.current?.querySelector('button')?.click();
                       }}
-                      className="w-full rounded-2xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left bh-press cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Gift className="h-4 w-4 text-amber-400 shrink-0" />
-                        <span className="text-xs font-bold text-white truncate">
-                          Sorteo del mes · <span className="text-zinc-300 font-semibold">{rafflePrize}</span>
-                        </span>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                          isQualified
-                            ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
-                            : 'bg-white/[0.06] border border-white/12 text-zinc-200'
-                        }`}
-                      >
-                        {isQualified ? 'En Top 100 · Ver →' : 'Ver sorteo →'}
-                      </span>
-                    </button>
+                    />
                   );
                 })()}
 
@@ -17951,100 +18224,8 @@ export default function MemberPortalPage({
                       : activeTop100;
                   return (
                     <>
-                      {/* Podio Top 3 Compacto y Limpio */}
-                      {monthActiveTop3.length > 0 && (
-                        <section className="rounded-2xl border border-white/10 bg-[#0B0B0F] px-3 pt-4 pb-3">
-                          <div className="grid grid-cols-3 gap-2 items-end">
-                            {[
-                              {
-                                entry: monthActiveTop3[1],
-                                rank: 2,
-                                ring: 'border-slate-300/80',
-                                badge: 'bg-slate-200 text-zinc-950',
-                                pedestalCls: 'border-t border-slate-300/40 bg-white/[0.03]',
-                                streakCls: 'text-slate-200',
-                                heightCls: 'h-16',
-                              },
-                              {
-                                entry: monthActiveTop3[0],
-                                rank: 1,
-                                ring: 'border-amber-400 shadow-[0_0_18px_rgba(251,191,36,0.35)]',
-                                badge: 'bg-amber-400 text-zinc-950',
-                                pedestalCls: 'border-t border-amber-400/60 bg-amber-500/[0.08]',
-                                streakCls: 'text-amber-300',
-                                heightCls: 'h-24',
-                              },
-                              {
-                                entry: monthActiveTop3[2],
-                                rank: 3,
-                                ring: 'border-amber-600/80',
-                                badge: 'bg-amber-700 text-white',
-                                pedestalCls: 'border-t border-amber-600/40 bg-white/[0.02]',
-                                streakCls: 'text-amber-400',
-                                heightCls: 'h-14',
-                              },
-                            ].map((slot) => {
-                              const item = slot.entry;
-                              if (!item) {
-                                return (
-                                  <div key={`podium-empty-${slot.rank}`} className="text-center opacity-25">
-                                    <div className={`rounded-t-xl border border-white/[0.06] bg-white/[0.02] ${slot.heightCls}`} />
-                                  </div>
-                                );
-                              }
-                              const shortName = getFirstName(item.nombre);
-                              const isSelf = Boolean(item.isCurrentMember);
-                              return (
-                                <div
-                                  key={item.memberId}
-                                  className="flex flex-col items-center text-center min-w-0"
-                                >
-                                  {slot.rank === 1 && (
-                                    <Crown className="h-4 w-4 text-amber-400 mb-1" />
-                                  )}
-                                  <div className="relative mb-1.5">
-                                    {item.fotoUrl ? (
-                                      <SafeImage
-                                        src={item.fotoUrl}
-                                        fallbackLabel={item.nombre}
-                                        className={`h-11 w-11 rounded-full border-2 ${slot.ring} object-cover`}
-                                      />
-                                    ) : (
-                                      <div
-                                        className={`h-11 w-11 rounded-full border-2 ${slot.ring} bg-zinc-900 flex items-center justify-center font-black text-xs text-white`}
-                                      >
-                                        {shortName.slice(0, 2).toUpperCase()}
-                                      </div>
-                                    )}
-                                    <span
-                                      className={`absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full px-1.5 text-[9px] font-black bh-tabular ${slot.badge}`}
-                                    >
-                                      #{slot.rank}
-                                    </span>
-                                  </div>
-                                  <div
-                                    className={`text-xs font-bold truncate max-w-full px-1 ${
-                                      isSelf ? 'text-amber-300' : 'text-white'
-                                    }`}
-                                  >
-                                    {isSelf ? `${shortName} (Tú)` : shortName}
-                                  </div>
-                                  <div className={`text-[11px] font-bold mb-1.5 bh-tabular ${slot.streakCls}`}>
-                                    🔥 {item.streakDays}d
-                                  </div>
-                                  <div
-                                    className={`w-full rounded-t-xl border-x border-white/[0.06] ${slot.pedestalCls} flex items-center justify-center ${slot.heightCls}`}
-                                  >
-                                    <span className="text-2xl font-black text-white/[0.14] select-none bh-tabular">
-                                      {slot.rank}
-                                    </span>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </section>
-                      )}
+                      {/* Podio Top 3 Liga Deportiva Premium */}
+                      <LeaguePodiumShowcase top3Entries={top3} />
 
                       {/* Clasificados Top 100 (> 0d) en lista limpia */}
                       <section className="space-y-2">
@@ -19672,1222 +19853,151 @@ export default function MemberPortalPage({
       })()}
 
       {/* Modal Pantalla Completa: Temporizador Pro Independiente */}
-      {proTimerOpen && (() => {
-        const isTimerMode = proTimerMode === 'timer';
-        const isRunning = isTimerMode ? proTimerEndTs !== null : proStopwatchStartTs !== null;
-        const remainingMs = isTimerMode
-          ? proTimerEndTs !== null
-            ? Math.max(0, proTimerEndTs - proClockNowTs)
-            : proTimerPausedMs
-          : 0;
-        const stopwatchMs = !isTimerMode
-          ? proStopwatchAccumMs +
-            (proStopwatchStartTs !== null ? Math.max(0, proClockNowTs - proStopwatchStartTs) : 0)
-          : 0;
-
-        const displaySecs = isTimerMode
-          ? proTimerEndTs !== null
-            ? Math.ceil(remainingMs / 1000)
-            : Math.ceil(proTimerPausedMs / 1000)
-          : Math.floor(stopwatchMs / 1000);
-        const displayClock = formatCountdownMmSs(displaySecs);
-
-        const totalTargetMs = Math.max(5000, proTimerTotalSecs * 1000);
-        const progressRatio = isTimerMode
-          ? proTimerDoneAlert
-            ? 1
-            : Math.max(0, Math.min(1, remainingMs / totalTargetMs))
-          : (stopwatchMs % 60000) / 60000;
-
-        const svgSize = 236;
-        const strokeWidth = 10;
-        const radius = (svgSize - strokeWidth * 2) / 2;
-        const circumference = 2 * Math.PI * radius;
-        const dashOffset = circumference * (1 - progressRatio);
-
-        const hasIntervalConfig = proTimerRoundsTotal > 1 || proTimerRestSecs > 0;
-        const activeToneMeta =
-          TIMER_TONES.find((t) => t.id === proTimerSelectedTone) || TIMER_TONES[0];
-        const isMutedTone = restSoundMuted || proTimerSelectedTone === 'silencio';
-        const iosDevice = isLikelyIosDevice();
-        const vibSupported = supportsVibration();
-
-        const statusLabel = isTimerMode
-          ? proTimerDoneAlert
-            ? '¡Tiempo listo!'
-            : isRunning
-            ? hasIntervalConfig
-              ? proTimerPhase === 'rest'
-                ? 'Descanso activo'
-                : 'Trabajo activo'
-              : 'Corriendo'
-            : 'En pausa'
-          : isRunning
-          ? 'Corriendo'
-          : stopwatchMs > 0
-          ? 'En pausa'
-          : 'Listo';
-
-        const ringStroke = proTimerDoneAlert
-          ? '#10B981'
-          : isTimerMode && hasIntervalConfig && proTimerPhase === 'rest'
-          ? '#10B981'
-          : 'var(--bh-accent)';
-
-        const proTimerModalNode = (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Temporizador Pro"
-            className="fixed inset-0 z-[120] bg-[#09090b]/98 backdrop-blur-2xl flex flex-col text-white animate-bh-pop"
-            style={{
-              paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
-              paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
-            }}
-          >
-            <div className="max-w-md w-full mx-auto flex-1 overflow-y-auto px-5 py-3 space-y-5">
-              {/* Top header + Switch Temporizador / Cronómetro */}
-              <div className="space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="h-8 w-8 rounded-xl bg-[rgba(var(--bh-accent-rgb),0.2)] border border-[rgba(var(--bh-accent-rgb),0.45)] flex items-center justify-center shrink-0">
-                      <Timer className="h-4 w-4 text-[var(--bh-accent-bright)]" />
-                    </span>
-                    <span className="text-base font-black tracking-tight text-white truncate">
-                      Temporizador Pro
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        unlockTimerAudio();
-                        setProTimerToneSheetOpen((v) => !v);
-                      }}
-                      aria-label="Configurar tono y vibración"
-                      className={`h-9 px-3 rounded-full border inline-flex items-center gap-1.5 text-xs font-bold bh-press cursor-pointer ${
-                        isMutedTone
-                          ? 'border-white/15 bg-white/[0.05] text-zinc-300'
-                          : 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                      }`}
-                    >
-                      {isMutedTone ? (
-                        <VolumeX className="h-3.5 w-3.5 shrink-0" />
-                      ) : (
-                        <Volume2 className="h-3.5 w-3.5 shrink-0" />
-                      )}
-                      <span className="max-w-[92px] truncate">
-                        {isMutedTone ? 'Silencio' : activeToneMeta.label}
-                      </span>
-                      {proTimerVibrateEnabled && vibSupported && (
-                        <span
-                          aria-hidden="true"
-                          className="h-1.5 w-1.5 rounded-full bg-emerald-400"
-                        />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProTimerToneSheetOpen(false);
-                        setProTimerOpen(false);
-                      }}
-                      aria-label="Cerrar Temporizador Pro"
-                      className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] flex items-center justify-center text-zinc-200 bh-press cursor-pointer"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Panel rápido de Tonos y Vibración */}
-                {proTimerToneSheetOpen && (
-                  <div className="rounded-2xl border border-white/15 bg-[#131318] p-3.5 space-y-3 animate-bh-pop">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-black uppercase tracking-wider text-zinc-300">
-                        Tono de aviso
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setProTimerToneSheetOpen(false)}
-                        className="text-[11px] font-bold text-zinc-400 hover:text-white cursor-pointer"
-                      >
-                        Listo
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {TIMER_TONES.map((tone) => {
-                        const selected =
-                          (isMutedTone && tone.id === 'silencio') ||
-                          (!isMutedTone && proTimerSelectedTone === tone.id);
-                        return (
-                          <button
-                            key={tone.id}
-                            type="button"
-                            onClick={() => {
-                              unlockTimerAudio();
-                              setProTimerSelectedTone(tone.id);
-                              if (tone.id === 'silencio') {
-                                setRestSoundMuted(true);
-                              } else {
-                                if (restSoundMuted) setRestSoundMuted(false);
-                                playTimerTone(tone.id);
-                              }
-                            }}
-                            className={`rounded-xl border px-3 py-2 text-left text-xs font-bold flex items-center justify-between gap-1.5 bh-press cursor-pointer ${
-                              selected
-                                ? 'border-amber-400/60 bg-amber-500/15 text-amber-100'
-                                : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
-                            }`}
-                          >
-                            <span className="truncate">{tone.label}</span>
-                            {selected && <Check className="h-3.5 w-3.5 shrink-0 text-amber-300" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 pt-1 border-t border-white/10">
-                      <div className="flex items-center gap-2 text-xs font-bold text-zinc-200">
-                        <Smartphone className="h-3.5 w-3.5 text-zinc-400" />
-                        <span>Vibrar al terminar</span>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={proTimerVibrateEnabled}
-                        onClick={() => {
-                          setProTimerVibrateEnabled((prev) => {
-                            const next = !prev;
-                            if (next && vibSupported) triggerTimerVibration('tick');
-                            return next;
-                          });
-                        }}
-                        className={`relative h-6 w-11 rounded-full transition-colors cursor-pointer ${
-                          proTimerVibrateEnabled ? 'bg-emerald-500' : 'bg-white/15'
-                        }`}
-                      >
-                        <span
-                          className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                            proTimerVibrateEnabled ? 'translate-x-[22px]' : 'translate-x-[2px]'
-                          }`}
-                        />
-                      </button>
-                    </div>
-                    {(iosDevice || !vibSupported) && (
-                      <p className="text-[11px] leading-snug text-zinc-400">
-                        En Safari/iOS web no hay vibración por hardware; elige un tono audible arriba.
-                      </p>
-                    )}
-                  </div>
+      {!proTimerOpen && (proTimerEndTs !== null || proStopwatchStartTs !== null || proTimerDoneAlert || (proTimerMode === 'timer' && proTimerPausedMs > 0 && proTimerPausedMs < proTimerTotalSecs * 1000)) && (() => {
+        const isT = proTimerMode !== 'stopwatch';
+        const isRun = isT ? proTimerEndTs !== null : proStopwatchStartTs !== null;
+        const remMs = isT ? (proTimerEndTs !== null ? Math.max(0, proTimerEndTs - proClockNowTs) : Math.max(0, proTimerPausedMs)) : 0;
+        const swMs = !isT ? proStopwatchAccumMs + (proStopwatchStartTs !== null ? Math.max(0, proClockNowTs - proStopwatchStartTs) : 0) : 0;
+        const secs = isT ? Math.ceil(remMs / 1000) : Math.floor(swMs / 1000);
+        const pillBottom = isFocusWorkoutMode
+          ? (restTimerEndTs !== null && activeTimerState?.mode !== 'warmup' ? 'calc(env(safe-area-inset-bottom, 0px) + 5.75rem)' : 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)')
+          : isFloatingWorkoutBarVisible
+          ? (restTimerEndTs !== null && activeTimerState?.mode !== 'warmup' ? 'calc(env(safe-area-inset-bottom, 0px) + 14.5rem)' : 'calc(env(safe-area-inset-bottom, 0px) + 9.25rem)')
+          : (restTimerEndTs !== null && activeTimerState?.mode !== 'warmup' ? 'calc(env(safe-area-inset-bottom, 0px) + 10.75rem)' : 'calc(env(safe-area-inset-bottom, 0px) + 5.5rem)');
+        return (
+          <div style={{ bottom: pillBottom }} className="fixed left-4 right-4 max-w-md mx-auto z-40 animate-bh-pop">
+            <div className={`rounded-2xl px-3.5 py-2 shadow-2xl flex items-center justify-between gap-2 ${proTimerDoneAlert ? 'bh-glass border border-emerald-400/50 bg-emerald-950/85' : 'bh-glass border border-white/15 bg-[#0C0D12]/95'}`}>
+              <button type="button" onClick={() => openProTimerModal(false)} className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer">
+                <Timer className={`h-4 w-4 shrink-0 ${proTimerDoneAlert ? 'text-emerald-300 animate-bounce' : isRun ? 'text-[var(--bh-accent-bright)] animate-pulse' : 'text-zinc-300'}`} />
+                <span className="font-mono text-base font-black text-white bh-tabular">{formatCountdownMmSs(secs)}</span>
+                <span className="text-xs font-bold text-zinc-300 truncate">{isT ? (proTimerActivePresetLabel || 'Temporizador') : 'Cronómetro'}</span>
+              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isT && (
+                  <button type="button" onClick={() => handleProTimerAdjustSecs(15)} className="rounded-full border border-white/15 bg-white/[0.08] px-2.5 py-1 text-[11px] font-black text-white bh-tabular cursor-pointer">+15s</button>
                 )}
-
-                <div className="bh-glass rounded-2xl p-1 grid grid-cols-2 gap-1">
-                  {[
-                    { id: 'timer', label: 'Temporizador' },
-                    { id: 'stopwatch', label: 'Cronómetro' },
-                  ].map((mOpt) => {
-                    const active = proTimerMode === mOpt.id;
-                    return (
-                      <button
-                        key={mOpt.id}
-                        type="button"
-                        onClick={() => {
-                          setProTimerMode(mOpt.id);
-                          setProTimerCustomEditOpen(false);
-                        }}
-                        className={`rounded-xl py-2.5 text-xs font-black transition bh-press cursor-pointer ${
-                          active ? 'bh-cta-skin text-white shadow-md' : 'text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        {mOpt.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <button type="button" onClick={handleProTimerStartPause} className="rounded-full border border-white/15 bg-white/[0.08] px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer">{isRun ? 'Pausa' : 'Seguir'}</button>
+                <button type="button" onClick={handleProTimerReset} aria-label="Cerrar temporizador" className="h-7 w-7 rounded-full border border-white/15 bg-white/[0.06] flex items-center justify-center text-zinc-300 cursor-pointer"><X className="h-3.5 w-3.5" /></button>
               </div>
-
-              {/* Centro: Anillo SVG animado + Rondas + Alerta visual */}
-              <div className="flex flex-col items-center justify-center space-y-3.5">
-                {isTimerMode && (proTimerActivePresetLabel || hasIntervalConfig) && (
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {proTimerActivePresetLabel && (
-                      <span className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-[11px] font-bold text-zinc-200">
-                        {proTimerActivePresetLabel}
-                      </span>
-                    )}
-                    {hasIntervalConfig && (
-                      <span
-                        className={`rounded-full border px-3 py-1 text-[11px] font-black uppercase tracking-wider bh-tabular ${
-                          proTimerPhase === 'rest'
-                            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
-                            : 'border-[rgba(var(--bh-accent-rgb),0.5)] bg-[rgba(var(--bh-accent-rgb),0.15)] text-[var(--bh-accent-bright)]'
-                        }`}
-                      >
-                        RONDA {proTimerCurrentRound} DE {proTimerRoundsTotal} ·{' '}
-                        {proTimerPhase === 'rest' ? 'DESCANSO' : 'TRABAJO'}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {isTimerMode && (proTimerFlashAlert || proTimerDoneAlert) && (
-                  <div
-                    role="status"
-                    className="rounded-full border border-emerald-400/70 bg-emerald-500/25 px-4 py-1.5 text-xs font-black uppercase tracking-wider text-emerald-100 shadow-[0_0_26px_rgba(16,185,129,0.45)] animate-bounce"
-                  >
-                    ¡Tiempo!
-                  </div>
-                )}
-
-                <div
-                  className={`relative flex items-center justify-center w-[236px] h-[236px] rounded-full transition-shadow ${
-                    proTimerFlashAlert ? 'ring-2 ring-emerald-400/60 shadow-[0_0_32px_rgba(16,185,129,0.4)]' : ''
-                  }`}
-                >
-                  {isRunning && (
-                    <div
-                      aria-hidden="true"
-                      className="absolute inset-4 rounded-full blur-2xl opacity-35 animate-pulse pointer-events-none"
-                      style={{
-                        background:
-                          isTimerMode && hasIntervalConfig && proTimerPhase === 'rest'
-                            ? '#10B981'
-                            : 'var(--bh-accent)',
-                      }}
-                    />
-                  )}
-                  <svg
-                    width={svgSize}
-                    height={svgSize}
-                    viewBox={`0 0 ${svgSize} ${svgSize}`}
-                    className="-rotate-90 relative z-10"
-                  >
-                    <circle
-                      cx={svgSize / 2}
-                      cy={svgSize / 2}
-                      r={radius}
-                      fill="none"
-                      stroke="rgba(255,255,255,0.08)"
-                      strokeWidth={strokeWidth}
-                    />
-                    <circle
-                      cx={svgSize / 2}
-                      cy={svgSize / 2}
-                      r={radius}
-                      fill="none"
-                      stroke={ringStroke}
-                      strokeWidth={strokeWidth}
-                      strokeLinecap="round"
-                      strokeDasharray={circumference}
-                      strokeDashoffset={dashOffset}
-                      className="transition-[stroke-dashoffset] duration-300 ease-linear"
-                    />
-                  </svg>
-
-                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-4">
-                    {isTimerMode && !isRunning && proTimerCustomEditOpen ? (
-                      <form
-                        onSubmit={handleProTimerApplyManualEdit}
-                        className="flex flex-col items-center gap-2"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
-                            min={0}
-                            max={60}
-                            value={proTimerEditMin}
-                            onChange={(e) => setProTimerEditMin(e.target.value)}
-                            aria-label="Minutos"
-                            className="w-16 rounded-xl border border-white/25 bg-black/70 py-1.5 text-center font-mono text-2xl font-black text-white bh-tabular focus:outline-none focus:border-[var(--bh-accent)]"
-                          />
-                          <span className="text-2xl font-black text-zinc-400">:</span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={59}
-                            value={proTimerEditSec}
-                            onChange={(e) => setProTimerEditSec(e.target.value)}
-                            aria-label="Segundos"
-                            className="w-16 rounded-xl border border-white/25 bg-black/70 py-1.5 text-center font-mono text-2xl font-black text-white bh-tabular focus:outline-none focus:border-[var(--bh-accent)]"
-                          />
-                        </div>
-                        <button
-                          type="submit"
-                          className="rounded-full bg-white text-black px-3.5 py-1 text-[11px] font-black cursor-pointer"
-                        >
-                          Aplicar
-                        </button>
-                      </form>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={!isTimerMode || isRunning}
-                        onClick={() => {
-                          if (!isTimerMode || isRunning) return;
-                          const curSecs = Math.max(
-                            15,
-                            Math.ceil(proTimerPausedMs / 1000) || proTimerTotalSecs
-                          );
-                          setProTimerEditMin(String(Math.floor(curSecs / 60)));
-                          setProTimerEditSec(String(curSecs % 60).padStart(2, '0'));
-                          setProTimerCustomEditOpen(true);
-                        }}
-                        className={`flex flex-col items-center ${
-                          isTimerMode && !isRunning ? 'cursor-pointer group' : 'cursor-default'
-                        }`}
-                      >
-                        <span className="tabular-nums text-6xl font-black tracking-tight text-white leading-none">
-                          {displayClock}
-                        </span>
-                        <span
-                          className={`mt-2 text-xs font-extrabold uppercase tracking-widest ${
-                            proTimerDoneAlert
-                              ? 'text-emerald-300'
-                              : isRunning
-                              ? hasIntervalConfig && proTimerPhase === 'rest'
-                                ? 'text-emerald-300'
-                                : 'text-[var(--bh-accent-bright)]'
-                              : 'text-zinc-400'
-                          }`}
-                        >
-                          {statusLabel}
-                        </span>
-                        {isTimerMode && !isRunning && (
-                          <span className="mt-1 text-[10px] font-medium text-zinc-500 group-hover:text-zinc-300">
-                            Toca para editar tiempo
-                          </span>
-                        )}
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Chips rápidos + -15s / +15s en modo Temporizador */}
-                {isTimerMode && (
-                  <div className="w-full space-y-2.5">
-                    <div className="grid grid-cols-6 gap-1.5">
-                      {[30, 45, 60, 90, 120, 180].map((secPreset) => {
-                        const isSel = !hasIntervalConfig && proTimerTotalSecs === secPreset;
-                        return (
-                          <button
-                            key={`pro-chip-${secPreset}`}
-                            type="button"
-                            onClick={() => handleProTimerSetDuration(secPreset)}
-                            className={`rounded-xl border py-2 text-xs font-black bh-tabular bh-press cursor-pointer ${
-                              isSel
-                                ? 'border-white bg-white text-black'
-                                : 'bh-glass text-zinc-200 hover:text-white'
-                            }`}
-                          >
-                            {formatCountdownMmSs(secPreset)}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleProTimerAdjustSecs(-15)}
-                        className="bh-glass bh-press rounded-2xl py-2.5 text-sm font-black text-white bh-tabular cursor-pointer"
-                      >
-                        − 15 seg
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleProTimerAdjustSecs(15)}
-                        className="bh-glass bh-press rounded-2xl py-2.5 text-sm font-black text-white bh-tabular cursor-pointer"
-                      >
-                        + 15 seg
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Controles principales */}
-              <div className="grid grid-cols-[1fr_auto] gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleProTimerStartPause}
-                  className="bh-cta-skin bh-press rounded-2xl py-4 px-5 text-base font-black text-white inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {isRunning ? (
-                    <>
-                      <Pause className="h-5 w-5 fill-white shrink-0" />
-                      <span>Pausar</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-5 w-5 fill-white shrink-0" />
-                      <span>Iniciar</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleProTimerReset}
-                  className="bh-glass bh-press rounded-2xl px-5 py-4 text-sm font-black text-zinc-200 hover:text-white inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <RotateCcw className="h-4 w-4 shrink-0" />
-                  <span>Reiniciar</span>
-                </button>
-              </div>
-
-              {/* Mis temporizadores (presets locales guardables + intervalos) */}
-              {isTimerMode && (
-                <section className="space-y-2.5 pt-2 border-t border-white/10">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-black uppercase tracking-[0.16em] text-zinc-400">
-                      Mis temporizadores
-                    </h3>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setProTimerEditingList((v) => !v)}
-                        className={`rounded-full border px-3 py-1 text-[11px] font-bold bh-press cursor-pointer ${
-                          proTimerEditingList
-                            ? 'border-white/40 bg-white/15 text-white'
-                            : 'border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
-                        }`}
-                      >
-                        {proTimerEditingList ? 'Listo' : 'Editar'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setProTimerPresetDraft({
-                            id: '',
-                            label: '',
-                            workMin: '1',
-                            workSec: '00',
-                            hasIntervals: false,
-                            restMin: '0',
-                            restSec: '15',
-                            rounds: '4',
-                            tone: proTimerSelectedTone || 'pitido_pro',
-                            vibrate: proTimerVibrateEnabled,
-                          })
-                        }
-                        className="rounded-full border border-white/15 bg-white text-black px-3 py-1 text-[11px] font-black inline-flex items-center gap-1 bh-press cursor-pointer"
-                      >
-                        <Plus className="h-3 w-3" />
-                        <span>Nuevo</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Formulario compacto crear / editar preset */}
-                  {proTimerPresetDraft && (
-                    <form
-                      onSubmit={handleSaveTimerPresetDraft}
-                      className="rounded-2xl border border-white/15 bg-[#141419] p-3.5 space-y-3 animate-bh-pop"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-black text-white">
-                          {proTimerPresetDraft.id ? 'Editar temporizador' : 'Nuevo temporizador'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setProTimerPresetDraft(null)}
-                          className="text-xs font-bold text-zinc-400 hover:text-white cursor-pointer"
-                        >
-                          Cancelar
-                        </button>
-                      </div>
-
-                      <input
-                        type="text"
-                        maxLength={36}
-                        placeholder="Nombre (ej. Remo pesado, Tabata)"
-                        value={proTimerPresetDraft.label}
-                        onChange={(e) =>
-                          setProTimerPresetDraft((d) => ({ ...d, label: e.target.value }))
-                        }
-                        className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-xs font-semibold text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40"
-                      />
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="space-y-1">
-                          <span className="text-[10px] font-bold uppercase text-zinc-400">
-                            Trabajo (min)
-                          </span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={60}
-                            value={proTimerPresetDraft.workMin}
-                            onChange={(e) =>
-                              setProTimerPresetDraft((d) => ({ ...d, workMin: e.target.value }))
-                            }
-                            className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2 font-mono text-sm font-black text-white bh-tabular focus:outline-none"
-                          />
-                        </label>
-                        <label className="space-y-1">
-                          <span className="text-[10px] font-bold uppercase text-zinc-400">
-                            Trabajo (seg)
-                          </span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={59}
-                            value={proTimerPresetDraft.workSec}
-                            onChange={(e) =>
-                              setProTimerPresetDraft((d) => ({ ...d, workSec: e.target.value }))
-                            }
-                            className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2 font-mono text-sm font-black text-white bh-tabular focus:outline-none"
-                          />
-                        </label>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <span className="text-xs font-bold text-zinc-200">
-                          Intervalos (trabajo / descanso)
-                        </span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={Boolean(proTimerPresetDraft.hasIntervals)}
-                          onClick={() =>
-                            setProTimerPresetDraft((d) => ({
-                              ...d,
-                              hasIntervals: !d.hasIntervals,
-                            }))
-                          }
-                          className={`relative h-6 w-11 rounded-full transition-colors cursor-pointer ${
-                            proTimerPresetDraft.hasIntervals ? 'bg-emerald-500' : 'bg-white/15'
-                          }`}
-                        >
-                          <span
-                            className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                              proTimerPresetDraft.hasIntervals
-                                ? 'translate-x-[22px]'
-                                : 'translate-x-[2px]'
-                            }`}
-                          />
-                        </button>
-                      </div>
-
-                      {proTimerPresetDraft.hasIntervals && (
-                        <div className="grid grid-cols-3 gap-2">
-                          <label className="space-y-1">
-                            <span className="text-[10px] font-bold uppercase text-zinc-400">
-                              Desc. min
-                            </span>
-                            <input
-                              type="number"
-                              min={0}
-                              max={30}
-                              value={proTimerPresetDraft.restMin}
-                              onChange={(e) =>
-                                setProTimerPresetDraft((d) => ({ ...d, restMin: e.target.value }))
-                              }
-                              className="w-full rounded-xl border border-white/15 bg-black/50 px-2.5 py-2 font-mono text-sm font-black text-white bh-tabular focus:outline-none"
-                            />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="text-[10px] font-bold uppercase text-zinc-400">
-                              Desc. seg
-                            </span>
-                            <input
-                              type="number"
-                              min={0}
-                              max={59}
-                              value={proTimerPresetDraft.restSec}
-                              onChange={(e) =>
-                                setProTimerPresetDraft((d) => ({ ...d, restSec: e.target.value }))
-                              }
-                              className="w-full rounded-xl border border-white/15 bg-black/50 px-2.5 py-2 font-mono text-sm font-black text-white bh-tabular focus:outline-none"
-                            />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="text-[10px] font-bold uppercase text-zinc-400">
-                              Rondas
-                            </span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={30}
-                              value={proTimerPresetDraft.rounds}
-                              onChange={(e) =>
-                                setProTimerPresetDraft((d) => ({ ...d, rounds: e.target.value }))
-                              }
-                              className="w-full rounded-xl border border-white/15 bg-black/50 px-2.5 py-2 font-mono text-sm font-black text-white bh-tabular focus:outline-none"
-                            />
-                          </label>
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-2 gap-2 items-center">
-                        <select
-                          value={proTimerPresetDraft.tone}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setProTimerPresetDraft((d) => ({ ...d, tone: val }));
-                            unlockTimerAudio();
-                            if (val !== 'silencio') playTimerTone(val);
-                          }}
-                          className="rounded-xl border border-white/15 bg-black/60 px-2.5 py-2 text-xs font-bold text-white focus:outline-none"
-                        >
-                          {TIMER_TONES.map((t) => (
-                            <option key={`draft-tone-${t.id}`} value={t.id}>
-                              {t.label}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setProTimerPresetDraft((d) => ({ ...d, vibrate: !d.vibrate }))
-                          }
-                          className={`rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer ${
-                            proTimerPresetDraft.vibrate
-                              ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                              : 'border-white/15 bg-white/[0.04] text-zinc-400'
-                          }`}
-                        >
-                          {proTimerPresetDraft.vibrate ? 'Vibración: Sí' : 'Vibración: No'}
-                        </button>
-                      </div>
-
-                      <button
-                        type="submit"
-                        className="w-full bh-cta-skin rounded-xl py-2.5 text-xs font-black text-white bh-press cursor-pointer"
-                      >
-                        Guardar temporizador
-                      </button>
-                    </form>
-                  )}
-
-                  {/* Lista limpia de presets */}
-                  <div className="space-y-2">
-                    {savedTimersList.map((preset) => {
-                      const hasInt = Number(preset.rounds || 1) > 1 || Number(preset.restSec || 0) > 0;
-                      const isActivePreset =
-                        proTimerActivePresetLabel &&
-                        proTimerActivePresetLabel === String(preset.label || '').trim();
-                      return (
-                        <div
-                          key={preset.id}
-                          className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-3 ${
-                            isActivePreset
-                              ? 'border-white/30 bg-white/[0.08]'
-                              : 'border-white/[0.08] bg-white/[0.03]'
-                          }`}
-                        >
-                          <div className="min-w-0 flex items-center gap-3">
-                            <span className="font-mono text-lg font-black text-white bh-tabular shrink-0">
-                              {formatCountdownMmSs(preset.workSec)}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold text-white truncate">
-                                {preset.label}
-                              </div>
-                              {hasInt && (
-                                <div className="text-[10px] font-bold text-emerald-300 bh-tabular">
-                                  {preset.rounds}× · {formatCountdownMmSs(preset.restSec)} desc.
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {proTimerEditingList ? (
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                aria-label={`Editar ${preset.label}`}
-                                onClick={() => {
-                                  const wSecs = Math.max(5, Number(preset.workSec) || 60);
-                                  const rSecs = Math.max(0, Number(preset.restSec) || 0);
-                                  const rnds = Math.max(1, Number(preset.rounds) || 1);
-                                  setProTimerPresetDraft({
-                                    id: preset.id,
-                                    label: preset.label,
-                                    workMin: String(Math.floor(wSecs / 60)),
-                                    workSec: String(wSecs % 60).padStart(2, '0'),
-                                    hasIntervals: rnds > 1 || rSecs > 0,
-                                    restMin: String(Math.floor(rSecs / 60)),
-                                    restSec: String(rSecs % 60).padStart(2, '0'),
-                                    rounds: String(rnds),
-                                    tone: preset.tone || 'pitido_pro',
-                                    vibrate: preset.vibrate !== false,
-                                  });
-                                }}
-                                className="h-8 w-8 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.15] flex items-center justify-center text-zinc-200 cursor-pointer"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Eliminar ${preset.label}`}
-                                onClick={() => handleDeleteSavedTimerPreset(preset.id)}
-                                className="h-8 w-8 rounded-full border border-red-500/35 bg-red-500/15 hover:bg-red-500/25 flex items-center justify-center text-red-200 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              aria-label={`Iniciar ${preset.label}`}
-                              onClick={() => handleStartSavedTimerPreset(preset)}
-                              className="h-9 w-9 rounded-full bh-cta-skin text-white flex items-center justify-center shrink-0 bh-press cursor-pointer shadow-md"
-                            >
-                              <Play className="h-4 w-4 fill-white ml-0.5" />
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
             </div>
           </div>
         );
-
-        return typeof document !== 'undefined'
-          ? createPortal(proTimerModalNode, document.body)
-          : proTimerModalNode;
       })()}
+
+      <ProGymTimerModal
+        isOpen={proTimerOpen}
+        onClose={() => setProTimerOpen(false)}
+        mode={proTimerMode}
+        onChangeMode={setProTimerMode}
+        totalSecs={proTimerTotalSecs}
+        pausedMs={proTimerPausedMs}
+        endTs={proTimerEndTs}
+        doneAlert={proTimerDoneAlert}
+        stopwatchStartTs={proStopwatchStartTs}
+        stopwatchAccumMs={proStopwatchAccumMs}
+        clockNowTs={proClockNowTs}
+        selectedSound={proTimerSelectedTone}
+        onSelectSound={(sndId) => {
+          setProTimerSelectedTone(sndId);
+          if (sndId === 'silent') {
+            setRestSoundMuted(true);
+          } else if (restSoundMuted) {
+            setRestSoundMuted(false);
+          }
+        }}
+        vibrateEnabled={proTimerVibrateEnabled}
+        onToggleVibrate={() => setProTimerVibrateEnabled((v) => !v)}
+        muted={restSoundMuted}
+        onToggleMuted={toggleRestSoundMuted}
+        label={proTimerActivePresetLabel}
+        onChangeLabel={setProTimerActivePresetLabel}
+        recentTimers={savedTimersList}
+        onSetDuration={handleProTimerSetDuration}
+        onAdjustSecs={handleProTimerAdjustSecs}
+        onStartPause={handleProTimerStartPause}
+        onReset={handleProTimerReset}
+        onStartRecentTimer={handleStartSavedTimerPreset}
+      />
 
       {/* Modal Portal: Visor Completo Solo Lectura del Día (Días Pasados / Próximos) */}
-      {readOnlyDayModalOpen && (() => {
-        const list = Array.isArray(activeExercises) ? activeExercises : [];
-        const safeModalIdx = Math.max(0, Math.min(readOnlyDayIdx, Math.max(0, list.length - 1)));
-        const ex = list[safeModalIdx] || null;
-        const exName = ex ? resolveExerciseDisplayName(ex) || `Ejercicio ${safeModalIdx + 1}` : 'Descanso';
-        const canonicalMuscle = normalizeCanonicalMuscleGroup(
-          ex?.muscle_group || ex?.grupoMuscular || activeDayPlan?.focusLabel,
-          exName
-        );
-        const shortEquip = normalizeExerciseEquipmentLabel(
-          ex?.equipment_type || ex?.patronMovimiento,
-          exName
-        );
-        const stageExerciseProp = ex
-          ? {
-              ...ex,
-              equipment_type:
-                /^gimnasio$/i.test(String(ex?.equipment_type || '')) || !ex?.equipment_type
-                  ? shortEquip || ''
-                  : ex.equipment_type,
-            }
-          : null;
-        const animUrl = ex
-          ? ex?.animation_url ||
-            remoteExerciseByKey.byName.get(normalizeText(exName))?.animation_url ||
-            resolveExerciseAnimationUrl(ex, remoteExercises, exName) ||
-            ''
-          : '';
-        const guide = ex ? buildExerciseTechniqueGuide(exName, canonicalMuscle, shortEquip) : null;
-        const setsCount = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
-        const repsLabel = String(ex?.reps || '10–12 reps');
-        const closeReadOnlyDay = () => {
+      <ExerciseViewerModal
+        isOpen={Boolean(readOnlyDayModalOpen)}
+        onClose={() => {
           setReadOnlyDayModalOpen(false);
           setReadOnlyDayIdx(0);
-        };
-
-        const modalNode = (
-          <div
-            className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-bh-pop"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Vista previa del día"
-            onClick={closeReadOnlyDay}
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-white/15 bg-[#0A0A0E] p-5 space-y-4 shadow-2xl"
-              style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.25rem)' }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400">
-                    Modo Vista · Solo Lectura
-                  </div>
-                  <h3 className="text-base font-black text-white truncate">
-                    {activeDayPlan?.dayLabel || 'Día'} · {activeDayPlan?.focusLabel || heroTitle}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeReadOnlyDay}
-                  aria-label="Cerrar vista"
-                  className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] text-zinc-200 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              {list.length > 1 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                  {list.map((item, idx) => {
-                    const active = idx === safeModalIdx;
-                    return (
-                      <button
-                        key={`ro-pill-${item?.uid || idx}`}
-                        type="button"
-                        onClick={() => setReadOnlyDayIdx(idx)}
-                        className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold bh-tabular cursor-pointer transition ${
-                          active
-                            ? 'bg-white text-black'
-                            : 'border border-white/12 bg-white/[0.04] text-zinc-300 hover:text-white'
-                        }`}
-                      >
-                        {idx + 1}. {resolveExerciseDisplayName(item)?.slice(0, 14) || `Ej ${idx + 1}`}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {ex ? (
-                <div className="space-y-3.5">
-                  <div className="relative rounded-2xl border border-white/10 bg-black/50 p-2">
-                    <div className="flex items-center justify-between gap-2 pb-2 px-1">
-                      <div className="inline-flex items-center rounded-full border border-white/12 bg-white/[0.04] p-0.5 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => setReadOnlyModalVisualMode('motion')}
-                          className={`rounded-full px-2.5 py-1 font-bold cursor-pointer ${
-                            readOnlyModalVisualMode === 'motion'
-                              ? 'bg-white text-black'
-                              : 'text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          Animación
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setReadOnlyModalVisualMode('muscles')}
-                          className={`rounded-full px-2.5 py-1 font-bold cursor-pointer ${
-                            readOnlyModalVisualMode === 'muscles'
-                              ? 'bg-white text-black'
-                              : 'text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          Músculos
-                        </button>
-                      </div>
-
-                      {readOnlyModalVisualMode === 'motion' && (
-                        <button
-                          type="button"
-                          onClick={() => setReadOnlyModalPaused((p) => !p)}
-                          className="h-7 w-7 rounded-full border border-white/15 bg-white/[0.06] text-white flex items-center justify-center cursor-pointer"
-                          aria-label={readOnlyModalPaused ? 'Reanudar animación' : 'Pausar animación'}
-                        >
-                          {readOnlyModalPaused ? (
-                            <Play className="h-3 w-3 fill-current" />
-                          ) : (
-                            <Pause className="h-3 w-3 fill-current" />
-                          )}
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="rounded-xl overflow-hidden flex items-center justify-center">
-                      {readOnlyModalVisualMode === 'muscles' ? (
-                        <ExerciseAnimationStage
-                          exercise={stageExerciseProp}
-                          animationUrl={animUrl}
-                          muscleGroup={canonicalMuscle}
-                          accentColor={portalTheme?.brandPrimary || '#38BDF8'}
-                        />
-                      ) : (
-                        <ExerciseMotionSVG
-                          exercise={stageExerciseProp}
-                          paused={readOnlyModalPaused}
-                          onTogglePause={() => setReadOnlyModalPaused((p) => !p)}
-                        />
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5 text-center">
-                    <div className="text-lg font-black text-white leading-snug">{exName}</div>
-                    <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-bold text-zinc-200 bh-tabular">
-                      <span className="rounded-full border border-white/12 bg-white/[0.05] px-3 py-1">
-                        {setsCount} series · {repsLabel}
-                      </span>
-                      {canonicalMuscle && (
-                        <span className="rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 text-zinc-300">
-                          {canonicalMuscle}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {guide && (
-                    <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2 text-xs">
-                      <div className="text-[11px] font-black uppercase tracking-wider text-zinc-400">
-                        Guía biomecánica rápida
-                      </div>
-                      <ul className="space-y-1 text-zinc-200 list-disc pl-4">
-                        {guide.cues.slice(0, 2).map((cue, cIdx) => (
-                          <li key={cIdx}>{cue}</li>
-                        ))}
-                      </ul>
-                      {ex?.notas && (
-                        <div className="pt-1 border-t border-white/[0.06] text-amber-200 font-semibold">
-                          Nota: {ex.notas}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2 pt-1">
-                    {list.length > 1 && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={safeModalIdx <= 0}
-                          onClick={() => setReadOnlyDayIdx((i) => Math.max(0, i - 1))}
-                          className="rounded-2xl border border-white/15 bg-white/[0.05] px-4 py-3 text-xs font-bold text-white disabled:opacity-35 cursor-pointer"
-                        >
-                          ← Anterior
-                        </button>
-                        <button
-                          type="button"
-                          disabled={safeModalIdx >= list.length - 1}
-                          onClick={() => setReadOnlyDayIdx((i) => Math.min(list.length - 1, i + 1))}
-                          className="rounded-2xl border border-white/15 bg-white/[0.05] px-4 py-3 text-xs font-bold text-white disabled:opacity-35 cursor-pointer"
-                        >
-                          Siguiente →
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={closeReadOnlyDay}
-                      className="flex-1 bh-cta-skin rounded-2xl py-3 px-4 text-xs font-black text-white cursor-pointer"
-                    >
-                      Cerrar vista
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="py-6 text-center text-xs text-zinc-400">
-                  No hay ejercicios configurados para este día.
-                </div>
-              )}
-            </div>
-          </div>
-        );
-
-        return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
-      })()}
+        }}
+        mode="day"
+        headerEyebrow="Modo Vista · Solo Lectura"
+        headerTitle={`${activeDayPlan?.dayLabel || 'Día'} · ${activeDayPlan?.focusLabel || heroTitle}`}
+        exercises={Array.isArray(activeExercises) ? activeExercises : []}
+        initialIndex={readOnlyDayIdx}
+        onIndexChange={setReadOnlyDayIdx}
+        remoteExercises={remoteExercises}
+        remoteExerciseByKey={remoteExerciseByKey}
+        activeDayFocusLabel={activeDayPlan?.focusLabel || ''}
+        accentColor={portalTheme?.brandPrimary || '#38BDF8'}
+        resolveDisplayName={resolveExerciseDisplayName}
+        resolveAnimationUrl={resolveExerciseAnimationUrl}
+        normalizeMuscleGroup={normalizeCanonicalMuscleGroup}
+        normalizeEquipmentLabel={normalizeExerciseEquipmentLabel}
+        normalizeTextFn={normalizeText}
+        buildTechniqueGuide={buildExerciseTechniqueGuide}
+        extractNoteFn={extractValidExerciseNote}
+        splitComboFn={splitComboExerciseParts}
+      />
 
       {/* Modal Portal: Visor Rápido de Ejercicio Individual al tocar en Preview */}
-      {readOnlyPreviewEx?.exercise && (() => {
-        const ex = readOnlyPreviewEx.exercise;
-        const idx = Number(readOnlyPreviewEx.idx || 0);
-        const exName = resolveExerciseDisplayName(ex) || `Ejercicio ${idx + 1}`;
-        const previewCombo = splitComboExerciseParts(ex);
-        const safePreviewPartIdx = previewCombo.isCombo
-          ? Math.max(0, Math.min(readOnlyPreviewPartIdx, previewCombo.parts.length - 1))
-          : 0;
-        const activePreviewPart = previewCombo.isCombo ? previewCombo.parts[safePreviewPartIdx] : null;
-        const previewTargetName = activePreviewPart ? activePreviewPart.name : exName;
-        const previewMatchedRemote =
-          remoteExerciseByKey.byName.get(normalizeText(previewTargetName)) || null;
-        const canonicalMuscle = normalizeCanonicalMuscleGroup(
-          previewMatchedRemote?.muscle_group || ex?.muscle_group || ex?.grupoMuscular || activeDayPlan?.focusLabel,
-          previewTargetName
+      {(() => {
+        const previewEx = readOnlyPreviewEx?.exercise || null;
+        const previewIdx = Number(readOnlyPreviewEx?.idx || 0);
+        const previewGroupKey = String(previewEx?.supersetGroup || '').trim().toUpperCase();
+        const previewListSource = Array.isArray(visiblePreviewExercises) ? visiblePreviewExercises : [];
+        const groupPeers =
+          previewEx && previewGroupKey
+            ? previewListSource.filter(
+                (item) => String(item?.supersetGroup || '').trim().toUpperCase() === previewGroupKey
+              )
+            : [];
+        const singleExercises = groupPeers.length >= 2 ? groupPeers : previewEx ? [previewEx] : [];
+        const singleInitialIdx =
+          groupPeers.length >= 2
+            ? Math.max(
+                0,
+                groupPeers.findIndex(
+                  (item) =>
+                    item === previewEx ||
+                    (item?.uid && previewEx?.uid && String(item.uid) === String(previewEx.uid))
+                )
+              )
+            : 0;
+        const previewDisplay = previewEx
+          ? resolveExerciseDisplayName(previewEx) || `Ejercicio ${previewIdx + 1}`
+          : '';
+
+        return (
+          <ExerciseViewerModal
+            isOpen={Boolean(previewEx)}
+            onClose={() => setReadOnlyPreviewEx(null)}
+            mode="single"
+            headerEyebrow={`Técnica · Ejercicio #${previewIdx + 1}`}
+            headerTitle={previewDisplay}
+            exercises={singleExercises}
+            initialIndex={singleInitialIdx}
+            initialPartIndex={readOnlyPreviewPartIdx}
+            remoteExercises={remoteExercises}
+            remoteExerciseByKey={remoteExerciseByKey}
+            activeDayFocusLabel={activeDayPlan?.focusLabel || ''}
+            accentColor={portalTheme?.brandPrimary || '#38BDF8'}
+            resolveDisplayName={resolveExerciseDisplayName}
+            resolveAnimationUrl={resolveExerciseAnimationUrl}
+            normalizeMuscleGroup={normalizeCanonicalMuscleGroup}
+            normalizeEquipmentLabel={normalizeExerciseEquipmentLabel}
+            normalizeTextFn={normalizeText}
+            buildTechniqueGuide={buildExerciseTechniqueGuide}
+            extractNoteFn={extractValidExerciseNote}
+            splitComboFn={splitComboExerciseParts}
+          />
         );
-        const shortEquip = normalizeExerciseEquipmentLabel(
-          previewMatchedRemote?.equipment_type || ex?.equipment_type || ex?.patronMovimiento,
-          previewTargetName
-        );
-        const animUrl =
-          previewMatchedRemote?.animation_url ||
-          (!previewCombo.isCombo && ex?.animation_url) ||
-          resolveExerciseAnimationUrl(ex, remoteExercises, previewTargetName) ||
-          '';
-        const stageExerciseProp = {
-          ...ex,
-          name: previewTargetName,
-          ejercicio: previewTargetName,
-          muscle_group: canonicalMuscle,
-          animation_url: animUrl,
-          equipment_type:
-            /^gimnasio$/i.test(String(ex?.equipment_type || '')) || !ex?.equipment_type || previewCombo.isCombo
-              ? shortEquip || ''
-              : ex.equipment_type,
-        };
-        const guide = buildExerciseTechniqueGuide(previewTargetName, canonicalMuscle, shortEquip);
-        const setsCount = Math.max(1, Number(ex?.series ?? ex?.sets ?? 4) || 4);
-        const repsLabel = String(activePreviewPart?.reps || ex?.reps || '10–12 reps');
-        const closeSingleModal = () => setReadOnlyPreviewEx(null);
-
-        const singleNode = (
-          <div
-            className="fixed inset-0 z-[120] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-bh-pop"
-            role="dialog"
-            aria-modal="true"
-            aria-label={previewTargetName}
-            onClick={closeSingleModal}
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-white/15 bg-[#0A0A0E] p-5 space-y-4 shadow-2xl"
-              style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.25rem)' }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[10px] font-black uppercase tracking-widest text-zinc-400">
-                    {previewCombo.isCombo
-                      ? `${idx + 1}. ⚡ ${previewCombo.kindLabel} · ${activePreviewPart?.letter}`
-                      : `Técnica · Ejercicio #${idx + 1}`}
-                  </div>
-                  <h3 className="text-base font-black text-white truncate">
-                    {previewCombo.isCombo && activePreviewPart
-                      ? `${activePreviewPart.letter} · ${previewTargetName}`
-                      : previewTargetName}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeSingleModal}
-                  aria-label="Cerrar técnica"
-                  className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] text-zinc-200 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              {previewCombo.isCombo && (
-                <div
-                  className={`grid gap-1.5 ${
-                    previewCombo.parts.length >= 3 ? 'grid-cols-3' : 'grid-cols-2'
-                  }`}
-                >
-                  {previewCombo.parts.map((part, pIdx) => {
-                    const active = safePreviewPartIdx === pIdx;
-                    return (
-                      <button
-                        key={`prev-modal-part-${pIdx}`}
-                        type="button"
-                        onClick={() => setReadOnlyPreviewPartIdx(pIdx)}
-                        className={`rounded-xl border px-2.5 py-2 text-left transition cursor-pointer ${
-                          active
-                            ? 'border-white bg-white text-black'
-                            : 'border-white/12 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1 text-[10px] font-mono font-black">
-                          <span>{part.letter}</span>
-                          <span className={active ? 'text-zinc-700' : 'text-zinc-400'}>{part.reps}</span>
-                        </div>
-                        <div className="text-[11px] font-extrabold truncate">{part.shortName}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="relative rounded-2xl border border-white/10 bg-black/50 p-2">
-                <div className="flex items-center justify-between gap-2 pb-2 px-1">
-                  <div className="inline-flex items-center rounded-full border border-white/12 bg-white/[0.04] p-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setReadOnlyModalVisualMode('motion')}
-                      className={`rounded-full px-2.5 py-1 font-bold cursor-pointer ${
-                        readOnlyModalVisualMode === 'motion'
-                          ? 'bg-white text-black'
-                          : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Animación
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReadOnlyModalVisualMode('muscles')}
-                      className={`rounded-full px-2.5 py-1 font-bold cursor-pointer ${
-                        readOnlyModalVisualMode === 'muscles'
-                          ? 'bg-white text-black'
-                          : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Músculos
-                    </button>
-                  </div>
-
-                  {readOnlyModalVisualMode === 'motion' && (
-                    <button
-                      type="button"
-                      onClick={() => setReadOnlyModalPaused((p) => !p)}
-                      className="h-7 w-7 rounded-full border border-white/15 bg-white/[0.06] text-white flex items-center justify-center cursor-pointer"
-                      aria-label={readOnlyModalPaused ? 'Reanudar animación' : 'Pausar animación'}
-                    >
-                      {readOnlyModalPaused ? (
-                        <Play className="h-3 w-3 fill-current" />
-                      ) : (
-                        <Pause className="h-3 w-3 fill-current" />
-                      )}
-                    </button>
-                  )}
-                </div>
-
-                <div className="rounded-xl overflow-hidden flex items-center justify-center">
-                  {readOnlyModalVisualMode === 'muscles' ? (
-                    <ExerciseAnimationStage
-                      exercise={stageExerciseProp}
-                      animationUrl={animUrl}
-                      muscleGroup={canonicalMuscle}
-                      accentColor={portalTheme?.brandPrimary || '#38BDF8'}
-                    />
-                  ) : (
-                    <ExerciseMotionSVG
-                      exercise={stageExerciseProp}
-                      paused={readOnlyModalPaused}
-                      onTogglePause={() => setReadOnlyModalPaused((p) => !p)}
-                    />
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-bold text-zinc-200 bh-tabular">
-                <span className="rounded-full border border-white/12 bg-white/[0.05] px-3 py-1">
-                  {setsCount} series · {repsLabel}
-                </span>
-                {canonicalMuscle && (
-                  <span className="rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 text-zinc-300">
-                    {canonicalMuscle}
-                  </span>
-                )}
-              </div>
-
-              {guide && (
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-2 text-xs">
-                  <ul className="space-y-1 text-zinc-200 list-disc pl-4">
-                    {guide.cues.map((cue, cIdx) => (
-                      <li key={cIdx}>{cue}</li>
-                    ))}
-                  </ul>
-                  {guide.avoid && (
-                    <div className="pt-1 border-t border-white/[0.06] text-amber-200/90 text-[11px]">
-                      Evita: {guide.avoid}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={closeSingleModal}
-                className="w-full bh-cta-skin rounded-2xl py-3 text-xs font-black text-white cursor-pointer"
-              >
-                Cerrar
-              </button>
-            </div>
-          </div>
-        );
-
-        return typeof document !== 'undefined' ? createPortal(singleNode, document.body) : singleNode;
       })()}
 
       {/* Modal Portal: Resumen del Entrenamiento de Hoy */}
@@ -23556,132 +22666,12 @@ export default function MemberPortalPage({
       })()}
 
       {/* Modal Portal: Escalera Completa de Rangos */}
-      {rankLadderModalOpen && (() => {
-        const gTier = muscleRankOverview.globalTier || EXERCISE_RANK_TIERS[0];
-        const globalAvg1RM = Number(muscleRankOverview.avg1RM || 0);
-        let currentGlobalIdx = EXERCISE_RANK_TIERS.findIndex((t) => t.id === gTier.id);
-        if (currentGlobalIdx < 0) currentGlobalIdx = 0;
-
-        const ladderNode = (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Escalera de Rangos"
-            onClick={() => setRankLadderModalOpen(false)}
-            className="fixed inset-0 z-[115] flex items-end sm:items-center justify-center bg-black/85 backdrop-blur-md p-2.5 sm:p-4 animate-bh-pop"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md max-h-[88dvh] flex flex-col rounded-3xl border border-white/15 bg-[#0f0f13] text-white shadow-2xl overflow-hidden"
-            >
-              <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-4 border-b border-white/10 bg-[#0f0f13]">
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-400">
-                    ESCALERA COMPLETA DE FUERZA
-                  </div>
-                  <h2 className="text-lg font-black text-white leading-tight">
-                    Todos los Rangos · {globalAvg1RM} kg 1RM
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setRankLadderModalOpen(false)}
-                  aria-label="Cerrar escalera de rangos"
-                  className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/[0.14] flex items-center justify-center text-zinc-200 bh-press cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto px-4 py-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] space-y-2.5">
-                {EXERCISE_RANK_TIERS.map((tier, idx) => {
-                  const isCurrent = idx === currentGlobalIdx;
-                  const isUnlocked = idx < currentGlobalIdx;
-                  const isLocked = idx > currentGlobalIdx;
-                  const missingKg = Math.max(0.5, Number((tier.min1RM - globalAvg1RM).toFixed(1)));
-                  const tKey = String(tier.id || '').toLowerCase();
-                  const tierAccentHex = tKey.startsWith('diamond')
-                    ? '#C084FC'
-                    : tKey.startsWith('platinum')
-                    ? '#38BDF8'
-                    : tKey.startsWith('gold')
-                    ? '#FACC15'
-                    : tKey.startsWith('silver')
-                    ? '#CBD5E1'
-                    : tKey.startsWith('bronze')
-                    ? '#F97316'
-                    : '#71717A';
-
-                  return (
-                    <div
-                      key={tier.id}
-                      className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 transition ${
-                        isCurrent
-                          ? 'border-white/45 bg-white/[0.08] shadow-[0_0_24px_rgba(255,255,255,0.12)]'
-                          : isUnlocked
-                          ? 'border-emerald-500/25 bg-emerald-500/[0.05]'
-                          : 'border-white/[0.08] bg-white/[0.02] opacity-80'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className="h-10 w-10 rounded-xl border flex items-center justify-center shrink-0 font-black text-sm"
-                          style={{
-                            borderColor: `${tierAccentHex}55`,
-                            backgroundColor: `${tierAccentHex}18`,
-                            color: tierAccentHex,
-                          }}
-                        >
-                          ◆
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-black text-white truncate">
-                              {tier.name}
-                            </span>
-                            {isCurrent && (
-                              <span className="rounded-full bg-white text-black px-2 py-0.5 text-[9px] font-black uppercase tracking-wider">
-                                TÚ ESTÁS AQUÍ
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] font-mono text-zinc-400 bh-tabular mt-0.5">
-                            {tier.min1RM > 0 ? `Desde ${tier.min1RM} kg 1RM` : 'Punto de partida'}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="shrink-0">
-                        {isUnlocked ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-black text-emerald-300">
-                            <Check className="h-3 w-3" />
-                            <span>Logrado</span>
-                          </span>
-                        ) : isCurrent ? (
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-black ${tier.colorClasses.pill}`}
-                          >
-                            Actual
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-bold text-zinc-400 bh-tabular">
-                            <Lock className="h-3 w-3" />
-                            <span>+{missingKg} kg</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        );
-
-        return typeof document !== 'undefined'
-          ? createPortal(ladderNode, document.body)
-          : ladderNode;
-      })()}
+      <RankLadderModal
+        isOpen={rankLadderModalOpen}
+        onClose={() => setRankLadderModalOpen(false)}
+        globalTier={muscleRankOverview.globalTier || EXERCISE_RANK_TIERS[0]}
+        globalAvg1RM={muscleRankOverview.avg1RM || 0}
+      />
 
       {/* Modal de Conflicto: ¡Tienes un entrenamiento en progreso! */}
       {workoutConflictPrompt && (() => {
@@ -24001,1738 +22991,15 @@ export default function MemberPortalPage({
       })()}
 
       {/* Modal Creador / Editor de Rutinas Propias */}
-      {templateModalState && (() => {
-        const rawCatalog =
-          Array.isArray(remoteExercises) && remoteExercises.length > 0
-            ? remoteExercises
-            : machinesList.map((mc, idx) => ({
-                id: mc.id || `MC-${idx}`,
-                name: mc.name || mc.nombre || 'Ejercicio',
-                muscle_group: mc.zonaMuscular || mc.grupoMuscular || 'General',
-                equipment_type: mc.zona || 'Máquina',
-                animation_url: '',
-              }));
-
-        const qNorm = normalizeText(templateModalState.searchQuery || '');
-        const fZone = String(templateModalState.muscleFilter || 'Todos');
-        const creatorTab =
-          templateModalState.activeTab === 'selected'
-            ? 'selected'
-            : templateModalState.activeTab === 'import'
-            ? 'import'
-            : 'catalog';
-
-        const isGluteExercise = (muscle, name) =>
-          /glute|hip thrust|puente|patada|abduccion|bulgara|zancada/.test(
-            normalizeText(`${muscle} ${name}`)
-          );
-
-        const detectEquipmentTag = (itemName = '', rawEq = '') => {
-          const hay = normalizeText(`${itemName} ${rawEq}`);
-          if (/smith/.test(hay)) return { label: 'Smith', short: 'Smith' };
-          if (/prensa|leg press/.test(hay)) return { label: 'Prensa', short: 'Prensa' };
-          if (/polea|cable|jalon|cuerda/.test(hay)) return { label: 'Polea', short: 'Polea' };
-          if (/mancuerna|dumbbell|copa|martillo/.test(hay)) return { label: 'Mancuerna', short: 'Manc.' };
-          if (/barra|barbell|barra z/.test(hay)) return { label: 'Barra', short: 'Barra' };
-          if (/libre|corporal|dominada|fondo|plancha|crunch|zancada|flexion/.test(hay)) {
-            return { label: 'Peso Libre', short: 'Libre' };
-          }
-          if (/maquina|peck|extension|hack|femoral sentado|gemelo/.test(hay)) {
-            return { label: 'Máquina', short: 'Máq.' };
-          }
-          const cleanRaw = String(rawEq || '').trim();
-          if (cleanRaw && !/general/i.test(cleanRaw)) {
-            return { label: cleanRaw, short: cleanRaw.slice(0, 6) };
-          }
-          return { label: 'Máquina', short: 'Máq.' };
-        };
-
-        const getMuscleBadgeTheme = (muscle, name) => {
-          if (isGluteExercise(muscle, name)) {
-            return {
-              zone: 'Glúteos',
-              boxClass: 'bg-pink-500/15 border-pink-400/35 text-pink-300',
-            };
-          }
-          const zone = mapMuscleToBodyZone(muscle, name);
-          switch (zone) {
-            case 'Pecho':
-              return { zone, boxClass: 'bg-red-500/15 border-red-400/35 text-red-300' };
-            case 'Espalda':
-              return { zone, boxClass: 'bg-sky-500/15 border-sky-400/35 text-sky-300' };
-            case 'Hombros':
-              return { zone, boxClass: 'bg-amber-500/15 border-amber-400/35 text-amber-300' };
-            case 'Brazos':
-              return { zone, boxClass: 'bg-violet-500/15 border-violet-400/35 text-violet-300' };
-            case 'Piernas':
-              return { zone, boxClass: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300' };
-            case 'Core':
-              return { zone, boxClass: 'bg-orange-500/15 border-orange-400/35 text-orange-300' };
-            default:
-              return { zone: 'General', boxClass: 'bg-zinc-500/15 border-zinc-400/30 text-zinc-300' };
-          }
-        };
-
-        const getCompoundPriorityScore = (name = '') => {
-          const n = normalizeText(name);
-          if (/talon|pantorrilla|gemelo|antebrazo|muneca/.test(n)) return 3;
-          if (/press|sentadilla|jalon|remo|peso muerto|hip thrust|prensa|curl/.test(n)) return 0;
-          if (/dominada|fondos|aperturas|elevacion lateral|extension de cuadriceps|extension de tricep/.test(n)) {
-            return 1;
-          }
-          return 2;
-        };
-
-        const matchingItems = rawCatalog.filter((item) => {
-          const iName = String(item?.name || item?.nombre || '').trim();
-          if (!iName) return false;
-          const iMuscle = String(item?.muscle_group || item?.zonaMuscular || 'General');
-          if (fZone === 'Glúteos') {
-            if (!isGluteExercise(iMuscle, iName)) return false;
-          } else if (fZone !== 'Todos' && mapMuscleToBodyZone(iMuscle, iName) !== fZone) {
-            return false;
-          }
-          return matchesExerciseQuery(item, templateModalState.searchQuery || '');
-        });
-
-        const sortedCatalog =
-          !qNorm && fZone === 'Todos'
-            ? [...matchingItems].sort((a, b) => {
-                const pa = getCompoundPriorityScore(a?.name || a?.nombre || '');
-                const pb = getCompoundPriorityScore(b?.name || b?.nombre || '');
-                if (pa !== pb) return pa - pb;
-                return String(a?.name || a?.nombre || '').localeCompare(
-                  String(b?.name || b?.nombre || ''),
-                  'es'
-                );
-              })
-            : matchingItems;
-
-        const filteredCatalog = sortedCatalog.slice(0, 60);
-
-        const selectedExercisesList = Array.isArray(templateModalState.exercises)
-          ? templateModalState.exercises
-          : [];
-        const selectedCount = selectedExercisesList.length;
-        const estimatedRoutineMins =
-          selectedCount > 0
-            ? Math.max(
-                10,
-                Math.round(
-                  selectedExercisesList.reduce(
-                    (acc, ex) => acc + (Number(ex?.series) || 4) * 2.3,
-                    0
-                  )
-                )
-              )
-            : 0;
-
-        const findSelectedIndex = (catItem) => {
-          const cId = catItem?.id ? String(catItem.id) : '';
-          const cNorm = normalizeText(catItem?.name || catItem?.nombre || '');
-          return selectedExercisesList.findIndex((ex) => {
-            if (cId && ex?.id && String(ex.id) === cId) return true;
-            return cNorm && normalizeText(ex?.name || ex?.ejercicio || '') === cNorm;
-          });
-        };
-
-        const canSaveTpl =
-          String(templateModalState.name || '').trim().length > 0 &&
-          selectedCount > 0 &&
-          !isSavingTemplate;
-
-        const tplModalNode = (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Constructor de rutina"
-            onClick={() => !isSavingTemplate && setTemplateModalState(null)}
-            className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/85 backdrop-blur-md"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md h-[92dvh] max-h-[92dvh] flex flex-col rounded-t-[28px] sm:rounded-[28px] bg-[#07070A] border-t sm:border border-white/15 text-white shadow-2xl overflow-hidden animate-[bhFadeUp_0.32s_cubic-bezier(0.16,1,0.3,1)]"
-            >
-              {/* Zona 1 — Cabecera fija (.bh-glass) */}
-              <div className="bh-glass border-x-0 border-t-0 px-4 pt-4 pb-3.5 space-y-3 shrink-0">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base font-black tracking-tight text-white">
-                    {templateModalState.mode === 'edit' ? 'Editar rutina' : 'Nueva rutina'}
-                  </h2>
-                  <button
-                    type="button"
-                    disabled={isSavingTemplate}
-                    onClick={() => setTemplateModalState(null)}
-                    aria-label="Cerrar modal de rutina"
-                    className="h-9 w-9 rounded-full border border-white/15 bg-white/[0.06] flex items-center justify-center text-zinc-200 hover:bg-white/15 hover:text-white bh-press cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-
-                <input
-                  type="text"
-                  value={templateModalState.name}
-                  placeholder="Ej. Espalda y Bíceps"
-                  onChange={(e) =>
-                    setTemplateModalState((prev) =>
-                      prev ? { ...prev, name: e.target.value } : prev
-                    )
-                  }
-                  className="w-full text-base font-semibold bg-white/[0.05] border border-white/10 rounded-2xl px-4 py-3 text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none"
-                />
-
-                <div className="grid grid-cols-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-1 gap-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setTemplateModalState((prev) =>
-                        prev ? { ...prev, activeTab: 'catalog' } : prev
-                      )
-                    }
-                    className={`rounded-xl py-2 px-1.5 text-[11px] font-bold bh-press cursor-pointer truncate ${
-                      creatorTab === 'catalog'
-                        ? 'bg-white text-black font-bold shadow-[0_4px_14px_rgba(255,255,255,0.16)]'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    Catálogo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setTemplateModalState((prev) =>
-                        prev ? { ...prev, activeTab: 'import' } : prev
-                      )
-                    }
-                    className={`rounded-xl py-2 px-1.5 text-[11px] font-bold bh-press cursor-pointer truncate ${
-                      creatorTab === 'import'
-                        ? 'bg-white text-black font-bold shadow-[0_4px_14px_rgba(255,255,255,0.16)]'
-                        : 'text-zinc-300 hover:text-white'
-                    }`}
-                  >
-                    📋 Pegar texto
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setTemplateModalState((prev) =>
-                        prev ? { ...prev, activeTab: 'selected' } : prev
-                      )
-                    }
-                    className={`rounded-xl py-2 px-1.5 text-[11px] font-bold bh-press cursor-pointer flex items-center justify-center gap-1 truncate ${
-                      creatorTab === 'selected'
-                        ? 'bg-white text-black font-bold shadow-[0_4px_14px_rgba(255,255,255,0.16)]'
-                        : 'text-zinc-300 hover:text-white'
-                    }`}
-                  >
-                    <span className="bh-tabular truncate">Tu rutina ({selectedCount})</span>
-                    {selectedCount > 0 && (
-                      <span
-                        className={`h-2 w-2 rounded-full shrink-0 ${
-                          creatorTab === 'selected' ? 'bg-emerald-600' : 'bg-emerald-400'
-                        }`}
-                      />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Zona 2 — Contenido scrollable */}
-              <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 space-y-3">
-                {creatorTab === 'catalog' ? (
-                  <>
-                    <div className="space-y-2.5">
-                      <div className="relative">
-                        <Search className="h-4 w-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={templateModalState.searchQuery}
-                          placeholder="Buscar ejercicio (ej. press, sentadilla, remo...)"
-                          onChange={(e) =>
-                            setTemplateModalState((prev) =>
-                              prev ? { ...prev, searchQuery: e.target.value } : prev
-                            )
-                          }
-                          className="w-full rounded-2xl border border-white/10 bg-white/[0.04] pl-10 pr-9 py-2.5 text-base text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none"
-                        />
-                        {String(templateModalState.searchQuery || '').length > 0 && (
-                          <button
-                            type="button"
-                            aria-label="Limpiar búsqueda"
-                            onClick={() =>
-                              setTemplateModalState((prev) =>
-                                prev ? { ...prev, searchQuery: '' } : prev
-                              )
-                            }
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
-                          >
-                            <X className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-
-                      <div
-                        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-                        className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden"
-                      >
-                        {['Todos', 'Pecho', 'Espalda', 'Hombros', 'Brazos', 'Piernas', 'Glúteos', 'Core'].map(
-                          (zLabel) => {
-                            const activeZ = fZone === zLabel;
-                            return (
-                              <button
-                                key={zLabel}
-                                type="button"
-                                onClick={() =>
-                                  setTemplateModalState((prev) =>
-                                    prev ? { ...prev, muscleFilter: zLabel } : prev
-                                  )
-                                }
-                                className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold border transition cursor-pointer ${
-                                  activeZ
-                                    ? 'border-white bg-white text-zinc-950'
-                                    : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
-                                }`}
-                              >
-                                {zLabel}
-                              </button>
-                            );
-                          }
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      {filteredCatalog.length === 0 ? (
-                        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-5 text-center text-xs text-zinc-400">
-                          Sin coincidencias exactas en el catálogo.
-                        </div>
-                      ) : (
-                        filteredCatalog.map((catItem, cIdx) => {
-                          const cName = String(catItem.name || catItem.nombre || 'Ejercicio').trim();
-                          const cMuscle = String(
-                            catItem.muscle_group || catItem.zonaMuscular || 'General'
-                          ).trim();
-                          const resolvedCatAnimationUrl = resolveExerciseAnimationUrl(
-                            catItem,
-                            remoteExercises,
-                            cName
-                          );
-                          const eqTag = detectEquipmentTag(
-                            cName,
-                            catItem.equipment_type || catItem.equipment_key || ''
-                          );
-                          const muscleTheme = getMuscleBadgeTheme(cMuscle, cName);
-                          const matchedIdx = findSelectedIndex(catItem);
-                          const isAdded = matchedIdx >= 0;
-
-                          return (
-                            <div
-                              key={catItem.id || `cat-${cIdx}`}
-                              className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-2.5 transition ${
-                                isAdded
-                                  ? 'border-emerald-500/35 bg-emerald-500/[0.07]'
-                                  : 'bh-glass'
-                              }`}
-                            >
-                              <div className="flex items-center gap-3 min-w-0 flex-1">
-                                {resolvedCatAnimationUrl ? (
-                                  <div className="w-12 h-12 rounded-xl overflow-hidden bg-black border border-white/10 shrink-0">
-                                    {/\.mp4($|\?)|\.webm($|\?)/i.test(resolvedCatAnimationUrl) ? (
-                                      <video
-                                        src={resolvedCatAnimationUrl}
-                                        autoPlay
-                                        loop
-                                        muted
-                                        playsInline
-                                        className="w-full h-full object-cover"
-                                      />
-                                    ) : (
-                                      <img
-                                        src={resolvedCatAnimationUrl}
-                                        alt={cName}
-                                        className="w-full h-full object-cover"
-                                      />
-                                    )}
-                                  </div>
-                                ) : (
-                                  <div
-                                    className={`w-12 h-12 rounded-xl border shrink-0 flex flex-col items-center justify-center gap-0.5 ${muscleTheme.boxClass}`}
-                                  >
-                                    <Dumbbell className="h-4 w-4" />
-                                    <span className="text-[8px] font-black uppercase tracking-tight leading-none">
-                                      {eqTag.short}
-                                    </span>
-                                  </div>
-                                )}
-
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-xs sm:text-[13px] font-bold text-white leading-snug line-clamp-2">
-                                    {cName}
-                                  </div>
-                                  <div className="mt-0.5 text-[10px] font-medium text-zinc-400 truncate">
-                                    {muscleTheme.zone} · {eqTag.label}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setTemplateModalState((prev) => {
-                                    if (!prev) return prev;
-                                    const currentList = Array.isArray(prev.exercises)
-                                      ? prev.exercises
-                                      : [];
-                                    const idxFound = currentList.findIndex((ex) => {
-                                      if (catItem.id && ex?.id && String(ex.id) === String(catItem.id)) {
-                                        return true;
-                                      }
-                                      return (
-                                        normalizeText(ex?.name || ex?.ejercicio || '') ===
-                                        normalizeText(cName)
-                                      );
-                                    });
-                                    if (idxFound >= 0) {
-                                      return {
-                                        ...prev,
-                                        exercises: currentList.filter((_, i) => i !== idxFound),
-                                      };
-                                    }
-                                    return {
-                                      ...prev,
-                                      exercises: [
-                                        ...currentList,
-                                        {
-                                          uid: `TPL-EX-${Date.now()}-${currentList.length}`,
-                                          id: catItem.id || undefined,
-                                          name: cName,
-                                          ejercicio: cName,
-                                          muscle_group: muscleTheme.zone || cMuscle,
-                                          equipment_type: eqTag.label,
-                                          animation_url:
-                                            resolvedCatAnimationUrl || catItem.animation_url || '',
-                                          series: 4,
-                                          reps: '10-12',
-                                          descansoSeg: 90,
-                                        },
-                                      ],
-                                    };
-                                  })
-                                }
-                                className={`shrink-0 inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-[11px] font-black transition active:scale-95 cursor-pointer ${
-                                  isAdded
-                                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
-                                    : 'border-white/15 bg-white/[0.07] text-white hover:bg-white/[0.15]'
-                                }`}
-                              >
-                                {isAdded ? (
-                                  <>
-                                    <Check className="h-3.5 w-3.5" />
-                                    <span>Listo</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Plus className="h-3.5 w-3.5" />
-                                    <span>Agregar</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          );
-                        })
-                      )}
-
-                      {String(templateModalState.searchQuery || '').trim().length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const customName = String(templateModalState.searchQuery || '').trim();
-                            if (!customName) return;
-                            setTemplateModalState((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    searchQuery: '',
-                                    exercises: [
-                                      ...prev.exercises,
-                                      {
-                                        uid: `TPL-FREE-${Date.now()}-${prev.exercises.length}`,
-                                        name: customName,
-                                        ejercicio: customName,
-                                        muscle_group: fZone !== 'Todos' ? fZone : 'Personalizado',
-                                        equipment_type: 'Libre',
-                                        animation_url: '',
-                                        series: 4,
-                                        reps: '10-12',
-                                        descansoSeg: 90,
-                                      },
-                                    ],
-                                  }
-                                : prev
-                            );
-                          }}
-                          className="w-full rounded-2xl border border-dashed border-white/20 bg-white/[0.03] hover:bg-white/[0.07] px-3 py-2.5 text-xs font-bold text-zinc-200 flex items-center justify-center gap-1.5 transition cursor-pointer"
-                        >
-                          <Plus className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                          <span className="truncate">
-                            + Crear "{String(templateModalState.searchQuery || '').trim()}" como ejercicio libre
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  </>
-                ) : creatorTab === 'import' ? (
-                  (() => {
-                    const parsedBlocksRaw = Array.isArray(templateModalState.importBlocks)
-                      ? templateModalState.importBlocks
-                      : null;
-                    const parsedNotesRaw = Array.isArray(templateModalState.importNotes)
-                      ? templateModalState.importNotes
-                      : [];
-                    const selectedBlockId = String(
-                      templateModalState.importSelectedBlockId || '__ALL__'
-                    );
-                    const importErr = String(templateModalState.importError || '');
-
-                    const hydrateParsedItemForReview = (item) => ({
-                      ...item,
-                      included: true,
-                      showSwapExact: false,
-                      choiceMode:
-                        item.status === 'exact'
-                          ? 'catalog'
-                          : item.status === 'unknown'
-                          ? 'custom'
-                          : 'pending',
-                      selectedChoice:
-                        item.status === 'exact'
-                          ? item.matchedExercise
-                          : item.status === 'unknown'
-                          ? {
-                              name: item.rawName,
-                              muscle_group: 'General',
-                              equipment_type: 'Personalizado',
-                              animation_url: '',
-                            }
-                          : null,
-                    });
-
-                    const handleAnalyzeRoutineText = () => {
-                      const raw = String(templateModalState.importRawText || '').trim();
-                      if (!raw) {
-                        setTemplateModalState((prev) =>
-                          prev ? { ...prev, importError: 'Pega primero tu rutina en el recuadro.' } : prev
-                        );
-                        return;
-                      }
-                      const parsed = parseRoutineText(raw, rawCatalog);
-                      const blocksList = Array.isArray(parsed?.blocks) ? parsed.blocks : [];
-                      const notesList = Array.isArray(parsed?.notes) ? parsed.notes : [];
-                      const allItemsList = Array.isArray(parsed?.allItems) ? parsed.allItems : [];
-
-                      if (allItemsList.length === 0) {
-                        setTemplateModalState((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                importError:
-                                  'No detectamos ejercicios válidos. Asegúrate de incluir los nombres de tus ejercicios.',
-                              }
-                            : prev
-                        );
-                        return;
-                      }
-
-                      const hydratedBlocks = blocksList.map((blk) => ({
-                        ...blk,
-                        items: (blk.items || []).map(hydrateParsedItemForReview),
-                      }));
-                      const defaultBlockId =
-                        hydratedBlocks.length >= 2 ? hydratedBlocks[0].id : '__ALL__';
-                      const firstTitle = String(hydratedBlocks[0]?.title || '').trim();
-
-                      setTemplateModalState((prev) => {
-                        if (!prev) return prev;
-                        const shouldAutofillName =
-                          hydratedBlocks.length >= 2 ||
-                          (!String(prev.name || '').trim() &&
-                            firstTitle &&
-                            firstTitle !== 'Rutina importada');
-                        return {
-                          ...prev,
-                          name: shouldAutofillName && firstTitle ? firstTitle : prev.name,
-                          importError: '',
-                          importNotes: notesList,
-                          importBlocks: hydratedBlocks,
-                          importSelectedBlockId: defaultBlockId,
-                        };
-                      });
-                    };
-
-                    if (!parsedBlocksRaw) {
-                      return (
-                        <div className="space-y-3 animate-bh-pop">
-                          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 space-y-1">
-                            <div className="text-xs font-black text-white">
-                              Importar rutina desde WhatsApp o Notas
-                            </div>
-                            <p className="text-[11px] text-zinc-400 leading-relaxed">
-                              Pega uno o varios días juntos, notas técnicas y biseries (vs / +). Detectamos automáticamente bloques, series, biseries y notas del coach.
-                            </p>
-                          </div>
-
-                          <textarea
-                            rows={8}
-                            value={String(templateModalState.importRawText || '')}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setTemplateModalState((prev) =>
-                                prev ? { ...prev, importRawText: val, importError: '' } : prev
-                              );
-                            }}
-                            placeholder={`Ejemplo:\nCuádriceps y Aductor\n- Sentadilla Smith 4x10\n- Extensión de pierna vs Aductor en máquina 4x12\nHombro y Brazos\n- Elevaciones laterales con mancuerna 4x15\n- Press militar con mancuerna 3x10`}
-                            className="w-full rounded-2xl border border-white/12 bg-white/[0.04] px-3.5 py-3 text-xs text-white placeholder:text-zinc-500 focus:border-white/35 focus:outline-none resize-none leading-relaxed"
-                          />
-
-                          {importErr && (
-                            <div
-                              role="alert"
-                              className="rounded-2xl border border-amber-500/45 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200"
-                            >
-                              ⚠️ {importErr}
-                            </div>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={handleAnalyzeRoutineText}
-                            className="w-full bh-cta-skin bh-press rounded-2xl py-3 px-4 text-xs font-black text-white inline-flex items-center justify-center gap-2 cursor-pointer"
-                          >
-                            <Sparkles className="h-4 w-4 shrink-0" />
-                            <span>Analizar rutina</span>
-                          </button>
-                        </div>
-                      );
-                    }
-
-                    const activeBlocks =
-                      selectedBlockId === '__ALL__'
-                        ? parsedBlocksRaw
-                        : parsedBlocksRaw.filter((b) => b.id === selectedBlockId);
-                    const parsedRows = activeBlocks.flatMap((b) => b.items || []);
-                    const totalAllItemsCount = parsedBlocksRaw.reduce(
-                      (acc, b) => acc + (b.items?.length || 0),
-                      0
-                    );
-
-                    const approvedItems = parsedRows.filter(
-                      (row) => row.included && row.selectedChoice && row.selectedChoice.name
-                    );
-                    const pendingAmbiguousCount = parsedRows.filter(
-                      (row) =>
-                        row.included &&
-                        row.status === 'ambiguous' &&
-                        (!row.selectedChoice || row.choiceMode === 'pending')
-                    ).length;
-
-                    const updateParsedRow = (lineId, patch) => {
-                      setTemplateModalState((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              importBlocks: (prev.importBlocks || []).map((blk) => ({
-                                ...blk,
-                                items: (blk.items || []).map((r) =>
-                                  r.lineId === lineId ? { ...r, ...patch } : r
-                                ),
-                              })),
-                            }
-                          : prev
-                      );
-                    };
-
-                    const mapRowToTemplateExercise = (row, idx, offsetSeed = 0) => {
-                      const ch =
-                        row.selectedChoice ||
-                        row.suggestions?.[0] || {
-                          name: row.rawName,
-                          muscle_group: 'General',
-                          equipment_type: 'Personalizado',
-                          animation_url: '',
-                        };
-                      const isCustomNew = row.choiceMode === 'custom' || !ch?.id;
-                      const matchedAnim = !isCustomNew
-                        ? resolveExerciseAnimationUrl(ch, remoteExercises, ch.name)
-                        : '';
-                      const parsedRest =
-                        Number(row.restSeconds) >= 15 && Number(row.restSeconds) <= 600
-                          ? Math.round(Number(row.restSeconds))
-                          : 90;
-                      const cleanTechNote = String(row.techNote || '').trim();
-                      return {
-                        uid: `TPL-IMP-${Date.now()}-${offsetSeed}-${idx}`,
-                        id: isCustomNew ? undefined : ch.id,
-                        name: ch.name,
-                        ejercicio: ch.name,
-                        muscle_group: ch.muscle_group || 'General',
-                        equipment_type: ch.equipment_type || (isCustomNew ? 'Personalizado' : 'Máquina'),
-                        animation_url: matchedAnim || ch.animation_url || '',
-                        series: Math.max(1, Math.min(12, Number(row.series) || 3)),
-                        reps: String(row.reps || '10').trim() || '10',
-                        restSeconds: parsedRest,
-                        descansoSeg: parsedRest,
-                        rest_seconds: parsedRest,
-                        ...(row.supersetId ? { supersetId: row.supersetId } : {}),
-                        ...(row.supersetGroup ? { supersetGroup: row.supersetGroup } : {}),
-                        ...(cleanTechNote
-                          ? { techNote: cleanTechNote, notas: cleanTechNote, notes: cleanTechNote }
-                          : { notes: '' }),
-                      };
-                    };
-
-                    const handleConfirmImportedExercises = () => {
-                      if (approvedItems.length === 0 || pendingAmbiguousCount > 0) return;
-                      const mappedToAdd = approvedItems.map((row, idx) =>
-                        mapRowToTemplateExercise(row, idx)
-                      );
-                      const notesText = parsedNotesRaw.join('\n').trim();
-
-                      setTemplateModalState((prev) => {
-                        if (!prev) return prev;
-                        const prevNotes = String(prev.notes || '').trim();
-                        const mergedNotes = notesText
-                          ? prevNotes && prevNotes !== notesText
-                            ? `${prevNotes}\n${notesText}`
-                            : notesText
-                          : prevNotes;
-                        const activeBlk = parsedBlocksRaw.find((b) => b.id === selectedBlockId);
-                        const nextName =
-                          !String(prev.name || '').trim() && activeBlk?.title
-                            ? activeBlk.title
-                            : prev.name;
-                        return {
-                          ...prev,
-                          name: nextName,
-                          notes: mergedNotes,
-                          activeTab: 'selected',
-                          importRawText: '',
-                          importBlocks: null,
-                          importNotes: [],
-                          importSelectedBlockId: '__ALL__',
-                          importError: '',
-                          exercises: normalizeSupersetGroups([
-                            ...(prev.exercises || []),
-                            ...mappedToAdd,
-                          ]),
-                        };
-                      });
-                    };
-
-                    const handleSaveAllImportedBlocksAsTemplates = async () => {
-                      if (isSavingTemplate || parsedBlocksRaw.length < 2) return;
-                      setIsSavingTemplate(true);
-                      try {
-                        const notesText = parsedNotesRaw.join('\n').trim();
-                        const createdTemplates = parsedBlocksRaw
-                          .map((blk, bIdx) => {
-                            const incRows = (blk.items || []).filter((r) => r.included);
-                            if (incRows.length === 0) return null;
-                            const exs = normalizeSupersetGroups(
-                              incRows.map((row, idx) => mapRowToTemplateExercise(row, idx, bIdx * 100))
-                            );
-                            return {
-                              id: `tpl-${Date.now()}-${bIdx}`,
-                              name: String(blk.title || `Día ${bIdx + 1}`).trim(),
-                              includeWarmupStretch: templateModalState.includeWarmupStretch !== false,
-                              ...(notesText ? { notes: notesText } : {}),
-                              updatedAt: new Date().toISOString(),
-                              exercises: exs,
-                            };
-                          })
-                          .filter(Boolean);
-
-                        if (createdTemplates.length === 0) return;
-                        const saveRes = await persistCustomTemplates([
-                          ...createdTemplates,
-                          ...customTemplates,
-                        ]);
-                        if (saveRes?.ok) {
-                          setPlantillasToastMsg(
-                            `✓ ${createdTemplates.length} plantillas guardadas en la nube`
-                          );
-                          setTimeout(() => setPlantillasToastMsg(''), 3800);
-                        }
-                        setTemplateModalState(null);
-                      } finally {
-                        setIsSavingTemplate(false);
-                      }
-                    };
-
-                    // Agrupar filas consecutivas que comparten supersetId para mostrarlas unidas
-                    const reviewGroups = [];
-                    parsedRows.forEach((row) => {
-                      const prevGrp = reviewGroups[reviewGroups.length - 1];
-                      if (
-                        row.supersetId &&
-                        prevGrp &&
-                        prevGrp.supersetId &&
-                        prevGrp.supersetId === row.supersetId
-                      ) {
-                        prevGrp.items.push(row);
-                      } else {
-                        reviewGroups.push({
-                          supersetId: row.supersetId || null,
-                          supersetGroup: row.supersetGroup || null,
-                          items: [row],
-                        });
-                      }
-                    });
-
-                    const renderReviewRowCard = (row) => {
-                      const isExact = row.status === 'exact';
-                      const isAmb = row.status === 'ambiguous';
-                      const needsPick =
-                        row.included &&
-                        isAmb &&
-                        (!row.selectedChoice || row.choiceMode === 'pending');
-
-                      return (
-                        <div
-                          key={row.lineId}
-                          className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
-                            !row.included
-                              ? 'border-white/[0.06] bg-white/[0.01] opacity-55'
-                              : isExact
-                              ? 'border-emerald-500/35 bg-emerald-500/[0.06]'
-                              : isAmb
-                              ? 'border-amber-500/40 bg-amber-500/[0.07]'
-                              : 'border-sky-400/30 bg-sky-500/[0.06]'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <label className="flex items-start gap-2.5 min-w-0 cursor-pointer flex-1">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(row.included)}
-                                onChange={(e) =>
-                                  updateParsedRow(row.lineId, { included: e.target.checked })
-                                }
-                                className="mt-1 h-4 w-4 rounded accent-[var(--bh-accent)] cursor-pointer shrink-0"
-                              />
-                              <div className="min-w-0 space-y-0.5">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  {row.groupLabel && (
-                                    <span className="rounded-md bg-white text-black px-1.5 py-0.5 font-mono text-[9px] font-black">
-                                      {row.groupLabel}
-                                    </span>
-                                  )}
-                                  <span
-                                    className={`rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${
-                                      isExact
-                                        ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
-                                        : isAmb
-                                        ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
-                                        : 'border-sky-400/40 bg-sky-500/15 text-sky-200'
-                                    }`}
-                                  >
-                                    {isExact
-                                      ? '✓ Exacto'
-                                      : isAmb
-                                      ? '⚠ Varias opciones'
-                                      : '✨ Nuevo'}
-                                  </span>
-                                  {row.techNote && (
-                                    <span className="rounded-full border border-purple-400/35 bg-purple-500/15 px-2 py-0.5 text-[9px] font-bold text-purple-200">
-                                      📝 {row.techNote}
-                                    </span>
-                                  )}
-                                  <span className="text-[10px] text-zinc-400 truncate">
-                                    Texto: &ldquo;{row.rawName}&rdquo;
-                                  </span>
-                                </div>
-
-                                <div className="text-xs font-black text-white leading-snug">
-                                  {row.choiceMode === 'custom'
-                                    ? `${row.rawName} (Personalizado)`
-                                    : row.selectedChoice?.name || 'Selecciona la opción correcta abajo'}
-                                </div>
-                              </div>
-                            </label>
-
-                            {isExact && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateParsedRow(row.lineId, {
-                                    showSwapExact: !row.showSwapExact,
-                                  })
-                                }
-                                className="shrink-0 rounded-lg border border-white/15 bg-white/[0.05] px-2 py-1 text-[10px] font-bold text-zinc-300 hover:text-white cursor-pointer"
-                              >
-                                {row.showSwapExact ? 'Ocultar' : 'Cambiar'}
-                              </button>
-                            )}
-                          </div>
-
-                          {row.included && (
-                            <div className="flex items-center gap-2 pl-6 flex-wrap">
-                              <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 px-2 py-1">
-                                <span className="text-[10px] text-zinc-400 font-bold">Series</span>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={12}
-                                  value={row.series}
-                                  onChange={(e) =>
-                                    updateParsedRow(row.lineId, {
-                                      series: Math.max(1, Math.min(12, Number(e.target.value) || 3)),
-                                    })
-                                  }
-                                  className="w-10 bg-transparent text-center font-mono text-xs font-black text-white focus:outline-none"
-                                />
-                              </div>
-                              <span className="text-zinc-500 text-xs font-bold">×</span>
-                              <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 px-2 py-1">
-                                <span className="text-[10px] text-zinc-400 font-bold">Reps</span>
-                                <input
-                                  type="text"
-                                  maxLength={16}
-                                  value={row.reps}
-                                  onChange={(e) =>
-                                    updateParsedRow(row.lineId, { reps: e.target.value })
-                                  }
-                                  className="w-16 bg-transparent text-center font-mono text-xs font-black text-white focus:outline-none"
-                                />
-                              </div>
-                            </div>
-                          )}
-
-                          {row.included && (isAmb || row.showSwapExact || row.status === 'unknown') && (
-                            <div className="pl-6 space-y-1.5">
-                              {needsPick && (
-                                <div className="text-[10px] font-bold text-amber-200">
-                                  Elige a qué ejercicio del catálogo corresponde o créalo como nuevo:
-                                </div>
-                              )}
-                              <div className="flex flex-wrap gap-1.5">
-                                {(row.suggestions || []).map((sug, sIdx) => {
-                                  const isPicked =
-                                    row.choiceMode === 'catalog' &&
-                                    row.selectedChoice?.name === sug.name;
-                                  return (
-                                    <button
-                                      key={`${row.lineId}-sug-${sug.id || sIdx}`}
-                                      type="button"
-                                      onClick={() =>
-                                        updateParsedRow(row.lineId, {
-                                          choiceMode: 'catalog',
-                                          selectedChoice: sug,
-                                          showSwapExact: false,
-                                        })
-                                      }
-                                      className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold text-left transition bh-press cursor-pointer ${
-                                        isPicked
-                                          ? 'border-white bg-white text-black'
-                                          : 'border-white/15 bg-white/[0.06] text-zinc-200 hover:bg-white/[0.12]'
-                                      }`}
-                                    >
-                                      {sug.name}
-                                    </button>
-                                  );
-                                })}
-
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateParsedRow(row.lineId, {
-                                      choiceMode: 'custom',
-                                      showSwapExact: false,
-                                      selectedChoice: {
-                                        name: row.rawName,
-                                        muscle_group: 'General',
-                                        equipment_type: 'Personalizado',
-                                        animation_url: '',
-                                      },
-                                    })
-                                  }
-                                  className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition bh-press cursor-pointer ${
-                                    row.choiceMode === 'custom'
-                                      ? 'border-sky-300 bg-sky-500/25 text-white'
-                                      : 'border-dashed border-white/20 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
-                                  }`}
-                                >
-                                  {row.status === 'unknown'
-                                    ? 'Crear como ejercicio nuevo'
-                                    : 'Crear como nuevo'}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    };
-
-                    return (
-                      <div className="space-y-3 animate-bh-pop">
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setTemplateModalState((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      importBlocks: null,
-                                      importNotes: [],
-                                      importError: '',
-                                    }
-                                  : prev
-                              )
-                            }
-                            className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-[11px] font-bold text-zinc-200 hover:bg-white/[0.1] cursor-pointer"
-                          >
-                            <ChevronLeft className="h-3.5 w-3.5" />
-                            <span>Editar texto</span>
-                          </button>
-                          <span className="text-[11px] font-bold text-zinc-400 bh-tabular">
-                            {parsedRows.length} ejercicios
-                            {parsedBlocksRaw.length >= 2 ? ` · ${parsedBlocksRaw.length} días` : ''}
-                          </span>
-                        </div>
-
-                        {/* Selector multi-día cuando se detectaron 2+ bloques */}
-                        {parsedBlocksRaw.length >= 2 && (
-                          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400">
-                                Días / Bloques detectados ({parsedBlocksRaw.length})
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              {parsedBlocksRaw.map((blk) => {
-                                const isActiveBlk = selectedBlockId === blk.id;
-                                return (
-                                  <button
-                                    key={blk.id}
-                                    type="button"
-                                    onClick={() =>
-                                      setTemplateModalState((prev) =>
-                                        prev
-                                          ? {
-                                              ...prev,
-                                              importSelectedBlockId: blk.id,
-                                              name: blk.title || prev.name,
-                                            }
-                                          : prev
-                                      )
-                                    }
-                                    className={`rounded-xl border px-3 py-1.5 text-[11px] font-bold transition bh-press cursor-pointer bh-tabular ${
-                                      isActiveBlk
-                                        ? 'border-white bg-white text-black font-black'
-                                        : 'border-white/12 bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1]'
-                                    }`}
-                                  >
-                                    {blk.title} ({blk.items?.length || 0})
-                                  </button>
-                                );
-                              })}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setTemplateModalState((prev) =>
-                                    prev ? { ...prev, importSelectedBlockId: '__ALL__' } : prev
-                                  )
-                                }
-                                className={`rounded-xl border px-3 py-1.5 text-[11px] font-bold transition bh-press cursor-pointer bh-tabular ${
-                                  selectedBlockId === '__ALL__'
-                                    ? 'border-white bg-white text-black font-black'
-                                    : 'border-white/12 bg-white/[0.04] text-zinc-400 hover:text-white'
-                                }`}
-                              >
-                                Todos ({totalAllItemsCount})
-                              </button>
-                            </div>
-
-                            <button
-                              type="button"
-                              disabled={isSavingTemplate}
-                              onClick={handleSaveAllImportedBlocksAsTemplates}
-                              className="w-full rounded-xl border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 py-2.5 px-3 text-xs font-black text-emerald-200 inline-flex items-center justify-center gap-1.5 bh-press cursor-pointer disabled:opacity-50"
-                            >
-                              <Layers className="h-3.5 w-3.5 shrink-0" />
-                              <span>
-                                {isSavingTemplate
-                                  ? 'Guardando plantillas...'
-                                  : `Guardar los ${parsedBlocksRaw.length} días como plantillas`}
-                              </span>
-                            </button>
-                          </div>
-                        )}
-
-                        {/* Notas del coach filtradas automáticamente */}
-                        {parsedNotesRaw.length > 0 && (
-                          <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-3 space-y-1.5">
-                            <div className="text-[11px] font-black text-amber-200">
-                              📝 Notas del coach ({parsedNotesRaw.length} detectadas)
-                            </div>
-                            <ul className="space-y-1 text-[11px] text-zinc-200 leading-snug">
-                              {parsedNotesRaw.map((noteLine, nIdx) => (
-                                <li key={`imp-note-${nIdx}`}>• {noteLine}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-
-                        {/* Ejercicios detectados (agrupados si comparten supersetId) */}
-                        <div className="space-y-2.5">
-                          {reviewGroups.map((grp, gIdx) => {
-                            if (grp.supersetId && grp.items.length >= 2) {
-                              const letters = grp.items
-                                .map((it, pI) => it.groupLabel || (pI === 0 ? 'A' : pI === 1 ? 'B' : 'C'))
-                                .join(' + ');
-                              return (
-                                <div
-                                  key={`imp-ss-${grp.supersetId}-${gIdx}`}
-                                  className="rounded-3xl border border-white/10 border-l-4 border-l-[var(--bh-accent)] bg-white/[0.02] p-2.5 space-y-2"
-                                >
-                                  <div className="flex items-center justify-between gap-2 px-1">
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.22)] border border-[rgba(var(--bh-accent-rgb),0.5)] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
-                                      ⚡ {grp.items.length >= 3 ? 'TRISERIE' : 'BISERIE'} · {letters}
-                                    </span>
-                                    <span className="text-[10px] font-semibold text-zinc-400">
-                                      Combinada sin descanso
-                                    </span>
-                                  </div>
-                                  {grp.items.map(renderReviewRowCard)}
-                                </div>
-                              );
-                            }
-                            return grp.items.map(renderReviewRowCard);
-                          })}
-                        </div>
-
-                        {pendingAmbiguousCount > 0 && (
-                          <div className="rounded-2xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-[11px] font-bold text-amber-200 text-center">
-                            Falta elegir opción en {pendingAmbiguousCount}{' '}
-                            {pendingAmbiguousCount === 1
-                              ? 'ejercicio marcado en ámbar'
-                              : 'ejercicios marcados en ámbar'}
-                            .
-                          </div>
-                        )}
-
-                        <button
-                          type="button"
-                          disabled={approvedItems.length === 0 || pendingAmbiguousCount > 0}
-                          onClick={handleConfirmImportedExercises}
-                          className="w-full bh-cta-skin bh-press rounded-2xl py-3 px-4 text-xs font-black text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                        >
-                          <Check className="h-4 w-4 shrink-0" />
-                          <span className="bh-tabular">
-                            Confirmar y agregar ({approvedItems.length})
-                          </span>
-                        </button>
-                      </div>
-                    );
-                  })()
-                ) : selectedCount === 0 ? (
-                  <div className="rounded-3xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center space-y-3">
-                    <Dumbbell className="h-8 w-8 text-zinc-600 mx-auto" />
-                    <p className="text-xs font-semibold text-zinc-400 max-w-[240px] mx-auto leading-relaxed">
-                      Agrega ejercicios desde el Catálogo para armar tu rutina
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setTemplateModalState((prev) =>
-                          prev ? { ...prev, activeTab: 'catalog' } : prev
-                        )
-                      }
-                      className="rounded-full bg-white px-4 py-2 text-xs font-black text-zinc-950 hover:bg-zinc-200 transition cursor-pointer"
-                    >
-                      Ir al Catálogo
-                    </button>
-                  </div>
-                ) : (() => {
-                  const balanceReport = analyzeRoutineBalance(selectedExercisesList);
-                  const creatorSupersetMeta = resolveSupersetSequenceMeta(selectedExercisesList);
-                  const includeWS = templateModalState.includeWarmupStretch !== false;
-                  return (
-                  <div className="space-y-3">
-                    {/* Validador determinístico de balance muscular y ángulos (colapsable) */}
-                    <div
-                      className={`rounded-2xl border p-3 space-y-2 ${
-                        balanceReport.status === 'ok'
-                          ? 'border-emerald-500/35 bg-emerald-500/10'
-                          : 'border-amber-500/35 bg-amber-500/10'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setBalanceExpandedInCreator((prev) => !prev)}
-                        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-                      >
-                        <div className="min-w-0 flex items-center gap-2">
-                          <span
-                            className={`text-xs font-black ${
-                              balanceReport.status === 'ok' ? 'text-emerald-200' : 'text-amber-200'
-                            }`}
-                          >
-                            {balanceReport.status === 'ok'
-                              ? '✓ Balance muscular óptimo'
-                              : `⚠ Revisar balance (${balanceReport.alerts.length})`}
-                          </span>
-                          <span className="rounded-full border border-white/15 bg-black/25 px-2 py-0.5 font-mono text-[10px] font-bold text-zinc-200 bh-tabular shrink-0">
-                            {balanceReport.totalSets} series
-                          </span>
-                        </div>
-                        <ChevronDown
-                          className={`h-3.5 w-3.5 shrink-0 text-zinc-300 transition-transform ${
-                            balanceExpandedInCreator ? 'rotate-180' : ''
-                          }`}
-                        />
-                      </button>
-
-                      {balanceExpandedInCreator && (
-                        <ul className="space-y-1 text-[11px] leading-snug pt-0.5">
-                          {(balanceReport.status === 'ok'
-                            ? balanceReport.tips
-                            : balanceReport.alerts
-                          ).map((msg, mIdx) => (
-                            <li
-                              key={`bal-${mIdx}`}
-                              className={
-                                balanceReport.status === 'ok'
-                                  ? 'text-emerald-100 font-semibold'
-                                  : 'text-amber-100'
-                              }
-                            >
-                              • {msg}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-
-                    {/* Toggle opcional: Incluir calentamiento y estiramiento */}
-                    <div className="bh-glass rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-zinc-200">
-                        Incluir calentamiento y estiramiento
-                      </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={includeWS}
-                        onClick={() =>
-                          setTemplateModalState((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  includeWarmupStretch: !(prev.includeWarmupStretch !== false),
-                                }
-                              : prev
-                          )
-                        }
-                        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
-                          includeWS ? 'bg-emerald-500' : 'bg-zinc-700'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                            includeWS ? 'translate-x-4.5' : 'translate-x-1'
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    {/* Cajita editable de Notas del Coach */}
-                    {(String(templateModalState.notes || '').trim().length > 0 ||
-                      templateModalState.showNotesBox) ? (
-                      <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-3 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-black text-amber-200">
-                            📝 Notas del coach
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setTemplateModalState((prev) =>
-                                prev ? { ...prev, notes: '', showNotesBox: false } : prev
-                              )
-                            }
-                            className="text-[10px] font-bold text-zinc-400 hover:text-white cursor-pointer"
-                          >
-                            Quitar
-                          </button>
-                        </div>
-                        <textarea
-                          rows={2}
-                          value={String(templateModalState.notes || '')}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setTemplateModalState((prev) =>
-                              prev ? { ...prev, notes: val } : prev
-                            );
-                          }}
-                          placeholder="Indicaciones de cadencia, descanso o técnica..."
-                          className="w-full rounded-xl border border-white/10 bg-black/40 px-2.5 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-white/30 focus:outline-none resize-none"
-                        />
-                      </div>
-                    ) : (
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setTemplateModalState((prev) =>
-                              prev ? { ...prev, showNotesBox: true } : prev
-                            )
-                          }
-                          className="text-[11px] font-bold text-zinc-400 hover:text-white cursor-pointer"
-                        >
-                          + Agregar notas del coach
-                        </button>
-                      </div>
-                    )}
-
-                    {(() => {
-                      const creatorRenderUnits = [];
-                      selectedExercisesList.forEach((selEx, idx) => {
-                        const ssInfo = creatorSupersetMeta[idx] || null;
-                        const prevUnit = creatorRenderUnits[creatorRenderUnits.length - 1];
-                        if (
-                          ssInfo &&
-                          prevUnit &&
-                          prevUnit.supersetGroup &&
-                          prevUnit.supersetGroup === ssInfo.group
-                        ) {
-                          prevUnit.items.push({ selEx, idx, ssInfo });
-                        } else {
-                          creatorRenderUnits.push({
-                            supersetGroup: ssInfo ? ssInfo.group : null,
-                            supersetLabel: ssInfo ? ssInfo.label : null,
-                            items: [{ selEx, idx, ssInfo }],
-                          });
-                        }
-                      });
-
-                      const renderCreatorExerciseCard = (selEx, idx, ssInfo) => {
-                        const numLabel = String(idx + 1).padStart(2, '0');
-                        const cleanRepsVal = String(selEx.reps || '10-12')
-                          .replace(/\s*reps?$/i, '')
-                          .replace(/–/g, '-')
-                          .trim();
-                        const nextEx = idx < selectedCount - 1 ? selectedExercisesList[idx + 1] : null;
-                        const isLinkedWithNext = Boolean(
-                          selEx?.supersetGroup &&
-                            nextEx?.supersetGroup &&
-                            String(selEx.supersetGroup) === String(nextEx.supersetGroup)
-                        );
-                        return (
-                          <div key={selEx.uid || `sel-${idx}`} className="space-y-1.5">
-                            <div
-                              className={`bh-glass rounded-2xl p-4 space-y-3 ${
-                                ssInfo ? 'border-l-2 border-l-[var(--bh-accent)]' : ''
-                              }`}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                                  <span className="h-7 w-7 rounded-xl bg-white/[0.07] border border-white/10 font-mono text-[11px] font-black text-zinc-200 flex items-center justify-center shrink-0 bh-tabular">
-                                    {ssInfo
-                                      ? ssInfo.position === 1
-                                        ? 'A'
-                                        : ssInfo.position === 2
-                                        ? 'B'
-                                        : 'C'
-                                      : numLabel}
-                                  </span>
-                                  <div className="min-w-0">
-                                    {ssInfo && (
-                                      <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.2)] border border-[rgba(var(--bh-accent-rgb),0.45)] px-2 py-[1px] text-[9px] font-black uppercase tracking-wider text-white bh-tabular">
-                                        <span>
-                                          ⚡ {ssInfo.label} {ssInfo.group} · {ssInfo.position}/{ssInfo.total}
-                                        </span>
-                                      </div>
-                                    )}
-                                    <div className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-2">
-                                      {selEx.name || selEx.ejercicio}
-                                    </div>
-                                    <div className="text-[10px] font-medium text-zinc-400 mt-0.5 flex flex-wrap items-center gap-1.5">
-                                      <span>
-                                        {selEx.muscle_group || 'General'} ·{' '}
-                                        {selEx.equipment_type || 'Máquina'}
-                                      </span>
-                                      {(selEx.techNote || selEx.notas) && (
-                                        <span className="rounded-full border border-purple-400/35 bg-purple-500/15 px-1.5 py-[1px] text-[9px] font-bold text-purple-200">
-                                          📝 {selEx.techNote || selEx.notas}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    disabled={idx === 0}
-                                    aria-label="Subir ejercicio"
-                                    onClick={() =>
-                                      setTemplateModalState((prev) => {
-                                        if (!prev || idx === 0) return prev;
-                                        const copy = [...prev.exercises];
-                                        [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                                        return { ...prev, exercises: normalizeSupersetGroups(copy) };
-                                      })
-                                    }
-                                    className="h-8 w-8 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 bh-press cursor-pointer"
-                                  >
-                                    <ChevronUp className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={idx === selectedCount - 1}
-                                    aria-label="Bajar ejercicio"
-                                    onClick={() =>
-                                      setTemplateModalState((prev) => {
-                                        if (!prev || idx >= prev.exercises.length - 1) return prev;
-                                        const copy = [...prev.exercises];
-                                        [copy[idx + 1], copy[idx]] = [copy[idx], copy[idx + 1]];
-                                        return { ...prev, exercises: normalizeSupersetGroups(copy) };
-                                      })
-                                    }
-                                    className="h-8 w-8 rounded-xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-300 hover:text-white disabled:opacity-30 bh-press cursor-pointer"
-                                  >
-                                    <ChevronDown className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-label={`Quitar ${selEx.name || selEx.ejercicio}`}
-                                    onClick={() =>
-                                      setTemplateModalState((prev) =>
-                                        prev
-                                          ? {
-                                              ...prev,
-                                              exercises: normalizeSupersetGroups(
-                                                prev.exercises.filter((_, i) => i !== idx)
-                                              ),
-                                            }
-                                          : prev
-                                      )
-                                    }
-                                    className="h-8 w-8 rounded-xl border border-red-500/25 bg-red-500/10 flex items-center justify-center text-red-300 hover:bg-red-500/20 bh-press cursor-pointer"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div className="space-y-2.5 pt-1">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                    Series
-                                  </span>
-                                  <div className="inline-flex items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.03] p-1">
-                                    <button
-                                      type="button"
-                                      aria-label="Restar serie"
-                                      onClick={() =>
-                                        setTemplateModalState((prev) =>
-                                          prev
-                                            ? {
-                                                ...prev,
-                                                exercises: prev.exercises.map((it, i) =>
-                                                  i === idx
-                                                    ? {
-                                                        ...it,
-                                                        series: Math.max(1, (Number(it.series) || 4) - 1),
-                                                      }
-                                                    : it
-                                                ),
-                                              }
-                                            : prev
-                                        )
-                                      }
-                                      className="h-9 w-9 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] text-base font-black text-white flex items-center justify-center bh-press cursor-pointer"
-                                    >
-                                      −
-                                    </button>
-                                    <span className="w-9 text-center font-mono text-sm font-black text-white bh-tabular">
-                                      {Number(selEx.series) || 4}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      aria-label="Sumar serie"
-                                      onClick={() =>
-                                        setTemplateModalState((prev) =>
-                                          prev
-                                            ? {
-                                                ...prev,
-                                                exercises: prev.exercises.map((it, i) =>
-                                                  i === idx
-                                                    ? {
-                                                        ...it,
-                                                        series: Math.min(10, (Number(it.series) || 4) + 1),
-                                                      }
-                                                    : it
-                                                ),
-                                              }
-                                            : prev
-                                        )
-                                      }
-                                      className="h-9 w-9 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] text-base font-black text-white flex items-center justify-center bh-press cursor-pointer"
-                                    >
-                                      +
-                                    </button>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center justify-between gap-2 flex-wrap">
-                                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                    Reps
-                                  </span>
-                                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                                    {['6-8', '8-10', '10-12', '12-15'].map((preset) => {
-                                      const isActivePreset = cleanRepsVal === preset;
-                                      return (
-                                        <button
-                                          key={preset}
-                                          type="button"
-                                          onClick={() =>
-                                            setTemplateModalState((prev) =>
-                                              prev
-                                                ? {
-                                                    ...prev,
-                                                    exercises: prev.exercises.map((it, i) =>
-                                                      i === idx ? { ...it, reps: preset } : it
-                                                    ),
-                                                  }
-                                                : prev
-                                            )
-                                          }
-                                          className={`rounded-xl border px-3 py-2 text-[11px] font-bold bh-tabular bh-press cursor-pointer ${
-                                            isActivePreset
-                                              ? 'border-white bg-white text-black font-black'
-                                              : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
-                                          }`}
-                                        >
-                                          {preset}
-                                        </button>
-                                      );
-                                    })}
-                                    <input
-                                      type="text"
-                                      value={selEx.reps}
-                                      placeholder="10-12"
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        setTemplateModalState((prev) =>
-                                          prev
-                                            ? {
-                                                ...prev,
-                                                exercises: prev.exercises.map((it, i) =>
-                                                  i === idx ? { ...it, reps: val } : it
-                                                ),
-                                              }
-                                            : prev
-                                        );
-                                      }}
-                                      className="w-16 rounded-xl border border-white/10 bg-white/[0.04] px-2 py-2 text-center font-mono text-xs font-bold text-white bh-tabular focus:border-white/35 focus:outline-none"
-                                    />
-                                  </div>
-                                </div>
-
-                                {(() => {
-                                  const exRestSecs = Math.max(
-                                    15,
-                                    Math.min(
-                                      300,
-                                      Number(selEx.restSeconds ?? selEx.descansoSeg ?? selEx.rest_seconds) ||
-                                        90
-                                    )
-                                  );
-                                  const setExRestSecs = (nextVal) => {
-                                    const clamped = Math.max(15, Math.min(300, Math.round(nextVal)));
-                                    setTemplateModalState((prev) =>
-                                      prev
-                                        ? {
-                                            ...prev,
-                                            exercises: prev.exercises.map((it, i) =>
-                                              i === idx
-                                                ? { ...it, restSeconds: clamped, descansoSeg: clamped }
-                                                : it
-                                            ),
-                                          }
-                                        : prev
-                                    );
-                                  };
-                                  return (
-                                    <div className="space-y-2 pt-0.5 border-t border-white/[0.06]">
-                                      <div className="flex items-center justify-between gap-2 pt-1.5">
-                                        <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                          ⏱ Descanso:{' '}
-                                          <strong className="font-mono text-white bh-tabular">
-                                            {formatCountdownMmSs(exRestSecs)}
-                                          </strong>
-                                        </span>
-                                        <div className="inline-flex items-center gap-1 rounded-2xl border border-white/10 bg-white/[0.03] p-1">
-                                          <button
-                                            type="button"
-                                            disabled={exRestSecs <= 15}
-                                            onClick={() => setExRestSecs(exRestSecs - 15)}
-                                            className="h-8 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-35 text-[11px] font-black text-white bh-tabular bh-press cursor-pointer"
-                                          >
-                                            -15s
-                                          </button>
-                                          <button
-                                            type="button"
-                                            disabled={exRestSecs >= 300}
-                                            onClick={() => setExRestSecs(exRestSecs + 15)}
-                                            className="h-8 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] disabled:opacity-35 text-[11px] font-black text-white bh-tabular bh-press cursor-pointer"
-                                          >
-                                            +15s
-                                          </button>
-                                        </div>
-                                      </div>
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        {[45, 60, 90, 120, 180].map((secPreset) => {
-                                          const isRestPreset = exRestSecs === secPreset;
-                                          return (
-                                            <button
-                                              key={`rest-${secPreset}`}
-                                              type="button"
-                                              onClick={() => setExRestSecs(secPreset)}
-                                              className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-bold bh-tabular bh-press cursor-pointer ${
-                                                isRestPreset
-                                                  ? 'border-white bg-white text-black font-black'
-                                                  : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
-                                              }`}
-                                            >
-                                              {secPreset}s
-                                            </button>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  );
-                                })()}
-                              </div>
-                            </div>
-
-                            {idx < selectedCount - 1 && (
-                              <div className="flex justify-center">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setTemplateModalState((prev) =>
-                                      prev
-                                        ? {
-                                            ...prev,
-                                            exercises: toggleLinkNextSuperset(prev.exercises, idx),
-                                          }
-                                        : prev
-                                    )
-                                  }
-                                  className={`rounded-full border px-3 py-1 text-[10px] font-bold transition bh-press cursor-pointer ${
-                                    isLinkedWithNext
-                                      ? 'bg-[rgba(var(--bh-accent-rgb),0.2)] border-[rgba(var(--bh-accent-rgb),0.55)] text-white'
-                                      : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white hover:bg-white/[0.08]'
-                                  }`}
-                                >
-                                  {isLinkedWithNext
-                                    ? `Separar ${ssInfo?.label === 'TRISERIE' ? 'triserie' : 'biserie'} ${
-                                        ssInfo?.group || selEx.supersetGroup
-                                      }`
-                                    : '🔗 Biserie con el siguiente'}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      };
-
-                      return (
-                        <div className="space-y-2.5">
-                          {creatorRenderUnits.map((unit, uIdx) => {
-                            if (unit.items.length >= 2 && unit.supersetGroup) {
-                              const lettersStr = unit.items
-                                .map((_, pI) => (pI === 0 ? 'A' : pI === 1 ? 'B' : 'C'))
-                                .join(' + ');
-                              return (
-                                <div
-                                  key={`creator-ss-unit-${unit.supersetGroup}-${uIdx}`}
-                                  className="rounded-3xl border border-white/10 border-l-4 border-l-[var(--bh-accent)] bg-white/[0.02] p-2.5 space-y-2"
-                                >
-                                  <div className="flex items-center justify-between gap-2 px-1">
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-[rgba(var(--bh-accent-rgb),0.22)] border border-[rgba(var(--bh-accent-rgb),0.5)] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-white">
-                                      ⚡ {unit.supersetLabel || 'BISERIE'} · {lettersStr}
-                                    </span>
-                                    <span className="text-[10px] font-semibold text-zinc-400">
-                                      Alterna sin descanso
-                                    </span>
-                                  </div>
-                                  {unit.items.map(({ selEx, idx, ssInfo }) =>
-                                    renderCreatorExerciseCard(selEx, idx, ssInfo)
-                                  )}
-                                </div>
-                              );
-                            }
-                            return unit.items.map(({ selEx, idx, ssInfo }) =>
-                              renderCreatorExerciseCard(selEx, idx, ssInfo)
-                            );
-                          })}
-                        </div>
-                      );
-                    })()}
-                  </div>
-                  );
-                })()}
-              </div>
-
-              {/* Zona 3 — Footer fijo inferior (.bh-glass) */}
-              <div className="bh-glass border-x-0 border-b-0 px-4 pt-3 pb-[max(env(safe-area-inset-bottom),1rem)] space-y-2.5 shrink-0">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
-                  <span className="bh-tabular">
-                    {selectedCount} {selectedCount === 1 ? 'ejercicio' : 'ejercicios'} · ~
-                    {estimatedRoutineMins} min
-                  </span>
-                  {selectedCount > 0 && creatorTab === 'catalog' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setTemplateModalState((prev) =>
-                          prev ? { ...prev, activeTab: 'selected' } : prev
-                        )
-                      }
-                      className="text-emerald-300 hover:text-emerald-200 font-bold bh-press cursor-pointer"
-                    >
-                      Ver tu rutina →
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={isSavingTemplate}
-                    onClick={() => setTemplateModalState(null)}
-                    className="rounded-2xl border border-white/15 bg-white/[0.05] py-3 text-xs font-bold text-zinc-300 hover:text-white bh-press cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canSaveTpl}
-                    onClick={handleSaveTemplateModal}
-                    className="rounded-2xl bg-white text-black hover:bg-zinc-200 disabled:opacity-45 disabled:cursor-not-allowed py-3 text-xs font-bold bh-press cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.16)]"
-                  >
-                    {isSavingTemplate ? 'Guardando...' : 'Guardar rutina'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-        return typeof document !== 'undefined' ? createPortal(tplModalNode, document.body) : tplModalNode;
-      })()}
+      <SimpleRoutineBuilderModal
+        templateModalState={templateModalState}
+        setTemplateModalState={setTemplateModalState}
+        rawCatalog={builderCatalogList}
+        remoteExercises={remoteExercises}
+        isSavingTemplate={isSavingTemplate}
+        onSaveTemplate={handleSaveTemplateModal}
+        onSaveMultipleTemplates={handleSaveMultipleImportedTemplates}
+      />
 
       {/* Vista a Pantalla Completa: Compositor Compacto iOS "Nueva publicación" */}
       {postComposerOpen &&
