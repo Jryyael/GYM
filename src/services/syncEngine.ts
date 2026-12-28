@@ -8785,6 +8785,7 @@ export async function verifyStaffPinInCloud({
   coach?: Record<string, any>;
   token?: string;
   refreshToken?: string;
+  sessionAttached?: boolean;
   sessionStatus?: string;
   message?: string;
 }> {
@@ -8806,10 +8807,11 @@ export async function verifyStaffPinInCloud({
     if (data?.ok && data?.coach) {
       const accessToken = String(data.session?.access_token || '').trim();
       const refreshToken = String(data.session?.refresh_token || '').trim();
-      if (accessToken && refreshToken) {
-        await applyPortalSupabaseSession(data.session);
-      }
-      if (accessToken && typeof window !== 'undefined' && window.localStorage) {
+      const sessionAttached =
+        accessToken && refreshToken
+          ? await applyPortalSupabaseSession(data.session)
+          : false;
+      if (accessToken && sessionAttached && typeof window !== 'undefined' && window.localStorage) {
         try {
           window.localStorage.setItem('jso_staff_access_token', accessToken);
         } catch {
@@ -8819,9 +8821,12 @@ export async function verifyStaffPinInCloud({
       return {
         ok: true,
         coach: hydrateCoachRow(data.coach),
-        token: accessToken,
-        refreshToken,
-        sessionStatus: String(data.sessionStatus || ''),
+        token: sessionAttached ? accessToken : '',
+        refreshToken: sessionAttached ? refreshToken : '',
+        sessionAttached,
+        sessionStatus: String(
+          data.sessionStatus || (!accessToken ? 'session_null' : sessionAttached ? 'ok' : 'set_session_failed')
+        ),
       };
     }
     return {
@@ -8846,7 +8851,14 @@ export async function verifyStaffPinInCloud({
       return { ok: false, message: rpcErr.message || 'Error verificando PIN en Supabase.' };
     }
     if (rpcData?.ok && rpcData?.coach) {
-      return { ok: true, coach: hydrateCoachRow(rpcData.coach), token: '' };
+      return {
+        ok: true,
+        coach: hydrateCoachRow(rpcData.coach),
+        token: '',
+        refreshToken: '',
+        sessionAttached: false,
+        sessionStatus: endpointRes.status ? `api_http_${endpointRes.status}` : 'api_unreachable',
+      };
     }
     return {
       ok: false,

@@ -6495,6 +6495,7 @@ export default function App() {
         {activeTab === 'coaches' && isAdmin && (
           <ErrorBoundary sectionName="Coaches" compact resetKey={activeTab}>
             <CoachesManagerSection
+              gymId={activeGymId}
               coaches={scopedCoaches}
               theme={theme}
               onSaveCoach={handleSaveCoach}

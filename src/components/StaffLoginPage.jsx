@@ -419,6 +419,7 @@ export default function StaffLoginPage({
       let verifiedRemotely = false;
       let remoteToken = '';
       let remoteRefreshToken = '';
+      let cloudSessionStatus = '';
       let effectiveTargetUser = targetUser;
 
       let cloudCandidate = targetUser.source === 'cloud_coach' ? targetUser : null;
@@ -467,6 +468,7 @@ export default function StaffLoginPage({
         verifiedRemotely = true;
         remoteToken = String(rpcRes.token || '').trim();
         remoteRefreshToken = String(rpcRes.refreshToken || '').trim();
+        cloudSessionStatus = String(rpcRes.sessionStatus || '').trim();
         if (rpcRes.coach) {
           effectiveTargetUser = {
             ...cloudCandidate,
@@ -477,6 +479,37 @@ export default function StaffLoginPage({
           };
         } else {
           effectiveTargetUser = cloudCandidate;
+        }
+
+        const isOnlineBrowser =
+          typeof navigator === 'undefined' || navigator.onLine !== false;
+        if (
+          isSupabaseConfigured() &&
+          isOnlineBrowser &&
+          (!remoteToken || rpcRes.sessionAttached === false)
+        ) {
+          let attachedFallbackToken = '';
+          try {
+            const client = getSupabaseClient();
+            const sessRes = await client?.auth?.getSession?.();
+            const existingSession = sessRes?.data?.session;
+            const existingRole = String(existingSession?.user?.app_metadata?.bh_role || '')
+              .trim()
+              .toLowerCase();
+            if (existingSession?.access_token && existingRole !== 'member') {
+              attachedFallbackToken = String(existingSession.access_token);
+              remoteRefreshToken = String(existingSession.refresh_token || '');
+            }
+          } catch {
+            // ignore session lookup fallback
+          }
+          if (!attachedFallbackToken) {
+            setErrorMsg(
+              `No se pudo activar la sesión cloud de Supabase Auth (${cloudSessionStatus || 'session === null'}). Verifica /api/portal-auth o inicia sesión desde la pestaña Correo.`
+            );
+            return;
+          }
+          remoteToken = attachedFallbackToken;
         }
       }
 
@@ -525,6 +558,15 @@ export default function StaffLoginPage({
         } catch {
           // ignore session lookup fallback
         }
+      }
+
+      const isOnlineBrowser =
+        typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (!remoteToken && isSupabaseConfigured() && isOnlineBrowser) {
+        setErrorMsg(
+          `El perfil "${targetUser.nombre}" es solo local y no devolvió sesión de Supabase Auth (session === null). Entra primero con Correo o registra este perfil con Rol Admin en Configuración → Coaches para iniciar por PIN con acceso a los socios.`
+        );
+        return;
       }
 
       if (remoteToken && typeof window !== 'undefined' && window.localStorage) {

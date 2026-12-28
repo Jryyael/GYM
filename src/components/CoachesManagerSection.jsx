@@ -27,6 +27,7 @@ function generate4DigitPin() {
 }
 
 export default function CoachesManagerSection({
+  gymId = 'default',
   coaches = [],
   theme,
   onSaveCoach,
@@ -178,14 +179,21 @@ export default function CoachesManagerSection({
 
     setIsSaving(true);
     try {
+      const normalizedGymId =
+        String(gymId || '').trim() === 'gym-centro-01' || !String(gymId || '').trim()
+          ? 'default'
+          : String(gymId).trim();
+      const effectiveCanSellPos = roleType === 'admin' ? true : canSellPos;
+      const effectiveCanManageStock = roleType === 'admin' ? true : canManageStock;
       const res = await onSaveCoach?.({
         id: editingId || undefined,
+        gym_id: normalizedGymId,
         name: cleanName,
         phone: cleanPhone,
-        specialty: String(specialty || 'General').trim(),
+        specialty: String(specialty || (roleType === 'admin' ? 'Administración General' : 'General')).trim(),
         role_type: roleType,
-        can_sell_pos: canSellPos,
-        can_manage_stock: canManageStock,
+        can_sell_pos: effectiveCanSellPos,
+        can_manage_stock: effectiveCanManageStock,
         pin: cleanPin,
         active: activeField,
         is_active: activeField,
@@ -197,7 +205,11 @@ export default function CoachesManagerSection({
         return;
       }
 
-      setFormSuccess(res?.message || 'Coach actualizado en la nube');
+      setFormSuccess(
+        roleType === 'admin'
+          ? 'Perfil Admin guardado en Supabase ✓ (listo para entrar con PIN en /admin)'
+          : res?.message || 'Coach actualizado en la nube'
+      );
       setShowForm(false);
       resetForm();
     } catch (err) {
