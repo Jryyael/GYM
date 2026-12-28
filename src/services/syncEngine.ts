@@ -8010,9 +8010,6 @@ export async function resetMemberTodayWorkoutInCloud({
       baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
         ? { ...baseRoutine.completedDays }
         : {};
-    const todayEntry = prevCompletedDays[targetDate];
-    const wasTodayMarked = Boolean(todayEntry) || baseRoutine.lastCompletedDate === targetDate;
-    const isExternalEntry = Boolean(wasExternal || todayEntry?.status === 'external');
     delete prevCompletedDays[targetDate];
 
     const nextRoutine: Record<string, any> = {
@@ -8027,15 +8024,8 @@ export async function resetMemberTodayWorkoutInCloud({
       nextRoutine.lastWorkoutCompletedAt = null;
     }
 
-    const currentStreakVal = Math.max(0, Number(currentMember?.streak) || 0);
-    const nextStreakVal =
-      isExternalEntry || (wasTodayMarked && currentStreakVal > 0 && isExternalEntry)
-        ? Math.max(0, currentStreakVal - 1)
-        : currentStreakVal;
-
     const updatePayload: Record<string, any> = {
       routine: nextRoutine,
-      streak: nextStreakVal,
       last_workout_completed_at: null,
       updated_at: nowIso,
     };
@@ -8076,7 +8066,7 @@ export async function resetMemberTodayWorkoutInCloud({
     return {
       ok: true,
       routine: nextRoutine,
-      streak: nextStreakVal,
+      streak: Math.max(0, Number(currentMember?.streak) || 0),
       message: 'Sesión de hoy reiniciada correctamente.',
     };
   } catch (err: any) {
@@ -10845,14 +10835,13 @@ export async function saveExternalHomeWorkoutInCloud({
   gymId = 'default',
   dateISO,
   existingRoutine = {},
-  existingStreak = 0,
 }: {
   memberId: string;
   gymId?: string;
   dateISO?: string;
   existingRoutine?: Record<string, any>;
   existingStreak?: number;
-}): Promise<{ ok: boolean; routine?: Record<string, any>; streak?: number; message?: string }> {
+}): Promise<{ ok: boolean; routine?: Record<string, any>; message?: string }> {
   const client = getSupabaseClient();
   const targetDate = dateISO || getMexicoDateString();
   const nowIso = new Date().toISOString();
@@ -10864,7 +10853,6 @@ export async function saveExternalHomeWorkoutInCloud({
     baseRoutine.completedDays && typeof baseRoutine.completedDays === 'object'
       ? { ...baseRoutine.completedDays }
       : {};
-  const alreadyExternal = prevCompleted[targetDate]?.status === 'external';
   const nextRoutine = {
     ...baseRoutine,
     completedDays: {
@@ -10876,12 +10864,9 @@ export async function saveExternalHomeWorkoutInCloud({
       },
     },
   };
-  const nextStreak = alreadyExternal
-    ? Math.max(1, Number(existingStreak) || 1)
-    : Math.max(1, (Number(existingStreak) || 0) + 1);
 
   if (!client || !memberId) {
-    return { ok: false, routine: nextRoutine, streak: nextStreak, message: 'Supabase no configurado.' };
+    return { ok: false, routine: nextRoutine, message: 'Supabase no configurado.' };
   }
 
   try {
@@ -10890,26 +10875,23 @@ export async function saveExternalHomeWorkoutInCloud({
       .update({
         routine: nextRoutine,
         last_workout_completed_at: nowIso,
-        streak: nextStreak,
         updated_at: nowIso,
       })
       .eq('id', memberId)
       .eq('gym_id', effectiveGymId);
 
     if (error) {
-      return { ok: false, routine: nextRoutine, streak: nextStreak, message: error.message };
+      return { ok: false, routine: nextRoutine, message: error.message };
     }
     return {
       ok: true,
       routine: nextRoutine,
-      streak: nextStreak,
-      message: 'Entreno externo registrado hoy sin alterar asistencias físicas.',
+      message: 'Entreno externo guardado en tu historial personal (la racha oficial solo cuenta con huella).',
     };
   } catch (err: any) {
     return {
       ok: false,
       routine: nextRoutine,
-      streak: nextStreak,
       message: err instanceof Error ? err.message : 'Error guardando entreno externo.',
     };
   }

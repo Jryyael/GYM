@@ -147,14 +147,6 @@ export function computeProtectedStreakOnCheckin({
 
   const checkedInSet = extractCheckinDatesForMember(member?.id, accessLogs, '');
   if (lastCheckinISO) checkedInSet.add(lastCheckinISO);
-  const completedDays = member?.routine?.completedDays;
-  if (completedDays && typeof completedDays === 'object') {
-    for (const [k, v] of Object.entries(completedDays)) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v?.status === 'external') {
-        checkedInSet.add(k);
-      }
-    }
-  }
 
   if (lastCheckinISO === todayISO) {
     return Math.max(1, storedStreak);
@@ -206,13 +198,17 @@ export function computeMemberAttendanceStats({
     const lastISO = getMexicoDateString(lastCheckinRaw);
     if (lastISO) checkedInSet.add(lastISO);
   }
+  const completedAppDates = new Set();
   const externalWorkoutDates = new Set();
   const completedDays = member?.routine?.completedDays;
   if (completedDays && typeof completedDays === 'object') {
     for (const [k, v] of Object.entries(completedDays)) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v?.status === 'external') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
+      if (v?.status === 'completed') {
+        completedAppDates.add(k);
+      } else if (v?.status === 'external') {
+        // Solo historial personal; nunca entra a checkedInSet, rachaActual ni diasEntrenadosMes
         externalWorkoutDates.add(k);
-        checkedInSet.add(k);
       }
     }
   }
@@ -241,12 +237,13 @@ export function computeMemberAttendanceStats({
     const isOpen = Boolean(openDays[dayKey]) && !closedSet.has(dateISO);
     const isScheduled = scheduledSet.has(dayKey);
     const attended = checkedInSet.has(dateISO);
+    const trainedInMonth = attended || completedAppDates.has(dateISO);
     const isMemberRestDay = restDatesSet.has(dateISO);
 
     let status = 'descanso';
     if (dateISO < effectiveStartISO) {
-      status = attended ? 'asistio' : 'previo';
-    } else if (attended) {
+      status = trainedInMonth ? 'asistio' : 'previo';
+    } else if (trainedInMonth) {
       status = 'asistio';
       diasEntrenadosMes += 1;
     } else if (!isOpen) {
@@ -452,15 +449,6 @@ export function buildCurrentWeekStreakStrip({
   const lastCheckinRaw = member?.last_checkin || member?.ultimoCheckin || '';
   const lastCheckinISO = lastCheckinRaw ? getMexicoDateString(lastCheckinRaw) : '';
   if (lastCheckinISO) checkedInSet.add(lastCheckinISO);
-
-  const completedDays = member?.routine?.completedDays;
-  if (completedDays && typeof completedDays === 'object') {
-    for (const [k, v] of Object.entries(completedDays)) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v?.status === 'external') {
-        checkedInSet.add(k);
-      }
-    }
-  }
 
   // Si member.streak > 0 y la base de checkins históricos es parcial, proyectar días de racha vigente hacia atrás
   const canonicalStreak = resolveCanonicalMemberStreak(member, 0);

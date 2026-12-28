@@ -6536,7 +6536,6 @@ export default function MemberPortalPage({
         gymId: member.gym_id || gymId,
         dateISO: todayISO,
         existingRoutine: rawMember?.routine || member?.routine || {},
-        existingStreak: attendanceStats?.rachaActual ?? member?.streak ?? 0,
       });
       if (res?.routine) {
         setRemoteMember((prev) =>
@@ -6544,8 +6543,6 @@ export default function MemberPortalPage({
             ? sanitizeMemberForClientPortal({
                 ...prev,
                 routine: res.routine,
-                streak: res.streak ?? prev.streak,
-                rachaActual: res.streak ?? prev.rachaActual,
               })
             : prev
         );
@@ -7261,12 +7258,8 @@ export default function MemberPortalPage({
           gymId: member?.gym_id || gymId,
           dateISO: todayISO,
           existingRoutine: rawMember?.routine || member?.routine || {},
-          existingStreak: attendanceStats?.rachaActual ?? member?.streak ?? 0,
         });
-        const nextStreakVal = Math.max(
-          1,
-          Number(extRes?.streak ?? currentStreak ?? member?.streak ?? 1) || 1
-        );
+        const wallStreakVal = Math.max(0, Number(currentStreak) || 0);
         if (isSupabaseConfigured() && !skipWorkoutSessionInsert) {
           await finalizeWorkoutSessionInCloud({
             memberId: member.id,
@@ -7274,7 +7267,7 @@ export default function MemberPortalPage({
             gymId: member?.gym_id || gymId || 'black-horse',
             dayLabel: 'Rutina propia',
             exercisesCompleted: [],
-            streakAfter: nextStreakVal,
+            streakAfter: wallStreakVal,
           }).catch(() => null);
           setMemberRecentWorkoutSessions((prev) => [
             {
@@ -7309,8 +7302,6 @@ export default function MemberPortalPage({
         const nextMember = sanitizeMemberForClientPortal({
           ...(rawMember || member),
           routine: extRes?.routine || (rawMember?.routine ?? member?.routine),
-          streak: extRes?.streak ?? (rawMember?.streak ?? member?.streak),
-          rachaActual: extRes?.streak ?? (rawMember?.rachaActual ?? member?.rachaActual),
           last_workout_completed_at: nowIso,
           lastWorkoutCompletedAt: nowIso,
         });
@@ -8552,10 +8543,7 @@ export default function MemberPortalPage({
       const exCompletedCount =
         sessionByDate.get(iso) ||
         (Array.isArray(completedEntry?.exercises) ? completedEntry.exercises.length : 4);
-      const hasCheckin =
-        checkedSet.has(iso) ||
-        completedEntry?.status === 'external' ||
-        (isToday && Boolean(isTodayWorkoutDoneGlobal));
+      const hasCheckin = checkedSet.has(iso);
       const isProtected = closedSet.has(iso) || restSet.has(iso);
 
       return {
