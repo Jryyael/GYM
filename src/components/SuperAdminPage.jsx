@@ -157,8 +157,8 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
   const [gymPlanDraft, setGymPlanDraft] = useState('Pro Mensual');
   const [gymStatusDraft, setGymStatusDraft] = useState('active');
   const [gymExpiryDraft, setGymExpiryDraft] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 30);
+    const d = new Date(`${getMexicoDateString()}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 30);
     return d.toISOString().slice(0, 10);
   });
 
@@ -698,7 +698,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     setFeedback('');
     setErrorMsg('');
     try {
-      const res = await deleteMemberRoutineInCloud(routineDraft.id);
+      const res = await deleteMemberRoutineInCloud(routineDraft.id, routineDraft.gym_id);
       if (!res.ok) {
         setErrorMsg(res.message);
         return;
@@ -720,7 +720,7 @@ export default function SuperAdminPage({ onEnterGymAsOwner, onExitToPublicLogin 
     setFeedback('');
     setErrorMsg('');
     try {
-      const res = await deleteGymCoachInCloud(coachEntry.id);
+      const res = await deleteGymCoachInCloud(coachEntry.id, coachEntry.gym_id);
       if (!res.ok) {
         setErrorMsg(res.message);
         return;

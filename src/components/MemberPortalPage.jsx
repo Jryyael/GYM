@@ -1635,6 +1635,10 @@ export default function MemberPortalPage({
   const [activeCoachAccount, setActiveCoachAccount] = useState(() => {
     const savedCoach = loadCoachSession();
     if (!savedCoach) return null;
+    const savedRole = String(savedCoach.role_type || 'coach').trim().toLowerCase();
+    if (savedRole === 'admin' || savedRole === 'receptionist' || savedRole === 'recepcionista') {
+      return null;
+    }
     const savedPortal = loadPortalSession();
     if (!savedPortal?.memberId) return savedCoach;
     if (phoneMatches(savedCoach.phone, savedPortal.telefono)) return savedCoach;
@@ -1642,8 +1646,14 @@ export default function MemberPortalPage({
   });
   const [portalViewMode, setPortalViewMode] = useState(() => {
     const savedCoach = loadCoachSession();
+    const savedRole = String(savedCoach?.role_type || 'coach').trim().toLowerCase();
+    const isCoachEligible =
+      Boolean(savedCoach) &&
+      savedRole !== 'admin' &&
+      savedRole !== 'receptionist' &&
+      savedRole !== 'recepcionista';
     const savedPortal = loadPortalSession();
-    if (savedCoach && (!savedPortal?.memberId || phoneMatches(savedCoach.phone, savedPortal.telefono))) {
+    if (isCoachEligible && (!savedPortal?.memberId || phoneMatches(savedCoach.phone, savedPortal.telefono))) {
       return 'coach';
     }
     return 'member';
@@ -1678,6 +1688,7 @@ export default function MemberPortalPage({
       ? portalSession.accessLogs
       : []
   );
+  const [remoteLiveOccupancyCount, setRemoteLiveOccupancyCount] = useState(null);
 
   const effectiveMembersList = useMemo(() => {
     if (hasCloudPortal) {
@@ -3491,6 +3502,13 @@ export default function MemberPortalPage({
             }
             setRemoteMembersPool(snapshot.members || []);
             setRemoteAccessLogs(snapshot.accessLogs || []);
+            if (
+              snapshot.liveOccupancyCount !== undefined &&
+              snapshot.liveOccupancyCount !== null &&
+              Number.isFinite(Number(snapshot.liveOccupancyCount))
+            ) {
+              setRemoteLiveOccupancyCount(Math.max(0, Math.round(Number(snapshot.liveOccupancyCount))));
+            }
 
             const freshMe = (snapshot.members || []).find((m) => m.id === activeSession.memberId);
             if (freshMe) {
@@ -4778,13 +4796,17 @@ export default function MemberPortalPage({
     try {
       const checkCoachRolePromise = (async () => {
         let hit = null;
+        const isCoachEligibleRole = (row) => {
+          const roleLow = String(row?.role_type || 'coach').trim().toLowerCase();
+          return roleLow !== 'admin' && roleLow !== 'receptionist' && roleLow !== 'recepcionista';
+        };
         if (!isOfflineEffective && isSupabaseConfigured()) {
           const cloudCoachRes = await authenticateCoachPortalInSupabase({
             phone: cleanPhone,
             pin: cleanPin,
             gymId,
           });
-          if (cloudCoachRes?.ok && cloudCoachRes.coach) {
+          if (cloudCoachRes?.ok && cloudCoachRes.coach && isCoachEligibleRole(cloudCoachRes.coach)) {
             hit = cloudCoachRes.coach;
           }
         }
@@ -4795,6 +4817,7 @@ export default function MemberPortalPage({
               const cPin = String(c.pin || '').replace(/\D/g, '').slice(0, 4);
               return (
                 c.is_active !== false &&
+                isCoachEligibleRole(c) &&
                 cPhone === cleanPhone &&
                 (cPin === cleanPin || (cPhone.length >= 4 && cPhone.slice(-4) === cleanPin))
               );
@@ -5193,14 +5216,25 @@ export default function MemberPortalPage({
   }, [member, effectiveAccessLogsList, remoteAttendance, effectiveOpeningDays]);
 
   const activeCoachesList = useMemo(() => {
+    const targetGym = resolveCloudGymFilterId(gymId);
+    const isCoachRosterCandidate = (c) => {
+      if (!c || c.is_active === false || c.active === false) return false;
+      if (/^coach principal$/i.test(String(c.name || '').trim())) return false;
+      const roleLow = String(c.role_type || 'coach').trim().toLowerCase();
+      if (roleLow === 'admin' || roleLow === 'receptionist' || roleLow === 'recepcionista') {
+        return false;
+      }
+      if (c.gym_id && resolveCloudGymFilterId(c.gym_id) !== targetGym) {
+        return false;
+      }
+      return true;
+    };
     const localActive = hasCloudPortal
       ? []
-      : filterCollectionByGymId(gymState?.coaches || [], gymId).filter(
-          (c) => c && c.is_active !== false && !/^coach principal$/i.test(String(c.name || '').trim())
-        );
+      : filterCollectionByGymId(gymState?.coaches || [], gymId).filter(isCoachRosterCandidate);
     const byName = new Map();
     remoteCoaches.forEach((c) => {
-      if (c?.id && c.is_active !== false && !/^coach principal$/i.test(String(c.name || '').trim())) {
+      if (c?.id && isCoachRosterCandidate(c)) {
         byName.set(normalizeText(c.name || c.id), c);
       }
     });
@@ -5214,6 +5248,8 @@ export default function MemberPortalPage({
         name: 'Lic. Nutrición Osvaldo Sánchez',
         phone: '5219711160394',
         specialty: 'Nutrición Clínica y Deportiva',
+        role_type: 'coach',
+        gym_id: targetGym,
         is_active: true,
         active: true,
       });
@@ -5224,18 +5260,21 @@ export default function MemberPortalPage({
   const matchedCoachProfile = useMemo(() => {
     if (!member || activeCoachesList.length === 0) return null;
     const memberPhoneClean = normalizePhone(member.telefono || member.phone || '');
-    const memberNameClean = normalizeText(member.nombre || member.name || '');
+    if (memberPhoneClean.length !== 10) return null;
+    const memberGym = resolveCloudGymFilterId(member.gym_id || gymId);
     return (
       activeCoachesList.find((c) => {
+        const roleLow = String(c?.role_type || 'coach').trim().toLowerCase();
+        if (roleLow === 'admin' || roleLow === 'receptionist' || roleLow === 'recepcionista') {
+          return false;
+        }
+        const coachGym = c?.gym_id ? resolveCloudGymFilterId(c.gym_id) : memberGym;
+        if (coachGym !== memberGym) return false;
         const cPhone = normalizePhone(c.phone || c.telefono || '');
-        const cName = normalizeText(c.name || '');
-        return (
-          (memberPhoneClean && cPhone && memberPhoneClean === cPhone) ||
-          (memberNameClean && cName && (memberNameClean === cName || memberNameClean.includes(cName) || cName.includes(memberNameClean)))
-        );
+        return cPhone.length === 10 && memberPhoneClean === cPhone;
       }) || null
     );
-  }, [member, activeCoachesList]);
+  }, [member, activeCoachesList, gymId]);
 
   const coachPendingRequestsCount = useMemo(() => {
     if (!matchedCoachProfile) return 0;
@@ -9170,6 +9209,14 @@ export default function MemberPortalPage({
   );
   const currentOccupancyCount = useMemo(() => {
     if (todayClosedAnnouncement) return 0;
+    if (
+      remoteLiveOccupancyCount !== null &&
+      remoteLiveOccupancyCount !== undefined &&
+      Number.isFinite(Number(remoteLiveOccupancyCount)) &&
+      Number(remoteLiveOccupancyCount) >= 0
+    ) {
+      return Math.min(maxGymCapacity, Math.max(0, Math.round(Number(remoteLiveOccupancyCount))));
+    }
     const cutoff90mMs = Date.now() - 90 * 60 * 1000;
     const latestCheckinMsByMember = new Map();
     (effectiveAccessLogsList || []).forEach((log) => {
@@ -9241,6 +9288,7 @@ export default function MemberPortalPage({
     return Math.min(maxGymCapacity, activeIds.size);
   }, [
     todayClosedAnnouncement,
+    remoteLiveOccupancyCount,
     effectiveAccessLogsList,
     effectiveMembersList,
     todayISO,

@@ -123,14 +123,19 @@ export default function CoachPortalPage({
   const [authError, setAuthError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
+  const rawStaffRole = String(coachSession?.role_type || 'coach').trim().toLowerCase();
   const staffRoleType =
-    String(coachSession?.role_type || 'coach').trim().toLowerCase() === 'receptionist'
+    rawStaffRole === 'admin'
+      ? 'admin'
+      : rawStaffRole === 'receptionist' || rawStaffRole === 'recepcionista'
       ? 'receptionist'
       : 'coach';
   const isCoachRoleType = staffRoleType === 'coach';
-  const canSellPos = Boolean(coachSession?.can_sell_pos ?? !isCoachRoleType);
-  const canManageStock = Boolean(coachSession?.can_manage_stock ?? false);
-  const hasPosOrStockAccess = canSellPos || canManageStock || !isCoachRoleType;
+  const canSellPos = Boolean(
+    coachSession?.can_sell_pos ?? (staffRoleType === 'receptionist' || staffRoleType === 'admin')
+  );
+  const canManageStock = Boolean(coachSession?.can_manage_stock ?? staffRoleType === 'admin');
+  const hasPosOrStockAccess = canSellPos || canManageStock || staffRoleType === 'receptionist';
 
   const [activeTab, setActiveTab] = useState(() => (isCoachRoleType ? 'requests' : 'pos')); // 'requests' | 'assign' | 'routines' | 'pos' | 'machines'
   const [memberSearch, setMemberSearch] = useState('');
@@ -1097,12 +1102,13 @@ export default function CoachPortalPage({
     setPosNotice('');
     try {
       const daysToAdd = Math.max(1, Number(activePosPlan.duration_days) || 30);
+      const todayMx = getMexicoDateString();
       const baseDateStr =
         posSelectedMember.expiry_date &&
         /^\d{4}-\d{2}-\d{2}/.test(String(posSelectedMember.expiry_date)) &&
-        String(posSelectedMember.expiry_date).slice(0, 10) > new Date().toISOString().slice(0, 10)
+        String(posSelectedMember.expiry_date).slice(0, 10) > todayMx
           ? String(posSelectedMember.expiry_date).slice(0, 10)
-          : new Date().toISOString().slice(0, 10);
+          : todayMx;
       const baseD = new Date(`${baseDateStr}T12:00:00Z`);
       baseD.setUTCDate(baseD.getUTCDate() + daysToAdd);
       const nextExpiry = baseD.toISOString().slice(0, 10);

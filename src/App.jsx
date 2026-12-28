@@ -463,6 +463,29 @@ export default function App() {
 
   const [portalSession, setPortalSession] = useState(() => loadPortalSession());
   const [cloudAuthSyncNonce, setCloudAuthSyncNonce] = useState(0);
+  const [swUpdatePending, setSwUpdatePending] = useState(() =>
+    typeof window !== 'undefined' ? Boolean(window.__bhSwUpdatePending) : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onSwReady = () => setSwUpdatePending(true);
+    window.addEventListener('bh:sw-update-ready', onSwReady);
+    const sw = window.navigator?.serviceWorker;
+    let hadCtrl = Boolean(sw?.controller);
+    const onCtrlChange = () => {
+      if (hadCtrl) {
+        setSwUpdatePending(true);
+      } else {
+        hadCtrl = true;
+      }
+    };
+    sw?.addEventListener?.('controllerchange', onCtrlChange);
+    return () => {
+      window.removeEventListener('bh:sw-update-ready', onSwReady);
+      sw?.removeEventListener?.('controllerchange', onCtrlChange);
+    };
+  }, []);
   const [activeTab, setActiveTab] = useState('membresias');
   const [initialSettingsSection, setInitialSettingsSection] = useState('branding');
   const [monitorMode, setMonitorMode] = useState(isMonitorQuery);
@@ -5919,6 +5942,31 @@ export default function App() {
       />
 
       <main className="flex-1 mx-auto w-full max-w-[1440px] min-w-0 overflow-x-clip px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-8">
+        {swUpdatePending && (
+          <div
+            role="status"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-emerald-950 shadow-xs"
+          >
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold">
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+              <span>Nueva versión lista en producción</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.navigator?.serviceWorker?.controller?.postMessage?.({ type: 'SKIP_WAITING' });
+                } catch {
+                  // ignore SW postMessage error
+                }
+                window.location.reload();
+              }}
+              className="rounded-xl bg-emerald-700 px-3.5 py-1.5 text-xs font-black text-white hover:bg-emerald-800 transition cursor-pointer"
+            >
+              Recargar
+            </button>
+          </div>
+        )}
         {canUseHardwareBridge &&
           debouncedHardwareAlert &&
           (fingerprintState?.readerOccupiedByOtherApp || fingerprintState?.turnstileOccupied) && (
@@ -6446,16 +6494,41 @@ export default function App() {
                 onSaveMachine={handleSaveMachine}
                 onDeleteMachine={handleDeleteMachine}
                 onUpdateMachineOccupancy={handleUpdateMachineOccupancy}
-                onSaveMember={(payload) => {
-                  const ok = applyServiceTransition(saveMemberProfile, payload);
-                  if (ok && backendOnline && payload.id) {
+                onSaveMember={async (payload) => {
+                  if (!payload?.id) return;
+                  const existing = (gymStateRef.current?.members || []).find(
+                    (m) => String(m?.id || '') === String(payload.id)
+                  );
+                  const safePayload = {
+                    ...payload,
+                    nombre: payload.nombre || existing?.nombre || existing?.name || 'Socio',
+                  };
+                  const ok = applyServiceTransition(saveMemberProfile, safePayload);
+                  if (ok && isSupabaseConfigured() && !isOfflineEffective) {
+                    const client = getSupabaseClient();
+                    if (client && payload.objetivo !== undefined) {
+                      try {
+                        await client
+                          .from('members')
+                          .update({
+                            objetivo: String(payload.objetivo || '').trim(),
+                            updated_at: new Date().toISOString(),
+                          })
+                          .eq('id', payload.id)
+                          .eq('gym_id', activeGymId);
+                      } catch {
+                        // non-blocking goal sync
+                      }
+                    }
+                  }
+                  if (ok && backendOnline) {
                     backendSync.updateMember(payload.id, {
-                      nombre: payload.nombre,
-                      sexo: payload.sexo,
-                      objetivo: payload.objetivo,
-                      nivel: payload.nivel,
-                      diasPorSemana: payload.diasPorSemana,
-                      rutinaSemanal: payload.rutinaSemanal,
+                      ...(payload.nombre ? { nombre: payload.nombre } : {}),
+                      ...(payload.sexo ? { sexo: payload.sexo } : {}),
+                      ...(payload.objetivo !== undefined ? { objetivo: payload.objetivo } : {}),
+                      ...(payload.nivel ? { nivel: payload.nivel } : {}),
+                      ...(payload.diasPorSemana ? { diasPorSemana: payload.diasPorSemana } : {}),
+                      ...(payload.rutinaSemanal ? { rutinaSemanal: payload.rutinaSemanal } : {}),
                     });
                   }
                 }}

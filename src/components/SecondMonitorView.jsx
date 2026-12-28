@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { PUBLIC_MEMBER_PORTAL_URL, loadGymState } from '../utils/storage.js';
 import { buildGymTenantLinks } from '../utils/tenantRouting';
-import { diffDaysFromToday, getLocalDateString } from '../utils/memberEnrich.js';
+import { diffDaysFromToday, getLocalDateString, getMexicoDateString } from '../utils/memberEnrich.js';
 import { DEFAULT_MONITOR2_CONFIG } from '../utils/theme.js';
 import { backendSync, subscribeAccessStream } from '../services/apiClient.js';
 import {
@@ -297,7 +297,16 @@ export default function SecondMonitorView({
 }) {
   const [state, setState] = useState(() => {
     const init = initialState || loadGymState();
-    return init ? { ...init, lastCheckinDisplay: null } : init;
+    if (!init) return init;
+    const savedDisplay = init.lastCheckinDisplay || null;
+    const todayMx = getMexicoDateString();
+    const dispTs = savedDisplay?.timestamp || savedDisplay?.created_at || 0;
+    const dispIso = dispTs ? getMexicoDateString(dispTs) : '';
+    const keepTodayDisplay = Boolean(savedDisplay && dispIso && dispIso === todayMx);
+    return {
+      ...init,
+      lastCheckinDisplay: keepTodayDisplay ? savedDisplay : null,
+    };
   });
   const monitorGymId = resolveCanonicalGymId(state?.gymConfig?.gym_id || 'default');
   const [cloudBranding, setCloudBranding] = useState(
@@ -305,6 +314,7 @@ export default function SecondMonitorView({
   );
   const lastShownEventIdRef = useRef('');
   const lastShownMemberHitRef = useRef({ memberId: '', at: 0 });
+  const lastShownTimestampRef = useRef(Number(state?.lastCheckinDisplay?.timestamp) || 0);
   const [, setStreamConnected] = useState(false);
   const [registroActivo, setRegistroActivo] = useState(true);
   const [activeModal, setActiveModal] = useState(null); // null | 'membresias' | 'informacion'
@@ -410,8 +420,15 @@ export default function SecondMonitorView({
       if (!registroActivo || !rawEvt || typeof rawEvt !== 'object') return;
       const nowMs = Date.now();
       const evtTs = Number(rawEvt.timestamp || rawEvt.created_at_ms) || 0;
-      if (evtTs > 0 && nowMs - evtTs > 20000) {
-        return;
+      const todayMx = getMexicoDateString();
+      if (evtTs > 0) {
+        const evtIso = getMexicoDateString(evtTs);
+        if (evtIso && evtIso !== todayMx) {
+          return;
+        }
+        if (lastShownTimestampRef.current > 0 && evtTs < lastShownTimestampRef.current) {
+          return;
+        }
       }
       const rawMemberId = String(rawEvt.memberId || rawEvt.member_id || rawEvt.member?.id || '').trim();
       const eventId = String(
@@ -447,6 +464,10 @@ export default function SecondMonitorView({
       if (rawMemberId) {
         lastShownMemberHitRef.current = { memberId: rawMemberId, at: nowMs };
       }
+      lastShownTimestampRef.current = Math.max(
+        lastShownTimestampRef.current,
+        Number(converted.timestamp) || evtTs || nowMs
+      );
 
       if (converted.member) {
         const liveEntry = {
@@ -578,17 +599,27 @@ export default function SecondMonitorView({
     let supabaseCheckinsChannel = null;
     try {
       const supaClient = getSupabaseClient();
-      const targetGymId = resolveCanonicalGymId(state?.gymConfig?.gym_id || 'default');
+      const normalizeMonitorGym = (rawId) => {
+        const canonical = resolveCanonicalGymId(rawId);
+        return canonical === 'black-horse' ? 'default' : canonical;
+      };
+      const targetGymId = normalizeMonitorGym(state?.gymConfig?.gym_id || 'default');
       if (supaClient) {
         supabaseCheckinsChannel = supaClient
           .channel(`jso-second-monitor-checkins-${targetGymId}`)
           .on(
             'postgres_changes',
-            { event: 'INSERT', schema: 'public', table: 'checkins' },
+            {
+              event: 'INSERT',
+              schema: 'public',
+              table: 'checkins',
+              filter: `gym_id=eq.${targetGymId}`,
+            },
             (payload) => {
               const row = payload?.new;
               if (!row) return;
-              if (row.gym_id && targetGymId && row.gym_id !== targetGymId && targetGymId !== 'default') {
+              const rowGym = row.gym_id ? normalizeMonitorGym(row.gym_id) : '';
+              if (!rowGym || rowGym !== targetGymId) {
                 return;
               }
               setStreamConnected(true);
@@ -754,11 +785,11 @@ export default function SecondMonitorView({
     [state?.gymConfig?.monitor2Config]
   );
 
-  // Auto-clear welcome display back to standby after 2 minutes (or configured timeout)
+  // Auto-clear welcome display only when autoLimpiarSegundos > 0 (0 = keep until next checkin)
   const displayTimestamp = state?.lastCheckinDisplay?.timestamp;
   useEffect(() => {
-    const clearSecs = Number(m2.autoLimpiarSegundos) > 0 ? Number(m2.autoLimpiarSegundos) : 120;
-    if (!displayTimestamp) return undefined;
+    const clearSecs = Number(m2.autoLimpiarSegundos) > 0 ? Number(m2.autoLimpiarSegundos) : 0;
+    if (!displayTimestamp || clearSecs <= 0) return undefined;
     const timeoutId = setTimeout(() => {
       setState((prev) => ({
         ...prev,

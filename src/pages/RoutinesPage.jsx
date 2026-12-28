@@ -5,6 +5,7 @@ import {
   BellRing,
   Check,
   ChevronDown,
+  ClipboardPaste,
   Copy,
   Dumbbell,
   ExternalLink,
@@ -44,8 +45,9 @@ import {
 } from '../utils/routinePdf';
 import GuidedRoutineBuilder from '../components/GuidedRoutineBuilder';
 import MachineFormModal from '../components/MachineFormModal';
+import { parseRoutineText } from '../utils/routineTextParser';
 
-const GOALS = ['Hipertrofia', 'Pérdida de grasa', 'Fuerza', 'Acondicionamiento'];
+const GOALS = ['Hipertrofia', 'Pérdida de grasa', 'Fuerza', 'Resistencia', 'Acondicionamiento'];
 const TEMPLATE_DAY_FILTERS = ['all', 3, 4, 5, 6];
 
 const INJURY_ZONE_LABELS = {
@@ -95,6 +97,7 @@ export default function RoutinesPage({
   canEditCoach = true,
   activeUser,
   onSaveMachine,
+  onSaveMember,
   onSaveMemberRoutine,
   onResolveFrequencyRequest,
 }) {
@@ -104,6 +107,7 @@ export default function RoutinesPage({
   const [viewMode, setViewMode] = useState('auto'); // 'auto' | 'coach_manual' | 'requests' | 'catalog'
 
   const [selectedMethodologyId, setSelectedMethodologyId] = useState('weider');
+  const [customMethodologyName, setCustomMethodologyName] = useState('');
   const [goalDraft, setGoalDraft] = useState('Hipertrofia');
   const [daysPerWeekDraft, setDaysPerWeekDraft] = useState(5);
   const [selectedDayIdx, setSelectedDayIdx] = useState(0);
@@ -116,11 +120,18 @@ export default function RoutinesPage({
   const [copiedWa, setCopiedWa] = useState(false);
   const [pdfNotice, setPdfNotice] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
+  const [saveNoticeIsError, setSaveNoticeIsError] = useState(false);
   const [routineToast, setRoutineToast] = useState('');
   const [isSavingRoutine, setIsSavingRoutine] = useState(false);
   const [lastSavedRoutine, setLastSavedRoutine] = useState(null);
   const [selectedGeneralTemplateId, setSelectedGeneralTemplateId] = useState('');
   const [overrideDays, setOverrideDays] = useState(null);
+
+  // Importador directo de rutina pegada de WhatsApp
+  const [waImportModalOpen, setWaImportModalOpen] = useState(false);
+  const [waImportText, setWaImportText] = useState('');
+  const [waImportPreview, setWaImportPreview] = useState(null);
+  const [waImportError, setWaImportError] = useState('');
 
   // Colapsables y Drawers limpios
   const [showWarmupBanner, setShowWarmupBanner] = useState(false);
@@ -164,30 +175,53 @@ export default function RoutinesPage({
 
   const savedCloudRoutineForMember = useMemo(() => {
     const cleanId = String(selectedMemberId || '');
+    const mergedList = [
+      ...(lastSavedRoutine ? [lastSavedRoutine] : []),
+      ...(Array.isArray(memberRoutines) ? memberRoutines : []),
+    ];
     if (selectedMember && cleanId && cleanId !== 'general') {
-      const personal = (memberRoutines || []).find(
+      const personalMatches = mergedList.filter(
         (r) => !r?.is_general && String(r?.member_id || '') === cleanId
       );
-      if (personal) return personal;
+      if (personalMatches.length > 0) {
+        return personalMatches.sort(
+          (a, b) => new Date(b?.updated_at || 0).getTime() - new Date(a?.updated_at || 0).getTime()
+        )[0];
+      }
     }
-    return (memberRoutines || []).find((r) => Boolean(r?.is_general)) || null;
-  }, [memberRoutines, selectedMember, selectedMemberId]);
+    const generalMatches = mergedList.filter((r) => Boolean(r?.is_general));
+    if (generalMatches.length > 0) {
+      return generalMatches.sort(
+        (a, b) => new Date(b?.updated_at || 0).getTime() - new Date(a?.updated_at || 0).getTime()
+      )[0];
+    }
+    return null;
+  }, [memberRoutines, lastSavedRoutine, selectedMember, selectedMemberId]);
 
   useEffect(() => {
     if (savedCloudRoutineForMember) {
-      const meth =
-        ROUTINE_METHODOLOGIES.find(
-          (m) =>
-            normalizeText(m.name) === normalizeText(savedCloudRoutineForMember.methodology || '') ||
-            m.id === savedCloudRoutineForMember.methodology
-        ) || ROUTINE_METHODOLOGIES[0];
-      setSelectedMethodologyId(meth.id);
-      setGoalDraft(savedCloudRoutineForMember.goal || meth.goal || 'Hipertrofia');
+      const savedMethRaw = String(savedCloudRoutineForMember.methodology || '').trim();
+      const matchedMeth = ROUTINE_METHODOLOGIES.find(
+        (m) => normalizeText(m.name) === normalizeText(savedMethRaw) || m.id === savedMethRaw
+      );
+      if (matchedMeth) {
+        setSelectedMethodologyId(matchedMeth.id);
+        setCustomMethodologyName('');
+      } else {
+        setSelectedMethodologyId(ROUTINE_METHODOLOGIES[0].id);
+        setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Personalizada');
+      }
+      setGoalDraft(
+        savedCloudRoutineForMember.goal ||
+          selectedMember?.objetivo ||
+          matchedMeth?.goal ||
+          'Hipertrofia'
+      );
       setDaysPerWeekDraft(
         Number(
           savedCloudRoutineForMember.days_per_week ||
             savedCloudRoutineForMember.days?.length ||
-            meth.daysPerWeek
+            matchedMeth?.daysPerWeek
         ) || 5
       );
       setOverrideDays(null);
@@ -195,8 +229,13 @@ export default function RoutinesPage({
       setSelectedDayIdx(0);
       setEditingCell(null);
       setEditingNoteUid(null);
+      setSaveNotice('');
+      setSaveNoticeIsError(false);
+    } else {
+      setCustomMethodologyName('');
+      setGoalDraft(selectedMember?.objetivo || 'Hipertrofia');
     }
-  }, [selectedMemberId, savedCloudRoutineForMember?.id]);
+  }, [selectedMemberId, savedCloudRoutineForMember?.id, savedCloudRoutineForMember?.updated_at]);
 
   useEffect(() => {
     if (!routineToast) return undefined;
@@ -210,6 +249,8 @@ export default function RoutinesPage({
     [selectedMethodologyId]
   );
 
+  const resolvedMethodologyName = customMethodologyName || activeMethodology.name;
+
   const activeDays = useMemo(() => {
     if (Array.isArray(overrideDays) && overrideDays.length > 0) {
       return overrideDays;
@@ -217,11 +258,17 @@ export default function RoutinesPage({
     if (
       savedCloudRoutineForMember &&
       Array.isArray(savedCloudRoutineForMember.days) &&
-      savedCloudRoutineForMember.days.length > 0 &&
-      normalizeText(savedCloudRoutineForMember.methodology || '') ===
-        normalizeText(activeMethodology.name)
+      savedCloudRoutineForMember.days.length > 0
     ) {
-      return savedCloudRoutineForMember.days.slice(0, daysPerWeekDraft);
+      const savedMeth = normalizeText(savedCloudRoutineForMember.methodology || '');
+      const currentMeth = normalizeText(resolvedMethodologyName || '');
+      if (
+        Boolean(customMethodologyName) ||
+        !savedMeth ||
+        savedMeth === currentMeth
+      ) {
+        return savedCloudRoutineForMember.days.slice(0, daysPerWeekDraft);
+      }
     }
     return buildMethodologyRoutineDays({
       methodologyId: activeMethodology.id,
@@ -232,6 +279,8 @@ export default function RoutinesPage({
     overrideDays,
     savedCloudRoutineForMember,
     activeMethodology,
+    customMethodologyName,
+    resolvedMethodologyName,
     daysPerWeekDraft,
     exerciseCatalog,
   ]);
@@ -239,12 +288,31 @@ export default function RoutinesPage({
   const hasUnsavedChanges = useMemo(() => {
     if (Array.isArray(overrideDays) && overrideDays.length > 0) return true;
     if (Boolean(selectedGeneralTemplateId)) return true;
+    const baselineGoal = String(
+      savedCloudRoutineForMember?.goal || selectedMember?.objetivo || 'Hipertrofia'
+    );
+    if (String(goalDraft) !== baselineGoal) return true;
     if (savedCloudRoutineForMember) {
-      const savedGoal = String(savedCloudRoutineForMember.goal || 'Hipertrofia');
-      if (String(goalDraft) !== savedGoal) return true;
+      const savedMeth = normalizeText(savedCloudRoutineForMember.methodology || '');
+      const currentMeth = normalizeText(resolvedMethodologyName || '');
+      if (savedMeth && currentMeth && savedMeth !== currentMeth) return true;
+    } else if (
+      Boolean(customMethodologyName) ||
+      selectedMethodologyId !== ROUTINE_METHODOLOGIES[0].id
+    ) {
+      return true;
     }
     return false;
-  }, [overrideDays, selectedGeneralTemplateId, savedCloudRoutineForMember, goalDraft]);
+  }, [
+    overrideDays,
+    selectedGeneralTemplateId,
+    savedCloudRoutineForMember,
+    selectedMember?.objetivo,
+    goalDraft,
+    resolvedMethodologyName,
+    customMethodologyName,
+    selectedMethodologyId,
+  ]);
 
   const currentDayPlan = activeDays[selectedDayIdx] || activeDays[0] || {
     label: 'Día 1',
@@ -297,7 +365,7 @@ export default function RoutinesPage({
         member: selectedMember || { nombre: memberName, sexo: 'hombre' },
         gymConfig,
         goal: goalDraft,
-        methodology: activeMethodology.name,
+        methodology: resolvedMethodologyName,
         level: selectedMember?.nivel || 'Intermedio',
         daysPerWeek: activeDays.length || daysPerWeekDraft,
         coachNombre: resolvedCoachNombre,
@@ -309,7 +377,7 @@ export default function RoutinesPage({
       memberName,
       gymConfig,
       goalDraft,
-      activeMethodology.name,
+      resolvedMethodologyName,
       activeDays,
       daysPerWeekDraft,
       resolvedCoachNombre,
@@ -398,6 +466,7 @@ export default function RoutinesPage({
   const handleSelectMethodologyTemplate = (tpl) => {
     setSelectedGeneralTemplateId('');
     setSelectedMethodologyId(tpl.id);
+    setCustomMethodologyName('');
     setGoalDraft(tpl.goal);
     setDaysPerWeekDraft(tpl.daysPerWeek);
     setOverrideDays(
@@ -411,6 +480,7 @@ export default function RoutinesPage({
     setEditingCell(null);
     setEditingNoteUid(null);
     setSaveNotice('');
+    setSaveNoticeIsError(false);
     setTemplatesDrawerOpen(false);
     setViewMode('auto');
   };
@@ -419,13 +489,15 @@ export default function RoutinesPage({
     if (!tpl || !Array.isArray(tpl.days) || tpl.days.length === 0) return;
     const normalizedDays = cloneRoutineDays(tpl.days);
     setSelectedGeneralTemplateId(String(tpl.id || tpl.title || ''));
+    const tplMethRaw = String(tpl.methodology || '').trim();
     const matchedMeth = ROUTINE_METHODOLOGIES.find(
-      (m) =>
-        normalizeText(m.name) === normalizeText(tpl.methodology || '') ||
-        m.id === tpl.methodology
+      (m) => normalizeText(m.name) === normalizeText(tplMethRaw) || m.id === tplMethRaw
     );
     if (matchedMeth) {
       setSelectedMethodologyId(matchedMeth.id);
+      setCustomMethodologyName('');
+    } else {
+      setCustomMethodologyName(tplMethRaw || tpl.title || 'Plantilla Personalizada');
     }
     setGoalDraft(tpl.goal || 'Hipertrofia');
     setDaysPerWeekDraft(normalizedDays.length);
@@ -434,6 +506,7 @@ export default function RoutinesPage({
     setEditingCell(null);
     setEditingNoteUid(null);
     setSaveNotice('');
+    setSaveNoticeIsError(false);
     setTemplatesDrawerOpen(false);
     setViewMode('auto');
   };
@@ -444,23 +517,33 @@ export default function RoutinesPage({
     setEditingCell(null);
     setEditingNoteUid(null);
     setSaveNotice('');
+    setSaveNoticeIsError(false);
     setSelectedDayIdx(0);
     if (savedCloudRoutineForMember) {
-      const meth =
-        ROUTINE_METHODOLOGIES.find(
-          (m) =>
-            normalizeText(m.name) === normalizeText(savedCloudRoutineForMember.methodology || '') ||
-            m.id === savedCloudRoutineForMember.methodology
-        ) || ROUTINE_METHODOLOGIES[0];
-      setSelectedMethodologyId(meth.id);
-      setGoalDraft(savedCloudRoutineForMember.goal || meth.goal || 'Hipertrofia');
+      const savedMethRaw = String(savedCloudRoutineForMember.methodology || '').trim();
+      const meth = ROUTINE_METHODOLOGIES.find(
+        (m) => normalizeText(m.name) === normalizeText(savedMethRaw) || m.id === savedMethRaw
+      );
+      if (meth) {
+        setSelectedMethodologyId(meth.id);
+        setCustomMethodologyName('');
+      } else {
+        setSelectedMethodologyId(ROUTINE_METHODOLOGIES[0].id);
+        setCustomMethodologyName(savedMethRaw || savedCloudRoutineForMember.title || 'Personalizada');
+      }
+      setGoalDraft(
+        savedCloudRoutineForMember.goal || selectedMember?.objetivo || meth?.goal || 'Hipertrofia'
+      );
       setDaysPerWeekDraft(
         Number(
           savedCloudRoutineForMember.days_per_week ||
             savedCloudRoutineForMember.days?.length ||
-            meth.daysPerWeek
+            meth?.daysPerWeek
         ) || 5
       );
+    } else {
+      setCustomMethodologyName('');
+      setGoalDraft(selectedMember?.objetivo || 'Hipertrofia');
     }
   };
 
@@ -642,10 +725,99 @@ export default function RoutinesPage({
     setQuickPickerSearch('');
   };
 
+  const handleAnalyzeWaImport = () => {
+    const raw = String(waImportText || '').trim();
+    if (!raw) {
+      setWaImportError('Pega primero el texto de la rutina de WhatsApp.');
+      setWaImportPreview(null);
+      return;
+    }
+    const parsed = parseRoutineText(raw, exerciseCatalog.all || []);
+    const blocks = Array.isArray(parsed?.blocks) ? parsed.blocks.filter((b) => b?.items?.length > 0) : [];
+    if (blocks.length === 0) {
+      setWaImportError('No se detectaron ejercicios válidos en el texto pegado.');
+      setWaImportPreview(null);
+      return;
+    }
+    setWaImportError('');
+    setWaImportPreview(parsed);
+  };
+
+  const handleConfirmWaImport = () => {
+    const parsed =
+      waImportPreview ||
+      (String(waImportText || '').trim()
+        ? parseRoutineText(waImportText, exerciseCatalog.all || [])
+        : null);
+    const blocks = Array.isArray(parsed?.blocks) ? parsed.blocks.filter((b) => b?.items?.length > 0) : [];
+    if (blocks.length === 0) {
+      setWaImportError('No se detectaron ejercicios válidos para cargar.');
+      return;
+    }
+    const globalNotes = Array.isArray(parsed?.notes) ? parsed.notes.filter(Boolean).join(' · ') : '';
+    const nextDays = blocks.slice(0, 7).map((blk, dIdx) => ({
+      dayIndex: dIdx + 1,
+      label: `Día ${dIdx + 1}`,
+      focus: String(blk.title || '').trim() || `Día ${dIdx + 1}`,
+      exercises: (blk.items || []).map((item, eIdx) => {
+        const matchedEx = item?.matchedExercise || null;
+        const resolvedName = String(
+          matchedEx?.name || item?.matchedName || item?.rawName || 'Ejercicio'
+        ).trim();
+        const resolvedMuscle = String(
+          matchedEx?.muscle_group || matchedEx?.category || 'General'
+        ).trim();
+        const resolvedEquip = String(
+          matchedEx?.equipment_type || matchedEx?.machine_name || 'Libre'
+        ).trim();
+        const restSecs = Math.max(15, Math.min(300, Number(item?.restSeconds) || 75));
+        const cleanSeries = Math.max(1, Math.min(12, Number(item?.series) || 4));
+        const noteText = String(item?.techNote || globalNotes || '').trim();
+        return {
+          uid: `EX-WA-${Date.now().toString(36)}-${dIdx + 1}-${eIdx + 1}`,
+          id: String(matchedEx?.id || item?.matchedId || `CUSTOM-WA-${dIdx + 1}-${eIdx + 1}`),
+          sourceType: matchedEx ? matchedEx.sourceType || 'machine' : 'custom',
+          machineId: matchedEx?.machineId || null,
+          category: resolvedMuscle,
+          muscle_group: resolvedMuscle,
+          grupoMuscular: resolvedMuscle,
+          equipment_type: resolvedEquip,
+          machine_name: String(matchedEx?.machine_name || '').trim(),
+          name: resolvedName,
+          ejercicio: resolvedName,
+          series: cleanSeries,
+          sets: String(cleanSeries),
+          reps: String(item?.reps || '10-12'),
+          rest_seconds: restSecs,
+          descansoSeg: restSecs,
+          rest: `${restSecs}s`,
+          notes: noteText,
+          notas: noteText,
+          supersetGroup: item?.supersetGroup || null,
+          supersetId: item?.supersetId || null,
+          methodBadge: item?.supersetGroup ? `Biserie ${item.supersetGroup}` : '',
+        };
+      }),
+    }));
+    setCustomMethodologyName('Rutina WhatsApp');
+    setSelectedGeneralTemplateId('');
+    setOverrideDays(nextDays);
+    setDaysPerWeekDraft(nextDays.length);
+    setSelectedDayIdx(0);
+    setEditingCell(null);
+    setEditingNoteUid(null);
+    setSaveNotice('');
+    setSaveNoticeIsError(false);
+    setWaImportModalOpen(false);
+    setWaImportPreview(null);
+    setViewMode('auto');
+  };
+
   const handleSaveMethodologyToMemberRoutines = async () => {
     if (!onSaveMemberRoutine || isSavingRoutine) return;
     setIsSavingRoutine(true);
     setSaveNotice('');
+    setSaveNoticeIsError(false);
     try {
       const isGen = !selectedMember;
       const matchingSavedRoutine = [lastSavedRoutine, savedCloudRoutineForMember].find((r) => {
@@ -676,6 +848,7 @@ export default function RoutinesPage({
         }))
       );
       const assigneeName = activeUser?.nombre || resolvedCoachNombre || 'Admin';
+      const methToSave = resolvedMethodologyName;
       const res = await onSaveMemberRoutine({
         id: matchingSavedRoutine?.id || '',
         gym_id: gymConfig?.gym_id || 'default',
@@ -686,9 +859,9 @@ export default function RoutinesPage({
         coach_name: assigneeName,
         assigned_by_role: activeUser?.rol === 'Coach' ? 'Coach' : 'Admin',
         goal: goalDraft,
-        methodology: activeMethodology.name,
+        methodology: methToSave,
         days_per_week: daysConfig.length,
-        title: `${activeMethodology.name} (${daysConfig.length} días)`,
+        title: `${methToSave} (${daysConfig.length} días)`,
         days_config: daysConfig,
         exercises: flatExercises,
       });
@@ -696,13 +869,16 @@ export default function RoutinesPage({
         setLastSavedRoutine(res.routine);
         setSelectedGeneralTemplateId('');
         setOverrideDays(null);
+        setSaveNoticeIsError(false);
+        const savedMethRaw = String(res.routine.methodology || '').trim();
         const savedMeth = ROUTINE_METHODOLOGIES.find(
-          (m) =>
-            normalizeText(m.name) === normalizeText(res.routine.methodology || '') ||
-            m.id === res.routine.methodology
+          (m) => normalizeText(m.name) === normalizeText(savedMethRaw) || m.id === savedMethRaw
         );
         if (savedMeth) {
           setSelectedMethodologyId(savedMeth.id);
+          setCustomMethodologyName('');
+        } else if (savedMethRaw) {
+          setCustomMethodologyName(savedMethRaw);
         }
         if (res.routine.goal) {
           setGoalDraft(res.routine.goal);
@@ -712,15 +888,20 @@ export default function RoutinesPage({
           setDaysPerWeekDraft(savedDaysLen);
           setSelectedDayIdx((prevIdx) => Math.min(prevIdx, Math.max(0, savedDaysLen - 1)));
         }
+        if (selectedMember?.id && onSaveMember) {
+          await onSaveMember({
+            id: selectedMember.id,
+            objetivo: res.routine.goal || goalDraft,
+          });
+        }
         setRoutineToast('Rutina actualizada en tiempo real');
+        setSaveNotice(res?.message || `Rutina "${methToSave}" guardada correctamente.`);
+      } else {
+        setSaveNoticeIsError(true);
+        setSaveNotice(res?.message || 'Error guardando rutina en la nube.');
       }
-      setSaveNotice(
-        res?.message ||
-          (res?.ok === false
-            ? 'Error guardando rutina en la nube.'
-            : `Rutina "${activeMethodology.name}" guardada correctamente.`)
-      );
     } catch (err) {
+      setSaveNoticeIsError(true);
       setSaveNotice(err?.message || 'Error guardando rutina en Supabase.');
     } finally {
       setIsSavingRoutine(false);
@@ -852,6 +1033,20 @@ export default function RoutinesPage({
             <span>Ejercicios</span>
           </button>
 
+          {canEditCoach && (
+            <button
+              type="button"
+              onClick={() => {
+                setWaImportError('');
+                setWaImportModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-100 transition cursor-pointer shadow-xs"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" />
+              <span>Pegar rutina (WhatsApp)</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setTemplatesDrawerOpen(true)}
@@ -927,7 +1122,7 @@ export default function RoutinesPage({
                 )}
 
                 <span className="rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-zinc-600">
-                  {activeMethodology.name} · {activeDays.length}{' '}
+                  {resolvedMethodologyName} · {activeDays.length}{' '}
                   {activeDays.length === 1 ? 'día' : 'días'}
                 </span>
 
@@ -1079,15 +1274,26 @@ export default function RoutinesPage({
         )}
 
         {(pdfNotice || (saveNotice && !routineToast)) && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 flex items-center justify-between gap-2">
+          <div
+            className={`rounded-xl border px-3 py-2 text-xs font-bold flex items-center justify-between gap-2 ${
+              !pdfNotice && saveNoticeIsError
+                ? 'border-red-200 bg-red-50 text-red-700'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
             <span>{pdfNotice || saveNotice}</span>
             <button
               type="button"
               onClick={() => {
                 setPdfNotice('');
                 setSaveNotice('');
+                setSaveNoticeIsError(false);
               }}
-              className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+              className={
+                !pdfNotice && saveNoticeIsError
+                  ? 'text-red-600 hover:text-red-900 cursor-pointer'
+                  : 'text-emerald-700 hover:text-emerald-950 cursor-pointer'
+              }
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1890,6 +2096,107 @@ export default function RoutinesPage({
                   </button>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {waImportModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          onClick={() => setWaImportModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl bg-white border border-zinc-200 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-zinc-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-zinc-950 flex items-center gap-2">
+                  <ClipboardPaste className="h-4 w-4 text-emerald-600" />
+                  <span>Pegar rutina desde WhatsApp</span>
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Pega el texto enviado por WhatsApp para cargarlo al borrador de {memberName}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWaImportModalOpen(false)}
+                className="rounded-xl p-1.5 text-zinc-500 hover:bg-slate-100 hover:text-zinc-950 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 overflow-y-auto">
+              <textarea
+                rows={7}
+                value={waImportText}
+                onChange={(e) => {
+                  setWaImportText(e.target.value);
+                  if (waImportError) setWaImportError('');
+                  setWaImportPreview(null);
+                }}
+                placeholder={'Ejemplo:\nDía 1 - Pecho y Tríceps\nPress banca plano 4x10 (90s)\nBiserie:\nPress inclinado mancuerna + Aperturas 3x12'}
+                className="w-full rounded-xl border border-zinc-300 bg-slate-50 px-3.5 py-2.5 text-xs text-zinc-900 focus:border-[#E10600] focus:bg-white focus:outline-none font-mono"
+              />
+
+              {waImportError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+                  {waImportError}
+                </div>
+              )}
+
+              {waImportPreview?.blocks?.length > 0 && (
+                <div className="rounded-xl border border-zinc-200 bg-slate-50 p-3 space-y-2 max-h-52 overflow-y-auto">
+                  <div className="text-xs font-extrabold text-zinc-800">
+                    Vista previa: {waImportPreview.blocks.length} día(s) ·{' '}
+                    {waImportPreview.allItems?.length || 0} ejercicio(s)
+                  </div>
+                  {waImportPreview.blocks.map((blk) => (
+                    <div key={blk.id} className="space-y-1">
+                      <div className="text-[11px] font-black text-[#E10600] uppercase">
+                        {blk.title}
+                      </div>
+                      {(blk.items || []).map((it) => (
+                        <div
+                          key={it.lineId}
+                          className="text-[11px] text-zinc-700 flex items-center justify-between gap-2 bg-white rounded-lg border border-zinc-200 px-2.5 py-1"
+                        >
+                          <span className="truncate font-semibold">
+                            {it.supersetGroup ? `[${it.supersetGroup}] ` : ''}
+                            {it.matchedExercise?.name || it.matchedName || it.rawName}
+                            {!it.matchedExercise ? ' (personalizado)' : ''}
+                          </span>
+                          <span className="font-mono text-[10px] text-zinc-500 shrink-0">
+                            {it.series}x{it.reps}
+                            {it.restSeconds ? ` · ${it.restSeconds}s` : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-zinc-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleAnalyzeWaImport}
+                className="rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-extrabold text-zinc-800 hover:border-zinc-500 cursor-pointer"
+              >
+                Analizar texto
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmWaImport}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#E10600] px-4 py-2 text-xs font-extrabold text-white hover:brightness-110 cursor-pointer shadow-xs"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Cargar al borrador</span>
+              </button>
             </div>
           </div>
         </div>

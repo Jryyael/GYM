@@ -3072,7 +3072,8 @@ export async function upsertAnnouncementToCloud(
 }
 
 export async function deleteAnnouncementInCloud(
-  announcementId: string
+  announcementId: string,
+  gymId?: string
 ): Promise<{ ok: boolean; message: string }> {
   const client = getSupabaseClient();
   const cleanId = String(announcementId || '').trim();
@@ -3083,7 +3084,11 @@ export async function deleteAnnouncementInCloud(
     return { ok: true, message: 'Aviso local eliminado.' };
   }
   try {
-    const { error } = await client.from('announcements').delete().eq('id', cleanId);
+    let query = client.from('announcements').delete().eq('id', cleanId);
+    if (gymId) {
+      query = query.eq('gym_id', resolveCloudGymFilterId(gymId));
+    }
+    const { error } = await query;
     if (error) {
       return { ok: false, message: error.message };
     }
@@ -5652,22 +5657,22 @@ export function subscribeRealtimeGym(
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'coach_requests' },
+        { event: '*', schema: 'public', table: 'coach_requests', filter: gymFilter },
         (payload: any) => notifyTableChange('coach_requests', payload)
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'gym_coaches' },
+        { event: '*', schema: 'public', table: 'gym_coaches', filter: gymFilter },
         (payload: any) => notifyTableChange('gym_coaches', payload)
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'gym_machines' },
+        { event: '*', schema: 'public', table: 'gym_machines', filter: gymFilter },
         (payload: any) => notifyTableChange('gym_machines', payload)
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'member_routines' },
+        { event: '*', schema: 'public', table: 'member_routines', filter: gymFilter },
         (payload: any) => notifyTableChange('member_routines', payload)
       )
       .on(
@@ -8929,13 +8934,12 @@ export async function fetchGymMachinesFromCloud(gymId = 'default'): Promise<{
       error &&
       (error.code === 'PGRST204' ||
         error.code === '42703' ||
-        /gym_id/i.test(error.message || ''))
+        /deleted_at|sort_order/i.test(error.message || ''))
     ) {
       const retry = await client
         .from('gym_machines')
         .select('*')
-        .is('deleted_at', null)
-        .order('sort_order', { ascending: true })
+        .eq('gym_id', effectiveGymId)
         .limit(500);
       data = retry.data;
       error = retry.error;
@@ -9305,9 +9309,13 @@ export async function fetchMemberRoutinesFromCloud(gymId = 'default'): Promise<{
       error &&
       (error.code === 'PGRST204' ||
         error.code === '42703' ||
-        /gym_id|updated_at/i.test(error.message || ''))
+        /updated_at|created_at/i.test(error.message || ''))
     ) {
-      const retry = await client.from('member_routines').select('*').limit(500);
+      const retry = await client
+        .from('member_routines')
+        .select('*')
+        .in('gym_id', templateGymCandidates)
+        .limit(500);
       data = retry.data;
       error = retry.error;
     }
@@ -9452,6 +9460,7 @@ export async function upsertMemberRoutineInCloud(
         : client
             .from('member_routines')
             .select('id, updated_at')
+            .eq('gym_id', effectiveGymId)
             .eq('is_general', false)
             .eq('member_id', cleanMemberId || '')
             .order('updated_at', { ascending: false })
@@ -9710,12 +9719,12 @@ export async function fetchGymFeedbackFromCloud(gymId = 'default'): Promise<{
       error &&
       (error.code === 'PGRST204' ||
         error.code === '42703' ||
-        /gym_id/i.test(error.message || ''))
+        /created_at/i.test(error.message || ''))
     ) {
       const retry = await client
         .from('gym_feedback')
         .select('*')
-        .order('created_at', { ascending: false })
+        .eq('gym_id', effectiveGymId)
         .limit(120);
       data = retry.data;
       error = retry.error;
@@ -10468,15 +10477,23 @@ export async function fetchGymExercisesFromCloud(gymId = 'default'): Promise<{
 
     if (
       error &&
-      (error.code === 'PGRST204' || error.code === '42703' || /gym_id|sort_order/i.test(error.message || ''))
+      (error.code === 'PGRST204' || error.code === '42703' || /sort_order/i.test(error.message || ''))
     ) {
-      const retry = await client.from('gym_exercises').select('*').limit(500);
+      const retry = await client
+        .from('gym_exercises')
+        .select('*')
+        .eq('gym_id', effectiveGymId)
+        .limit(500);
       data = retry.data;
       error = retry.error;
     }
     if (!error && Array.isArray(data) && data.length === 0) {
       // Global gym_exercises rows without specific gym_id
-      const globalRes = await client.from('gym_exercises').select('*').limit(500);
+      const globalRes = await client
+        .from('gym_exercises')
+        .select('*')
+        .is('gym_id', null)
+        .limit(500);
       if (!globalRes.error && Array.isArray(globalRes.data) && globalRes.data.length > 0) {
         data = globalRes.data;
       }
@@ -10553,6 +10570,7 @@ export async function fetchLiveMemberPortalSnapshot({
   memberRoutine: Record<string, any> | null;
   latestCoachRequest: Record<string, any> | null;
   gymRecord: Record<string, any> | null;
+  liveOccupancyCount?: number | null;
   errorMessage?: string;
 }> {
   const client = getSupabaseClient();
@@ -10575,6 +10593,7 @@ export async function fetchLiveMemberPortalSnapshot({
       memberRoutine: null,
       latestCoachRequest: null,
       gymRecord: null,
+      liveOccupancyCount: null,
       errorMessage: 'Supabase no configurado.',
     };
   }
@@ -10583,6 +10602,7 @@ export async function fetchLiveMemberPortalSnapshot({
     const [
       ownMemberRes,
       leaderboardRes,
+      occupancyRes,
       checkinsRes,
       roulettesRes,
       coachesRes,
@@ -10606,6 +10626,7 @@ export async function fetchLiveMemberPortalSnapshot({
             .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
       client.rpc('rpc_get_gym_streak_leaderboard', { p_gym_id: effectiveGymId }),
+      client.rpc('rpc_get_gym_live_occupancy', { p_gym_id: effectiveGymId }),
       client
         .from('checkins')
         .select('*')
@@ -10717,6 +10738,14 @@ export async function fetchLiveMemberPortalSnapshot({
     const hydratedLogs = rawCheckins.map((row: Record<string, any>) =>
       mapCheckinRowToPortalLog(row, effectiveGymId)
     );
+    const rawOccupancyVal = !occupancyRes?.error ? occupancyRes?.data : null;
+    const parsedOccupancy =
+      rawOccupancyVal !== null &&
+      rawOccupancyVal !== undefined &&
+      rawOccupancyVal !== '' &&
+      Number.isFinite(Number(rawOccupancyVal))
+        ? Math.max(0, Math.round(Number(rawOccupancyVal)))
+        : null;
 
     return {
       ok: true,
@@ -10734,6 +10763,7 @@ export async function fetchLiveMemberPortalSnapshot({
       memberRoutine: routineRes?.ok ? routineRes.routine || null : null,
       latestCoachRequest: latestReqRes?.latestRequest || null,
       gymRecord: gymRes?.gym || null,
+      liveOccupancyCount: parsedOccupancy,
     };
   } catch (err: any) {
     return {
@@ -10752,6 +10782,7 @@ export async function fetchLiveMemberPortalSnapshot({
       memberRoutine: null,
       latestCoachRequest: null,
       gymRecord: null,
+      liveOccupancyCount: null,
       errorMessage: err instanceof Error ? err.message : 'Error consultando portal en vivo.',
     };
   }
@@ -10777,11 +10808,12 @@ export function subscribeRealtimeMemberPortal(
   const client = getSupabaseClient();
   if (!client || typeof onRealtimeEvent !== 'function') return () => {};
   const effectiveGymId = resolveCloudGymFilterId(gymId);
+  const gymFilter = `gym_id=eq.${effectiveGymId}`;
   const safeMemberId = String(memberId || '').replace(/[^a-zA-Z0-9_-]/g, '') || 'anon';
 
   const matchesGym = (row: Record<string, any> | null) => {
     const rowGymId = String(row?.gym_id || '').trim();
-    if (!rowGymId) return true;
+    if (!rowGymId) return false;
     if (effectiveGymId === 'default' && (rowGymId === 'default' || rowGymId === DEFAULT_GYM_ID)) {
       return true;
     }
@@ -10793,7 +10825,7 @@ export function subscribeRealtimeMemberPortal(
       .channel(`mobile-gym-realtime-${effectiveGymId}-${safeMemberId}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'members' },
+        { event: '*', schema: 'public', table: 'members', filter: gymFilter },
         (payload: any) => {
           const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
           const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
@@ -10809,7 +10841,7 @@ export function subscribeRealtimeMemberPortal(
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'checkins' },
+        { event: '*', schema: 'public', table: 'checkins', filter: gymFilter },
         (payload: any) => {
           const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
           const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
@@ -10825,7 +10857,7 @@ export function subscribeRealtimeMemberPortal(
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'streak_roulettes' },
+        { event: '*', schema: 'public', table: 'streak_roulettes', filter: gymFilter },
         (payload: any) => {
           const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
           const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
@@ -10840,7 +10872,7 @@ export function subscribeRealtimeMemberPortal(
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'gym_coaches' },
+        { event: '*', schema: 'public', table: 'gym_coaches', filter: gymFilter },
         (payload: any) => {
           const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
           const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
@@ -10855,7 +10887,7 @@ export function subscribeRealtimeMemberPortal(
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'member_routines' },
+        { event: '*', schema: 'public', table: 'member_routines', filter: gymFilter },
         (payload: any) => {
           const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
           const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
@@ -10870,7 +10902,7 @@ export function subscribeRealtimeMemberPortal(
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'coach_requests' },
+        { event: '*', schema: 'public', table: 'coach_requests', filter: gymFilter },
         (payload: any) => {
           const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
           const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
@@ -10885,7 +10917,7 @@ export function subscribeRealtimeMemberPortal(
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'announcements' },
+        { event: '*', schema: 'public', table: 'announcements', filter: gymFilter },
         (payload: any) => {
           const nextRow = payload?.new && Object.keys(payload.new).length > 0 ? payload.new : null;
           const oldRow = payload?.old && Object.keys(payload.old).length > 0 ? payload.old : null;
@@ -12370,7 +12402,8 @@ export function subscribeRealtimePreregistrations(
 }
 
 export async function deleteGymCoachInCloud(
-  coachId: string
+  coachId: string,
+  gymId?: string
 ): Promise<{ ok: boolean; message: string }> {
   const client = getSupabaseClient();
   const cleanId = String(coachId || '').trim();
@@ -12378,11 +12411,11 @@ export async function deleteGymCoachInCloud(
     return { ok: false, message: 'ID de coach requerido.' };
   }
   try {
-    const { data, error } = await client
-      .from('gym_coaches')
-      .delete()
-      .eq('id', cleanId)
-      .select('id');
+    let query = client.from('gym_coaches').delete().eq('id', cleanId);
+    if (gymId) {
+      query = query.eq('gym_id', resolveCloudGymFilterId(gymId));
+    }
+    const { data, error } = await query.select('id');
     if (error) {
       return { ok: false, message: `Error eliminando coach en gym_coaches: ${error.message}` };
     }
@@ -12402,7 +12435,8 @@ export async function deleteGymCoachInCloud(
 }
 
 export async function deleteMemberRoutineInCloud(
-  routineId: string
+  routineId: string,
+  gymId?: string
 ): Promise<{ ok: boolean; message: string }> {
   const client = getSupabaseClient();
   const cleanId = String(routineId || '').trim();
@@ -12410,11 +12444,11 @@ export async function deleteMemberRoutineInCloud(
     return { ok: false, message: 'ID de rutina requerido.' };
   }
   try {
-    const { data, error } = await client
-      .from('member_routines')
-      .delete()
-      .eq('id', cleanId)
-      .select('id');
+    let query = client.from('member_routines').delete().eq('id', cleanId);
+    if (gymId) {
+      query = query.eq('gym_id', resolveCloudGymFilterId(gymId));
+    }
+    const { data, error } = await query.select('id');
     if (error) {
       return { ok: false, message: `Error eliminando rutina en member_routines: ${error.message}` };
     }
