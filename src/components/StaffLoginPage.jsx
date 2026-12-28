@@ -314,7 +314,11 @@ export default function StaffLoginPage({
     const seenIds = new Set();
     const merged = [];
 
-    [...scopedDefaultUsers, ...mappedCloudStaff].forEach((u) => {
+    // Priorizar perfiles reales en Supabase (con JWT nube) antes que los usuarios semilla locales
+    [
+      ...mappedCloudStaff,
+      ...scopedDefaultUsers.map((u) => ({ ...u, isLocalOnly: true })),
+    ].forEach((u) => {
       if (!u || seenIds.has(u.id)) return;
       // Si el seed USR-COACH choca por nombre con un coach real en nube, priorizar el de Supabase con su PIN real
       if (u.id === 'USR-COACH' && cloudNamesSet.has(String(u.nombre || '').trim().toLowerCase())) {
@@ -1068,6 +1072,7 @@ export default function StaffLoginPage({
                                   }`}
                                 >
                                   {u.specialty || formatStaffRole(u.rol)}
+                                  {u.isLocalOnly ? ' · Solo local' : ''}
                                 </span>
                               </button>
                             );
@@ -1075,6 +1080,13 @@ export default function StaffLoginPage({
                         </div>
                       )}
                     </div>
+
+                    {staffRoster.find((u) => u.id === selectedStaffId)?.isLocalOnly &&
+                      isSupabaseConfigured() && (
+                        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                          Perfil de respaldo local (sin sesión nube). Para sincronizar los socios desde Supabase usa la pestaña <strong>Correo</strong> o un perfil registrado en nube.
+                        </div>
+                      )}
 
                     <div>
                       <label className="block text-xs font-semibold text-neutral-700 mb-1">

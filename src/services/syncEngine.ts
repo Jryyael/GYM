@@ -751,6 +751,28 @@ export function resolveBlackHorseScopedGymId(gymId?: string | null): string {
 }
 
 /**
+ * Verifica si el cliente Supabase tiene una sesión JWT real de personal/admin
+ * (nunca anon ni una sesión de socio `/mi-gym` con `bh_role = 'member'`).
+ */
+export async function hasStaffCloudSupabaseSession(
+  clientOverride?: SupabaseClient | null
+): Promise<boolean> {
+  const client = clientOverride || getSupabaseClient();
+  if (!client?.auth?.getSession) return false;
+  try {
+    const { data } = await client.auth.getSession();
+    const token = String(data?.session?.access_token || '').trim();
+    if (!token) return false;
+    const role = String(data?.session?.user?.app_metadata?.bh_role || '')
+      .trim()
+      .toLowerCase();
+    return role !== 'member';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Verifica el conteo exacto de socios reales activos (`deleted_at IS NULL`) en `public.members` para un `gym_id`.
  */
 export async function verifyCloudMembersCount(gymId?: string): Promise<{
@@ -798,6 +820,18 @@ export async function verifyCloudMembersCount(gymId?: string): Promise<{
       };
     }
     const total = Number(count) || 0;
+    if (total === 0) {
+      const hasStaffJwt = await hasStaffCloudSupabaseSession(client);
+      if (!hasStaffJwt) {
+        return {
+          ok: false,
+          count: 0,
+          errorCode: 'STAFF_AUTH_REQUIRED',
+          message:
+            'Sesión local sin permiso nube (0 socios visibles por RLS). Inicia sesión con Correo o perfil de personal en la nube.',
+        };
+      }
+    }
     lastCloudSyncAt = new Date().toISOString();
     lastCloudSyncError = '';
     return {
@@ -5369,6 +5403,7 @@ export async function pullGymDataFromCloud(
   gymRecord?: Record<string, any> | null;
   branding?: Record<string, any> | null;
   members?: Record<string, any>[];
+  membersAuthBlocked?: boolean;
   memberFingerprints?: Record<string, any>[];
   streakRoulettes?: Record<string, any>[];
   gymExpenses?: Record<string, any>[];
@@ -5461,6 +5496,9 @@ export async function pullGymDataFromCloud(
       }
     }
 
+    const membersAuthBlocked =
+      rawMembers.length === 0 ? !(await hasStaffCloudSupabaseSession(client)) : false;
+
     const extraFingerprints = Array.isArray(memberFingerprintsRes?.fingerprints)
       ? memberFingerprintsRes.fingerprints
       : [];
@@ -5473,12 +5511,54 @@ export async function pullGymDataFromCloud(
       fpsByMemberId.set(mid, bucket);
     }
 
-    const hydratedMembers = rawMembers.map((row: Record<string, any>) =>
-      hydrateMemberFromSupabaseRow({
+    const todayMexISO = getMexicoDateString();
+    const nowMs = Date.now();
+    const cutoff90mMs = nowMs - 90 * 60 * 1000;
+    let lastClosedShiftMs = 0;
+    if (cashShiftsRes?.ok && Array.isArray(cashShiftsRes.closedCuts)) {
+      for (const cut of cashShiftsRes.closedCuts) {
+        const cutTs = Date.parse(String(cut?.closed_at || cut?.fechaISO || ''));
+        if (Number.isFinite(cutTs) && getMexicoDateString(cutTs) === todayMexISO && cutTs > lastClosedShiftMs) {
+          lastClosedShiftMs = cutTs;
+        }
+      }
+    }
+    const floorMinMs = Math.max(cutoff90mMs, lastClosedShiftMs);
+    const recentCheckinByMemberId = new Map<string, number>();
+    if (!checkinsRes.error && Array.isArray(checkinsRes.data)) {
+      for (const c of checkinsRes.data) {
+        const mid = String(c?.member_id || '').trim();
+        const tsMs = c?.created_at ? Date.parse(String(c.created_at)) : 0;
+        if (!mid || !Number.isFinite(tsMs) || tsMs < floorMinMs) continue;
+        if (getMexicoDateString(tsMs) !== todayMexISO) continue;
+        const prevMs = recentCheckinByMemberId.get(mid) || 0;
+        if (tsMs > prevMs) recentCheckinByMemberId.set(mid, tsMs);
+      }
+    }
+
+    const hydratedMembers = rawMembers.map((row: Record<string, any>) => {
+      const baseMember = hydrateMemberFromSupabaseRow({
         ...row,
         memberFingerprints: fpsByMemberId.get(String(row.id || '').trim()) || [],
-      })
-    );
+      });
+      const checkMs = recentCheckinByMemberId.get(String(baseMember.id));
+      if (checkMs) {
+        const finishedRaw =
+          baseMember.last_workout_completed_at ||
+          baseMember.routine?.completedDays?.[todayMexISO]?.completedAt ||
+          '';
+        const finishedMs = finishedRaw ? Date.parse(String(finishedRaw)) : 0;
+        const finishedAfterCheckin =
+          Number.isFinite(finishedMs) &&
+          finishedMs > 0 &&
+          getMexicoDateString(finishedMs) === todayMexISO &&
+          finishedMs >= checkMs;
+        if (!finishedAfterCheckin) {
+          return { ...baseMember, enPiso: true };
+        }
+      }
+      return baseMember;
+    });
 
     const accessLogs =
       !checkinsRes.error && Array.isArray(checkinsRes.data)
@@ -5495,10 +5575,20 @@ export async function pullGymDataFromCloud(
 
     return {
       ok: true,
-      count: hydratedMembers.length,
+      ...(membersAuthBlocked
+        ? {
+            membersAuthBlocked: true,
+            message:
+              'Sesión local sin permiso nube (0 socios visibles por RLS). Inicia sesión con Correo o perfil cloud.',
+          }
+        : {
+            membersAuthBlocked: false,
+            count: hydratedMembers.length,
+            members: hydratedMembers,
+            message: `✅ Sincronizado en la nube: ${hydratedMembers.length} socios`,
+          }),
       gymRecord: gymLookupRes?.gym || null,
       branding: gymBrandingRes?.branding || null,
-      members: hydratedMembers,
       memberFingerprints: extraFingerprints,
       ...(streakRoulettesRes?.ok ? { streakRoulettes: streakRoulettesRes.roulettes } : {}),
       ...(gymExpensesRes?.ok ? { gymExpenses: gymExpensesRes.expenses } : {}),
@@ -5523,7 +5613,6 @@ export async function pullGymDataFromCloud(
           }
         : {}),
       ...(memberRoutinesRes?.ok ? { memberRoutines: memberRoutinesRes.routines } : {}),
-      message: `✅ Sincronizado en la nube: ${hydratedMembers.length} socios`,
     };
   } catch (err: any) {
     const msg = err instanceof Error ? err.message : 'Error al consultar Supabase.';

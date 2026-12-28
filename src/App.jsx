@@ -913,9 +913,11 @@ export default function App() {
   // Sync saved staff session (gym_id + user role) into workspace state on mount/change
   useEffect(() => {
     if (!staffSession?.userId) return;
+    const canonicalSessGym = staffSession.gym_id ? resolveCanonicalGymId(staffSession.gym_id) : '';
+    const canonicalStateGym = resolveCanonicalGymId(gymState.gymConfig?.gym_id || 'default');
     const needsSync =
       gymState.activeUserId !== staffSession.userId ||
-      (staffSession.gym_id && gymState.gymConfig?.gym_id !== staffSession.gym_id);
+      (canonicalSessGym && canonicalStateGym !== canonicalSessGym);
     if (!needsSync) return;
 
     commitGymState((prev) =>
@@ -925,15 +927,15 @@ export default function App() {
           email: staffSession.email,
           nombre: staffSession.nombre,
           rol: staffSession.rol,
-          gym_id: staffSession.gym_id,
+          gym_id: canonicalSessGym || activeGymId,
         },
         gym: {
-          gym_id: staffSession.gym_id,
+          gym_id: canonicalSessGym || activeGymId,
           nombreGym: prev.gymConfig?.nombreGym || staffSession.nombreGym,
         },
       }).state
     );
-  }, [commitGymState, staffSession?.userId, staffSession?.gym_id, staffSession?.rol, staffSession?.nombre, staffSession?.email, staffSession?.nombreGym]);
+  }, [commitGymState, activeGymId, staffSession?.userId, staffSession?.gym_id, staffSession?.rol, staffSession?.nombre, staffSession?.email, staffSession?.nombreGym]);
 
   useEffect(() => {
     if (isMemberRoleActive) return;
@@ -1351,12 +1353,15 @@ export default function App() {
       }
     }
 
-    if (Array.isArray(cloudData.members)) {
+    const hasAuthoritativeCloudMembers =
+      Array.isArray(cloudData.members) && !cloudData.membersAuthBlocked;
+    if (hasAuthoritativeCloudMembers) {
       cloudMembersAuthoritativeRef.current = true;
     }
 
     commitGymState((prev) => {
-      const nextMembers = Array.isArray(cloudData.members)
+      const keepFloorFlag = prev.cashShiftSession?.isOpen !== false;
+      const nextMembers = hasAuthoritativeCloudMembers
         ? (() => {
             const merged = new Map(cloudData.members.map((m) => [m.id, m]));
             for (const lm of prev.members || []) {
@@ -1367,13 +1372,18 @@ export default function App() {
               if (!cm && pendingCreatedMemberIds.has(lmId)) {
                 merged.set(lm.id, lm);
               } else if (cm && pendingUpdatedMemberIds.has(lmId) && lm.updated_at && (!cm.updated_at || lm.updated_at > cm.updated_at)) {
-                merged.set(lm.id, lm);
+                merged.set(lm.id, {
+                  ...lm,
+                  enPiso: Boolean(cm.enPiso || (keepFloorFlag && lm.enPiso)),
+                });
+              } else if (cm && keepFloorFlag && lm.enPiso && !cm.enPiso) {
+                merged.set(lm.id, { ...cm, enPiso: true });
               }
             }
             return Array.from(merged.values());
           })()
         : prev.members;
-      if (Array.isArray(cloudData.members)) {
+      if (hasAuthoritativeCloudMembers) {
         const nextFps = Array.isArray(cloudData.memberFingerprints)
           ? cloudData.memberFingerprints
           : prev.memberFingerprints || [];
@@ -1718,6 +1728,34 @@ export default function App() {
       }
       setCloudReachable(true);
       mergeCloudDataIntoState(cloudData);
+      if (cloudData.membersAuthBlocked && (gymStateRef.current?.members || []).length === 0) {
+        loadMembersAndFingerprintsFromIndexedDB(activeGymId)
+          .then(async (idbCached) => {
+            if (!active) return;
+            const cachedList = Array.isArray(idbCached?.members) ? idbCached.members : [];
+            if (cachedList.length > 0) {
+              commitGymState((prev) =>
+                (prev.members || []).length === 0 ? { ...prev, members: cachedList } : prev
+              );
+              return;
+            }
+            const localRes = await backendSync.getMembers().catch(() => null);
+            if (!active) return;
+            const localList = Array.isArray(localRes?.members) ? localRes.members : [];
+            if (localList.length > 0) {
+              const normalizedLocal = localList.map((row) =>
+                hydrateMemberFromSupabaseRow({
+                  ...row,
+                  gym_id: row?.gym_id || activeGymId,
+                })
+              );
+              commitGymState((prev) =>
+                (prev.members || []).length === 0 ? { ...prev, members: normalizedLocal } : prev
+              );
+            }
+          })
+          .catch(() => {});
+      }
       Promise.all([
         fetchGymSchedulesFromCloud(activeGymId),
         fetchMembershipPlansFromCloud(activeGymId),
@@ -1762,18 +1800,28 @@ export default function App() {
           };
         });
       });
-      verifyCloudMembersCount(activeGymId).then((cntRes) => {
-        if (!active) return;
-        if (cntRes.ok) {
-          setCloudSyncBanner({ ok: true, message: cntRes.message });
-        } else if (!cntRes.isNetworkError) {
-          setCloudSyncBanner({
-            ok: false,
-            code: cntRes.errorCode || 'SUPABASE',
-            message: cntRes.message,
-          });
-        }
-      });
+      if (cloudData.membersAuthBlocked) {
+        setCloudSyncBanner({
+          ok: false,
+          code: 'STAFF_AUTH_REQUIRED',
+          message:
+            cloudData.message ||
+            'Sesión local sin permiso nube (0 socios visibles por RLS). Re-loguea con Correo o perfil cloud.',
+        });
+      } else {
+        verifyCloudMembersCount(activeGymId).then((cntRes) => {
+          if (!active) return;
+          if (cntRes.ok) {
+            setCloudSyncBanner({ ok: true, message: cntRes.message });
+          } else if (!cntRes.isNetworkError) {
+            setCloudSyncBanner({
+              ok: false,
+              code: cntRes.errorCode || 'SUPABASE',
+              message: cntRes.message,
+            });
+          }
+        });
+      }
     });
     const unsubRealtime = subscribeRealtimeGym(activeGymId, (remoteSnapshot) => {
       if (!remoteSnapshot || typeof remoteSnapshot !== 'object') return;
@@ -1873,6 +1921,10 @@ export default function App() {
             typeof newRow.created_at === 'string' && newRow.created_at
               ? getMexicoDateTimeParts(newRow.created_at)
               : { fecha: '', hora: '' };
+          const checkinTs =
+            typeof newRow.created_at === 'string' && newRow.created_at
+              ? newRow.created_at
+              : new Date().toISOString();
           const logItem = {
             id: newRow.id,
             gym_id: newRow.gym_id || activeGymId,
@@ -1884,13 +1936,24 @@ export default function App() {
             motivo: 'Acceso concedido',
             fecha: createdParts.fecha,
             hora: createdParts.hora,
+            timestamp: checkinTs,
           };
+          const checkedMid = String(newRow.member_id || '').trim();
           commitGymState((prev) => ({
             ...prev,
             accessLogs: [
               logItem,
               ...(prev.accessLogs || []).filter((l) => l.id !== logItem.id),
             ].slice(0, 250),
+            ...(checkedMid
+              ? {
+                  members: (prev.members || []).map((m) =>
+                    String(m?.id || '').trim() === checkedMid
+                      ? { ...m, enPiso: true, ultimaAsistencia: checkinTs, last_checkin: checkinTs }
+                      : m
+                  ),
+                }
+              : {}),
           }));
         } else if (table === 'streak_roulettes' && (newRow?.id || remoteSnapshot.oldRow?.id)) {
           const targetRow = newRow || remoteSnapshot.oldRow;
@@ -2686,9 +2749,94 @@ export default function App() {
 
   const liveOccupancy = useMemo(() => {
     const maxCap = Number(gymState.gymConfig?.capacidadMaxima) || GYM_CAPACITY;
-    const membersOnFloor = scopedMembers.filter((m) => m.enPiso).length;
-    return Math.min(maxCap, Math.max(0, membersOnFloor));
-  }, [scopedMembers, gymState.gymConfig?.capacidadMaxima]);
+    const todayMexISO = getMexicoDateTimeParts().fecha;
+    const nowMs = Date.now();
+    const cutoff90mMs = nowMs - 90 * 60 * 1000;
+
+    let lastClosedShiftMs = 0;
+    (scopedShiftHistory || []).forEach((cut) => {
+      const cutRaw = cut?.closed_at || cut?.fechaISO || '';
+      const cutTs = cutRaw ? Date.parse(String(cutRaw)) : 0;
+      if (
+        Number.isFinite(cutTs) &&
+        cutTs > lastClosedShiftMs &&
+        getMexicoDateTimeParts(cutTs).fecha === todayMexISO
+      ) {
+        lastClosedShiftMs = cutTs;
+      }
+    });
+    const floorMinMs = Math.max(cutoff90mMs, lastClosedShiftMs);
+
+    const resolveLogMs = (log) => {
+      const rawTs = log?.timestamp || log?.created_at || '';
+      if (rawTs) {
+        const parsed = Date.parse(String(rawTs));
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      }
+      const f = String(log?.fecha || '').trim();
+      const h = String(log?.hora || '').trim();
+      if (f === todayMexISO && /^\d{2}:\d{2}/.test(h)) {
+        const hhmmss = h.length === 5 ? `${h}:00` : h.slice(0, 8);
+        const parsed = Date.parse(`${f}T${hhmmss}-06:00`);
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      }
+      return 0;
+    };
+
+    const latestEntryById = new Map();
+    const latestExitById = new Map();
+    (scopedAccessLogs || []).forEach((log) => {
+      if (!log) return;
+      const mid = String(log.memberId || log.member_id || '').trim();
+      if (!mid) return;
+      const tsMs = resolveLogMs(log);
+      const logDate = tsMs > 0 ? getMexicoDateTimeParts(tsMs).fecha : String(log.fecha || '').trim();
+      if (logDate !== todayMexISO) return;
+      const isExitLog =
+        log.tipo === 'checkout' || log.tipo === 'salida' || log.tipoEvento === 'salida';
+      if (isExitLog) {
+        if (tsMs >= (latestExitById.get(mid) || 0)) latestExitById.set(mid, tsMs);
+        return;
+      }
+      if (log.permitido === false || log.allowed === false) return;
+      if (tsMs >= (latestEntryById.get(mid) || 0)) latestEntryById.set(mid, tsMs);
+    });
+
+    const memberById = new Map();
+    const onFloorIds = new Set();
+    (scopedMembers || []).forEach((m) => {
+      if (!m?.id) return;
+      const mid = String(m.id).trim();
+      memberById.set(mid, m);
+      if (m.enPiso) onFloorIds.add(mid);
+    });
+
+    latestEntryById.forEach((entryMs, mid) => {
+      if (entryMs < floorMinMs) return;
+      const exitMs = latestExitById.get(mid) || 0;
+      if (exitMs >= entryMs) return;
+      const m = memberById.get(mid);
+      if (m) {
+        const finRaw =
+          m.last_workout_completed_at ||
+          m.lastWorkoutCompletedAt ||
+          m.routine?.completedDays?.[todayMexISO]?.completedAt ||
+          '';
+        const finMs = finRaw ? Date.parse(String(finRaw)) : 0;
+        if (
+          Number.isFinite(finMs) &&
+          finMs > 0 &&
+          getMexicoDateTimeParts(finMs).fecha === todayMexISO &&
+          finMs >= entryMs
+        ) {
+          return;
+        }
+      }
+      onFloorIds.add(mid);
+    });
+
+    return Math.min(maxCap, Math.max(0, onFloorIds.size));
+  }, [scopedMembers, scopedAccessLogs, scopedShiftHistory, gymState.gymConfig?.capacidadMaxima]);
 
   const handleResetDemo = () => {
     if (isResetting) return;
