@@ -263,12 +263,17 @@ export default async function handler(req, res) {
 
       const cleanId = String(profile.id).toLowerCase().replace(/[^a-z0-9._-]/g, '_');
       const syntheticEmail = `coach.${cleanId}@portal.blackhorsegym.app`;
+      const rawRoleType = String(profile.role_type || 'coach').trim().toLowerCase();
       const roleType =
-        String(profile.role_type || 'coach').toLowerCase() === 'receptionist'
+        rawRoleType === 'admin'
+          ? 'admin'
+          : rawRoleType === 'receptionist' || rawRoleType === 'recepcionista'
           ? 'receptionist'
           : 'coach';
       const bhRole = isStaffPin
-        ? roleType === 'receptionist'
+        ? roleType === 'admin'
+          ? 'admin'
+          : roleType === 'receptionist'
           ? 'receptionist'
           : 'staff'
         : roleType;
@@ -276,8 +281,10 @@ export default async function handler(req, res) {
         bh_role: bhRole,
         gym_id: String(profile.gym_id || gymId || 'default'),
         coach_id: String(profile.id),
-        can_sell_pos: Boolean(profile.can_sell_pos || roleType === 'receptionist'),
-        can_manage_stock: Boolean(profile.can_manage_stock),
+        can_sell_pos: Boolean(
+          profile.can_sell_pos || roleType === 'receptionist' || roleType === 'admin'
+        ),
+        can_manage_stock: Boolean(profile.can_manage_stock || roleType === 'admin'),
       };
 
       const { session, sessionStatus } = await mintSupabaseSession({

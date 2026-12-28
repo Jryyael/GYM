@@ -462,6 +462,7 @@ export default function App() {
   }, [initialRoute.mode]);
 
   const [portalSession, setPortalSession] = useState(() => loadPortalSession());
+  const [cloudAuthSyncNonce, setCloudAuthSyncNonce] = useState(0);
   const [activeTab, setActiveTab] = useState('membresias');
   const [initialSettingsSection, setInitialSettingsSection] = useState('branding');
   const [monitorMode, setMonitorMode] = useState(isMonitorQuery);
@@ -891,6 +892,9 @@ export default function App() {
           setStaffSession((prev) =>
             prev ? { ...prev, token: updated.token, authProvider: 'supabase' } : prev
           );
+          if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+            setCloudAuthSyncNonce((n) => n + 1);
+          }
         }
       } else if (event === 'SIGNED_OUT') {
         try {
@@ -1697,7 +1701,7 @@ export default function App() {
   }, [bootEpochChecked, connectivityMode, navigatorOnline, pendingSyncCount, runCloudQueueWorker]);
 
   // Real-time cloud pull on boot + Supabase Realtime subscription (PC recepción/admin; /mi-gym usa su propio canal 100% cloud)
-  const hasStaffAuthToken = Boolean(staffSession?.token);
+  const staffAuthTokenKey = String(staffSession?.token || '');
   useEffect(() => {
     if (
       !bootEpochChecked ||
@@ -1973,7 +1977,8 @@ export default function App() {
     monitorMode,
     isStaffAuthenticated,
     staffSession?.userId,
-    hasStaffAuthToken,
+    staffAuthTokenKey,
+    cloudAuthSyncNonce,
     tenantLookupDone,
     tenantNotFound,
     isOfflineEffective,
@@ -3289,6 +3294,14 @@ export default function App() {
         {
           ...res.coach,
           id: payload?.id || res.coach?.id || '',
+          ...(payload?.role_type ? { role_type: payload.role_type } : {}),
+          ...(payload?.can_sell_pos !== undefined
+            ? { can_sell_pos: Boolean(payload.can_sell_pos) }
+            : {}),
+          ...(payload?.can_manage_stock !== undefined
+            ? { can_manage_stock: Boolean(payload.can_manage_stock) }
+            : {}),
+          ...(payload?.pin !== undefined ? { pin: String(payload.pin) } : {}),
           active:
             payload?.active !== undefined
               ? Boolean(payload.active)
@@ -4529,6 +4542,39 @@ export default function App() {
       }
     }
     showToast(`Bienvenido, ${session.nombre} (${session.rol}).`);
+
+    if (session?.token && isSupabaseConfigured() && !isOfflineEffective) {
+      const client = getSupabaseClient();
+      const ensureSessionAndPull = async () => {
+        try {
+          if (client?.auth?.setSession && session.refreshToken) {
+            await client.auth.setSession({
+              access_token: String(session.token),
+              refresh_token: String(session.refreshToken),
+            });
+          } else if (client?.auth?.getSession) {
+            await client.auth.getSession();
+          }
+        } catch {
+          // non-blocking session check
+        }
+        setCloudAuthSyncNonce((n) => n + 1);
+        const cloudData = await pullGymDataFromCloud(resolvedGymId, {
+          slug: resolvedSlug,
+        }).catch(() => null);
+        if (cloudData?.ok) {
+          setCloudReachable(true);
+          mergeCloudDataIntoState(cloudData);
+          if (!cloudData.membersAuthBlocked) {
+            const cntRes = await verifyCloudMembersCount(resolvedGymId).catch(() => null);
+            if (cntRes?.ok) {
+              setCloudSyncBanner({ ok: true, message: cntRes.message });
+            }
+          }
+        }
+      };
+      void ensureSessionAndPull();
+    }
   };
 
   const performOperatorSwitchLock = () => {

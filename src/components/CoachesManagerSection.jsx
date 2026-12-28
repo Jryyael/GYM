@@ -131,10 +131,16 @@ export default function CoachesManagerSection({
     setName(coach.name || '');
     setPhone(cleanPhone);
     setSpecialty(coach.specialty || 'Hipertrofia, Fuerza y Recomposición');
-    const rType = String(coach.role_type || 'coach').toLowerCase() === 'receptionist' ? 'receptionist' : 'coach';
+    const rawRole = String(coach.role_type || 'coach').trim().toLowerCase();
+    const rType =
+      rawRole === 'admin'
+        ? 'admin'
+        : rawRole === 'receptionist' || rawRole === 'recepcionista'
+        ? 'receptionist'
+        : 'coach';
     setRoleType(rType);
-    setCanSellPos(Boolean(coach.can_sell_pos ?? (rType === 'receptionist')));
-    setCanManageStock(Boolean(coach.can_manage_stock ?? false));
+    setCanSellPos(Boolean(coach.can_sell_pos ?? (rType === 'receptionist' || rType === 'admin')));
+    setCanManageStock(Boolean(coach.can_manage_stock ?? (rType === 'admin')));
     setPin('');
     setActiveField(isAct);
     setEditingAvatarUrl(String(coach.photo_url || coach.avatar_url || '').trim());
@@ -408,14 +414,18 @@ export default function CoachesManagerSection({
               <select
                 value={roleType}
                 onChange={(e) => {
-                  const next = e.target.value === 'receptionist' ? 'receptionist' : 'coach';
+                  const val = e.target.value;
+                  const next =
+                    val === 'admin' ? 'admin' : val === 'receptionist' ? 'receptionist' : 'coach';
                   setRoleType(next);
-                  if (next === 'receptionist') setCanSellPos(true);
+                  if (next === 'receptionist' || next === 'admin') setCanSellPos(true);
+                  if (next === 'admin') setCanManageStock(true);
                 }}
                 className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-bold text-zinc-900 focus:border-[#E10600] focus:outline-none"
               >
                 <option value="coach">Coach</option>
                 <option value="receptionist">Recepcionista</option>
+                <option value="admin">Admin</option>
               </select>
             </div>
 
@@ -531,7 +541,9 @@ export default function CoachesManagerSection({
                       </p>
                     <div className="mt-1 flex flex-wrap items-center gap-1">
                       <span className="rounded-md bg-white border border-zinc-200 px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-zinc-700">
-                        {String(c.role_type || 'coach').toLowerCase() === 'receptionist'
+                        {String(c.role_type || 'coach').toLowerCase() === 'admin'
+                          ? 'Admin'
+                          : String(c.role_type || 'coach').toLowerCase() === 'receptionist'
                           ? 'Recepcionista'
                           : 'Coach'}
                       </span>

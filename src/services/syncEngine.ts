@@ -8194,8 +8194,12 @@ function hydrateCoachRow(row: Record<string, any>) {
       ? Boolean(row.active)
       : row.is_active !== false;
   const rawRole = String(row.role_type || 'coach').trim().toLowerCase();
-  const role_type: 'coach' | 'receptionist' =
-    rawRole === 'receptionist' || rawRole === 'recepcionista' ? 'receptionist' : 'coach';
+  const role_type: 'coach' | 'receptionist' | 'admin' =
+    rawRole === 'admin'
+      ? 'admin'
+      : rawRole === 'receptionist' || rawRole === 'recepcionista'
+      ? 'receptionist'
+      : 'coach';
   return {
     id: String(row.id || ''),
     gym_id: row.gym_id || 'default',
@@ -8204,8 +8208,10 @@ function hydrateCoachRow(row: Record<string, any>) {
     pin: rawPin.length === 4 ? rawPin : '',
     specialty: String(row.specialty || row.especialidad || 'General').trim(),
     role_type,
-    can_sell_pos: Boolean(row.can_sell_pos ?? (role_type === 'receptionist')),
-    can_manage_stock: Boolean(row.can_manage_stock ?? false),
+    can_sell_pos: Boolean(
+      row.can_sell_pos ?? (role_type === 'receptionist' || role_type === 'admin')
+    ),
+    can_manage_stock: Boolean(row.can_manage_stock ?? (role_type === 'admin')),
     active: resolvedActive,
     is_active: resolvedActive,
     photo_url: String(row.photo_url || row.avatar_url || '').trim(),
@@ -8339,14 +8345,19 @@ export async function upsertCoachInCloud(
       ? Boolean(coach.active)
       : coach.is_active !== false;
 
-  const resolvedRoleType =
-    String(coach.role_type || 'coach').trim().toLowerCase() === 'receptionist'
+  const rawRoleType = String(coach.role_type || 'coach').trim().toLowerCase();
+  const resolvedRoleType: 'coach' | 'receptionist' | 'admin' =
+    rawRoleType === 'admin'
+      ? 'admin'
+      : rawRoleType === 'receptionist' || rawRoleType === 'recepcionista'
       ? 'receptionist'
       : 'coach';
   const resolvedCanSellPos = Boolean(
-    coach.can_sell_pos ?? (resolvedRoleType === 'receptionist')
+    coach.can_sell_pos ?? (resolvedRoleType === 'receptionist' || resolvedRoleType === 'admin')
   );
-  const resolvedCanManageStock = Boolean(coach.can_manage_stock ?? false);
+  const resolvedCanManageStock = Boolean(
+    coach.can_manage_stock ?? (resolvedRoleType === 'admin')
+  );
 
   const baseFields = {
     gym_id: effectiveGymId,

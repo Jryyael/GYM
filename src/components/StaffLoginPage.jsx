@@ -319,12 +319,18 @@ export default function StaffLoginPage({
     const cloudPhonesSet = new Set(
       mappedCloudStaff.map((c) => normalizarTelefono(c.telefono || '')).filter((p) => p.length === 10)
     );
+    const hasCloudAdminOrRecep = mappedCloudStaff.some(
+      (c) => c.rol === 'Admin' || c.rol === 'Recepcionista'
+    );
     const seenIds = new Set();
     const merged = [];
 
     [...mappedCloudStaff, ...scopedDefaultUsers].forEach((u) => {
       if (!u || seenIds.has(u.id)) return;
       if (u.source !== 'cloud_coach') {
+        if (hasCloudAdminOrRecep && isDefaultSeedStaffUser(u)) {
+          return;
+        }
         const uName = String(u.nombre || '').trim().toLowerCase();
         const uPhone = normalizarTelefono(u.telefono || '');
         if ((uName && cloudNamesSet.has(uName)) || (uPhone.length === 10 && cloudPhonesSet.has(uPhone))) {
@@ -412,12 +418,46 @@ export default function StaffLoginPage({
     try {
       let verifiedRemotely = false;
       let remoteToken = '';
+      let remoteRefreshToken = '';
       let effectiveTargetUser = targetUser;
 
-      if (targetUser.source === 'cloud_coach') {
+      let cloudCandidate = targetUser.source === 'cloud_coach' ? targetUser : null;
+      if (!cloudCandidate && isSupabaseConfigured()) {
+        const cloudRows = Array.isArray(cloudStaffByGym[activeGymId])
+          ? cloudStaffByGym[activeGymId]
+          : [];
+        const tName = String(targetUser.nombre || '').trim().toLowerCase();
+        const tPhone = normalizarTelefono(targetUser.telefono || '');
+        const matchedRow =
+          cloudRows.find((c) => {
+            if (!c || c.active === false || c.is_active === false) return false;
+            const cName = String(c.name || '').trim().toLowerCase();
+            const cPhone = normalizarTelefono(c.phone || '');
+            return (tPhone.length === 10 && cPhone === tPhone) || (tName && cName === tName);
+          }) ||
+          cloudRows.find(
+            (c) =>
+              c &&
+              c.active !== false &&
+              c.is_active !== false &&
+              resolveCoachRosterRole(c, activeGymObj) === targetUser.rol
+          );
+        if (matchedRow?.id) {
+          cloudCandidate = {
+            ...targetUser,
+            id: String(matchedRow.id),
+            nombre: String(matchedRow.name || targetUser.nombre).trim(),
+            telefono: String(matchedRow.phone || targetUser.telefono).trim(),
+            rol: resolveCoachRosterRole(matchedRow, activeGymObj),
+            source: 'cloud_coach',
+          };
+        }
+      }
+
+      if (cloudCandidate) {
         const rpcRes = await verifyStaffPinInCloud({
           gymId: activeGymId,
-          coachId: targetUser.id,
+          coachId: cloudCandidate.id,
           pin: cleanPin,
         });
         if (!rpcRes?.ok) {
@@ -425,15 +465,18 @@ export default function StaffLoginPage({
           return;
         }
         verifiedRemotely = true;
-        remoteToken = String(rpcRes.token || '');
+        remoteToken = String(rpcRes.token || '').trim();
+        remoteRefreshToken = String(rpcRes.refreshToken || '').trim();
         if (rpcRes.coach) {
           effectiveTargetUser = {
-            ...targetUser,
-            nombre: String(rpcRes.coach.name || targetUser.nombre).trim(),
-            telefono: String(rpcRes.coach.phone || targetUser.telefono).trim(),
+            ...cloudCandidate,
+            nombre: String(rpcRes.coach.name || cloudCandidate.nombre).trim(),
+            telefono: String(rpcRes.coach.phone || cloudCandidate.telefono).trim(),
             rol: resolveCoachRosterRole(rpcRes.coach, activeGymObj),
             pin: '',
           };
+        } else {
+          effectiveTargetUser = cloudCandidate;
         }
       }
 
@@ -460,7 +503,7 @@ export default function StaffLoginPage({
       const loggedUser = res.user || effectiveTargetUser;
 
       let effectiveAuthProvider =
-        targetUser.source === 'cloud_coach'
+        effectiveTargetUser.source === 'cloud_coach'
           ? remoteToken
             ? 'supabase'
             : 'cloud_pin'
@@ -476,6 +519,7 @@ export default function StaffLoginPage({
             .toLowerCase();
           if (existingSession?.access_token && existingRole !== 'member') {
             remoteToken = String(existingSession.access_token);
+            remoteRefreshToken = String(existingSession.refresh_token || '');
             effectiveAuthProvider = 'supabase';
           }
         } catch {
@@ -502,7 +546,10 @@ export default function StaffLoginPage({
         authProvider: effectiveAuthProvider,
       });
       onAuthSuccess?.({
-        session: saved,
+        session: {
+          ...saved,
+          ...(remoteRefreshToken ? { refreshToken: remoteRefreshToken } : {}),
+        },
         user: { ...loggedUser, gym_id: activeGymId },
         gym: {
           gym_id: activeGymId,
@@ -948,21 +995,35 @@ export default function StaffLoginPage({
       <main className="w-full max-w-2xl mx-auto flex-1 pt-6 sm:pt-10 pb-6 px-4 space-y-4">
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-7 shadow-sm space-y-5">
           <div className="flex flex-col items-center text-center space-y-2.5">
-            {activeGymLogoUrl && (
-              <div className="max-w-full min-h-[60px] rounded-2xl bg-[#09090B] px-4 py-2.5 shadow-sm overflow-hidden flex items-center justify-center">
-                <BlackHorseLogo
-                  variant="auto"
-                  brandName={activeGymDisplayName}
-                  slogan=""
-                  logoUrl={activeGymLogoUrl}
-                  primaryColor={activeGymBrandPrimary}
-                  accentColor={activeGymBrandAccent}
-                  lightText
-                  size="md"
-                  className="max-w-full"
-                />
-              </div>
-            )}
+            <div className="w-full min-h-[68px] flex items-center justify-center">
+              {activeGymLogoUrl ? (
+                <div className="max-w-full min-h-[60px] rounded-2xl bg-[#09090B] px-4 py-2.5 shadow-sm overflow-hidden flex items-center justify-center">
+                  <BlackHorseLogo
+                    variant="auto"
+                    brandName={activeGymDisplayName}
+                    slogan=""
+                    logoUrl={activeGymLogoUrl}
+                    primaryColor={activeGymBrandPrimary}
+                    accentColor={activeGymBrandAccent}
+                    lightText
+                    size="md"
+                    className="max-w-full"
+                  />
+                </div>
+              ) : (
+                <div className="h-[60px] rounded-2xl bg-[#09090B] px-5 flex items-center gap-2.5 text-white shadow-sm">
+                  <span
+                    style={{ backgroundColor: activeGymBrandPrimary }}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white font-black text-xs shrink-0"
+                  >
+                    {activeGymDisplayName.slice(0, 2).toUpperCase()}
+                  </span>
+                  <span className="text-sm font-black uppercase tracking-wider truncate max-w-[220px]">
+                    {activeGymDisplayName}
+                  </span>
+                </div>
+              )}
+            </div>
             <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-500">
               <ShieldCheck className="h-3.5 w-3.5" />
               {mode === 'register' && allowMasterGymRegister
@@ -1074,7 +1135,7 @@ export default function StaffLoginPage({
                           aria-label={`Cargando personal de ${activeGymDisplayName}`}
                           className="grid grid-cols-1 sm:grid-cols-3 gap-2"
                         >
-                          {[0, 1, 2].map((slot) => (
+                          {[0, 1, 2, 3, 4, 5].map((slot) => (
                             <div
                               key={slot}
                               className="h-[58px] rounded-xl border border-neutral-200 bg-neutral-100/80 animate-pulse"
@@ -1102,7 +1163,7 @@ export default function StaffLoginPage({
                                   clearFeedback();
                                   setSelectedStaffId(u.id);
                                 }}
-                                className={`flex flex-col items-start gap-1 rounded-xl border p-2.5 text-left text-xs transition cursor-pointer ${
+                                className={`min-h-[58px] flex flex-col items-start justify-center gap-1 rounded-xl border p-2.5 text-left text-xs transition cursor-pointer ${
                                   isSelected
                                     ? 'border-neutral-950 bg-neutral-950 text-white shadow-xs'
                                     : 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-950'
@@ -1117,7 +1178,9 @@ export default function StaffLoginPage({
                                     isSelected ? 'text-neutral-300' : 'text-neutral-500'
                                   }`}
                                 >
-                                  {u.specialty || formatStaffRole(u.rol)}
+                                  {u.source === 'cloud_coach'
+                                    ? `${u.specialty || formatStaffRole(u.rol)} · Nube`
+                                    : `${formatStaffRole(u.rol)} · Solo local`}
                                 </span>
                               </button>
                             );
