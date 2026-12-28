@@ -751,6 +751,28 @@ export function resolveBlackHorseScopedGymId(gymId?: string | null): string {
 }
 
 /**
+ * Verifica si el cliente Supabase tiene una sesión JWT real de personal/admin
+ * (nunca anon ni una sesión de socio `/mi-gym` con `bh_role = 'member'`).
+ */
+export async function hasStaffCloudSupabaseSession(
+  clientOverride?: SupabaseClient | null
+): Promise<boolean> {
+  const client = clientOverride || getSupabaseClient();
+  if (!client?.auth?.getSession) return false;
+  try {
+    const { data } = await client.auth.getSession();
+    const token = String(data?.session?.access_token || '').trim();
+    if (!token) return false;
+    const role = String(data?.session?.user?.app_metadata?.bh_role || '')
+      .trim()
+      .toLowerCase();
+    return role !== 'member';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Verifica el conteo exacto de socios reales activos (`deleted_at IS NULL`) en `public.members` para un `gym_id`.
  */
 export async function verifyCloudMembersCount(gymId?: string): Promise<{
@@ -798,6 +820,18 @@ export async function verifyCloudMembersCount(gymId?: string): Promise<{
       };
     }
     const total = Number(count) || 0;
+    if (total === 0) {
+      const hasStaffJwt = await hasStaffCloudSupabaseSession(client);
+      if (!hasStaffJwt) {
+        return {
+          ok: false,
+          count: 0,
+          errorCode: 'STAFF_AUTH_REQUIRED',
+          message:
+            'Sesión local sin permiso nube (0 socios visibles por RLS). Inicia sesión con Correo o perfil en la nube.',
+        };
+      }
+    }
     lastCloudSyncAt = new Date().toISOString();
     lastCloudSyncError = '';
     return {
@@ -5369,6 +5403,7 @@ export async function pullGymDataFromCloud(
   gymRecord?: Record<string, any> | null;
   branding?: Record<string, any> | null;
   members?: Record<string, any>[];
+  membersAuthBlocked?: boolean;
   memberFingerprints?: Record<string, any>[];
   streakRoulettes?: Record<string, any>[];
   gymExpenses?: Record<string, any>[];
@@ -5461,6 +5496,9 @@ export async function pullGymDataFromCloud(
       }
     }
 
+    const membersAuthBlocked =
+      rawMembers.length === 0 ? !(await hasStaffCloudSupabaseSession(client)) : false;
+
     const extraFingerprints = Array.isArray(memberFingerprintsRes?.fingerprints)
       ? memberFingerprintsRes.fingerprints
       : [];
@@ -5495,10 +5533,20 @@ export async function pullGymDataFromCloud(
 
     return {
       ok: true,
-      count: hydratedMembers.length,
+      ...(membersAuthBlocked
+        ? {
+            membersAuthBlocked: true,
+            message:
+              'Sesión local sin permiso nube (0 socios visibles por RLS). Inicia sesión con Correo o perfil en la nube.',
+          }
+        : {
+            membersAuthBlocked: false,
+            count: hydratedMembers.length,
+            members: hydratedMembers,
+            message: `✅ Sincronizado en la nube: ${hydratedMembers.length} socios`,
+          }),
       gymRecord: gymLookupRes?.gym || null,
       branding: gymBrandingRes?.branding || null,
-      members: hydratedMembers,
       memberFingerprints: extraFingerprints,
       ...(streakRoulettesRes?.ok ? { streakRoulettes: streakRoulettesRes.roulettes } : {}),
       ...(gymExpensesRes?.ok ? { gymExpenses: gymExpensesRes.expenses } : {}),
@@ -5523,7 +5571,6 @@ export async function pullGymDataFromCloud(
           }
         : {}),
       ...(memberRoutinesRes?.ok ? { memberRoutines: memberRoutinesRes.routines } : {}),
-      message: `✅ Sincronizado en la nube: ${hydratedMembers.length} socios`,
     };
   } catch (err: any) {
     const msg = err instanceof Error ? err.message : 'Error al consultar Supabase.';

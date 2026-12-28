@@ -314,7 +314,7 @@ export default function StaffLoginPage({
     const seenIds = new Set();
     const merged = [];
 
-    [...scopedDefaultUsers, ...mappedCloudStaff].forEach((u) => {
+    [...mappedCloudStaff, ...scopedDefaultUsers].forEach((u) => {
       if (!u || seenIds.has(u.id)) return;
       // Si el seed USR-COACH choca por nombre con un coach real en nube, priorizar el de Supabase con su PIN real
       if (u.id === 'USR-COACH' && cloudNamesSet.has(String(u.nombre || '').trim().toLowerCase())) {

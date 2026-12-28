@@ -1351,12 +1351,14 @@ export default function App() {
       }
     }
 
-    if (Array.isArray(cloudData.members)) {
+    const hasAuthoritativeCloudMembers =
+      Array.isArray(cloudData.members) && !cloudData.membersAuthBlocked;
+    if (hasAuthoritativeCloudMembers) {
       cloudMembersAuthoritativeRef.current = true;
     }
 
     commitGymState((prev) => {
-      const nextMembers = Array.isArray(cloudData.members)
+      const nextMembers = hasAuthoritativeCloudMembers
         ? (() => {
             const merged = new Map(cloudData.members.map((m) => [m.id, m]));
             for (const lm of prev.members || []) {
@@ -1373,7 +1375,7 @@ export default function App() {
             return Array.from(merged.values());
           })()
         : prev.members;
-      if (Array.isArray(cloudData.members)) {
+      if (hasAuthoritativeCloudMembers) {
         const nextFps = Array.isArray(cloudData.memberFingerprints)
           ? cloudData.memberFingerprints
           : prev.memberFingerprints || [];
@@ -1562,7 +1564,15 @@ export default function App() {
         const refreshed = await pullGymDataFromCloud(activeGymId, { slug: activeTenantSlug });
         if (refreshed?.ok) {
           mergeCloudDataIntoState(refreshed);
-          setCloudSyncBanner({ ok: true, message: refreshed.message });
+          setCloudSyncBanner(
+            refreshed.membersAuthBlocked
+              ? {
+                  ok: false,
+                  code: 'STAFF_AUTH_REQUIRED',
+                  message: refreshed.message,
+                }
+              : { ok: true, message: refreshed.message }
+          );
         } else if (refreshed && !refreshed.isNetworkError) {
           setCloudSyncBanner({
             ok: false,
@@ -1718,6 +1728,19 @@ export default function App() {
       }
       setCloudReachable(true);
       mergeCloudDataIntoState(cloudData);
+      if (cloudData.membersAuthBlocked && (gymStateRef.current?.members || []).length === 0) {
+        loadMembersAndFingerprintsFromIndexedDB(activeGymId)
+          .then((idbCached) => {
+            if (!active) return;
+            const cachedList = Array.isArray(idbCached?.members) ? idbCached.members : [];
+            if (cachedList.length > 0) {
+              commitGymState((prev) =>
+                (prev.members || []).length === 0 ? { ...prev, members: cachedList } : prev
+              );
+            }
+          })
+          .catch(() => {});
+      }
       Promise.all([
         fetchGymSchedulesFromCloud(activeGymId),
         fetchMembershipPlansFromCloud(activeGymId),
@@ -1762,18 +1785,28 @@ export default function App() {
           };
         });
       });
-      verifyCloudMembersCount(activeGymId).then((cntRes) => {
-        if (!active) return;
-        if (cntRes.ok) {
-          setCloudSyncBanner({ ok: true, message: cntRes.message });
-        } else if (!cntRes.isNetworkError) {
-          setCloudSyncBanner({
-            ok: false,
-            code: cntRes.errorCode || 'SUPABASE',
-            message: cntRes.message,
-          });
-        }
-      });
+      if (cloudData.membersAuthBlocked) {
+        setCloudSyncBanner({
+          ok: false,
+          code: 'STAFF_AUTH_REQUIRED',
+          message:
+            cloudData.message ||
+            'Sesión local sin permiso nube (0 socios visibles por RLS). Inicia sesión con Correo o perfil en la nube.',
+        });
+      } else {
+        verifyCloudMembersCount(activeGymId).then((cntRes) => {
+          if (!active) return;
+          if (cntRes.ok) {
+            setCloudSyncBanner({ ok: true, message: cntRes.message });
+          } else if (!cntRes.isNetworkError) {
+            setCloudSyncBanner({
+              ok: false,
+              code: cntRes.errorCode || 'SUPABASE',
+              message: cntRes.message,
+            });
+          }
+        });
+      }
     });
     const unsubRealtime = subscribeRealtimeGym(activeGymId, (remoteSnapshot) => {
       if (!remoteSnapshot || typeof remoteSnapshot !== 'object') return;
