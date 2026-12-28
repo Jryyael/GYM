@@ -1686,8 +1686,19 @@ export default function App() {
   }, [bootEpochChecked, connectivityMode, navigatorOnline, pendingSyncCount, runCloudQueueWorker]);
 
   // Real-time cloud pull on boot + Supabase Realtime subscription (PC recepción/admin; /mi-gym usa su propio canal 100% cloud)
+  const hasStaffAuthToken = Boolean(staffSession?.token);
   useEffect(() => {
-    if (!bootEpochChecked || portalMode || registroMode || jriCommandMode || isOfflineEffective || !isSupabaseConfigured() || !tenantLookupDone || tenantNotFound) {
+    if (
+      !bootEpochChecked ||
+      portalMode ||
+      registroMode ||
+      jriCommandMode ||
+      (!isStaffAuthenticated && !coachMode && !monitorMode) ||
+      isOfflineEffective ||
+      !isSupabaseConfigured() ||
+      !tenantLookupDone ||
+      tenantNotFound
+    ) {
       return undefined;
     }
     let active = true;
@@ -1910,7 +1921,24 @@ export default function App() {
       active = false;
       unsubRealtime();
     };
-  }, [bootEpochChecked, portalMode, registroMode, activeGymId, activeTenantSlug, jriCommandMode, tenantLookupDone, tenantNotFound, isOfflineEffective, commitGymState, mergeCloudDataIntoState]);
+  }, [
+    bootEpochChecked,
+    portalMode,
+    registroMode,
+    activeGymId,
+    activeTenantSlug,
+    jriCommandMode,
+    coachMode,
+    monitorMode,
+    isStaffAuthenticated,
+    staffSession?.userId,
+    hasStaffAuthToken,
+    tenantLookupDone,
+    tenantNotFound,
+    isOfflineEffective,
+    commitGymState,
+    mergeCloudDataIntoState,
+  ]);
 
   // Carga inicial + suscripción Realtime de pre-registros de socios (member_preregistrations) en /admin
   useEffect(() => {
