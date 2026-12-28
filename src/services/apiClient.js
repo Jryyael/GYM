@@ -274,8 +274,6 @@ export const backendSync = {
       }),
     }),
 
-  getMembers: () => safeRequest('/members', { method: 'GET' }),
-
   createMember: (payload) =>
     safeRequest('/members', {
       method: 'POST',
